@@ -39,10 +39,18 @@ export interface StageValidatorSpec {
   inputs?: Record<string, unknown>;
 }
 
+/** A port exposed by a stage's inputs or outputs list. */
+export interface StagePortRef {
+  ref: string;
+  label?: string | null;
+}
+
 /** A workflow execution stage. */
 export interface Stage {
   title?: string | null;
   require_approval?: boolean;
+  inputs?: Array<StagePortRef>;
+  outputs?: Array<StagePortRef>;
   validator?: StageValidatorSpec | null;
 }
 
@@ -388,7 +396,6 @@ export interface ValidateWorkflowResponse {
 
 /** Unbound run input returned by ``GET /workflows/{path}/inputs``. */
 export interface WorkflowInputSpec {
-  node_id: string;
   name: string;
   type: "str" | "int" | "float" | "bool" | "json" | "file" | "directory";
   media?: string | null;
@@ -400,7 +407,46 @@ export interface WorkflowInputSpec {
   required: boolean;
   default: unknown;
   description?: string | null;
+  node_id: string;
   stage_id: string;
+}
+
+/** An editable stage input and its registry schema. */
+export interface StageInputField {
+  name: string;
+  type: "str" | "int" | "float" | "bool" | "json" | "file" | "directory";
+  media?: string | null;
+  options?: Array<string | number> | null;
+  suggestions?: Array<string> | null;
+  min?: number | null;
+  max?: number | null;
+  step?: number | null;
+  required: boolean;
+  default: unknown;
+  description?: string | null;
+  ref: string;
+  node_id: string;
+  label: string;
+  source: "declared" | "required";
+}
+
+/** A featured stage output and its registry schema. */
+export interface StageOutputField {
+  name: string;
+  type: "str" | "int" | "float" | "bool" | "json" | "file" | "directory";
+  media?: string | null;
+  description?: string | null;
+  ref: string;
+  node_id: string;
+  label: string;
+  source: "declared";
+}
+
+/** Ordered stage fields returned by ``GET /workflows/{path}/stage-fields``. */
+export interface StageFields {
+  stage_id: string;
+  inputs: Array<StageInputField>;
+  outputs: Array<StageOutputField>;
 }
 
 /** Response body for ``POST /uploads``. */

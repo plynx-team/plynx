@@ -533,24 +533,40 @@ class ValidateWorkflowResponse(BaseModel):
     issues: list[ValidationIssue] = Field(default_factory=list)
 
 
-class WorkflowInputSpec(BaseModel):
+class WorkflowInputSpec(InputPortSpec):
     """Unbound run input returned by ``GET /workflows/{path}/inputs``."""
+
+    node_id: str
+    required: bool = Field()
+    stage_id: str
+
+
+class StageInputField(InputPortSpec):
+    """An editable stage input and its registry schema."""
+
+    ref: str
+    node_id: str
+    label: str
+    source: Literal["declared", "required"]
+
+
+class StageOutputField(OutputPortSpec):
+    """A featured stage output and its registry schema."""
+
+    ref: str
+    node_id: str
+    label: str
+    source: Literal["declared"] = "declared"
+
+
+class StageFields(BaseModel):
+    """Ordered stage fields returned by ``GET /workflows/{path}/stage-fields``."""
 
     model_config = ConfigDict(extra="forbid")
 
-    node_id: str
-    name: str
-    type: PortType
-    media: str | None = None
-    options: list[str | int] | None = None
-    suggestions: list[str] | None = None
-    min: int | float | None = None
-    max: int | float | None = None
-    step: int | float | None = None
-    required: bool
-    default: Any = None
-    description: str | None = None
     stage_id: str
+    inputs: list[StageInputField]
+    outputs: list[StageOutputField]
 
 
 class UploadResponse(BaseModel):

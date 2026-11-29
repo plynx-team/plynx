@@ -1,0 +1,71 @@
+# Stage inputs, results and decision history
+
+Implementation plan · 2026-11-28 · Baseline `9ded3b2`. Complete phases in order. Each phase includes its tests and matching documentation in the same change.
+
+A user should be able to run a workflow, answer questions, review a repair and find an earlier result entirely in Stepper. Graph provides the same run actions and decisions in its properties bar. Workflow YAML owns the declarations, Python owns port types and defaults, and the selected run owns actual values and history.
+
+## Phase 1 — Stage declarations and validation
+
+```yaml
+version: 1
+name: stage_example
+stages:
+  compose:
+    title: Compose message
+    inputs:
+      - ref: $join.b
+        label: Suffix
+    outputs:
+      - ref: $join.text
+        label: Message
+nodes:
+  join:
+    op: standard_io/text:Concat
+    stage: compose
+```
+
+- [x] Add ordered, optional `inputs` and `outputs` lists to `Stage` in `workflow/models.py`. Each entry has `ref: $node.port` and optional `label` (fallback to the port name). The enclosing list determines direction. Keep node input wiring syntax intact. Preserve entries through stage normalization, YAML round-trip editing, REST serialization and snapshots.
+- [x] In `workflow/validator.py`, reject missing nodes/ports, wrong direction or stage, duplicate refs within a list and editable inputs already fixed or wired in YAML. Report stage, list and offending ref. Checks apply in CLI, API launch and candidate repair validation. Featured declarations add no execution edges or cache-key components. Preserve existing explicit CLI overrides.
+- [x] Build one server-side stage field description from the Op registry. Emit authored fields first, then unlisted, unbound required fields in node declaration and Python signature order. Expose optional fields when listed. Carry types, defaults, choices, ranges, file/media types and source. Preserve support for required validator inputs.
+- [x] **Verify:** the example shows **Suffix** with its Python default, required `join.a` exactly once, and result **Message**. Test both directions with identically named ports, invalid refs, label-only cache reuse, old YAML, and Graph save/reload. Update generated TypeScript and `docs/PROTOCOL.md`.
+
+`GET /api/v1/workflows/{path}/stage-fields` returned **Suffix** with a one-space default, required `join.a` once, and **Message** for `join.text`. A run with `join.a` set to `hi` produced `"hi "`. Backend coverage includes both port directions, required validator inputs, CLI overrides, cache reuse after label changes, and snapshot round-trips. Chromium coverage includes Graph save/reload and a validation error when an edit fixes an exposed input. [Protocol](../docs/PROTOCOL.md#2-workflowyaml) · [Backend tests](../tests/test_stage_declarations.py) · [Browser tests](../ui/e2e/smoke.spec.ts)
+
+Ruff lint and format, mypy, generated-type verification, 399 Python tests, UI lint and typecheck, 182 UI tests, nine Chromium smoke tests, and the UI build passed. Verification ran on macOS. Linux, Windows, and other browsers remain unverified.
+
+## Phase 2 — Stage start, API and CLI
+
+- [ ] Share the stage descriptor across launch and waiting-gate APIs. Persist an explicit input-review mode on the run. Browser and interactive CLI review exposed fields immediately before each stage. Unattended CLI/API use supplied values and Python defaults. Default omitted API mode to the existing missing-input behavior. Preserve explicit approvals, checkpoints and CLI exit 2 for genuine waits.
+- [ ] Present all editable fields together. One submission starts the first stage and run; preserve launch options and unsaved-draft handling. Later stages use **Start stage**. An eligible stage with no editable fields starts automatically. Review optional-only forms in interactive mode. Keep normal file/directory inputs supported.
+- [ ] Validate and commit the whole submission against the current run, stage, gate kind and occurrence before dispatch. Return field errors and preserve the draft on failure. Distinguish omission, allowed null, empty text, zero and false. Reject unknown or wired fields on the stage form. Record effective values and sources, including defaults, files and CLI overrides.
+- [ ] **Verify:** first vs later stages, invalid field plus valid upload, supplied/default-only values in both modes, zero/false, no fields, cancellation and resume. A duplicate submission starts work once. An input submission cannot approve an end-of-stage gate. Extend `test_stage_inputs.py`, `test_stage_gates.py`, CLI and server tests.
+
+## Phase 3 — Durable decisions and safe retries
+
+- [ ] Extend the SQLite store and run-state API to retain each request occurrence, including both input and approval gates. Reuse checkpoint replay IDs. Persist a stable occurrence ID, per-run sequence, owning stage/Op, question or decision label, answer or artifact ref, source when known, timestamps and outcome. Preserve individual answers within a batch.
+- [ ] Commit the answer and resolution together. First valid answer wins. An identical retry returns the recorded result; conflicting, superseded or canceled submissions cannot overwrite it. SSE notifies clients to reconcile against stored state. On reconnect or resume, restore resolved history and open requests without duplicating either.
+- [ ] Read old runs using available checkpoint/gate data. Mark missing historical detail unavailable. Use recorded inputs and artifacts for historical views, including cache hits. Distinguish submitted, consumed, never produced and cleaned-up artifacts. Keep environment secrets out of history.
+- [ ] **Verify:** migrate an existing DB; answer parallel prompts in reverse order; submit a batch; race Graph, Stepper and CLI answers; cancel with a draft open; reload after editing workflow labels or Python defaults. Extend store, checkpoint, server and UI reducer tests.
+
+## Phase 4 — Validator repairs and featured results
+
+- [ ] Reuse `StageValidatorOp`’s **ask → resume → propose** flow. Bind a literal or compatible completed output when available. For a missing human value, ask inside the validator’s stage before proposing the patch. Validate scalar/choice answers against destination port types; ask again with the field error when invalid. First release supports existing artifact references. If a repair requires a fresh file/directory upload, explain the limitation before approval.
+- [ ] Extend SDK `GraphPatchPayload`, provider turn schemas/prompts, engine mutation validation, API and live diff rendering together. Add an optional ordered `retarget_stage_outputs` list with `stage`, `from` and `to` refs. Match the old featured declaration exactly; require an active, compatible same-stage destination and preserve label/order. Reject dangling or superseded producers and unsatisfied required inputs on injected work in the active stage. Future stages still collect their inputs at their gates.
+- [ ] Show reason, input sources, additions, rewiring and output retargeting in the live approval. Apply the validated change only to the run snapshot, preserving existing mutation, lineage and side-effect guards. Persist approval/rejection independently of application. Use a durable application receipt and reconcile on resume so **DAG changed** appears exactly once per applied patch, including automatic repairs.
+- [ ] **Verify:** mock validator asks, resumes, combines the answer and a prior output, and adds a fallback. Reject missing bindings and invalid retargets. On approval the featured result resolves to the fallback, completed outputs stay inspectable, and later stages wait for validation. Exercise rejection, application failure, two repairs from one validator and interruption during apply. Historical views show the decisions and applied-change markers; historical graph diffs are deferred.
+
+## Phase 5 — Shared Graph and Stepper experience
+
+- [ ] Reuse `PortInput`, checkpoint and approval controls in one stage form/action implementation. Stepper embeds it in the owning card; Graph uses the properties bar for the selected stage or Op. Provide stage selection for implicit `main` without drawing its frame. Remove duplicate actionable overlays and top-level checkpoints.
+- [ ] Give each stage a compact header with its title, status, blocker and parallel progress. Expand the stage needing attention. Keep operations/logs under technical details with a direct failure link. Show ready actions in durable arrival order; allow independent answers in any order. Keep batches together. Reports enter activity and link to any decision they trigger.
+- [ ] Allow multiple cards open. Preserve unsubmitted answers/uploads while inspecting previous stages or switching views. Use **Needs your attention**, **Results**, **Inputs used** and read-only **History** as applicable. Show featured previews/downloads and **View outputs** for everything else. Mark the same ports in Graph. Use run-snapshot values during inspection and keep the run ID visible when switching views.
+- [ ] **Verify:** extend components and Playwright smoke coverage. While stage 2 waits, inspect stage 1’s inputs/output, switch to Graph, return and submit the intact draft. Reopen the completed run in both views and compare decisions. Cover implicit `main`, no featured outputs, missing artifacts, keyboard operation and status labels readable without color.
+
+## Phase 6 — Documentation, agent guidance and release checks
+
+- [ ] Update `README.md`, `CHANGELOG.md`, `docs/PROTOCOL.md`, `docs/ARCHITECTURE.md`, `docs/UI_STYLE.md`, and the create-workflow, agentic-workflows and debugging guides alongside the relevant phases. Include the YAML example, CLI/API modes, migration behavior, patch schema, history semantics and first-release repair input limits.
+- [ ] Update `docs/AGENT_GUIDE.md`, the bundled `packages/plynx/src/plynx/skills/plynx-create-workflow/SKILL.md`, and affected repo `AGENTS.md` rules. Teach agents to label exposed ports, feature meaningful results, reuse upstream outputs, ask before proposing a repair and retarget explicitly. Verify `plynx agent-guide` and the skill installed by `plynx init` from the built wheel.
+- [ ] Add or adapt a runnable example under `examples/workflows/`. Exercise an unannotated legacy workflow and the staged example through the normal CLI/API/UI entry points. Keep mock providers and failure fixtures in tests. Validate docs snippets and generated types.
+- [ ] Run repo checks from root: `uv run ruff check`, `uv run ruff format --check`, `uv run mypy`, `uv run pytest`. Regenerate with `uv run python scripts/gen_ts_types.py` and verify `--check`. From `ui/` run `npm run lint`, `npm run typecheck`, `npm test`, `npm run test:e2e` and `npm run build`. Build the wheel with `uv run python scripts/build.py` and run `uv run pytest tests/test_wheel.py`.
+
+**Deferred:** historical per-proposal diff replay, Graph controls for authoring featured declarations, a cross-stage decision timeline, fresh uploads inside repair checkpoints, and restarting from an earlier stage. Graph edits that break a declaration must surface validation errors before launch.

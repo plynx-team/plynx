@@ -47,9 +47,31 @@ nodes:
       text: $pick.choice
 ```
 
+For example, the following workflow exposes an optional suffix and features the resulting message.
+
+```yaml
+version: 1
+name: stage_example
+stages:
+  compose:
+    title: Compose message
+    inputs:
+      - ref: $join.b
+        label: Suffix
+    outputs:
+      - ref: $join.text
+        label: Message
+nodes:
+  join:
+    op: standard_io/text:Concat
+    stage: compose
+```
+
 Rules:
 
 - `op` is `<pack>/<module>:<Name>` (see 3). `Name` is a class name or a decorated function name.
+- `stages.<stage_id>.inputs` and `outputs` are optional, ordered lists of `{ ref: "$node.port", label?: str }`. The list determines port direction, and the label defaults to the port name. Each reference must name a declared port on a workflow node in that stage and be unique within its list. An exposed input must be absent from the node's `inputs` mapping. A port name shared by an input and an output can appear in both lists.
+- Stage declarations are preserved in workflow documents and run snapshots. They add no DAG edges or cache key components. Existing run input collection and CLI overrides continue to apply.
 - `stages.<stage_id>.validator`: optional stage-end supervisor (`StageValidatorOp` or `AgentOp`). Scheduled as reserved node `__stage_validator__<stage_id>` depending on all regular nodes in `<stage_id>`. `mode` defaults to `on_anomaly`; `allow_graph_edits` defaults to `confirm`.
 - `nodes.<id>.allow_graph_edits`: optional `GraphEditPolicy` override (`forbidden | confirm | auto`), valid only on `AgentOp` nodes (defaults to the op class `ALLOW_GRAPH_EDITS`).
 - `nodes.<id>.meta`: optional provenance mapping `{ injected_by?: str, reason?: str, superseded_by?: str }` written into `workflow.snapshot.yaml` when an agent or outer harness splices or supersedes nodes at runtime.
@@ -60,7 +82,7 @@ Rules:
   - Any other string starting with `$` is a validation error.
 - A port with no value and no default is a **run input**. The CLI (`--set`, `--input`) and the UI ask for it when the run starts.
 - A stage listed in `stages:` keeps its order. Stage labels used only on nodes get the order of first appearance. Edges must stay in the same stage or go to a later stage.
-- No coordinates, no sizes, no UI fields. Unknown top-level or node keys are a validation error.
+- Graph coordinates live in the layout sidecar. Unknown top-level, stage, or node keys are a validation error.
 - YAML is read and written with `ruamel.yaml` so comments and key order survive UI edits.
 
 Layout sidecar `workflows/.<name>.layout.json` (UI-owned, engine ignores it, copied into the run snapshot; viewport coordinates are stored locally in the client):
@@ -452,6 +474,7 @@ SSE (`GET /api/v1/runs/{run_id}/stream`): frames `id: <seq>`, `event: <type>`, `
 | `PUT /workflows/{path}` | save `{ workflow, layout }` (YAML round-trip, layout sidecar) |
 | `POST /workflows/validate` | body `{ workflow }`, returns `{ issues: [{ severity, message, node_id?, port_name?, stage_id? }] }` |
 | `GET /workflows/{path}/inputs` | run inputs still unbound: `[{ node_id, name, type, media, required, default, stage_id, options, min, max, step, description }]` (`WorkflowInputSpec`) |
+| `GET /workflows/{path}/stage-fields` | ordered `[{ stage_id, inputs, outputs }]` (`StageFields`). Static validation errors return `422 validation_failed`. |
 | `POST /uploads` | multipart file upload. Returns `{ path }` (workspace-relative, under `.plynx/uploads/`) |
 | `POST /runs` | `{ workflow_path, inputs?: { "node.name": value }, no_cache?: bool, agent_provider?: AgentProvider, agent_model?: str, max_injected_nodes?: int }`, returns `{ run_id }` |
 | `GET /runs` | list runs, newest first, `?limit=50&cursor=...&workflow_path=...`, returns `{ runs: [...], next_cursor: ..., drift_alerts?: [...] }` |
@@ -470,6 +493,10 @@ SSE (`GET /api/v1/runs/{run_id}/stream`): frames `id: <seq>`, `event: <type>`, `
 
 Errors: HTTP status plus `{ "error": { "code": "snake_case", "message": "…" } }`.
 Server binds `127.0.0.1` (or loopback host). CORS allows only the Vite dev origins (`http://localhost:3000`, `http://127.0.0.1:3000`) in dev mode.
+
+`StageFields` carries the registry port metadata (section 3) plus `ref`, `node_id`, `label`, and `source` on each field. Authored fields have `source: "declared"`. Inputs list those fields first (including optional ones and their Python defaults), then append unlisted, unbound required inputs in node declaration and Python signature order, followed by required validator inputs. Appended inputs have `source: "required"`. Outputs contain the authored list in order. These descriptions represent the workflow definition. Values from a particular run are available from the run and node APIs.
+
+For the example in section 2, `compose.inputs` contains `Suffix` (`$join.b`, default `" "`) followed by `a` (`$join.a`, required). `compose.outputs` contains `Message` (`$join.text`, `str`).
 
 ## 11. CLI
 

@@ -66,6 +66,8 @@ If an unbound input is omitted in interactive mode, PLynx prompts for it in the 
 
 Group nodes into ordered stages using the top-level `stages:` mapping and assign each node via `stage: <stage_id>`. Edges must stay within the same stage or point to a later stage.
 
+Use stage `inputs` and `outputs` lists to expose unbound inputs and feature results. Each entry uses `ref: $node.port` for a port in the same stage and an optional `label`. The workflow's `stage-fields` API describes these ports using their Python schemas and defaults. See the [stage declarations example](../PROTOCOL.md#2-workflowyaml).
+
 Set `require_approval: true` on a stage to pause the run after all nodes in that stage succeed, before any later stage begins:
 
 ```yaml
@@ -105,7 +107,7 @@ Always validate statically before running:
 plynx validate workflows/greet.yaml
 ```
 
-Static validation checks YAML schema, DAG cycles, op existence, port wiring, type/media compatibility, stage ordering, unguarded `SideEffect.WRITE` nodes (emitting a warning if no `require_approval: true` gate precedes an external write), and missing `uv.lock` files.
+Static validation checks YAML schema, DAG cycles, op existence, port wiring, type/media compatibility, stage ordering and port declarations, unguarded `SideEffect.WRITE` nodes (emitting a warning if no `require_approval: true` gate precedes an external write), and missing `uv.lock` files.
 
 Run, inspect, and view in the UI:
 

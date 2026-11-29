@@ -302,7 +302,7 @@ test.describe("PLynx UI Smoke Test", () => {
     await expect(page.locator('[data-id="pick.choice->echo.text"]')).toHaveCount(1);
   });
 
-  test("Task 6.12: saves a temporary workflow via PUT /workflows with layout sidecar and dirty indicator, surviving reload without mutating examples", async ({ page }) => {
+  test("Task 6.12: saves a temporary workflow and its stage declarations, surviving reload", async ({ page }) => {
     const workspaceRoot = path.dirname(process.cwd());
     const tmpName = `__e2e_save_test_${Date.now()}`;
     const relPath = `examples/workflows/${tmpName}.yaml`;
@@ -315,6 +315,12 @@ stages:
   ask:
     title: "1. Ask"
     require_approval: false
+    inputs:
+      - ref: $pick.allow_freeform
+        label: Allow custom answer
+    outputs:
+      - ref: $pick.choice
+        label: Answer
   print:
     title: "2. Print"
     require_approval: false
@@ -332,6 +338,11 @@ nodes:
       text: "$pick.choice"
 `;
     fs.writeFileSync(wfFile, initialYaml, "utf-8");
+    const stageDeclarations = {
+      inputs: [{ ref: "$pick.allow_freeform", label: "Allow custom answer" }],
+      outputs: [{ ref: "$pick.choice", label: "Answer" }],
+    };
+    const apiPath = `/api/v1/workflows/${relPath}`;
 
     try {
       await page.goto(`/#/editor/${relPath}`);
@@ -357,7 +368,13 @@ nodes:
       await page.mouse.up();
 
       // Save through PUT /workflows
+      const saving = page.waitForResponse(
+        (response) => response.request().method() === "PUT" &&
+          decodeURIComponent(new URL(response.url()).pathname) === apiPath,
+      );
       await page.getByTestId("btn-save-workflow").click();
+      const saved = await (await saving).json();
+      expect(saved.workflow.stages.ask).toMatchObject(stageDeclarations);
       await expect(page.getByTestId("dirty-indicator")).not.toBeVisible({ timeout: 5000 });
       await expect(page.getByTestId("save-status")).toHaveText("Saved");
 
@@ -374,11 +391,24 @@ nodes:
       expect(parsedSidecar.viewport).toBeUndefined();
 
       // Reload page -> edited question and clean state survive from YAML + sidecar
+      const reloading = page.waitForResponse(
+        (response) => response.request().method() === "GET" &&
+          decodeURIComponent(new URL(response.url()).pathname) === apiPath,
+      );
       await page.reload();
+      const reloaded = await (await reloading).json();
+      expect(reloaded.workflow.stages.ask).toMatchObject(stageDeclarations);
       await expect(page.getByTestId("graph-node-pick")).toBeVisible();
       await expect(page.getByTestId("dirty-indicator")).not.toBeVisible();
       await page.getByTestId("graph-node-pick").click();
       await expect(page.getByTestId("inspector-input-question")).toHaveValue("foo or woo saved?");
+
+      // A fixed value would make the declared input non-editable, so saving must fail.
+      await page.getByTestId("inspector-input-allow_freeform").check();
+      await page.getByTestId("btn-save-workflow").click();
+      await expect(page.getByTestId("save-error-banner")).toContainText(
+        "Stage 'ask' inputs '$pick.allow_freeform': input is already fixed in YAML",
+      );
     } finally {
       if (fs.existsSync(wfFile)) {
         fs.unlinkSync(wfFile);
