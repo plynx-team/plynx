@@ -123,6 +123,12 @@ nodes:
       source: $source_text.text
 ```
 
+### Collecting repair inputs
+
+Inspect `completed_output_refs` and the registry in `stage_context.json`. Wire a compatible output when available. For a human-supplied value, ask within the validator stage using `needs_input` and set the question's `repair_input` to the destination Op and port, for example `standard_io/text:Concat.b`. After checkpoint replay, use the accepted answer as a typed literal. For a file or directory, reuse an artifact ref. Explain when the repair needs a fresh upload and requires a stage input form.
+
+When a fallback becomes the featured result, include `retarget_stage_outputs` in the proposal and rewire any downstream consumers. The operator sees the original decision and a separate application receipt in the run history. [Patch format](../PROTOCOL.md#graph_patchjson-agentop--stagevalidatorop-writes-inside-nodesnode_id)
+
 ## 5. Offline Testing with `provider: mock`
 
 For CI or fast local testing without calling external LLMs, set `--agent-provider mock` and supply scripted JSON envelopes via `PLYNX_MOCK_AGENT_RESPONSES` (either an inline JSON string or a path to a JSON file):

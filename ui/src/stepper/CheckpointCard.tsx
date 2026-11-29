@@ -65,6 +65,15 @@ function resolveAnswer(
   return selected[0] ?? null;
 }
 
+function inputSource(value: unknown): string {
+  if (typeof value === "string" && /^\$[a-z][a-z0-9_]*\.\w+$/.test(value)) return `Output ${value}`;
+  if (value && typeof value === "object" && Object.keys(value).length === 2 && "from_node" in value && "output" in value) {
+    return `Output $${value.from_node}.${value.output}`;
+  }
+  const literal = typeof value === "string" && value.startsWith("$$") ? value.slice(1) : value;
+  return `Literal ${JSON.stringify(literal)}`;
+}
+
 export function CheckpointCard({
   runId,
   checkpoint,
@@ -148,6 +157,7 @@ export function CheckpointCard({
         value,
       })),
     );
+    const retargets = graphPatch.retarget_stage_outputs ?? [];
     const nodeLabel = addedEntries.length === 1 ? "node" : "nodes";
     const inputLabel = rewiredInputs.length === 1 ? "input" : "inputs";
 
@@ -218,7 +228,7 @@ export function CheckpointCard({
           }}
         >
           <summary className="cursor-pointer font-semibold">
-            Graph changes ({addedEntries.length} {nodeLabel} added, {rewiredInputs.length} {inputLabel} rewired)
+            Graph changes ({addedEntries.length} {nodeLabel} added, {rewiredInputs.length} {inputLabel} rewired{retargets.length ? `, ${retargets.length} featured ${retargets.length === 1 ? "output" : "outputs"} retargeted` : ""})
           </summary>
           <div className="mt-2 space-y-2 font-mono [overflow-wrap:anywhere]">
             {addedEntries.length > 0 && (
@@ -226,17 +236,28 @@ export function CheckpointCard({
                 <div style={{ color: "var(--color-status-success)" }}>
                   + Add Nodes
                 </div>
-                {addedEntries.map(([nid, { op, ...spec }]) => (
+                {addedEntries.map(([nid, { op, inputs, ...spec }]) => (
                   <div
                     key={nid}
                     className="pl-2 py-0.5 rounded"
                     style={{ backgroundColor: "rgba(56, 193, 114, 0.1)" }}
                   >
                     <span className="font-bold">+ {nid}</span> {String(op ?? "")}
+                    {inputs && typeof inputs === "object" ? Object.entries(inputs).map(([port, value]) => (
+                      <div key={port}>{nid}.{port} ← {inputSource(value)}</div>
+                    )) : null}
                     <pre className="whitespace-pre-wrap text-[var(--text-secondary)]">
                       {JSON.stringify(spec, null, 2)}
                     </pre>
                   </div>
+                ))}
+              </div>
+            )}
+            {retargets.length > 0 && (
+              <div>
+                <strong>Featured outputs</strong>
+                {retargets.map(change => (
+                  <div key={JSON.stringify([change.stage, change.from])}>{change.stage} · {change.from} → {change.to}</div>
                 ))}
               </div>
             )}
@@ -252,7 +273,7 @@ export function CheckpointCard({
                     style={{ backgroundColor: "rgba(255, 167, 38, 0.1)" }}
                   >
                     <span className="font-bold">~ {target}</span> &larr;{" "}
-                    {typeof value === "string" ? value : JSON.stringify(value)}
+                    {inputSource(value)}
                   </div>
                 ))}
               </div>

@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ## [Unreleased]
 
 ### Added
+
+- Stage validators can collect typed repair inputs and retarget featured results. Run history records each applied repair, including automatic repairs and interrupted applications completed on resume.
 - **`AgentOp`, `StageValidatorOp`, & Coding Harness Adapters (`FEAT-AGT-1b`)**:
   - `AgentTurnsManifest` (`nodes/<node_id>/agent_turns.json`) for 0-token replay across `checkpoint_batch()` restarts, exposed at `GET /runs/{id}/nodes/{node_id}/agent-turns` and rendered in the Web UI **"Agent Turns"** log drawer tab.
   - `AgentOp` (Choice A inherited `run()` and Choice B explicit `run()` + `self.agent_turn()`) and `StageValidatorOp` in `plynx-sdk`, discovered in `<1ms` by the static AST extractor (`ALLOW_EXTRA_INPUTS = True` by default).

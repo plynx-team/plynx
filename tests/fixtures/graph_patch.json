@@ -14,5 +14,12 @@
     "echo": {
       "text": "$translate_fr.text"
     }
-  }
+  },
+  "retarget_stage_outputs": [
+    {
+      "stage": "ask",
+      "from": "$pick.choice",
+      "to": "$translate_fr.text"
+    }
+  ]
 }

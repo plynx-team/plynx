@@ -225,6 +225,7 @@ describe("LogsPanel component (Task 6.4)", () => {
   it("renders the patch reason and keeps the full patch JSON in a disclosure", async () => {
     const patch = {
       add_nodes: { translate: { op: "demo/text:Translate", stage: "ingest" } },
+      retarget_stage_outputs: [],
       rewire_inputs: { planner: { text: "$translate.text" } },
     };
     vi.spyOn(client, "fetchNodeAgentTurns").mockResolvedValue({
@@ -258,6 +259,6 @@ describe("LogsPanel component (Task 6.4)", () => {
     expect(details?.open).toBe(false);
     fireEvent.click(summary);
     expect(details?.open).toBe(true);
-    expect(details?.querySelector("pre")?.textContent).toBe(JSON.stringify(patch, null, 2));
+    expect(JSON.parse(details?.querySelector("pre")?.textContent ?? "null")).toEqual(patch);
   });
 });

@@ -1086,6 +1086,7 @@ class CheckpointQuestion:
     options: list[str] = field(default_factory=list)
     multi_select: bool = False
     allow_freeform: bool = True
+    repair_input: str | None = None
 
     def __post_init__(self) -> None:
         self.validate()
@@ -1094,6 +1095,10 @@ class CheckpointQuestion:
         """Validate this question."""
         _validate_port_name(self.id, context="CheckpointQuestion.id")
         _validate_non_empty_str(self.question, field_name="question", context="CheckpointQuestion")
+        if self.repair_input is not None:
+            _validate_non_empty_str(
+                self.repair_input, field_name="repair_input", context="CheckpointQuestion"
+            )
         if not isinstance(self.header, str):
             raise ProtocolError("CheckpointQuestion: 'header' must be a str")
         if not isinstance(self.options, list) or not all(isinstance(o, str) for o in self.options):
@@ -1107,6 +1112,7 @@ class CheckpointQuestion:
         """Convert to a validated JSON-ready dictionary."""
         self.validate()
         return {
+            **({"repair_input": self.repair_input} if self.repair_input else {}),
             "id": self.id,
             "header": self.header,
             "question": self.question,
@@ -1123,7 +1129,7 @@ class CheckpointQuestion:
         _check_keys(
             data,
             required={"id", "question"},
-            optional={"header", "options", "multi_select", "allow_freeform"},
+            optional={"header", "options", "multi_select", "allow_freeform", "repair_input"},
             context="CheckpointQuestion",
         )
         return cls(**data)
@@ -1312,6 +1318,7 @@ class GraphPatchPayload:
     add_nodes: dict[str, dict[str, JsonValue]] = field(default_factory=dict)
     rewire_inputs: dict[str, dict[str, JsonValue]] = field(default_factory=dict)
     schema: int = SCHEMA_VERSION
+    retarget_stage_outputs: list[dict[str, str]] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self.validate()
@@ -1329,6 +1336,15 @@ class GraphPatchPayload:
                     f"GraphPatchPayload.add_nodes[{nid!r}]: node spec must be an object"
                 )
             _validate_json_value(spec, context=f"GraphPatchPayload.add_nodes[{nid!r}]")
+        if not isinstance(self.retarget_stage_outputs, list):
+            raise ProtocolError("retarget_stage_outputs must be a list")
+        for change in self.retarget_stage_outputs:
+            if (
+                not isinstance(change, dict)
+                or change.keys() != {"stage", "from", "to"}
+                or not all(isinstance(value, str) and value for value in change.values())
+            ):
+                raise ProtocolError("Each output retarget requires stage, from and to strings")
         if not isinstance(self.rewire_inputs, dict):
             raise ProtocolError("GraphPatchPayload: 'rewire_inputs' must be a dict")
         for nid, ports in self.rewire_inputs.items():
@@ -1356,6 +1372,8 @@ class GraphPatchPayload:
         out["reason"] = self.reason
         out["add_nodes"] = {k: dict(v) for k, v in self.add_nodes.items()}
         out["rewire_inputs"] = {k: dict(v) for k, v in self.rewire_inputs.items()}
+        if self.retarget_stage_outputs:
+            out["retarget_stage_outputs"] = [dict(change) for change in self.retarget_stage_outputs]
         return out
 
     @classmethod
@@ -1366,7 +1384,7 @@ class GraphPatchPayload:
         _check_keys(
             data,
             required={"reason"},
-            optional={"schema", "add_nodes", "rewire_inputs"},
+            optional={"schema", "add_nodes", "rewire_inputs", "retarget_stage_outputs"},
             context="GraphPatchPayload",
         )
         schema = data.get("schema", SCHEMA_VERSION)
@@ -1410,6 +1428,7 @@ class GraphPatchPayload:
             reason=data["reason"],
             add_nodes=add_nodes,
             rewire_inputs=rewire_inputs,
+            retarget_stage_outputs=data.get("retarget_stage_outputs", []),
             schema=schema,
         )
 

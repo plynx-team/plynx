@@ -112,6 +112,7 @@ export interface CheckpointQuestionState {
   options: Array<string>;
   multi_select: boolean;
   allow_freeform: boolean;
+  repair_input?: string | null;
 }
 
 /** State of a checkpoint prompt requested by a node. */
@@ -552,6 +553,7 @@ export interface GraphPatchModel {
   reason: string;
   add_nodes: Record<string, Record<string, unknown>>;
   rewire_inputs: Record<string, Record<string, unknown>>;
+  retarget_stage_outputs: Array<StageOutputRetarget>;
 }
 
 /** Single recorded coding-agent turn from ``agent_turns.json``. */
@@ -605,7 +607,7 @@ export interface ApiErrorResponse {
 export interface DecisionOccurrence {
   sequence: number;
   occurrence_id: string;
-  kind: "input" | "approval" | "checkpoint";
+  kind: "input" | "approval" | "checkpoint" | "dag_changed";
   stage_id?: string | null;
   node_id?: string | null;
   checkpoint_id?: string | null;
@@ -617,7 +619,7 @@ export interface DecisionOccurrence {
   input_sources: Record<string, "cli" | "api" | "stage" | "default">;
   created_at: number;
   decided_at?: number | null;
-  outcome: "open" | "answered" | "canceled" | "superseded";
+  outcome: "open" | "answered" | "canceled" | "superseded" | "applied";
   historical_detail: "recorded" | "partial";
 }
 
@@ -631,3 +633,9 @@ export interface RecordedPort {
 }
 
 export type StageGateKind = "input" | "approval";
+
+export interface StageOutputRetarget {
+  stage: string;
+  from: string;
+  to: string;
+}

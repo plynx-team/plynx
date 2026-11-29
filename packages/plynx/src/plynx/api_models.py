@@ -121,6 +121,7 @@ class CheckpointQuestionState(BaseModel):
     options: list[str] = Field(default_factory=list)
     multi_select: bool = False
     allow_freeform: bool = True
+    repair_input: str | None = None
 
 
 def is_batch_checkpoint(questions: list[CheckpointQuestionState]) -> bool:
@@ -128,6 +129,14 @@ def is_batch_checkpoint(questions: list[CheckpointQuestionState]) -> bool:
     if not questions:
         return False
     return not (len(questions) == 1 and questions[0].id == SINGLE_QUESTION_ID)
+
+
+class StageOutputRetarget(BaseModel):
+    model_config = ConfigDict(extra="forbid", serialize_by_alias=True)
+
+    stage: str
+    from_ref: str = Field(alias="from")
+    to: str
 
 
 class GraphPatchModel(BaseModel):
@@ -138,6 +147,7 @@ class GraphPatchModel(BaseModel):
     reason: str
     add_nodes: dict[str, dict[str, Any]] = Field(default_factory=dict)
     rewire_inputs: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    retarget_stage_outputs: list[StageOutputRetarget] = Field(default_factory=list)
 
 
 class CheckpointState(BaseModel):
@@ -242,7 +252,7 @@ class DecisionOccurrence(BaseModel):
 
     sequence: int
     occurrence_id: str
-    kind: Literal["input", "approval", "checkpoint"]
+    kind: Literal["input", "approval", "checkpoint", "dag_changed"]
     stage_id: str | None = None
     node_id: str | None = None
     checkpoint_id: str | None = None
@@ -254,7 +264,7 @@ class DecisionOccurrence(BaseModel):
     input_sources: dict[str, InputSource] = Field(default_factory=dict)
     created_at: float
     decided_at: float | None = None
-    outcome: Literal["open", "answered", "canceled", "superseded"] = "open"
+    outcome: Literal["open", "answered", "canceled", "superseded", "applied"] = "open"
     historical_detail: Literal["recorded", "partial"] = "recorded"
 
 

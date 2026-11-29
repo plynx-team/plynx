@@ -71,12 +71,14 @@ def _atomic_write_checkpoint(path: Path, content: str) -> None:
 def checkpoint_context(
     answers: Mapping[str, CheckpointAnswer] | None = None,
     node_dir: Path | None = None,
+    *,
+    start_index: int = 0,
 ) -> Iterator[None]:
     """Bind checkpoint replay answers and ``node_dir`` for a single op execution attempt."""
     state = _CheckpointState(
         answers=dict(answers) if answers is not None else {},
         node_dir=node_dir,
-        call_index=0,
+        call_index=start_index,
     )
     token = _CURRENT_STATE.set(state)
     try:

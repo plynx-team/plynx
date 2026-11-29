@@ -313,7 +313,7 @@ Before executing Turn `k`, `AgentOp` consults `agent_turns.json`. If Turn `k` is
 
 ### `stage_context.json` (engine writes inside `nodes/__stage_validator__<stage_id>/`)
 
-Before launching a Stage Validator subprocess, the engine writes `stage_context.json` containing `"schema": 1`, `run_id`, `stage_id`, `stage_title`, `mode`, `allow_graph_edits`, `max_injected_nodes`, `nodes` (per-node `op`, `status`, `cache_hit`, `attempt`, `error`, `warnings`, `outputs` with 4 KiB text previews, and 100-line `stdout_tail` / `stderr_tail`), `workflow_snapshot_yaml`, and `registered_ops` (`OpEntry` schemas). `AgentOp` summarizes this context automatically into the prompt.
+Before launching a Stage Validator subprocess, the engine writes `stage_context.json` containing `"schema": 1`, `run_id`, `stage_id`, `stage_title`, `mode`, `allow_graph_edits`, `max_injected_nodes`, `nodes` (per-node `op`, `status`, `cache_hit`, `attempt`, `error`, `warnings`, `outputs` with 2 KiB text previews, and 100-line `stdout_tail` / `stderr_tail`), `completed_output_refs` (available regular node outputs across stages), `workflow_snapshot_yaml`, and `registered_ops` (`OpEntry` schemas). `AgentOp` summarizes this context automatically into the prompt.
 
 ### `graph_patch.json` (`AgentOp` / `StageValidatorOp` writes inside `nodes/<node_id>/`)
 
@@ -330,15 +330,26 @@ Before launching a Stage Validator subprocess, the engine writes `stage_context.
   },
   "rewire_inputs": {
     "echo": { "text": "$translate_fr.text" }
-  }
+  },
+  "retarget_stage_outputs": [
+    { "stage": "ask", "from": "$pick.choice", "to": "$translate_fr.text" }
+  ]
 }
 ```
+
+The optional ordered `retarget_stage_outputs` list replaces featured output refs in place. In the example, `ask.outputs` already features `$pick.choice`. Each `from` must match one original declaration in that stage. Its `to` must resolve to an active output in the same stage and satisfy the original port's type and media compatibility rules. The declaration keeps its position and display label, including an implicit port-name label. Rewiring a consumer and retargeting a featured result are separate edits.
+
+A validator binds required inputs for injected work in the active stage before proposing the patch. It can wire an existing artifact using `$node.port`. A future stage can collect unbound values at its input gate. A validator needing a human value emits a `needs_input` turn with a batch question such as `{"id":"suffix","question":"Which suffix should appear?","repair_input":"standard_io/text:Concat.b"}`. The optional `repair_input` identifies the registered destination Op and port. The SDK checks the answer against its type, choices and numeric constraints. It repeats invalid fields with their errors and passes the accepted answers to the next turn. Use the destination JSON type in the patch literal. A fresh file or directory upload requires a stage input form. The validator reports this limitation before requesting repair approval.
 
 Use one short sentence for the repair decision and why it is needed. Add one brief source evidence line when it helps the operator decide. The web UI renders basic Markdown in confirmation, Agent Turns, and node provenance, with links and images shown as text. The confirmation card and Agent Turns offer expandable graph change details. The CLI and stored patch records retain the original reason text.
 
 When a child exits `0` with `graph_patch.json` present:
 - `GraphEditPolicy.FORBIDDEN`: the engine rejects the attempt (`FAILED`).
 - `GraphEditPolicy.CONFIRM` / `AUTO`: the engine quiesces all active worker subprocesses, validates the candidate `workflow.snapshot.yaml` against all 4 mutation guardrails (`plynx validate`, `PENDING`-only / immutable `SUCCESS` nodes, Lineage Preservation `U -> [New Subgraph] -> V`, and cumulative `max_injected_nodes`), opens a `["Approve Patch", "Reject"]` checkpoint when policy is `CONFIRM` (or when `AUTO` attempts to inject any `SideEffect.WRITE` node), writes the updated `workflow.snapshot.yaml` (leaving `workflows/<name>.yaml` untouched), archives `graph_patch.applied.json` (or `graph_patch.rejected.json`), and reloads `graphlib.TopologicalSorter`.
+
+The run owner writes the validated candidate and its original snapshot digest to `.patch-application.json` before replacing the snapshot. Resume finishes an interrupted application when the snapshot matches either version. Each applied patch commits a `dag_changed` occurrence with outcome `applied` and source `approval` or `auto`. A confirmed patch shares the approval's occurrence ID. Automatic applications use the proposing node and attempt. The receipt is unique per run, kind and occurrence. Rejected proposals and failed applications retain their decisions. Only a completed application produces a receipt. Older runs retain the history originally recorded.
+
+The node's `repair_replay.json` stores the next turn and checkpoint indices and the completed nodes its validator has handled. A subsequent repair can ask a new question and propose a separate patch. Stepper and Graph show **DAG changed** from the committed receipt.
 
 ### Child exit codes
 
@@ -437,7 +448,7 @@ Gate kinds:
 
 SQLite assigns each request a per-run sequence when it opens. The same write transaction saves the frozen form and its checkpoint or gate. Answering commits the resolution, answer and effective stage inputs together. A checkpoint keeps its SDK replay key `node_id.checkpoint_id`. Cancellation closes all open occurrences. Resume issues fresh IDs for canceled requests and preserves earlier answers. A superseded node's open checkpoint also closes.
 
-`GET /runs/{id}` returns `decisions` in request arrival order. Each entry has an occurrence ID, kind, owner, label, frozen questions or fields, creation time, decision time and outcome (`open`, `answered`, `canceled` or `superseded`). Single answers are strings, batches are keyed by question ID, approvals are `true`, and stage input answers map port keys to effective values. `source` identifies the submitting interface when known. `input_sources` preserves provenance for each stage value. SSE request and resolution events tell clients to refresh run state. Event sequence numbers and decision sequence numbers are independent.
+`GET /runs/{id}` returns `decisions` in request arrival order. Each entry has an occurrence ID, kind, owner, label, frozen questions or fields, creation time, decision time and outcome (`open`, `answered`, `canceled`, `superseded` or `applied`). Single answers are strings, batches are keyed by question ID, approvals are `true`, and stage input answers map port keys to effective values. `source` identifies the submitting interface when known. `input_sources` preserves provenance for each stage value. SSE request and resolution events tell clients to refresh run state. Event sequence numbers and decision sequence numbers are independent.
 
 Migrated entries have `historical_detail: "partial"`. Migration orders surviving rows by their recorded creation time and breaks ties by kind and occurrence ID. It recovers fields, answers, and ownership from the stored rows and run snapshot where available. Unknown details are null or empty. A legacy approval can be retried when its recorded decision proves the same answer. Legacy input submissions without an original payload fingerprint cannot be verified as identical.
 
@@ -471,7 +482,7 @@ Blob store: `.plynx/cache/blobs/<first 2 hex>/<sha256>`, mode read-only. Link or
 |---|---|
 | `run_status` | `run_id`, `status`, `error?` |
 | `node_status` | `run_id`, `node_id`, `status`, `cache_hit`, `attempt`, `exit_code?`, `error?`, `warnings` |
-| `node_checkpoint` | `run_id`, `node_id`, `checkpoint_id`, `occurrence_id`, `question`, `options`, `allow_freeform`, `questions` (list of `CheckpointQuestion`; `question` is a one-line summary for batch checkpoints), `graph_patch?` (`{ reason, add_nodes, rewire_inputs }` for patch-confirmation checkpoints) |
+| `node_checkpoint` | `run_id`, `node_id`, `checkpoint_id`, `occurrence_id`, `question`, `options`, `allow_freeform`, `questions` (list of `CheckpointQuestion`; `question` is a one-line summary for batch checkpoints), `graph_patch?` (`{ reason, add_nodes, rewire_inputs, retarget_stage_outputs }` for patch-confirmation checkpoints) |
 | `checkpoint_resolved` | `run_id`, `node_id`, `checkpoint_id`, `occurrence_id` |
 | `stage_approval` | `run_id`, `stage_id`, `title`, `occurrence_id`, `fields`, `kind` (`input`/`approval`) |
 | `stage_resolved` | `run_id`, `stage_id`, `occurrence_id`, `kind` (`input`/`approval`) |

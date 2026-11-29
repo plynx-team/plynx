@@ -15,6 +15,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
+from pydantic import BaseModel
+
 from plynx import __version__
 from plynx.api_models import (
     CheckpointQuestionState,
@@ -44,6 +46,30 @@ from plynx.workflow.models import extract_validator_stage_id, load_workflow
 
 USER_VERSION: Final[int] = 4
 PLYNX_VERSION: Final[str] = __version__
+
+
+class PatchApplication(BaseModel):
+    """Write-ahead record for one validated patch, until its history receipt is committed."""
+
+    node_id: str
+    stage_id: str
+    occurrence_id: str
+    source: str
+    reason: str
+    before_sha256: str
+    snapshot: str
+    superseded: list[str]
+    added: list[str]
+    reset_nodes: list[str]
+    handled: list[str]
+    next_turn: int
+    next_checkpoint: int
+    attempt: int
+    cache_key: str
+    warnings: list[str]
+    started_at: float
+    finished_at: float
+
 
 STAGE_GATES_SQL: Final[str] = """
 CREATE TABLE stage_gates (
@@ -498,6 +524,72 @@ class RunStore:
             except Exception:
                 pass
         return workflow_sha256
+
+    def reconcile_patch_application(self, run_id: str) -> None:
+        """Finish a validated, accepted patch before any worker can resume."""
+        rdir = self.run_dir(run_id)
+        journal = rdir / ".patch-application.json"
+        if not journal.is_file():
+            return
+        patch = PatchApplication.model_validate_json(journal.read_bytes())
+        candidate = patch.snapshot.encode()
+        current = (rdir / "workflow.snapshot.yaml").read_bytes()
+        if current != candidate and hashlib.sha256(current).hexdigest() != patch.before_sha256:
+            raise StoreError("Run snapshot changed during patch application")
+        self.update_workflow_snapshot(run_id, candidate, superseded_nodes=patch.superseded)
+        self.add_node_runs(run_id, patch.added)
+        node_dir = self.node_dir(run_id, patch.node_id)
+        proposal = node_dir / "graph_patch.json"
+        if proposal.exists():
+            os.replace(proposal, node_dir / "graph_patch.applied.json")
+        atomic_write_text(
+            node_dir / "repair_replay.json",
+            patch.model_dump_json(include={"next_turn", "next_checkpoint", "handled"}),
+        )
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            exists = conn.execute(
+                "SELECT 1 FROM decisions WHERE run_id=? AND kind='dag_changed' AND occurrence_id=?",
+                (run_id, patch.occurrence_id),
+            ).fetchone()
+            conn.execute(
+                """UPDATE node_runs SET status='SUCCESS', attempt=?, cache_key=?, exit_code=0,
+                error=NULL, warnings_json=?, started_at=?, finished_at=? WHERE run_id=? AND node_id=?""",
+                (
+                    patch.attempt,
+                    patch.cache_key,
+                    json.dumps(patch.warnings),
+                    patch.started_at,
+                    patch.finished_at,
+                    run_id,
+                    patch.node_id,
+                ),
+            )
+            conn.executemany(
+                """UPDATE node_runs SET status='PENDING', error=NULL, exit_code=NULL,
+                warnings_json=NULL, finished_at=NULL WHERE run_id=? AND node_id=?""",
+                [(run_id, node) for node in patch.reset_nodes],
+            )
+            if not exists:
+                now = time.time()
+                decisions.record(
+                    conn,
+                    run_id,
+                    DecisionOccurrence(
+                        sequence=0,
+                        kind="dag_changed",
+                        occurrence_id=patch.occurrence_id,
+                        stage_id=patch.stage_id,
+                        node_id=patch.node_id,
+                        label=patch.reason,
+                        source=patch.source,
+                        outcome="applied",
+                        created_at=now,
+                        decided_at=now,
+                    ),
+                )
+            conn.commit()
+        journal.unlink()
 
     def update_run_status(
         self,
@@ -1389,25 +1481,13 @@ def _load_checkpoint_graph_patch(
 ) -> GraphPatchModel | None:
     if node_dir is None or options != PATCH_APPROVAL_OPTIONS:
         return None
-    for candidate_name in (
-        "graph_patch.json",
-        "graph_patch.applied.json",
-        "graph_patch.rejected.json",
-    ):
-        cand = node_dir / candidate_name
-        if cand.is_file():
-            try:
-                from plynx_sdk.protocol import GraphPatchPayload
+    from plynx_sdk.protocol import GraphPatchPayload
 
-                payload = GraphPatchPayload.from_json(cand.read_bytes())
-                return GraphPatchModel(
-                    reason=payload.reason,
-                    add_nodes=dict(payload.add_nodes),
-                    rewire_inputs=dict(payload.rewire_inputs),
-                )
-            except Exception:
-                return None
-    return None
+    try:
+        payload = GraphPatchPayload.from_json((node_dir / "graph_patch.json").read_bytes())
+        return GraphPatchModel.model_validate(payload.to_dict(include_schema=False))
+    except (OSError, ValueError):
+        return None
 
 
 def _row_to_gate(row: sqlite3.Row) -> StageGateState:
@@ -1439,7 +1519,7 @@ def _row_to_checkpoint(row: sqlite3.Row, *, node_dir: Path | None = None) -> Che
         except json.JSONDecodeError:
             decoded = None
         answers = decoded if isinstance(decoded, dict) else None
-    graph_patch = _load_checkpoint_graph_patch(node_dir, options)
+    graph_patch = _load_checkpoint_graph_patch(node_dir, options) if answer is None else None
     return CheckpointState(
         node_id=str(row["node_id"]),
         checkpoint_id=str(row["checkpoint_id"]),

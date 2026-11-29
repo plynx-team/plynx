@@ -292,6 +292,7 @@ describe("Phase 4 Stage Validator, Patch Diff, & Drift UI (FEAT-AGT-3)", () => {
                 inputs: { text: "$ingest.text" },
               },
             },
+            retarget_stage_outputs: [{ stage: "s1", from: "$ingest.text", to: "$translate_fr.text" }],
             rewire_inputs: { planner: { text: "$translate_fr.text" } },
           },
           created_at: 1700000005,
@@ -386,6 +387,7 @@ describe("Phase 4 Stage Validator, Patch Diff, & Drift UI (FEAT-AGT-3)", () => {
                 inputs: { text: "$ingest.text" },
               },
             },
+            retarget_stage_outputs: [{ stage: "s1", from: "$ingest.text", to: "$translate_fr.text" }],
             rewire_inputs: { planner: { text: "$translate_fr.text" } },
           },
           created_at: 1700000010,
@@ -412,10 +414,12 @@ describe("Phase 4 Stage Validator, Patch Diff, & Drift UI (FEAT-AGT-3)", () => {
     expect(preview).not.toHaveAttribute("open");
     expect(screen.getByRole("button", { name: "Approve Patch" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Reject" })).toBeVisible();
-    fireEvent.click(screen.getByText("Graph changes (1 node added, 1 input rewired)"));
+    fireEvent.click(screen.getByText(/Graph changes \(1 node added, 1 input rewired/));
     expect(preview).toHaveAttribute("open");
     expect(preview).toHaveTextContent("+ translate_fr");
     expect(preview).toHaveTextContent('"stage": "s1"');
+    expect(preview).toHaveTextContent("translate_fr.text ← Output $ingest.text");
+    expect(preview).toHaveTextContent("s1 · $ingest.text → $translate_fr.text");
     expect(preview).toHaveTextContent("~ planner.text");
     expect(preview).toHaveTextContent("$translate_fr.text");
 

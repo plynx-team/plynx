@@ -160,6 +160,54 @@ nodes:
     }
   });
 
+  test("approves an artifact-backed repair and reopens its history in both views", async ({ page }) => {
+    const name = `repair_${Date.now()}`;
+    const relPath = `examples/workflows/${name}.yaml`;
+    const file = path.resolve("..", relPath);
+    const turns = [
+      { status: "propose_patch", graph_patch: {
+        reason: "Read back the saved text.",
+        add_nodes: { read: { op: "standard_io/demo:ReadText", inputs: { path: "$save.file" } } },
+        retarget_stage_outputs: [{ stage: "main", from: "$source.text", to: "$read.text" }],
+      } },
+      { status: "completed", outputs: { summary: "Verified." } },
+    ];
+    fs.writeFileSync(file, `version: 1
+stages:
+  main:
+    outputs: [{ref: $source.text, label: Message}]
+    validator:
+      op: standard_io/agent:StageSupervisor
+      mode: always
+      inputs:
+        provider: mock
+        mock_responses: ${JSON.stringify(turns)}
+nodes:
+  source: {op: 'standard_io/demo:Echo', inputs: {text: '${name}'}}
+  save: {op: 'standard_io/demo:WriteText', inputs: {text: $source.text}}
+`);
+    try {
+      await page.goto(`/#/workflows/${relPath}`);
+      await page.getByRole("button", { name: "Start Run" }).click();
+      const approval = page.getByTestId("checkpoint-card-cp_0");
+      await approval.locator("summary").click();
+      await expect(approval.getByText("read.path ← Output $save.file")).toBeVisible();
+      await expect(approval.getByText("main · $source.text → $read.text")).toBeVisible();
+      await approval.getByRole("button", { name: "Approve Patch" }).click();
+      await expect(page.getByTestId("run-status-badge")).toHaveText("SUCCESS");
+      for (const mode of ["stepper", "graph"]) {
+        await page.getByTestId(`view-toggle-${mode}`).click();
+        await page.reload();
+        await page.getByText("Repair history · main").click();
+        await expect(page.getByText("Approve Patch", { exact: true })).toBeVisible();
+        await expect(page.getByText("DAG changed", { exact: true })).toHaveCount(1);
+        await expect(page.getByText("DAG changed", { exact: true })).toBeVisible();
+      }
+    } finally {
+      fs.unlinkSync(file);
+    }
+  });
+
   test("Task 6.6: handles Stage approval card with Approve & Continue", async ({ page }) => {
     await page.goto("/#/workflows");
     await expect(page.getByText("examples/workflows/staged.yaml")).toBeVisible();

@@ -80,7 +80,9 @@ def literal_matches_port_spec(value: Any, port: InputPortSpec) -> tuple[bool, st
     return True, None
 
 
-def _ports_compatible(src: OutputPortSpec, dst: InputPortSpec) -> tuple[bool, str | None]:
+def ports_compatible(
+    src: OutputPortSpec, dst: InputPortSpec | OutputPortSpec
+) -> tuple[bool, str | None]:
     if src.type != dst.type and not (src.type == "int" and dst.type == "float"):
         return (
             False,
@@ -419,7 +421,7 @@ def _validate_stage_validators(
                             )
                         )
                     elif dst_port is not None:
-                        compatible, mismatch_reason = _ports_compatible(src_port, dst_port)
+                        compatible, mismatch_reason = ports_compatible(src_port, dst_port)
                         if not compatible:
                             issues.append(
                                 ValidationIssue(
@@ -576,7 +578,7 @@ def _validate_node_inputs(
                             )
                         )
                     elif dst_port is not None:
-                        compatible, mismatch_reason = _ports_compatible(src_port, dst_port)
+                        compatible, mismatch_reason = ports_compatible(src_port, dst_port)
                         if not compatible:
                             issues.append(
                                 ValidationIssue(

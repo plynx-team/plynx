@@ -515,6 +515,7 @@ export function LogsPanel({ runId, nodeId, onClose }: LogsPanelProps) {
                                 {
                                   add_nodes: turn.graph_patch.add_nodes,
                                   rewire_inputs: turn.graph_patch.rewire_inputs,
+                                  retarget_stage_outputs: turn.graph_patch.retarget_stage_outputs,
                                 },
                                 null,
                                 2,

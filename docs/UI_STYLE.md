@@ -38,6 +38,7 @@ Visual, interaction, and styling invariants for `ui/`.
 ## 6. Stepper View, Checkpoints & Gates
 
 - **Stepper**: Scrollable stages with progress bar, completion counts, and status-highlighted node rows.
+- **Repair approval** shows the reason and an expandable diff with literal and wired inputs, new nodes, rewires and featured output changes. Stage repair history shows the answer and a separate **DAG changed** entry after application.
 - **Stage forms** use the authored field order and labels. Show the first stage on launch. For later stages, use **Start stage** for input review and **Approve & Continue** for an end-of-stage approval. Keep the entered values and uploads visible after a field error.
 - **Stage validator** has a soft cyan pulse while running in Graph and Stepper. Reduced-motion settings keep the cyan outline static.
 - **Prompts**: Checkpoint and Stage Approval cards with distinct left accent borders, clear question text, and action buttons.

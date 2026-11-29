@@ -18,6 +18,7 @@ import { CheckpointCard } from "../stepper/CheckpointCard";
 import { StageApprovalCard } from "../stepper/StageApprovalCard";
 import { StepperView } from "../stepper/StepperView";
 import { FeatherIcon } from "./FeatherIcon";
+import { StageRepairHistory } from "./StageRepairHistory";
 import { LogsPanel } from "./LogsPanel";
 
 export type RunViewMode = "stepper" | "graph";
@@ -243,6 +244,14 @@ export function RunInspector({
             />
           )}
         </div>
+
+        {viewMode === "graph" && (
+          <div className="max-h-[25vh] overflow-y-auto">
+            {Object.keys(snapshotWorkflow?.stages ?? {}).map(sid =>
+              <StageRepairHistory key={sid} stageId={sid} decisions={runState.decisions} />
+            )}
+          </div>
+        )}
 
         {/* Bottom Docked Logs Drawer when a node is selected */}
         {selectedNodeId && (

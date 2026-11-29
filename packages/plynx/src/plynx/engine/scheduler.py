@@ -8,6 +8,7 @@ import graphlib
 import hashlib
 import json
 import os
+import sqlite3
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
@@ -15,6 +16,7 @@ from io import StringIO
 from pathlib import Path
 from typing import Any
 
+from plynx_sdk.agent import load_agent_turns
 from plynx_sdk.protocol import (
     AgentProvider,
     CheckpointAnswer,
@@ -78,6 +80,7 @@ from plynx.registry import OpRegistry, PackRegistry
 from plynx.store.event_log import EventLog
 from plynx.store.run_store import (
     PATCH_APPROVAL_OPTIONS,
+    PatchApplication,
     RunNotFoundError,
     RunStore,
     StoreError,
@@ -244,6 +247,7 @@ class _RunExecution:
             asyncio.Task[tuple[str, StageGateKind, bool]],
             tuple[str, StageGateKind],
         ] = {}
+        self.patch_application_failed = False
         self.pending_patches: dict[str, _PendingGraphPatch] = {}
         self.runnable_nodes: set[str] = set()
         self.waiting_nodes: set[str] = set()
@@ -401,6 +405,11 @@ class _RunExecution:
                     self.opts.on_node_status(nid, NodeStatus.PENDING, 0)
             return
 
+        for val_id, sid in self.validator_stage_by_nid.items():
+            cursor = self.store.node_dir(self.active_run_id, val_id) / "repair_replay.json"
+            if cursor.is_file():
+                self.validator_handled_nodes[sid] = set(json.loads(cursor.read_bytes())["handled"])
+
         prior_events = await asyncio.to_thread(self.event_log.read_after, 0)
         for ev in prior_events:
             if isinstance(ev, CheckpointResolvedEvent):
@@ -411,6 +420,24 @@ class _RunExecution:
         cps_by_node: dict[str, list[CheckpointState]] = {}
         for cp_state in existing_state.checkpoints:
             cps_by_node.setdefault(cp_state.node_id, []).append(cp_state)
+
+        # An application can fail before the journal is writable. The confirmed proposal
+        # and its checkpoint still identify the work waiting to be retried.
+        waiting = {
+            nid
+            for nid, node in existing_state.nodes.items()
+            if node.status == NodeStatus.WAITING_FOR_USER
+        }
+        for nid, checkpoints in cps_by_node.items():
+            node = existing_state.nodes.get(nid)
+            if (
+                node
+                and node.error
+                and node.error.startswith("Patch application failed:")
+                and checkpoints[-1].options == PATCH_APPROVAL_OPTIONS
+                and (self.store.node_dir(self.active_run_id, nid) / "graph_patch.json").is_file()
+            ):
+                waiting.add(nid)
 
         for nid in self.node_ids:
             prev_node = existing_state.nodes.get(nid)
@@ -440,7 +467,7 @@ class _RunExecution:
                     except Exception:
                         pass
 
-            if prev_node is not None and prev_node.status == NodeStatus.WAITING_FOR_USER:
+            if prev_node is not None and nid in waiting:
                 self.node_statuses[nid] = NodeStatus.WAITING_FOR_USER
                 self.node_attempts[nid] = prev_node.attempt
                 node_cps = cps_by_node.get(nid, [])
@@ -465,13 +492,11 @@ class _RunExecution:
                     if self.workflow.stages[node_stage].validator is not None
                     else None
                 )
-                val_prev = existing_state.nodes.get(val_nid) if val_nid is not None else None
                 if (
                     prev_node.status in (NodeStatus.FAILED, NodeStatus.BLOCKED)
                     and val_nid is not None
                     and nid != val_nid
-                    and val_prev is not None
-                    and val_prev.status == NodeStatus.WAITING_FOR_USER
+                    and val_nid in waiting
                 ):
                     self.node_statuses[nid] = prev_node.status
                     self.node_attempts[nid] = prev_node.attempt
@@ -869,6 +894,12 @@ class _RunExecution:
             "allow_graph_edits": val_spec.allow_graph_edits.value,
             "max_injected_nodes": self.max_injected_nodes,
             "nodes": nodes_ctx,
+            "completed_output_refs": [
+                f"${nid}.{port}"
+                for nid, outputs in self.completed_outputs.items()
+                if nid in self.workflow.nodes and nid not in self.superseded_nodes
+                for port in outputs
+            ],
             "workflow_snapshot_yaml": snap_text,
             "registered_ops": ops_list,
         }
@@ -1245,8 +1276,12 @@ class _RunExecution:
         state = await asyncio.to_thread(self.store.get_run_state, self.active_run_id)
         if state is None:
             return "cp_0"
-        existing = [c for c in state.checkpoints if c.node_id == nid]
-        return f"cp_{len(existing)}"
+        indices = (
+            int(d.checkpoint_id[3:])
+            for d in state.decisions
+            if d.node_id == nid and d.checkpoint_id
+        )
+        return f"cp_{max(indices, default=-1) + 1}"
 
     async def _archive_patch_file(self, node_dir: Path, suffix: str) -> None:
         src = node_dir / "graph_patch.json"
@@ -1296,6 +1331,7 @@ class _RunExecution:
             node_statuses=self.node_statuses,
             max_injected_nodes=self.max_injected_nodes,
             baseline_node_ids=self.baseline_node_ids,
+            completed_outputs=self.completed_outputs,
             run_inputs=self.opts.run_inputs,
         )
 
@@ -1337,44 +1373,27 @@ class _RunExecution:
             )
 
         if effective_patch_policy == GraphEditPolicy.CONFIRM:
-            if pending.existing_checkpoint is not None:
-                saved = pending.existing_checkpoint
-                cp_id = saved.checkpoint_id
-                cp_manifest = CheckpointManifest(
-                    checkpoint_id=cp_id,
-                    question=pending.existing_checkpoint.question,
-                    options=list(PATCH_APPROVAL_OPTIONS),
-                    allow_freeform=False,
-                )
+            saved_cp = pending.existing_checkpoint
+            cp_id = (
+                saved_cp.checkpoint_id
+                if saved_cp
+                else await self._next_patch_checkpoint_id(patch_nid)
+            )
+            summary = f"Proposed graph patch: {pending.patch.reason}"
+            changes = pending.patch.to_dict(include_schema=False)
+            del changes["reason"]
+            cp_manifest = CheckpointManifest(
+                checkpoint_id=cp_id,
+                question=f"{summary}\n{json.dumps(changes, ensure_ascii=False, indent=2)}",
+                options=list(PATCH_APPROVAL_OPTIONS),
+                allow_freeform=False,
+            )
+            if saved_cp:
+                saved = saved_cp
             else:
-                cp_id = await self._next_patch_checkpoint_id(patch_nid)
-                add_summary = (
-                    ", ".join(
-                        f"{nid} ({spec.get('op', '')})"
-                        for nid, spec in pending.patch.add_nodes.items()
-                    )
-                    or "none"
-                )
-                rewire_summary = (
-                    ", ".join(
-                        f"{nid}.{port}"
-                        for nid, ports in pending.patch.rewire_inputs.items()
-                        for port in ports
-                    )
-                    or "none"
-                )
-                q_text = (
-                    f"Proposed graph patch: {pending.patch.reason} "
-                    f"[add: {add_summary}; rewire: {rewire_summary}]"
-                )
-                cp_manifest = CheckpointManifest(
-                    checkpoint_id=cp_id,
-                    question=q_text,
-                    options=list(PATCH_APPROVAL_OPTIONS),
-                    allow_freeform=False,
-                )
                 question_states = [
-                    CheckpointQuestionState(**asdict(q)) for q in cp_manifest.questions
+                    CheckpointQuestionState(**{**asdict(q), "question": summary})
+                    for q in cp_manifest.questions
                 ]
                 await asyncio.to_thread(
                     atomic_write_text,
@@ -1386,7 +1405,7 @@ class _RunExecution:
                     self.active_run_id,
                     patch_nid,
                     cp_id,
-                    cp_manifest.display_question(),
+                    summary,
                     stage_id=self._spec_for_node(patch_nid).stage,
                     options=cp_manifest.options,
                     allow_freeform=False,
@@ -1417,10 +1436,8 @@ class _RunExecution:
                         options=cp_manifest.options,
                         allow_freeform=False,
                         questions=question_states,
-                        graph_patch=GraphPatchModel(
-                            reason=pending.patch.reason,
-                            add_nodes=dict(pending.patch.add_nodes),
-                            rewire_inputs=dict(pending.patch.rewire_inputs),
+                        graph_patch=GraphPatchModel.model_validate(
+                            pending.patch.to_dict(include_schema=False)
                         ),
                     ),
                 )
@@ -1445,7 +1462,6 @@ class _RunExecution:
                     patch_nid,
                     "Graph patch rejected by user.",
                 )
-                await self._archive_patch_file(pending.node_dir, "rejected")
                 outs = pending.result.outputs.outputs if pending.result.outputs else {}
                 res_manifest = await asyncio.to_thread(
                     self.scheduler._ingest_and_write_result,
@@ -1490,6 +1506,7 @@ class _RunExecution:
                         started_at=pending.result.started_at,
                         finished_at=time.time(),
                     )
+                await self._archive_patch_file(pending.node_dir, "rejected")
                 self.sorter.done(patch_nid)
                 return True
 
@@ -1500,13 +1517,28 @@ class _RunExecution:
             f"Applying graph patch (added={list(pending.patch.add_nodes.keys())}, "
             f"rewired={list(pending.patch.rewire_inputs.keys())}) and reloading DAG.",
         )
-        await self._apply_patch_and_reload(
-            patch_nid=patch_nid,
-            pending=pending,
-            mutation_res=mutation_res,
-            candidate_bytes=candidate_bytes,
-            candidate_wf=candidate_wf,
-        )
+        try:
+            await self._apply_patch_and_reload(
+                patch_nid=patch_nid,
+                pending=pending,
+                mutation_res=mutation_res,
+                candidate_bytes=candidate_bytes,
+                candidate_wf=candidate_wf,
+                before_sha256=hashlib.sha256(raw_yaml_bytes).hexdigest(),
+                approval_id=saved.occurrence_id
+                if effective_patch_policy == GraphEditPolicy.CONFIRM
+                else None,
+            )
+        except (OSError, sqlite3.Error, StoreError, ValueError) as exc:
+            self.patch_application_failed = True
+            await self._emit_node_status(
+                patch_nid,
+                NodeStatus.FAILED,
+                attempt=pending.attempt,
+                error=f"Patch application failed: {exc}",
+                finished_at=time.time(),
+            )
+            self.sorter.done(patch_nid)
         return True
 
     async def _apply_patch_and_reload(
@@ -1517,8 +1549,9 @@ class _RunExecution:
         mutation_res: SnapshotMutationResult,
         candidate_bytes: bytes,
         candidate_wf: Workflow,
+        before_sha256: str,
+        approval_id: str | None,
     ) -> None:
-        await self._archive_patch_file(pending.node_dir, "applied")
         outs = pending.result.outputs.outputs if pending.result.outputs else {}
         res_manifest = await asyncio.to_thread(
             self.scheduler._ingest_and_write_result,
@@ -1530,97 +1563,85 @@ class _RunExecution:
         )
         self.completed_outputs[patch_nid] = dict(res_manifest.outputs)
         self.runnable_nodes.discard(patch_nid)
-        await self._emit_node_status(
-            patch_nid,
-            NodeStatus.SUCCESS,
-            cache_key=pending.cache_key,
+        statuses = {**self.node_statuses, patch_nid: NodeStatus.SUCCESS}
+        inactive = self.superseded_nodes.union(mutation_res.superseded_failed_node_ids)
+        reset_nodes = set(mutation_res.added_node_ids)
+        reset_nodes.update(
+            n
+            for n in mutation_res.rewired_node_ids
+            if statuses.get(n) in (NodeStatus.FAILED, NodeStatus.BLOCKED, NodeStatus.CANCELED)
+        )
+        for nid in reset_nodes:
+            statuses[nid] = NodeStatus.PENDING
+        for nid, upstream in compute_ancestors(candidate_wf).items():
+            if (
+                nid not in inactive
+                and statuses.get(nid) == NodeStatus.BLOCKED
+                and not any(
+                    statuses.get(u) in (NodeStatus.FAILED, NodeStatus.CANCELED)
+                    for u in upstream - inactive
+                )
+            ):
+                reset_nodes.add(nid)
+                statuses[nid] = NodeStatus.PENDING
+        for nid, spec in candidate_wf.nodes.items():
+            validator = stage_validator_node_id(spec.stage)
+            if (
+                nid not in inactive
+                and statuses.get(nid) == NodeStatus.PENDING
+                and statuses.get(validator) == NodeStatus.SUCCESS
+            ):
+                reset_nodes.add(validator)
+
+        stage_id = self._spec_for_node(patch_nid).stage
+        handled = {
+            n for n in self.stage_regular_nodes[stage_id] if statuses.get(n) == NodeStatus.SUCCESS
+        }
+        if patch_nid in self.validator_stage_by_nid:
+            self.validator_handled_nodes[stage_id] = handled
+        turns = await asyncio.to_thread(load_agent_turns, pending.node_dir)
+        next_cp = await self._next_patch_checkpoint_id(patch_nid)
+        application = PatchApplication(
+            node_id=patch_nid,
+            stage_id=stage_id,
             attempt=pending.attempt,
-            exit_code=0,
+            occurrence_id=approval_id or f"{patch_nid}.attempt_{pending.attempt}",
+            source="approval" if approval_id else "auto",
+            reason=pending.patch.reason,
+            before_sha256=before_sha256,
+            snapshot=candidate_bytes.decode(),
+            superseded=mutation_res.superseded_failed_node_ids,
+            added=mutation_res.added_node_ids,
+            reset_nodes=sorted(reset_nodes),
+            handled=sorted(handled),
+            next_turn=len(turns.turns),
+            next_checkpoint=int(next_cp.removeprefix("cp_")),
+            cache_key=pending.cache_key,
             warnings=res_manifest.warnings,
             started_at=pending.result.started_at,
             finished_at=time.time(),
         )
-
-        if patch_nid in self.validator_stage_by_nid:
-            val_stage = self.validator_stage_by_nid[patch_nid]
-            succeeded_in_stage = {
-                n
-                for n in self.stage_regular_nodes.get(val_stage, [])
-                if self.node_statuses.get(n) == NodeStatus.SUCCESS
-            }
-            self.validator_handled_nodes.setdefault(val_stage, set()).update(succeeded_in_stage)
-
         await asyncio.to_thread(
-            self.store.update_workflow_snapshot,
-            self.active_run_id,
-            candidate_bytes,
-            superseded_nodes=mutation_res.superseded_failed_node_ids,
+            atomic_write_text,
+            self.store.run_dir(self.active_run_id) / ".patch-application.json",
+            application.model_dump_json(),
         )
-        all_exec_ids = execution_node_ids(candidate_wf)
-        await asyncio.to_thread(self.store.add_node_runs, self.active_run_id, all_exec_ids)
-
-        for sup_nid in mutation_res.superseded_failed_node_ids:
-            self.superseded_nodes.add(sup_nid)
-
-        for added_nid in mutation_res.added_node_ids:
-            self.node_attempts[added_nid] = 0
-            await self._emit_node_status(added_nid, NodeStatus.PENDING, attempt=0)
-
-        for rw_nid in mutation_res.rewired_node_ids:
-            if self.node_statuses.get(rw_nid) in (
-                NodeStatus.FAILED,
-                NodeStatus.BLOCKED,
-                NodeStatus.CANCELED,
-            ):
-                await asyncio.to_thread(self.store.reset_node_for_retry, self.active_run_id, rw_nid)
-                await self._emit_node_status(
-                    rw_nid,
-                    NodeStatus.PENDING,
-                    attempt=self.node_attempts.get(rw_nid, 0),
-                )
+        await asyncio.to_thread(self.store.reconcile_patch_application, self.active_run_id)
 
         self._rebuild_dag_topology(candidate_wf)
-        ancestors_map = compute_ancestors(candidate_wf)
-
-        # Unblock any previously BLOCKED nodes whose upstream failure was repaired or superseded
-        for nid in self.node_ids:
-            if nid in self.superseded_nodes or self.node_statuses.get(nid) != NodeStatus.BLOCKED:
-                continue
-            upstream_ids = ancestors_map.get(nid, set())
-            has_active_failure = any(
-                u not in self.superseded_nodes
-                and self.node_statuses.get(u) in (NodeStatus.FAILED, NodeStatus.CANCELED)
-                for u in upstream_ids
+        if patch_nid not in reset_nodes:
+            await self._emit_node_status(
+                patch_nid,
+                NodeStatus.SUCCESS,
+                attempt=pending.attempt,
+                cache_key=pending.cache_key,
+                exit_code=0,
+                warnings=res_manifest.warnings,
+                started_at=pending.result.started_at,
+                finished_at=application.finished_at,
             )
-            if not has_active_failure:
-                await asyncio.to_thread(self.store.reset_node_for_retry, self.active_run_id, nid)
-                await self._emit_node_status(
-                    nid,
-                    NodeStatus.PENDING,
-                    attempt=self.node_attempts.get(nid, 0),
-                )
-
-        # If a stage gained new or retried PENDING regular nodes, reset its stage validator to PENDING
-        # so it sequences after those nodes (and skips in 0ms if no new anomalies occur).
-        for val_nid, sid in self.validator_stage_by_nid.items():
-            has_pending_in_stage = any(
-                n not in self.superseded_nodes and self.node_statuses.get(n) == NodeStatus.PENDING
-                for n in self.stage_regular_nodes.get(sid, [])
-            )
-            if has_pending_in_stage and self.node_statuses.get(val_nid) == NodeStatus.SUCCESS:
-                await asyncio.to_thread(
-                    self.store.reset_node_for_retry, self.active_run_id, val_nid
-                )
-                await self._emit_node_status(
-                    val_nid,
-                    NodeStatus.PENDING,
-                    attempt=self.node_attempts.get(val_nid, 0),
-                )
-
-        for nid in self.node_ids:
-            if nid not in self.node_statuses:
-                self.node_attempts[nid] = 0
-                await self._emit_node_status(nid, NodeStatus.PENDING, attempt=0)
+        for nid in sorted(reset_nodes):
+            await self._emit_node_status(nid, NodeStatus.PENDING, attempt=self.node_attempts[nid])
 
         self.precompleted_nodes = {
             nid
@@ -1836,7 +1857,7 @@ class _RunExecution:
         return progressed_immediately
 
     async def _run_main_loop(self) -> None:
-        while True:
+        while not self.patch_application_failed:
             if self.cancel_event.is_set():
                 if await self._drain_on_cancel():
                     break
@@ -2000,6 +2021,10 @@ class Scheduler:
     ) -> tuple[Workflow, bytes]:
         """Validate outer-agent edits to ``workflow.snapshot.yaml`` (if any) before resuming."""
         rdir = self.store.run_dir(run_id)
+        try:
+            await asyncio.to_thread(self.store.reconcile_patch_application, run_id)
+        except OSError as exc:
+            raise StoreError(f"Patch application failed: {exc}") from exc
         snapshot_path = rdir / "workflow.snapshot.yaml"
         if not snapshot_path.is_file():
             raise RunNotFoundError(f"Workflow snapshot missing for run {run_id!r}")
@@ -2320,7 +2345,8 @@ class Scheduler:
             workspace_root=self.store.workspace_root,
             registry=self.registry,
             run_inputs=opts.run_inputs,
-            answers=resolved_answers,
+            # Let validator prompts enter decision history before consuming CLI answers.
+            answers={} if is_stage_validator_node_id(node_id) else resolved_answers,
             db_checkpoints=db_checkpoints,
             input_sources=state.input_sources if state is not None else None,
             workflow_agent_provider=wf_prov,

@@ -14,6 +14,7 @@ import {
   stageValidatorNodeId,
 } from "../graph/types";
 import { CheckpointCard } from "./CheckpointCard";
+import { StageRepairHistory } from "../components/StageRepairHistory";
 import { StageCard } from "./StageCard";
 
 export interface StepperViewProps {
@@ -244,6 +245,7 @@ export function StepperView({
                 onApproved={onApproved}
                 onCheckpointAnswered={onCheckpointAnswered}
               />
+              {runState && <StageRepairHistory stageId={stageId} decisions={runState.decisions} />}
             </div>
           );
         })}

@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, MutableMapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Collection, Mapping, MutableMapping, Sequence
+from dataclasses import dataclass, replace
 from io import StringIO
 from typing import Any
 
@@ -11,7 +11,7 @@ from plynx_sdk.protocol import GraphPatchPayload
 from pydantic import ValidationError
 from ruamel.yaml import YAML
 
-from plynx.api_models import NodeStatus, ValidationIssue
+from plynx.api_models import NodeStatus, StageOutputField, ValidationIssue
 from plynx.registry import OpRegistry
 from plynx.workflow.models import (
     DEFAULT_STAGE_ID,
@@ -20,7 +20,12 @@ from plynx.workflow.models import (
     Workflow,
     parse_workflow_yaml,
 )
-from plynx.workflow.validator import validate_workflow
+from plynx.workflow.validator import (
+    get_stage_fields,
+    literal_matches_port_spec,
+    ports_compatible,
+    validate_workflow,
+)
 
 
 @dataclass(frozen=True)
@@ -99,6 +104,7 @@ def validate_snapshot_mutation(
     max_injected_nodes: int = 3,
     baseline_node_ids: set[str] | None = None,
     allow_drop_lineage: bool = False,
+    output_replacements: Mapping[str, set[str]] | None = None,
     run_inputs: dict[str, Any] | None = None,
 ) -> SnapshotMutationResult:
     """Validate a proposed ``workflow.snapshot.yaml`` mutation against all 4 FEAT-AGT-3 guardrails.
@@ -247,11 +253,25 @@ def validate_snapshot_mutation(
         if new_spec is None:
             continue
         if new_spec.meta is not None and new_spec.meta.superseded_by:
-            superseded_failed_node_ids.append(nid)
+            if not (old_spec.meta and old_spec.meta.superseded_by):
+                superseded_failed_node_ids.append(nid)
             continue
+        replacements = (output_replacements or {}).get(nid, set())
+        for target in replacements:
+            dropped_dependencies = _non_failed_direct_deps(old_snapshot, nid, statuses) - (
+                new_ancestors.get(target, set()) | {target}
+            )
+            if dropped_dependencies and not allow_drop_lineage:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        node_id=target,
+                        message=f"Lineage violation: featured replacement '{target}' for '{nid}' drops {sorted(dropped_dependencies)}",
+                    )
+                )
         if nid in new_refs:
             continue
-        if nid in old_refs:
+        if nid in old_refs or replacements:
             # Previously referenced downstream, now completely bypassed by rewired fallback
             superseded_failed_node_ids.append(nid)
             continue
@@ -265,6 +285,31 @@ def validate_snapshot_mutation(
         ]
         if same_stage_added:
             superseded_failed_node_ids.append(nid)
+
+    inactive = set(superseded_failed_node_ids) | {
+        nid for nid, node in new_snapshot.nodes.items() if node.meta and node.meta.superseded_by
+    }
+    for stage_id, stage in new_snapshot.stages.items():
+        for output in stage.outputs:
+            if output.ref[1:].partition(".")[0] in inactive:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        message=(
+                            f"Stage '{stage_id}' output {output.ref} has a superseded producer"
+                        ),
+                    )
+                )
+    for nid in added_node_ids + rewired_node_ids:
+        for port, binding in new_snapshot.nodes[nid].inputs.items():
+            if isinstance(binding, NodeRef) and binding.from_node in inactive:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        node_id=nid,
+                        message=f"{nid}.{port} references superseded producer {binding.from_node}",
+                    )
+                )
 
     # Check 4: Cumulative max_injected_nodes budget
     if baseline_node_ids is not None:
@@ -331,8 +376,8 @@ def apply_graph_patch_to_yaml(
     superseded_node_ids: Sequence[str] = (),
 ) -> bytes:
     """Apply ``patch`` to ``raw_yaml_bytes`` via ``ruamel.yaml``, preserving formatting & comments."""
-    if not patch.add_nodes and not patch.rewire_inputs:
-        raise ValueError("Graph patch must specify at least one of 'add_nodes' or 'rewire_inputs'")
+    if not (patch.add_nodes or patch.rewire_inputs or patch.retarget_stage_outputs):
+        raise ValueError("Graph patch must add nodes, rewire inputs or retarget stage outputs")
 
     yaml = YAML()
     yaml.preserve_quotes = True
@@ -392,17 +437,164 @@ def apply_graph_patch_to_yaml(
         for port, val in port_updates.items():
             inputs_entry[str(port)] = _format_yaml_input_value(val)
 
+    # Resolve every source in the original declaration list, including when swapping two refs.
+    replacements: dict[tuple[str, str], str] = {}
+    for change in patch.retarget_stage_outputs:
+        key = (change["stage"], change["from"])
+        if key in replacements or change["from"] == change["to"]:
+            raise ValueError(f"Duplicate or unchanged featured output retarget: {key}")
+        replacements[key] = change["to"]
+    for sid, stage in (data.get("stages") or {}).items():
+        for declaration in (stage or {}).get("outputs", []):
+            old_ref = declaration["ref"]
+            new_ref = replacements.pop((sid, old_ref), None)
+            if new_ref is not None:
+                if (
+                    declaration.get("label") is None
+                    and old_ref.partition(".")[2] != new_ref.partition(".")[2]
+                ):
+                    declaration["label"] = old_ref.partition(".")[2]
+                declaration["ref"] = new_ref
+    if replacements:
+        raise ValueError(f"No matching featured output declaration for {list(replacements)}")
+
     superseded_label = ", ".join(patch.add_nodes.keys()) if patch.add_nodes else injected_by
     for sup_nid in superseded_node_ids:
         if sup_nid in nodes_map and isinstance(nodes_map[sup_nid], MutableMapping):
             sup_entry = nodes_map[sup_nid]
             if "meta" not in sup_entry or not isinstance(sup_entry["meta"], MutableMapping):
                 sup_entry["meta"] = {}
-            sup_entry["meta"]["superseded_by"] = superseded_label
+            replacement_nodes = [
+                c["to"][1:].partition(".")[0]
+                for c in patch.retarget_stage_outputs
+                if c["from"][1:].partition(".")[0] == sup_nid
+            ]
+            sup_entry["meta"]["superseded_by"] = (
+                ", ".join(dict.fromkeys(replacement_nodes)) or superseded_label
+            )
 
     buf = StringIO()
     yaml.dump(data, buf)
     return buf.getvalue().encode("utf-8")
+
+
+def _repair_issues(
+    original: Workflow,
+    candidate: Workflow,
+    patch: GraphPatchPayload,
+    active_stage: str,
+    registry: OpRegistry,
+    mutation: SnapshotMutationResult,
+    statuses: Mapping[str, NodeStatus],
+    run_inputs: Mapping[str, Any],
+    completed_outputs: Mapping[str, Collection[str]] | None,
+) -> list[ValidationIssue]:
+    issues: list[ValidationIssue] = []
+
+    def producer_error(node: str, port: str) -> str | None:
+        if (
+            statuses.get(node) in (NodeStatus.FAILED, NodeStatus.BLOCKED, NodeStatus.CANCELED)
+            and node not in mutation.rewired_node_ids
+        ):
+            return f"inactive producer {node}"
+        if (
+            completed_outputs is not None
+            and statuses.get(node) == NodeStatus.SUCCESS
+            and port not in completed_outputs.get(node, ())
+        ):
+            return f"completed node {node} has no recorded output {port}"
+        return None
+
+    for nid in mutation.added_node_ids + mutation.rewired_node_ids:
+        node = candidate.nodes[nid]
+        op = registry.get(node.op)
+        assert op is not None  # Static validation already resolved this op.
+        for name, binding in node.inputs.items():
+            if isinstance(binding, NodeRef):
+                error = producer_error(binding.from_node, binding.output)
+                if error:
+                    issues.append(
+                        ValidationIssue(
+                            severity="error", node_id=nid, message=f"{nid}.{name}: {error}"
+                        )
+                    )
+        for port in op.inputs:
+            key = f"{nid}.{port.name}"
+            if nid in mutation.added_node_ids and node.stage == active_stage and key in run_inputs:
+                value = run_inputs[key]
+                if value is None:
+                    error = None if port.nullable else "This input cannot be null"
+                else:
+                    _, error = literal_matches_port_spec(value, port)
+                if error:
+                    issues.append(
+                        ValidationIssue(severity="error", node_id=nid, message=f"{key}: {error}")
+                    )
+            missing = port.name not in node.inputs and key not in run_inputs
+            artifact = port.type in ("file", "directory")
+            if (
+                missing
+                and node.stage == active_stage
+                and nid in mutation.added_node_ids
+                and port.required
+            ):
+                detail = (
+                    "Bind an existing artifact reference. Fresh file/directory uploads are unavailable during repair."
+                    if artifact
+                    else "Ask for the value before proposing the patch."
+                )
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        node_id=nid,
+                        message=f"Missing repair input ${key}. {detail}",
+                    )
+                )
+            elif (
+                artifact
+                and port.name in node.inputs
+                and node.inputs[port.name] is not None
+                and not isinstance(node.inputs[port.name], NodeRef)
+                and (
+                    nid in mutation.added_node_ids or port.name in patch.rewire_inputs.get(nid, {})
+                )
+            ):
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        node_id=nid,
+                        message=f"{key}: bind an existing artifact reference. Fresh uploads are unavailable during repair.",
+                    )
+                )
+
+    if patch.retarget_stage_outputs:
+
+        def outputs(workflow: Workflow) -> dict[tuple[str, str], StageOutputField]:
+            return {
+                (s.stage_id, f.ref): f
+                for s in get_stage_fields(workflow, registry)
+                for f in s.outputs
+            }
+
+        old_fields, new_fields = outputs(original), outputs(candidate)
+        for change in patch.retarget_stage_outputs:
+            sid = change["stage"]
+            prior = old_fields.get((sid, change["from"]))
+            target = new_fields[sid, change["to"]]
+            error = producer_error(target.node_id, target.name)
+            if prior is None:
+                error = "original port schema unavailable"
+            elif not error:
+                _, error = ports_compatible(target, prior)
+            if error:
+                issues.append(
+                    ValidationIssue(
+                        severity="error",
+                        node_id=target.node_id,
+                        message=f"Cannot retarget {change['from']} to {target.ref}: {error}",
+                    )
+                )
+    return issues
 
 
 def prepare_and_validate_patch(
@@ -417,6 +609,7 @@ def prepare_and_validate_patch(
     max_injected_nodes: int = 3,
     baseline_node_ids: set[str] | None = None,
     run_inputs: dict[str, Any] | None = None,
+    completed_outputs: Mapping[str, Collection[str]] | None = None,
 ) -> tuple[SnapshotMutationResult, bytes | None, Workflow | None]:
     """Apply ``patch`` in-memory, parse, and validate against ``validate_snapshot_mutation``.
 
@@ -448,6 +641,10 @@ def prepare_and_validate_patch(
             None,
         )
 
+    output_replacements: dict[str, set[str]] = {}
+    for change in patch.retarget_stage_outputs:
+        source = change["from"][1:].partition(".")[0]
+        output_replacements.setdefault(source, set()).add(change["to"][1:].partition(".")[0])
     res = validate_snapshot_mutation(
         old_snapshot,
         candidate_wf,
@@ -455,8 +652,22 @@ def prepare_and_validate_patch(
         node_statuses,
         max_injected_nodes=max_injected_nodes,
         baseline_node_ids=baseline_node_ids,
+        output_replacements=output_replacements,
         run_inputs=run_inputs,
     )
+    if res.valid:
+        issues = _repair_issues(
+            old_snapshot,
+            candidate_wf,
+            patch,
+            default_stage,
+            registry,
+            res,
+            node_statuses or {},
+            run_inputs or {},
+            completed_outputs,
+        )
+        res = replace(res, issues=issues, valid=not issues)
     if not res.valid:
         return res, None, None
 

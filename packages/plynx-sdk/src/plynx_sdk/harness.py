@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import importlib
 import inspect
+import json
 import os
 import sys
 import tempfile
@@ -489,16 +490,20 @@ def run_harness(op_spec: str, node_dir: Path) -> int:
     warnings: list[str] = []
     try:
         os.chdir(workdir)
+        cursor = resolved_node_dir / "repair_replay.json"
+        replay = json.loads(cursor.read_bytes()) if cursor.is_file() else {}
         with (
             warning_context() as warnings,
             checkpoint_context(
                 answers=inputs_manifest.checkpoint_answers,
+                start_index=replay.get("next_checkpoint", 0),
                 node_dir=resolved_node_dir,
             ),
             agent_context(
                 node_dir=resolved_node_dir,
                 workdir=workdir,
                 inputs_manifest=inputs_manifest,
+                start_index=replay.get("next_turn", 0),
             ),
         ):
             raw_result = callable_fn(**call_kwargs)

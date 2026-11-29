@@ -108,6 +108,8 @@ This repository includes optional demo packs (`examples/custom_packs/`: `languag
 | [`bach_prelude_c_major.yaml`](examples/workflows/bach_prelude_c_major.yaml) | Acoustic piano synthesis and Pedalboard spatial effects. |
 | [`podcast_producer_macos.yaml`](examples/workflows/podcast_producer_macos.yaml) | macOS speech synthesis (`say`), sidechain ducking, and show notes. *(macOS only)* |
 
+Stage validators can ask for a missing repair value, reuse a completed artifact and redirect a featured result to a fallback. Open the stage’s repair history in Stepper or Graph to see the decision and when it changed the DAG. [Validator repairs](docs/guides/agentic_workflows.md#collecting-repair-inputs)
+
 ## AI Coding Agents
 
 `plynx init` materializes a thin-shim skill at `.agents/skills/plynx-create-workflow/SKILL.md`, and PLynx ships a self-contained reference for AI coding agents. From any workspace, print it with:
