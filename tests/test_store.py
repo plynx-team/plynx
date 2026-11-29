@@ -321,9 +321,15 @@ def test_stage_gates_and_prefix_resolution(tmp_path: Path) -> None:
         run_id="20261116_201500_bbbbbb",
     )
 
-    store.create_stage_gate(r1, "ask")
-    assert store.approve_stage_gate(r1, "ask") is True
-    assert store.approve_stage_gate(r1, "ask") is False
+    gate = store.create_stage_gate(r1, "ask")
+    assert (
+        store.approve_stage_gate(r1, "ask", kind=gate.kind, occurrence_id=gate.occurrence_id)
+        is True
+    )
+    assert (
+        store.approve_stage_gate(r1, "ask", kind=gate.kind, occurrence_id=gate.occurrence_id)
+        is False
+    )
     state = store.get_run_state(r1)
     assert state is not None
     assert state.stage_gates["ask"].status == StageGateStatus.APPROVED
@@ -334,3 +340,30 @@ def test_stage_gates_and_prefix_resolution(tmp_path: Path) -> None:
         store.resolve_run_id("20261116_201500_")
     with pytest.raises(RunNotFoundError):
         store.resolve_run_id("nonexistent")
+
+
+def test_v2_gate_migration_preserves_wait_and_issues_stable_id(tmp_path: Path) -> None:
+    store = RunStore(tmp_path)
+    run_id = store.create_run(workflow_path="w.yaml", workflow_bytes=b"x", node_ids=[])
+    # Recreate the old stage-only primary key (before support for a second gate kind).
+    with sqlite3.connect(store.db_path) as conn:
+        conn.executescript("""
+            DROP TABLE stage_gates;
+            CREATE TABLE stage_gates (
+                run_id TEXT, stage_id TEXT, status TEXT, created_at REAL, decided_at REAL,
+                PRIMARY KEY (run_id, stage_id)
+            );
+            ALTER TABLE runs DROP COLUMN input_sources_json;
+            ALTER TABLE runs DROP COLUMN input_review_mode;
+            PRAGMA user_version = 2;
+        """)
+        conn.execute("INSERT INTO stage_gates VALUES (?, 'first', 'WAITING', 1.0, NULL)", (run_id,))
+    migrated = RunStore(tmp_path)
+    state = migrated.get_run_state(run_id)
+    assert state is not None and state.input_review_mode == "missing" and state.input_sources == {}
+    gate = state.stage_gates["first"]
+    assert gate.occurrence_id and gate.kind.value == "approval"
+    assert RunStore(tmp_path).get_stage_gate(run_id, "first") == gate
+    assert migrated.approve_stage_gate(
+        run_id, "first", kind=gate.kind, occurrence_id=gate.occurrence_id
+    )

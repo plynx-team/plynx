@@ -32,7 +32,7 @@ from plynx.workflow.models import (
 )
 
 
-def _literal_matches_port_spec(value: Any, port: InputPortSpec) -> tuple[bool, str | None]:
+def literal_matches_port_spec(value: Any, port: InputPortSpec) -> tuple[bool, str | None]:
     if value is None:
         if port.required:
             return False, f"required input '{port.name}' cannot be null"
@@ -432,7 +432,7 @@ def _validate_stage_validators(
                                 )
                             )
             elif dst_port is not None:
-                matches, err_msg = _literal_matches_port_spec(val, dst_port)
+                matches, err_msg = literal_matches_port_spec(val, dst_port)
                 if not matches:
                     issues.append(
                         ValidationIssue(
@@ -589,7 +589,7 @@ def _validate_node_inputs(
                                 )
                             )
             elif dst_port is not None:
-                matches, err_msg = _literal_matches_port_spec(val, dst_port)
+                matches, err_msg = literal_matches_port_spec(val, dst_port)
                 if not matches:
                     issues.append(
                         ValidationIssue(

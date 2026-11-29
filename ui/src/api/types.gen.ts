@@ -133,6 +133,8 @@ export interface CheckpointState {
 export interface StageGateState {
   stage_id: string;
   kind: StageGateKind;
+  occurrence_id: string;
+  fields: Array<StageInputField>;
   status: StageGateStatus;
   created_at: number;
   decided_at?: number | null;
@@ -159,6 +161,8 @@ export interface RunState {
   workflow_path: string;
   workflow_sha256: string;
   status: RunStatus;
+  input_review_mode: "missing" | "review";
+  input_sources: Record<string, "cli" | "api" | "stage" | "default">;
   run_inputs: Record<string, unknown>;
   owner_pid?: number | null;
   cancel_requested: boolean;
@@ -217,6 +221,8 @@ export interface StageApprovalData {
   run_id: string;
   stage_id: string;
   title: string;
+  occurrence_id?: string | null;
+  fields: Array<StageInputField>;
   kind: StageGateKind;
 }
 
@@ -224,6 +230,7 @@ export interface StageApprovalData {
 export interface StageResolvedData {
   run_id: string;
   stage_id: string;
+  occurrence_id?: string | null;
   kind: StageGateKind;
 }
 
@@ -302,6 +309,7 @@ export interface InputPortSpec {
   min?: number | null;
   max?: number | null;
   step?: number | null;
+  nullable: boolean;
   required: boolean;
   default: unknown;
   description?: string | null;
@@ -404,6 +412,7 @@ export interface WorkflowInputSpec {
   min?: number | null;
   max?: number | null;
   step?: number | null;
+  nullable: boolean;
   required: boolean;
   default: unknown;
   description?: string | null;
@@ -421,6 +430,7 @@ export interface StageInputField {
   min?: number | null;
   max?: number | null;
   step?: number | null;
+  nullable: boolean;
   required: boolean;
   default: unknown;
   description?: string | null;
@@ -457,6 +467,9 @@ export interface UploadResponse {
 /** Request body for ``POST /runs``. */
 export interface CreateRunRequest {
   workflow_path: string;
+  input_review_mode?: "missing" | "review";
+  reviewed_stage?: string | null;
+  occurrence_id?: string | null;
   inputs?: Record<string, unknown>;
   no_cache?: boolean;
   agent_provider?: AgentProvider | null;
@@ -561,11 +574,12 @@ export interface AgentTurnsResponse {
 
 /** Request body for ``POST /runs/{id}/stages/{stage_id}/approve``. */
 export interface StageApproveRequest {
-  inputs?: Record<string, unknown>;
+  occurrence_id: string;
 }
 
 /** Request body for ``POST /runs/{id}/stages/{stage_id}/inputs``. */
 export interface StageInputsRequest {
+  occurrence_id: string;
   inputs?: Record<string, unknown>;
 }
 
@@ -573,6 +587,7 @@ export interface StageInputsRequest {
 export interface ApiErrorDetail {
   code: string;
   message: string;
+  fields?: Record<string, string> | null;
 }
 
 /** Standard REST error response body. */

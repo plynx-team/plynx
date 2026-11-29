@@ -3,7 +3,7 @@ import { render, screen, waitFor, fireEvent, cleanup } from "@testing-library/re
 import { RunInputsForm } from "./RunInputsForm";
 import { RouterProvider } from "../router/Router";
 import * as client from "../api/client";
-import type { WorkflowDocument, WorkflowInputSpec } from "../api/types.gen";
+import type { StageFields, WorkflowDocument, WorkflowInputSpec } from "../api/types.gen";
 
 afterEach(() => {
   cleanup();
@@ -36,7 +36,8 @@ const mockInputs: Array<WorkflowInputSpec> = [
     node_id: "reader",
     name: "path",
     type: "file",
-    required: true,
+    nullable: false,
+    required: false,
     default: "data/input.txt",
     stage_id: "s1",
   },
@@ -44,6 +45,7 @@ const mockInputs: Array<WorkflowInputSpec> = [
     node_id: "processor",
     name: "suffix",
     type: "str",
+    nullable: false,
     required: false,
     default: "_processed",
     stage_id: "s1",
@@ -52,16 +54,27 @@ const mockInputs: Array<WorkflowInputSpec> = [
     node_id: "processor",
     name: "count",
     type: "int",
-    required: true,
+    nullable: false,
+    required: false,
     default: 1,
     stage_id: "s1",
   },
 ];
 
+function describeFields(inputs: WorkflowInputSpec[]): StageFields[] {
+  const stages = new Map<string, StageFields>();
+  for (const input of inputs) {
+    const stage = stages.get(input.stage_id) ?? {stage_id:input.stage_id, inputs:[], outputs:[]};
+    stage.inputs.push({...input, label:input.name, ref:`$${input.node_id}.${input.name}`, source:"declared"});
+    stages.set(input.stage_id,stage);
+  }
+  return Array.from(stages.values());
+}
+
 describe("RunInputsForm component", () => {
   beforeEach(() => {
     vi.spyOn(client, "fetchWorkflow").mockResolvedValue(mockDoc);
-    vi.spyOn(client, "fetchWorkflowInputs").mockResolvedValue(mockInputs);
+    vi.spyOn(client, "fetchStageFields").mockResolvedValue(describeFields(mockInputs));
     vi.spyOn(client, "createRun").mockResolvedValue({ run_id: "new-run-888" });
   });
 
@@ -102,11 +115,10 @@ describe("RunInputsForm component", () => {
     await waitFor(() => {
       expect(client.createRun).toHaveBeenCalledWith({
         workflow_path: "workflows/process.yaml",
-        inputs: {
-          "reader.path": "data/input.txt",
-          "processor.suffix": "_processed",
-          "processor.count": 1,
-        },
+        inputs: {},
+        input_review_mode: "review",
+        occurrence_id: expect.any(String),
+        reviewed_stage: "s1",
         no_cache: false,
       });
       expect(window.location.hash).toBe("#/runs/new-run-888");
@@ -114,7 +126,7 @@ describe("RunInputsForm component", () => {
   });
 
   it("handles empty inputs workflow", async () => {
-    vi.spyOn(client, "fetchWorkflowInputs").mockResolvedValue([]);
+    vi.spyOn(client, "fetchStageFields").mockResolvedValue([{stage_id:"s1", inputs:[], outputs:[]}]);
     render(
       <RouterProvider>
         <RunInputsForm workflowPath="workflows/empty.yaml" />
@@ -134,6 +146,9 @@ describe("RunInputsForm component", () => {
       expect(client.createRun).toHaveBeenCalledWith({
         workflow_path: "workflows/empty.yaml",
         inputs: {},
+        input_review_mode: "review",
+        occurrence_id: expect.any(String),
+        reviewed_stage: "s1",
         no_cache: false,
       });
     });
@@ -160,7 +175,8 @@ describe("RunInputsForm component", () => {
         node_id: "step1",
         name: "text1",
         type: "str",
-        required: true,
+        nullable: false,
+        required: false,
         default: "ready",
         stage_id: "stage1",
       },
@@ -168,6 +184,7 @@ describe("RunInputsForm component", () => {
         node_id: "step2",
         name: "text2",
         type: "str",
+        nullable: false,
         required: true,
         default: null,
         stage_id: "stage2",
@@ -175,7 +192,7 @@ describe("RunInputsForm component", () => {
     ];
 
     vi.spyOn(client, "fetchWorkflow").mockResolvedValue(multiStageDoc);
-    vi.spyOn(client, "fetchWorkflowInputs").mockResolvedValue(multiStageInputs);
+    vi.spyOn(client, "fetchStageFields").mockResolvedValue(describeFields(multiStageInputs));
 
     render(
       <RouterProvider>
@@ -185,7 +202,7 @@ describe("RunInputsForm component", () => {
 
     await waitFor(() => {
       expect(screen.getByText("Multi-Stage Pipeline")).toBeDefined();
-      expect(screen.getByText("Deferred to Stage Execution")).toBeDefined();
+      expect(screen.queryByText("text2")).toBeNull();
     });
 
     // text2 is empty, but since it belongs to Stage 2, starting the run should not be blocked!
@@ -195,9 +212,10 @@ describe("RunInputsForm component", () => {
     await waitFor(() => {
       expect(client.createRun).toHaveBeenCalledWith({
         workflow_path: "workflows/multi.yaml",
-        inputs: {
-          "step1.text1": "ready",
-        },
+        inputs: {},
+        input_review_mode: "review",
+        occurrence_id: expect.any(String),
+        reviewed_stage: "stage1",
         no_cache: false,
       });
     });
@@ -205,6 +223,7 @@ describe("RunInputsForm component", () => {
 
   it("uses inMemoryWorkflow when running an unsaved draft", async () => {
     vi.spyOn(client, "createRun").mockResolvedValue({ run_id: "unsaved-run-999" });
+    vi.spyOn(client, "fetchStageFields").mockResolvedValue([{stage_id:"main", inputs:[], outputs:[]}]);
     const inMemoryWf = {
       version: 1 as const,
       name: "Draft Workflow",
@@ -238,6 +257,9 @@ describe("RunInputsForm component", () => {
       expect(client.createRun).toHaveBeenCalledWith({
         workflow_path: "workflows/test.yaml",
         inputs: {},
+        input_review_mode: "review",
+        occurrence_id: expect.any(String),
+        reviewed_stage: "main",
         no_cache: false,
         workflow: inMemoryWf,
         layout: undefined,
@@ -251,12 +273,13 @@ describe("RunInputsForm component", () => {
         node_id: "step1",
         name: "flag",
         type: "bool",
+        nullable: false,
         required: true,
         default: null,
         stage_id: "s1",
       },
     ];
-    vi.spyOn(client, "fetchWorkflowInputs").mockResolvedValue(boolInputs);
+    vi.spyOn(client, "fetchStageFields").mockResolvedValue(describeFields(boolInputs));
 
     const { container } = render(
       <RouterProvider>
@@ -265,7 +288,7 @@ describe("RunInputsForm component", () => {
     );
 
     await waitFor(() => {
-      expect(container.querySelector("#input-step1\\.flag")).toBeDefined();
+      expect(container.querySelector("#input-step1\\.flag")).not.toBeNull();
     });
 
     const submitBtn = screen.getByRole("button", { name: "Start Run" });
@@ -277,6 +300,9 @@ describe("RunInputsForm component", () => {
         inputs: {
           "step1.flag": false,
         },
+        input_review_mode: "review",
+        occurrence_id: expect.any(String),
+        reviewed_stage: "s1",
         no_cache: false,
       });
     });
@@ -288,12 +314,13 @@ describe("RunInputsForm component", () => {
         node_id: "step1",
         name: "config",
         type: "json",
+        nullable: false,
         required: true,
         default: null,
         stage_id: "s1",
       },
     ];
-    vi.spyOn(client, "fetchWorkflowInputs").mockResolvedValue(jsonInputs);
+    vi.spyOn(client, "fetchStageFields").mockResolvedValue(describeFields(jsonInputs));
 
     render(
       <RouterProvider>
@@ -327,8 +354,32 @@ describe("RunInputsForm component", () => {
         inputs: {
           "step1.config": { key: "value", count: 42 },
         },
+        input_review_mode: "review",
+        occurrence_id: expect.any(String),
+        reviewed_stage: "s1",
         no_cache: false,
       });
     });
+  });
+  it("retains an uploaded file and the launch occurrence while correcting a rejected field", async () => {
+    vi.spyOn(client, "uploadFile").mockResolvedValue({path: ".plynx/uploads/data.txt"});
+    vi.mocked(client.createRun).mockRejectedValueOnce(
+      new client.StageFormError("Check the count", {"processor.count": "Outside the allowed range"}),
+    );
+    render(<RouterProvider><RunInputsForm workflowPath="workflows/process.yaml" /></RouterProvider>);
+    const upload = await screen.findByLabelText("Upload file for path");
+    fireEvent.change(upload, {target: {files: [new File(["abc"], "data.txt")]}});
+    await screen.findByText("Uploaded: data.txt");
+    const submit = screen.getByRole("button", {name: "Start Run"});
+    fireEvent.click(submit);
+    await screen.findByText("Outside the allowed range");
+    expect(screen.getByDisplayValue(".plynx/uploads/data.txt")).toBeDefined();
+    fireEvent.change(screen.getByTestId("port-input-count"), {target: {value: "0"}});
+    fireEvent.click(submit);
+    await waitFor(() => expect(client.createRun).toHaveBeenCalledTimes(2));
+    const [first, second] = vi.mocked(client.createRun).mock.calls;
+    expect(second[0].occurrence_id).toBe(first[0].occurrence_id);
+    expect(second[0].inputs).toEqual({"reader.path": ".plynx/uploads/data.txt", "processor.count": 0});
+    expect(client.uploadFile).toHaveBeenCalledTimes(1);
   });
 });

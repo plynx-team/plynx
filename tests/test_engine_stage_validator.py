@@ -985,7 +985,9 @@ def test_regular_agent_op_graph_edits_and_outer_agent_snapshot_resume(
     r_gate = runner.invoke(cli_main, ["run", "--non-interactive", "--no-cache", str(wf_outer)])
     assert r_gate.exit_code == 2, r_gate.output
     outer_run_id = store.list_runs(limit=1)[0].id
-    store.approve_stage_gate(outer_run_id, "s1")
+    gate = store.get_stage_gate(outer_run_id, "s1")
+    assert gate is not None
+    store.approve_stage_gate(outer_run_id, "s1", kind=gate.kind, occurrence_id=gate.occurrence_id)
     snap_path = store.run_dir(outer_run_id) / "workflow.snapshot.yaml"
 
     # First try an ILLEGAL outer edit (mutating completed `ingest` node) -> `plynx resume` must reject!

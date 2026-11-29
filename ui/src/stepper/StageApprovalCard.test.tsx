@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, fireEvent, waitFor, cleanup } from "@testing-library/react";
 import { StageApprovalCard } from "./StageApprovalCard";
 import * as client from "../api/client";
-import type { OpEntry, StageGateState } from "../api/types.gen";
+import type { StageGateState } from "../api/types.gen";
 
 afterEach(() => {
   cleanup();
@@ -11,6 +11,8 @@ afterEach(() => {
 
 const mockWaitingGate: StageGateState = {
   stage_id: "s1_ingest",
+  occurrence_id: "approval-id",
+  fields: [],
   kind: "approval",
   status: "WAITING",
   created_at: 1700000000,
@@ -54,7 +56,7 @@ describe("StageApprovalCard component (Task 6.6)", () => {
     fireEvent.click(btn);
 
     await waitFor(() => {
-      expect(client.approveStage).toHaveBeenCalledWith("run-777", "s1_ingest");
+      expect(client.approveStage).toHaveBeenCalledWith("run-777", "s1_ingest", "approval-id");
       expect(onApproved).toHaveBeenCalledWith("s1_ingest");
     });
   });
@@ -101,37 +103,7 @@ describe("StageApprovalCard component (Task 6.6)", () => {
   });
 
   it("renders stage inputs form when missing required inputs exist and submits them", async () => {
-    const mockWorkflow = {
-      version: 1 as const,
-      stages: {
-        stage2: { title: "2. Transform" },
-      },
-      nodes: {
-        processor: {
-          op: "standard_io/demo:Echo",
-          stage: "stage2",
-        },
-      },
-    };
-
-    const mockOpsMap = {
-      "standard_io/demo:Echo": {
-        id: "standard_io/demo:Echo",
-        title: "Echo",
-        pack: "standard_io",
-        valid: true,
-        inputs: [
-          {
-            name: "text",
-            type: "str" as const,
-            required: true,
-            default: null,
-          },
-        ],
-        outputs: [],
-      },
-    };
-
+    vi.spyOn(client, "submitStageInputs").mockResolvedValue(undefined);
     const onApproved = vi.fn();
 
     render(
@@ -139,22 +111,19 @@ describe("StageApprovalCard component (Task 6.6)", () => {
         runId="run-999"
         stageId="stage2"
         stageTitle="2. Transform"
-        gateState={{ stage_id: "stage2", kind: "input", status: "WAITING", created_at: 100 }}
-        workflow={mockWorkflow}
-        runInputs={{}}
-        opsMap={mockOpsMap as unknown as Record<string, OpEntry>}
+        gateState={{stage_id:"stage2", occurrence_id:"input-id", kind:"input", status:"WAITING", created_at:100,
+          fields:[{ref:"$processor.text", node_id:"processor", name:"text", label:"Message", type:"str", source:"required", nullable:false, required:true, default:null}]}}
         onApproved={onApproved}
       />,
     );
 
-    expect(screen.getByText("Stage Inputs: Input Required")).toBeDefined();
-    expect(screen.getByText(/requires inputs before running/)).toBeDefined();
+    expect(screen.getByText("Stage inputs")).toBeDefined();
 
-    const submitBtn = screen.getByRole("button", { name: "Submit Inputs & Continue" });
+    const submitBtn = screen.getByRole("button", { name: "Start stage" });
 
     // Clicking submit with empty required input shows validation error
     fireEvent.click(submitBtn);
-    expect(screen.getByText("text is required")).toBeDefined();
+    expect(screen.getByText("Message is required")).toBeDefined();
     expect(client.approveStage).not.toHaveBeenCalled();
 
     // Fill in the input
@@ -165,7 +134,7 @@ describe("StageApprovalCard component (Task 6.6)", () => {
     fireEvent.click(submitBtn);
 
     await waitFor(() => {
-      expect(client.approveStage).toHaveBeenCalledWith("run-999", "stage2", {
+      expect(client.submitStageInputs).toHaveBeenCalledWith("run-999", "stage2", "input-id", {
         "processor.text": "hello world",
       });
       expect(onApproved).toHaveBeenCalledWith("stage2");

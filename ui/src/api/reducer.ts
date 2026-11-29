@@ -16,6 +16,8 @@ export function createInitialRunState(
     workflow_sha256: "",
     status: "RUNNING",
     run_inputs: {},
+    input_sources: {},
+    input_review_mode: "missing",
     owner_pid: null,
     cancel_requested: false,
     pinned: false,
@@ -117,21 +119,18 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
     case "stage_approval": {
       const prevGate = state.stage_gates[event.data.stage_id];
       const eventKind = event.data.kind ?? "approval";
-      // Do not revert an already-approved gate of the same kind when historical SSE events replay
-      if (
-        prevGate?.status === "APPROVED" &&
-        (prevGate.kind ?? "approval") === eventKind
-      ) {
-        return state;
-      }
+      const occurrenceId = event.data.occurrence_id;
+      // Historical events without IDs cannot identify an actionable gate.
+      if (!occurrenceId || (prevGate && event.ts < prevGate.created_at)) return state;
+      const sameOccurrence = prevGate?.occurrence_id === occurrenceId;
+      if (sameOccurrence && prevGate.status === "APPROVED") return state;
       const gate: StageGateState = {
         stage_id: event.data.stage_id,
         kind: eventKind,
+        occurrence_id: occurrenceId,
+        fields: event.data.fields,
         status: "WAITING",
-        created_at:
-          prevGate && (prevGate.kind ?? "approval") === eventKind
-            ? prevGate.created_at
-            : event.ts,
+        created_at: sameOccurrence ? prevGate.created_at : event.ts,
         decided_at: null,
       };
       return {
@@ -145,10 +144,14 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
     case "stage_resolved": {
       const prev: StageGateState | undefined =
         state.stage_gates[event.data.stage_id];
+      const occurrenceId = event.data.occurrence_id;
+      if (!occurrenceId || (prev && prev.occurrence_id !== occurrenceId)) return state;
       const eventKind = event.data.kind ?? prev?.kind ?? "approval";
       const gate: StageGateState = {
         stage_id: event.data.stage_id,
         kind: eventKind,
+        occurrence_id: occurrenceId,
+        fields: prev?.fields ?? [],
         status: "APPROVED",
         created_at: prev?.created_at ?? event.ts,
         decided_at: event.ts,

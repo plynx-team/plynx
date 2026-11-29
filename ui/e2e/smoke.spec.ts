@@ -125,6 +125,41 @@ test.describe("PLynx UI Smoke Test", () => {
     await expect(page.getByTestId("artifact-preview-dialog")).not.toBeVisible();
   });
 
+  test("first-stage review launches once and Graph starts a later optional-only stage", async ({page}) => {
+    const relPath = `examples/workflows/review_${Date.now()}.yaml`;
+    const file = path.resolve("..", relPath);
+    fs.writeFileSync(file, `version: 1
+stages:
+  first:
+    inputs: [{ref: $join.b, label: Suffix}]
+  last:
+    inputs: [{ref: $end.b, label: Ending}]
+nodes:
+  join: {op: 'standard_io/text:Concat', stage: first}
+  end: {op: 'standard_io/text:Concat', stage: last, inputs: {a: $join.text}}
+`);
+    try {
+      await page.goto(`/#/workflows/${relPath}`);
+      await expect(page.getByLabel(/Suffix/)).toHaveValue(" ");
+      await expect(page.getByLabel(/Ending/)).toHaveCount(0);
+      await page.getByTestId("port-input-a").fill("Hello");
+      await page.getByRole("button", {name: "Start Run"}).click();
+
+      const gate = page.getByTestId("stage-approval-card-last");
+      await expect(gate.getByLabel(/Ending/)).toHaveValue(" ");
+      await page.getByTestId("view-toggle-graph").click();
+      await gate.getByLabel(/Ending/).fill("!");
+      await gate.getByRole("button", {name: "Start stage"}).click();
+      await expect(page.getByTestId("run-status-badge")).toHaveText("SUCCESS");
+      const runId = page.url().split("/").pop();
+      const state = await (await page.request.get(`/api/v1/runs/${runId}`)).json();
+      expect(state.run_inputs).toEqual({"join.a":"Hello", "join.b":" ", "end.b":"!"});
+      expect(state.input_sources).toEqual({"join.a":"stage", "join.b":"default", "end.b":"stage"});
+    } finally {
+      fs.unlinkSync(file);
+    }
+  });
+
   test("Task 6.6: handles Stage approval card with Approve & Continue", async ({ page }) => {
     await page.goto("/#/workflows");
     await expect(page.getByText("examples/workflows/staged.yaml")).toBeVisible();

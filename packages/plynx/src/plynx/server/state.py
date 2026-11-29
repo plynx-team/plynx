@@ -34,10 +34,14 @@ TERMINAL_RUN_STATUSES = frozenset({RunStatus.SUCCESS, RunStatus.FAILED, RunStatu
 logger = logging.getLogger(__name__)
 
 
-def error_response(status_code: int, code: str, message: str) -> JSONResponse:
+def error_response(
+    status_code: int, code: str, message: str, *, fields: dict[str, str] | None = None
+) -> JSONResponse:
     """Build a standardized JSON error response."""
-    body = ApiErrorResponse(error=ApiErrorDetail(code=code, message=message))
-    return JSONResponse(status_code=status_code, content=body.model_dump(mode="json"))
+    body = ApiErrorResponse(error=ApiErrorDetail(code=code, message=message, fields=fields))
+    return JSONResponse(
+        status_code=status_code, content=body.model_dump(mode="json", exclude_none=True)
+    )
 
 
 @dataclass

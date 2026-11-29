@@ -239,7 +239,6 @@ export function StepperView({
                 nodes={nodes}
                 selectedNodeId={selectedNodeId}
                 onSelectNode={onSelectNode}
-                workflow={workflow}
                 runInputs={runState?.run_inputs}
                 opsMap={opsMap}
                 onApproved={onApproved}

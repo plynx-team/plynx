@@ -368,7 +368,7 @@ def test_store_migrates_v1_database_in_place(tmp_path: Path) -> None:
 
     migrated = RunStore(tmp_path)
     conn = sqlite3.connect(db_path)
-    assert conn.execute("PRAGMA user_version;").fetchone()[0] == USER_VERSION == 2
+    assert conn.execute("PRAGMA user_version;").fetchone()[0] == USER_VERSION == 3
     conn.close()
     cp = migrated.get_checkpoint(run_id, "n", "cp_0")
     assert cp is not None

@@ -235,3 +235,42 @@ def test_ci_env_triggers_non_interactive_exit_2_and_eof_pauses(tmp_path: Path) -
 
     res_eof = _run_cli(tmp_path, "run", str(wf_path), stdin_text="")
     assert res_eof.returncode == 2, f"stdout={res_eof.stdout}\nstderr={res_eof.stderr}"
+
+
+def test_review_optional_inputs_and_unattended_sources(tmp_path: Path) -> None:
+    workflow = tmp_path / "stages.yaml"
+    workflow.write_text(
+        """\
+version: 1
+stages:
+  first:
+    inputs: [{ref: $join.b, label: Suffix}]
+  second:
+    inputs: [{ref: $end.b, label: Ending}]
+nodes:
+  join: {op: 'standard_io/text:Concat', stage: first, inputs: {a: hi}}
+  end: {op: 'standard_io/text:Concat', stage: second, inputs: {a: $join.text}}
+""",
+        encoding="utf-8",
+    )
+    args = ("run", "--set", "join.b=!", str(workflow))
+    reviewed = _run_cli(tmp_path, *args, stdin_text="\n:empty\n")
+    assert reviewed.returncode == 0, reviewed.stderr
+    assert (
+        reviewed.stdout.index("Suffix")
+        < reviewed.stdout.index("join SUCCESS")
+        < reviewed.stdout.index("Ending")
+    )
+    store = RunStore(tmp_path)
+    state = store.get_run_state(store.list_runs()[0].id)
+    assert state is not None and state.input_review_mode == "review"
+    assert state.run_inputs == {"join.b": "!", "end.b": ""}
+    assert state.input_sources == {"join.b": "cli", "end.b": "stage"}
+
+    unattended = _run_cli(tmp_path, *args, "--non-interactive")
+    assert unattended.returncode == 0, unattended.stderr
+    state = store.get_run_state(store.list_runs()[0].id)
+    assert state is not None and state.input_review_mode == "missing"
+    assert not state.stage_gates
+    assert state.run_inputs == {"join.b": "!", "end.b": " "}
+    assert state.input_sources == {"join.b": "cli", "end.b": "default"}

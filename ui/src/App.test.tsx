@@ -48,6 +48,8 @@ describe("App component shell", () => {
       workflow_path: "examples/workflows/foo_or_woo.yaml",
       workflow_sha256: "hash123",
       status: "RUNNING",
+      input_review_mode: "missing" as const,
+      input_sources: {},
       run_inputs: {},
       cancel_requested: false,
       pinned: false,

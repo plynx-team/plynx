@@ -60,7 +60,7 @@ plynx run \
   workflows/parametrized.yaml
 ```
 
-If an unbound input is omitted in interactive mode, PLynx prompts for it in the terminal (or in the Web UI before/during the stage). In `--non-interactive` mode, missing inputs pause the run with exit code `2`.
+The browser and interactive CLI review the stage's declared inputs and unbound required ports together. At launch, review the first stage. Later forms appear when their stage is ready. Unattended CLI runs use supplied values and Python defaults, and exit with code `2` if an input, approval or checkpoint still needs an answer.
 
 ## 3. Stages and Approval Gates
 

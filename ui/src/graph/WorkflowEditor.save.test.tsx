@@ -74,6 +74,7 @@ const OPS: Array<OpEntry> = [
         min: null,
         max: null,
         step: null,
+        nullable: false,
         required: false,
         default: "foo or woo?",
       },

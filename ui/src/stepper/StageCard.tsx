@@ -5,7 +5,6 @@ import type {
   OpEntry,
   Stage,
   StageGateState,
-  Workflow,
 } from "../api/types.gen";
 import type { WorkflowRunDiff } from "../graph/runDiff";
 import { stageValidatorNodeId } from "../graph/types";
@@ -31,7 +30,6 @@ export interface StageCardProps {
   }>;
   selectedNodeId?: string;
   onSelectNode?: (nodeId: string) => void;
-  workflow?: Workflow | null;
   runInputs?: Record<string, unknown>;
   opsMap?: Record<string, OpEntry>;
   onApproved?: (stageId: string) => void;
@@ -50,7 +48,6 @@ export function StageCard({
   nodes,
   selectedNodeId,
   onSelectNode,
-  workflow,
   runInputs,
   opsMap,
   onApproved,
@@ -294,9 +291,7 @@ export function StageCard({
             stageId={stageId}
             stageTitle={title}
             gateState={gateState}
-            workflow={workflow}
             runInputs={runInputs}
-            opsMap={opsMap}
             onApproved={onApproved}
           />
         </div>

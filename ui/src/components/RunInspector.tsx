@@ -115,7 +115,8 @@ export function RunInspector({
 
   const openCheckpoints = runState.checkpoints.filter((cp) => !cp.answered_at);
   const waitingGates = Object.values(runState.stage_gates).filter(
-    (g) => g.status === "WAITING",
+    (g) => g.status === "WAITING" && !runState.cancel_requested &&
+      (runState.status === "RUNNING" || runState.status === "WAITING_FOR_USER"),
   );
 
   return (
@@ -138,7 +139,7 @@ export function RunInspector({
             <div className="p-2.5 space-y-2 shrink-0 max-h-[40vh] overflow-y-auto">
               {waitingGates.map((gate) => (
                 <StageApprovalCard
-                  key={gate.stage_id}
+                  key={gate.occurrence_id}
                   runId={runState.id}
                   stageId={gate.stage_id}
                   stageTitle={
@@ -146,9 +147,7 @@ export function RunInspector({
                     gate.stage_id
                   }
                   gateState={gate}
-                  workflow={snapshotWorkflow}
                   runInputs={runState.run_inputs}
-                  opsMap={opsMap}
                   onApproved={onApproved}
                 />
               ))}

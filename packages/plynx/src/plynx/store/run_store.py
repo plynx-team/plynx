@@ -20,6 +20,8 @@ from plynx.api_models import (
     CheckpointQuestionState,
     CheckpointState,
     GraphPatchModel,
+    InputReviewMode,
+    InputSource,
     NodeRunState,
     NodeStatus,
     NodeStatusData,
@@ -27,21 +29,35 @@ from plynx.api_models import (
     RunStatus,
     RunStatusData,
     RunSummary,
+    StageFields,
     StageGateKind,
     StageGateState,
     StageGateStatus,
+    StageInputField,
     is_batch_checkpoint,
 )
 from plynx.config import load_workspace_config
 from plynx.store.event_log import EventLog
 
-USER_VERSION: Final[int] = 2
+USER_VERSION: Final[int] = 3
 PLYNX_VERSION: Final[str] = __version__
 
-SCHEMA_SQL: Final[str] = """
+STAGE_GATES_SQL: Final[str] = """
+CREATE TABLE stage_gates (
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, stage_id TEXT NOT NULL,
+  occurrence_id TEXT NOT NULL, fields_json TEXT NOT NULL DEFAULT '[]',
+  kind TEXT NOT NULL DEFAULT 'approval' CHECK (kind IN ('input','approval')),
+  status TEXT NOT NULL CHECK (status IN ('WAITING','APPROVED')),
+  created_at REAL NOT NULL, decided_at REAL, PRIMARY KEY (run_id, stage_id, kind)
+);
+"""
+
+SCHEMA_SQL: Final[str] = (
+    """
 CREATE TABLE runs (
   id TEXT PRIMARY KEY, workflow_path TEXT NOT NULL, workflow_sha256 TEXT NOT NULL,
   status TEXT NOT NULL, run_inputs_json TEXT NOT NULL DEFAULT '{}',
+  input_review_mode TEXT NOT NULL DEFAULT 'missing', input_sources_json TEXT NOT NULL DEFAULT '{}',
   owner_pid INTEGER, cancel_requested INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0,
   created_at REAL NOT NULL, started_at REAL, finished_at REAL, error TEXT
 );
@@ -60,21 +76,54 @@ CREATE TABLE checkpoints (
   answer TEXT, created_at REAL NOT NULL, answered_at REAL,
   PRIMARY KEY (run_id, node_id, checkpoint_id)
 );
-CREATE TABLE stage_gates (
-  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, stage_id TEXT NOT NULL,
-  kind TEXT NOT NULL DEFAULT 'approval' CHECK (kind IN ('input','approval')),
-  status TEXT NOT NULL CHECK (status IN ('WAITING','APPROVED')),
-  created_at REAL NOT NULL, decided_at REAL, PRIMARY KEY (run_id, stage_id, kind)
-);
+"""
+    + STAGE_GATES_SQL
+    + """
+CREATE UNIQUE INDEX idx_gate_occurrence ON stage_gates (occurrence_id);
 CREATE TABLE cache_index (
   cache_key TEXT PRIMARY KEY, result_json TEXT NOT NULL,
   created_at REAL NOT NULL, last_accessed_at REAL NOT NULL
 );
 """
+)
+
+
+def _upgrade_store(conn: sqlite3.Connection) -> None:
+    def columns(table: str) -> set[str]:
+        return {str(row["name"]) for row in conn.execute(f"PRAGMA table_info({table})")}
+
+    if "questions_json" not in columns("checkpoints"):
+        conn.execute("ALTER TABLE checkpoints ADD COLUMN questions_json TEXT")
+    if "warnings_json" not in columns("node_runs"):
+        conn.execute("ALTER TABLE node_runs ADD COLUMN warnings_json TEXT")
+    if "input_review_mode" not in columns("runs"):
+        conn.execute(
+            "ALTER TABLE runs ADD COLUMN input_review_mode TEXT NOT NULL DEFAULT 'missing'"
+        )
+        conn.execute("ALTER TABLE runs ADD COLUMN input_sources_json TEXT NOT NULL DEFAULT '{}'")
+    gate_columns = columns("stage_gates")
+    if "occurrence_id" not in gate_columns:
+        # Rebuild the original two-column primary key so both gate kinds can coexist.
+        kind = "kind" if "kind" in gate_columns else "'approval'"
+        conn.execute("ALTER TABLE stage_gates RENAME TO old_stage_gates")
+        conn.execute(STAGE_GATES_SQL)
+        conn.execute(f"""
+            INSERT INTO stage_gates (run_id, stage_id, kind, status, created_at, decided_at, occurrence_id)
+            SELECT run_id, stage_id, {kind}, status, created_at, decided_at, lower(hex(randomblob(16)))
+            FROM old_stage_gates
+        """)
+        conn.execute("DROP TABLE old_stage_gates")
+    conn.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_gate_occurrence ON stage_gates (occurrence_id)"
+    )
 
 
 class StoreError(RuntimeError):
     """Base error raised by ``RunStore``."""
+
+
+class StageOccurrenceConflict(StoreError):
+    """A stage launch form was already submitted."""
 
 
 class StoreVersionError(StoreError):
@@ -175,46 +224,13 @@ class RunStore:
                         if cleaned:
                             conn.execute(cleaned)
                     conn.execute(f"PRAGMA user_version = {USER_VERSION};")
-                elif version not in (1, USER_VERSION):
+                elif version not in (1, 2, USER_VERSION):
                     raise StoreVersionError(
                         f"Unknown database version {version}: delete `.plynx/plynx.db`"
                     )
-                else:
-                    if version == 1:
-                        # v1 -> v2: batch checkpoint questions and per-node warnings.
-                        cp_cols = {
-                            str(r["name"])
-                            for r in conn.execute("PRAGMA table_info(checkpoints);").fetchall()
-                        }
-                        if cp_cols and "questions_json" not in cp_cols:
-                            conn.execute("ALTER TABLE checkpoints ADD COLUMN questions_json TEXT;")
-                        node_cols = {
-                            str(r["name"])
-                            for r in conn.execute("PRAGMA table_info(node_runs);").fetchall()
-                        }
-                        if node_cols and "warnings_json" not in node_cols:
-                            conn.execute("ALTER TABLE node_runs ADD COLUMN warnings_json TEXT;")
-                        conn.execute(f"PRAGMA user_version = {USER_VERSION};")
-                    else:
-                        node_cols = {
-                            str(r["name"])
-                            for r in conn.execute("PRAGMA table_info(node_runs);").fetchall()
-                        }
-                        if node_cols and "warnings_json" not in node_cols:
-                            conn.execute("ALTER TABLE node_runs ADD COLUMN warnings_json TEXT;")
-                    cols = {
-                        str(r["name"])
-                        for r in conn.execute("PRAGMA table_info(stage_gates);").fetchall()
-                    }
-                    if cols and "kind" not in cols:
-                        conn.execute(
-                            "ALTER TABLE stage_gates ADD COLUMN kind TEXT NOT NULL DEFAULT 'approval';"
-                        )
-                    if cols:
-                        conn.execute(
-                            "CREATE UNIQUE INDEX IF NOT EXISTS idx_stage_gates_run_stage_kind "
-                            "ON stage_gates (run_id, stage_id, kind);"
-                        )
+                elif version < USER_VERSION:
+                    _upgrade_store(conn)
+                    conn.execute(f"PRAGMA user_version = {USER_VERSION}")
                 conn.execute("COMMIT;")
             except BaseException:
                 conn.execute("ROLLBACK;")
@@ -239,6 +255,10 @@ class RunStore:
         workflow_bytes: bytes,
         node_ids: Sequence[str],
         run_inputs: Mapping[str, Any] | None = None,
+        input_review_mode: InputReviewMode = "missing",
+        input_sources: Mapping[str, InputSource] | None = None,
+        reviewed_stage: StageFields | None = None,
+        occurrence_id: str | None = None,
         owner_pid: int | None = None,
         run_id: str | None = None,
         layout_bytes: bytes | None = None,
@@ -253,36 +273,6 @@ class RunStore:
         inputs_dict = dict(run_inputs) if run_inputs is not None else {}
         inputs_json = json.dumps(inputs_dict, ensure_ascii=False, sort_keys=True)
 
-        rdir = self.run_dir(resolved_run_id)
-        (rdir / "logs").mkdir(parents=True, exist_ok=True)
-        for nid in node_ids:
-            ndir = self.node_dir(resolved_run_id, nid)
-            (ndir / "inputs").mkdir(parents=True, exist_ok=True)
-            (ndir / "workdir").mkdir(parents=True, exist_ok=True)
-
-        atomic_write_bytes(rdir / "workflow.snapshot.yaml", workflow_bytes)
-        atomic_write_bytes(rdir / ".workflow.baseline.yaml", workflow_bytes)
-        atomic_write_bytes(rdir / ".workflow.accepted.yaml", workflow_bytes)
-        if layout_bytes is not None:
-            atomic_write_bytes(rdir / "layout.snapshot.json", layout_bytes)
-
-        manifest = {
-            "schema": 1,
-            "run_id": resolved_run_id,
-            "workflow_path": workflow_path,
-            "workflow_sha256": workflow_sha256,
-            "plynx_version": PLYNX_VERSION,
-            "created_at": now,
-            "run_inputs": inputs_dict,
-        }
-        atomic_write_text(
-            rdir / "run_manifest.json",
-            json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
-        )
-        events_path = rdir / "events.jsonl"
-        if not events_path.exists():
-            events_path.touch()
-
         started_at = now if status == RunStatus.RUNNING else None
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE;")
@@ -291,8 +281,8 @@ class RunStore:
                     """
                     INSERT INTO runs (
                       id, workflow_path, workflow_sha256, status, run_inputs_json,
-                      owner_pid, cancel_requested, pinned, created_at, started_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
+                      input_review_mode, input_sources_json, owner_pid, cancel_requested, pinned, created_at, started_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
                     """,
                     (
                         resolved_run_id,
@@ -300,11 +290,31 @@ class RunStore:
                         workflow_sha256,
                         status.value,
                         inputs_json,
+                        input_review_mode,
+                        json.dumps(input_sources or {}),
                         pid,
                         now,
                         started_at,
                     ),
                 )
+                if reviewed_stage is not None:
+                    receipt = conn.execute(
+                        """
+                        INSERT INTO stage_gates (run_id, stage_id, kind, occurrence_id, fields_json, status, created_at, decided_at)
+                        VALUES (?, ?, 'input', ?, ?, 'APPROVED', ?, ?)
+                        ON CONFLICT(occurrence_id) DO NOTHING
+                    """,
+                        (
+                            resolved_run_id,
+                            reviewed_stage.stage_id,
+                            occurrence_id,
+                            json.dumps([field.model_dump() for field in reviewed_stage.inputs]),
+                            now,
+                            now,
+                        ),
+                    )
+                    if not receipt.rowcount:
+                        raise StageOccurrenceConflict("This launch form has already started a run")
                 for nid in node_ids:
                     conn.execute(
                         """
@@ -313,6 +323,38 @@ class RunStore:
                         """,
                         (resolved_run_id, nid, NodeStatus.PENDING.value),
                     )
+                rdir = self.run_dir(resolved_run_id)
+                (rdir / "logs").mkdir(parents=True, exist_ok=True)
+                for nid in node_ids:
+                    ndir = self.node_dir(resolved_run_id, nid)
+                    (ndir / "inputs").mkdir(parents=True, exist_ok=True)
+                    (ndir / "workdir").mkdir(parents=True, exist_ok=True)
+
+                atomic_write_bytes(rdir / "workflow.snapshot.yaml", workflow_bytes)
+                atomic_write_bytes(rdir / ".workflow.baseline.yaml", workflow_bytes)
+                atomic_write_bytes(rdir / ".workflow.accepted.yaml", workflow_bytes)
+                if layout_bytes is not None:
+                    atomic_write_bytes(rdir / "layout.snapshot.json", layout_bytes)
+
+                manifest = {
+                    "schema": 1,
+                    "run_id": resolved_run_id,
+                    "workflow_path": workflow_path,
+                    "workflow_sha256": workflow_sha256,
+                    "plynx_version": PLYNX_VERSION,
+                    "created_at": now,
+                    "run_inputs": inputs_dict,
+                    "input_review_mode": input_review_mode,
+                    "input_sources": dict(input_sources or {}),
+                }
+                atomic_write_text(
+                    rdir / "run_manifest.json",
+                    json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
+                )
+                events_path = rdir / "events.jsonl"
+                if not events_path.exists():
+                    events_path.touch()
+
                 conn.execute("COMMIT;")
             except BaseException:
                 conn.execute("ROLLBACK;")
@@ -500,6 +542,11 @@ class RunStore:
                             f"Run {run_id!r} is currently owned by live process PID {existing_pid}"
                         )
 
+                if current_status == RunStatus.CANCELED:
+                    conn.execute(
+                        "UPDATE stage_gates SET occurrence_id = lower(hex(randomblob(16))), created_at = ? WHERE run_id = ? AND status = 'WAITING'",
+                        (now, run_id),
+                    )
                 conn.execute(
                     """
                     UPDATE runs
@@ -741,6 +788,7 @@ class RunStore:
         stage_id: str,
         *,
         kind: StageGateKind = StageGateKind.APPROVAL,
+        fields: Sequence[StageInputField] = (),
         created_at: float | None = None,
     ) -> StageGateState:
         """Create a ``WAITING`` stage gate row for ``(run_id, stage_id, kind)``."""
@@ -748,20 +796,22 @@ class RunStore:
         with self._connect() as conn:
             conn.execute(
                 """
-                INSERT INTO stage_gates (run_id, stage_id, kind, status, created_at, decided_at)
-                VALUES (?, ?, ?, 'WAITING', ?, NULL)
-                ON CONFLICT(run_id, stage_id, kind) DO UPDATE SET
-                  status = 'WAITING', decided_at = NULL
+                INSERT INTO stage_gates (run_id, stage_id, kind, occurrence_id, fields_json, status, created_at)
+                VALUES (?, ?, ?, ?, ?, 'WAITING', ?)
+                ON CONFLICT(run_id, stage_id, kind) DO NOTHING
                 """,
-                (run_id, stage_id, kind.value, now),
+                (
+                    run_id,
+                    stage_id,
+                    kind.value,
+                    secrets.token_hex(16),
+                    json.dumps([f.model_dump() for f in fields]),
+                    now,
+                ),
             )
-        return StageGateState(
-            stage_id=stage_id,
-            kind=kind,
-            status=StageGateStatus.WAITING,
-            created_at=now,
-            decided_at=None,
-        )
+        gate = self.get_stage_gate(run_id, stage_id, kind=kind)
+        assert gate is not None
+        return gate
 
     def update_run_inputs(
         self,
@@ -770,68 +820,70 @@ class RunStore:
     ) -> dict[str, Any]:
         """Merge ``new_inputs`` into the run's ``run_inputs_json`` and update the manifest."""
         with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
-                row = conn.execute(
-                    "SELECT run_inputs_json FROM runs WHERE id = ?",
-                    (run_id,),
-                ).fetchone()
-                if row is None:
-                    raise RunNotFoundError(f"Run {run_id!r} not found")
-                existing: dict[str, Any] = json.loads(str(row["run_inputs_json"] or "{}"))
-                existing.update(new_inputs)
-                merged_json = json.dumps(existing, ensure_ascii=False, sort_keys=True)
-                conn.execute(
-                    "UPDATE runs SET run_inputs_json = ? WHERE id = ?",
-                    (merged_json, run_id),
-                )
-                conn.execute("COMMIT;")
-            except BaseException:
-                conn.execute("ROLLBACK;")
-                raise
+            conn.execute("BEGIN IMMEDIATE")
+            values = self._merge_run_inputs(conn, run_id, new_inputs, {})
+            conn.commit()
+            return values
+
+    def _merge_run_inputs(
+        self,
+        conn: sqlite3.Connection,
+        run_id: str,
+        inputs: Mapping[str, Any],
+        sources: Mapping[str, InputSource],
+    ) -> dict[str, Any]:
+        row = conn.execute(
+            "SELECT run_inputs_json, input_sources_json FROM runs WHERE id = ?", (run_id,)
+        ).fetchone()
+        if row is None:
+            raise RunNotFoundError(f"Run {run_id!r} not found")
+        values: dict[str, Any] = json.loads(row["run_inputs_json"])
+        origins = json.loads(row["input_sources_json"])
+        values.update(inputs)
+        origins.update(sources)
+        conn.execute(
+            "UPDATE runs SET run_inputs_json = ?, input_sources_json = ? WHERE id = ?",
+            (json.dumps(values), json.dumps(origins), run_id),
+        )
         manifest_path = self.run_dir(run_id) / "run_manifest.json"
         if manifest_path.is_file():
-            try:
-                manifest_data = json.loads(manifest_path.read_text(encoding="utf-8"))
-                manifest_data["run_inputs"] = existing
-                atomic_write_text(
-                    manifest_path,
-                    json.dumps(manifest_data, indent=2, ensure_ascii=False) + "\n",
-                )
-            except Exception:
-                pass
-        return existing
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            manifest.update(run_inputs=values, input_sources=origins)
+            atomic_write_text(
+                manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
+            )
+        return values
 
     def approve_stage_gate(
         self,
         run_id: str,
         stage_id: str,
         *,
-        kind: StageGateKind | None = None,
-        decided_at: float | None = None,
+        kind: StageGateKind,
+        occurrence_id: str,
+        inputs: Mapping[str, Any] | None = None,
+        sources: Mapping[str, InputSource] | None = None,
     ) -> bool:
-        """Approve a ``WAITING`` stage gate. Returns True if transitioned to ``APPROVED``."""
-        now = time.time() if decided_at is None else decided_at
+        """Commit one answer and its effective values before the scheduler can dispatch."""
         with self._connect() as conn:
-            if kind is not None:
-                cursor = conn.execute(
-                    """
-                    UPDATE stage_gates
-                    SET status = 'APPROVED', decided_at = ?
-                    WHERE run_id = ? AND stage_id = ? AND kind = ? AND status = 'WAITING'
-                    """,
-                    (now, run_id, stage_id, kind.value),
-                )
-            else:
-                cursor = conn.execute(
-                    """
-                    UPDATE stage_gates
-                    SET status = 'APPROVED', decided_at = ?
-                    WHERE run_id = ? AND stage_id = ? AND status = 'WAITING'
-                    """,
-                    (now, run_id, stage_id),
-                )
-            return cursor.rowcount >= 1
+            conn.execute("BEGIN IMMEDIATE")
+            cursor = conn.execute(
+                """
+                UPDATE stage_gates SET status = 'APPROVED', decided_at = ?
+                WHERE run_id = ? AND stage_id = ? AND kind = ? AND occurrence_id = ?
+                  AND status = 'WAITING' AND EXISTS (
+                    SELECT 1 FROM runs WHERE id = ? AND cancel_requested = 0
+                      AND status IN ('RUNNING', 'WAITING_FOR_USER'))
+            """,
+                (time.time(), run_id, stage_id, kind.value, occurrence_id, run_id),
+            )
+            if cursor.rowcount != 1:
+                conn.rollback()
+                return False
+            if inputs:
+                self._merge_run_inputs(conn, run_id, inputs, sources or {})
+            conn.commit()
+        return True
 
     def get_stage_gate(
         self,
@@ -845,7 +897,7 @@ class RunStore:
             if kind is not None:
                 row = conn.execute(
                     """
-                    SELECT stage_id, kind, status, created_at, decided_at
+                    SELECT *
                     FROM stage_gates
                     WHERE run_id = ? AND stage_id = ? AND kind = ?
                     """,
@@ -854,7 +906,7 @@ class RunStore:
             else:
                 row = conn.execute(
                     """
-                    SELECT stage_id, kind, status, created_at, decided_at
+                    SELECT *
                     FROM stage_gates
                     WHERE run_id = ? AND stage_id = ?
                     ORDER BY
@@ -867,36 +919,21 @@ class RunStore:
                 ).fetchone()
         if row is None:
             return None
-        return StageGateState(
-            stage_id=str(row["stage_id"]),
-            kind=StageGateKind(str(row["kind"])),
-            status=StageGateStatus(str(row["status"])),
-            created_at=float(row["created_at"]),
-            decided_at=row["decided_at"],
-        )
+        return _row_to_gate(row)
 
     def list_stage_gates(self, run_id: str) -> list[StageGateState]:
         """Return all stage gate rows (both ``input`` and ``approval``) for ``run_id``."""
         with self._connect() as conn:
             rows = conn.execute(
                 """
-                SELECT stage_id, kind, status, created_at, decided_at
+                SELECT *
                 FROM stage_gates
                 WHERE run_id = ?
                 ORDER BY created_at, stage_id, kind
                 """,
                 (run_id,),
             ).fetchall()
-        return [
-            StageGateState(
-                stage_id=str(r["stage_id"]),
-                kind=StageGateKind(str(r["kind"])),
-                status=StageGateStatus(str(r["status"])),
-                created_at=float(r["created_at"]),
-                decided_at=r["decided_at"],
-            )
-            for r in rows
-        ]
+        return [_row_to_gate(row) for row in rows]
 
     def get_run_status(self, run_id: str) -> RunStatus | None:
         """Return the current ``RunStatus`` for ``run_id`` without loading snapshots."""
@@ -948,13 +985,7 @@ class RunStore:
         stage_gates: dict[str, StageGateState] = {}
         for r in gate_rows:
             sid = str(r["stage_id"])
-            gate = StageGateState(
-                stage_id=sid,
-                kind=StageGateKind(str(r["kind"])),
-                status=StageGateStatus(str(r["status"])),
-                created_at=float(r["created_at"]),
-                decided_at=r["decided_at"],
-            )
+            gate = _row_to_gate(r)
             existing_gate = stage_gates.get(sid)
             if (
                 existing_gate is None
@@ -992,6 +1023,8 @@ class RunStore:
             workflow_path=str(run_row["workflow_path"]),
             workflow_sha256=str(run_row["workflow_sha256"]),
             status=RunStatus(str(run_row["status"])),
+            input_review_mode=run_row["input_review_mode"],
+            input_sources=json.loads(run_row["input_sources_json"]),
             run_inputs=run_inputs if isinstance(run_inputs, dict) else {},
             owner_pid=run_row["owner_pid"],
             cancel_requested=bool(run_row["cancel_requested"]),
@@ -1147,6 +1180,18 @@ def _load_checkpoint_graph_patch(
             except Exception:
                 return None
     return None
+
+
+def _row_to_gate(row: sqlite3.Row) -> StageGateState:
+    return StageGateState(
+        stage_id=row["stage_id"],
+        kind=row["kind"],
+        occurrence_id=row["occurrence_id"],
+        fields=json.loads(row["fields_json"]),
+        status=row["status"],
+        created_at=row["created_at"],
+        decided_at=row["decided_at"],
+    )
 
 
 def _row_to_checkpoint(row: sqlite3.Row, *, node_dir: Path | None = None) -> CheckpointState:

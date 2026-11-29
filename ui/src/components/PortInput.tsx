@@ -35,6 +35,7 @@ export interface PortInputProps {
   allowListEditor?: boolean;
   /** Show drag-and-drop upload zone for file inputs (used in run/stage forms). */
   fileDropZone?: boolean;
+  onUploadChange?: (delta: number) => void;
 }
 
 function getFileAccept(media?: string | null): string | undefined {
@@ -65,6 +66,7 @@ export function PortInput({
   showPresets = !compact,
   allowListEditor = !compact,
   fileDropZone = false,
+  onUploadChange,
 }: PortInputProps) {
   const effectiveTestId = testId ?? `port-input-${port.name}`;
   const [multiline, setMultiline] = useState<boolean>(
@@ -114,6 +116,7 @@ export function PortInput({
   const handleUpload = async (file: File) => {
     try {
       setUploading(true);
+      onUploadChange?.(1);
       setUploadError(null);
       setUploadedFileName(file.name);
       const res = await uploadFile(file);
@@ -122,6 +125,7 @@ export function PortInput({
       setUploadError(err instanceof Error ? err.message : String(err));
     } finally {
       setUploading(false);
+      onUploadChange?.(-1);
     }
   };
 

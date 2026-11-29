@@ -52,6 +52,10 @@ class RunStatus(StrEnum):
     CANCELED = "CANCELED"
 
 
+InputReviewMode = Literal["missing", "review"]
+InputSource = Literal["cli", "api", "stage", "default"]
+
+
 class StageGateStatus(StrEnum):
     """Stage gate approval statuses (PROTOCOL.md section 7)."""
 
@@ -165,6 +169,8 @@ class StageGateState(BaseModel):
 
     stage_id: str
     kind: StageGateKind = StageGateKind.APPROVAL
+    occurrence_id: str
+    fields: list[StageInputField] = Field(default_factory=list)
     status: StageGateStatus
     created_at: float
     decided_at: float | None = None
@@ -226,6 +232,8 @@ class RunState(BaseModel):
     workflow_path: str
     workflow_sha256: str
     status: RunStatus
+    input_review_mode: InputReviewMode = "missing"
+    input_sources: dict[str, InputSource] = Field(default_factory=dict)
     run_inputs: dict[str, Any] = Field(default_factory=dict)
     owner_pid: int | None = None
     cancel_requested: bool = False
@@ -304,6 +312,8 @@ class StageApprovalData(BaseModel):
     run_id: str
     stage_id: str
     title: str
+    occurrence_id: str | None = None
+    fields: list[StageInputField] = Field(default_factory=list)
     kind: StageGateKind = StageGateKind.APPROVAL
 
 
@@ -314,6 +324,7 @@ class StageResolvedData(BaseModel):
 
     run_id: str
     stage_id: str
+    occurrence_id: str | None = None
     kind: StageGateKind = StageGateKind.APPROVAL
 
 
@@ -437,6 +448,7 @@ class InputPortSpec(BaseModel):
     min: int | float | None = None
     max: int | float | None = None
     step: int | float | None = None
+    nullable: bool = False
     required: bool = True
     default: Any = None
     description: str | None = None
@@ -583,6 +595,9 @@ class CreateRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     workflow_path: str
+    input_review_mode: InputReviewMode = "missing"
+    reviewed_stage: str | None = None
+    occurrence_id: str | None = Field(default=None, min_length=1, max_length=128)
     inputs: dict[str, Any] = Field(default_factory=dict)
     no_cache: bool = False
     agent_provider: AgentProvider | None = None
@@ -664,7 +679,7 @@ class StageApproveRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    inputs: dict[str, Any] = Field(default_factory=dict)
+    occurrence_id: str
 
 
 class StageInputsRequest(BaseModel):
@@ -672,6 +687,7 @@ class StageInputsRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    occurrence_id: str
     inputs: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -731,6 +747,7 @@ class ApiErrorDetail(BaseModel):
 
     code: str
     message: str
+    fields: dict[str, str] | None = None
 
 
 class ApiErrorResponse(BaseModel):

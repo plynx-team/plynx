@@ -1734,7 +1734,6 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
         workflow={workflow}
         layout={layout}
         ops={ops}
-        opsMap={opsMap}
         showUnsavedRunConfirm={showUnsavedRunConfirm}
         onCloseUnsavedRunConfirm={() => setShowUnsavedRunConfirm(false)}
         onRunWithoutSaving={() => {

@@ -40,6 +40,8 @@ const mockRunState: RunState = {
   workflow_path: "workflows/diamond.yaml",
   workflow_sha256: "hash",
   status: "RUNNING",
+  input_review_mode: "missing" as const,
+  input_sources: {},
   run_inputs: {},
   cancel_requested: false,
   pinned: false,
@@ -74,6 +76,8 @@ const mockRunState: RunState = {
   stage_gates: {
     s2: {
       stage_id: "s2",
+      occurrence_id: "approval-id",
+      fields: [],
       kind: "approval",
       status: "WAITING",
       created_at: 1700000000,

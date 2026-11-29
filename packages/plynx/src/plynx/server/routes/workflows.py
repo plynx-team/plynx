@@ -265,7 +265,12 @@ async def get_workflow_stage_fields(path: str, state: ServerStateDep) -> Any:
     result = await _read_workflow(path, state)
     if isinstance(result, JSONResponse):
         return result
-    _, workflow = result
+    return await describe_stage_fields(ValidateWorkflowRequest(workflow=result[1]), state)
+
+
+@router.post("/workflows/stage-fields", response_model=list[StageFields])
+async def describe_stage_fields(body: ValidateWorkflowRequest, state: ServerStateDep) -> Any:
+    workflow = body.workflow
     issues = await asyncio.to_thread(validate_workflow, workflow, state.registry)
     errors = [issue.message for issue in issues if issue.severity == "error"]
     if errors:

@@ -96,7 +96,7 @@ nodes:
 Rules:
 - `nodes` is a top-level mapping of node IDs (`^[a-z][a-z0-9_]*$`). Never nest `nodes:` inside `stages:`.
 - `stages` is an optional top-level mapping (`stage_id: { title?, require_approval?, inputs?, outputs?, validator? }`). Edges must stay in the same stage or point to a later stage.
-- Stage `inputs` and `outputs` are ordered lists of `{ ref: "$node.port", label?: str }`. Use `inputs` for unbound same-stage inputs you want to expose, including optional ports, and `outputs` for results you want to feature. Give fields labels that describe their purpose in the workflow. A label defaults to the port name.
+- Stage `inputs` and `outputs` are ordered lists of `{ ref: "$node.port", label?: str }`. Use `inputs` for unbound same-stage inputs you want to expose, including optional ports, and `outputs` for results you want to feature. Give fields labels that describe their purpose in the workflow. A label defaults to the port name. Interactive runs review these inputs at stage start. Unattended runs use supplied values and Python defaults.
 - `stages.<stage_id>.validator` attaches a `StageValidatorOp` (such as `standard_io/agent:StageSupervisor`) materialized as reserved node `__stage_validator__<stage_id>`:
   - `mode`: `on_anomaly` (default; 0 ms skip unless a stage node calls `self.warn()` or fails), `on_failure`, or `always`.
   - `allow_graph_edits`: `confirm` (default; pauses for human `[Approve Patch / Reject]`), `auto`, or `forbidden`.

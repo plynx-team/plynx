@@ -184,7 +184,7 @@ describe("applyRunEvent reducer", () => {
       seq: 1,
       ts: 10,
       type: "stage_approval",
-      data: { run_id: "r1", stage_id: "ask", title: "1. Ask", kind: "input" },
+      data: { run_id: "r1", stage_id: "ask", title: "1. Ask", fields: [], kind: "input", occurrence_id: "first" },
     });
     expect(state.stage_gates.ask.status).toBe("WAITING");
     expect(state.stage_gates.ask.kind).toBe("input");
@@ -193,7 +193,7 @@ describe("applyRunEvent reducer", () => {
       seq: 2,
       ts: 20,
       type: "stage_resolved",
-      data: { run_id: "r1", stage_id: "ask", kind: "input" },
+      data: { run_id: "r1", stage_id: "ask", kind: "input", occurrence_id: "first" },
     });
     expect(state.stage_gates.ask.status).toBe("APPROVED");
     expect(state.stage_gates.ask.kind).toBe("input");
@@ -204,16 +204,20 @@ describe("applyRunEvent reducer", () => {
       seq: 3,
       ts: 30,
       type: "stage_approval",
-      data: { run_id: "r1", stage_id: "ask", title: "1. Ask", kind: "approval" },
+      data: { run_id: "r1", stage_id: "ask", title: "1. Ask", fields: [], kind: "approval", occurrence_id: "end" },
     });
     expect(state.stage_gates.ask.status).toBe("WAITING");
     expect(state.stage_gates.ask.kind).toBe("approval");
 
+    expect(applyRunEvent(state, {
+      seq: 2, ts: 20, type: "stage_resolved",
+      data: {run_id: "r1", stage_id: "ask", kind: "input", occurrence_id: "first"},
+    })).toBe(state);
     state = applyRunEvent(state, {
       seq: 4,
       ts: 40,
       type: "stage_resolved",
-      data: { run_id: "r1", stage_id: "ask", kind: "approval" },
+      data: { run_id: "r1", stage_id: "ask", kind: "approval", occurrence_id: "end" },
     });
     expect(state.stage_gates.ask.status).toBe("APPROVED");
     expect(state.stage_gates.ask.kind).toBe("approval");

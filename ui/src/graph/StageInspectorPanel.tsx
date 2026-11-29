@@ -32,6 +32,7 @@ const FALLBACK_VALIDATOR_PORTS: ReadonlyArray<InputPortSpec> = [
     name: "prompt_file",
     type: "file",
     media: "text/markdown",
+    nullable: true,
     required: false,
     default: null,
     description: "Optional Markdown file with domain instructions.",
@@ -39,6 +40,7 @@ const FALLBACK_VALIDATOR_PORTS: ReadonlyArray<InputPortSpec> = [
   {
     name: "prompt",
     type: "str",
+    nullable: false,
     required: false,
     default: "",
     description: "Inline domain instructions.",
@@ -47,6 +49,7 @@ const FALLBACK_VALIDATOR_PORTS: ReadonlyArray<InputPortSpec> = [
     name: "provider",
     type: "str",
     options: [...AGENT_PROVIDER_OPTIONS],
+    nullable: false,
     required: false,
     default: "default",
     description: "Coding agent CLI provider.",
@@ -54,6 +57,7 @@ const FALLBACK_VALIDATOR_PORTS: ReadonlyArray<InputPortSpec> = [
   {
     name: "model",
     type: "str",
+    nullable: false,
     required: false,
     default: "",
     description: "Optional model identifier override.",
