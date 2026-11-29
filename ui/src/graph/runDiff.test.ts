@@ -8,6 +8,8 @@ function makeBaseRun(snapshot: Workflow, runInputs: Record<string, unknown> = {}
     workflow_path: "workflows/demo.yaml",
     workflow_sha256: "sha123",
     status: "SUCCESS",
+    decisions: [],
+    recorded_ports: [],
     input_review_mode: "missing" as const,
     input_sources: {},
     run_inputs: runInputs,

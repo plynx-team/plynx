@@ -127,7 +127,7 @@ def test_stage_gate_pauses_whole_stage_and_blocks_next_stage_until_approved(
             store.approve_stage_gate(
                 run_id, "prepare", kind=gate.kind, occurrence_id=gate.occurrence_id
             )
-            is False
+            is True
         )
 
         final_state = await run_task

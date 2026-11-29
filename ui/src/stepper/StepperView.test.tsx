@@ -40,6 +40,8 @@ const mockRunState: RunState = {
   workflow_path: "workflows/diamond.yaml",
   workflow_sha256: "hash",
   status: "RUNNING",
+  decisions: [],
+  recorded_ports: [],
   input_review_mode: "missing" as const,
   input_sources: {},
   run_inputs: {},

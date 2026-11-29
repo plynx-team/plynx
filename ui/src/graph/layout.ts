@@ -12,6 +12,7 @@ import type {
   Workflow,
   WorkflowLayout,
 } from "../api/types.gen";
+import { includeRecordedPorts } from "./recordedPorts";
 import type { WorkflowRunDiff } from "./runDiff";
 import {
   extractNodeRef,
@@ -731,6 +732,8 @@ export function buildGraphElements(
       const absPos = absolutePositions[nodeId];
       const isSnapshotOnly = !workflow.nodes?.[nodeId];
 
+      const records = runState && (readOnly || isSnapshotOnly) ? runState.recorded_ports?.filter(p => p.node_id === nodeId) ?? [] : undefined;
+      if (records) includeRecordedPorts(ports, records);
       childNodes.push({
         id: nodeId,
         type: "workflowNode",
@@ -751,6 +754,7 @@ export function buildGraphElements(
           spec,
           opEntry,
           nodeState,
+          records,
           nodeDiff: runDiff?.nodes?.[nodeId],
           inputs: ports.inputs,
           outputs: ports.outputs,

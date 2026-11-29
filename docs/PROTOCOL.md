@@ -386,14 +386,14 @@ cache_key = sha256("\n".join([
 
 ## 7. SQLite (`.plynx/plynx.db`)
 
-Pragmas on every connection: `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`. The current schema has `PRAGMA user_version = 3`. Versions 1 and 2 upgrade in place. Existing runs use `missing` mode. Existing gates receive occurrence IDs and retain their decisions. Older runs can lack input source information.
+Pragmas on every connection: `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`. The current schema has `PRAGMA user_version = 4`. Versions 1 through 3 upgrade in place. Runs that predate review mode use `missing`. Migration preserves existing gate IDs and assigns IDs to older gates.
 
 ```sql
 CREATE TABLE runs (
   id TEXT PRIMARY KEY, workflow_path TEXT NOT NULL, workflow_sha256 TEXT NOT NULL,
   status TEXT NOT NULL, run_inputs_json TEXT NOT NULL DEFAULT '{}',
   input_review_mode TEXT NOT NULL DEFAULT 'missing', input_sources_json TEXT NOT NULL DEFAULT '{}',
-  owner_pid INTEGER, cancel_requested INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0,
+  launch_hash TEXT, owner_pid INTEGER, cancel_requested INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0,
   created_at REAL NOT NULL, started_at REAL, finished_at REAL, error TEXT
 );
 CREATE TABLE node_runs (
@@ -405,7 +405,7 @@ CREATE TABLE node_runs (
 );
 CREATE TABLE checkpoints (
   run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, node_id TEXT NOT NULL,
-  checkpoint_id TEXT NOT NULL, question TEXT NOT NULL, options_json TEXT, allow_freeform INTEGER NOT NULL DEFAULT 0,
+  checkpoint_id TEXT NOT NULL, occurrence_id TEXT NOT NULL, question TEXT NOT NULL, options_json TEXT, allow_freeform INTEGER NOT NULL DEFAULT 0,
   questions_json TEXT,
   answer TEXT, created_at REAL NOT NULL, answered_at REAL,
   PRIMARY KEY (run_id, node_id, checkpoint_id)
@@ -418,6 +418,13 @@ CREATE TABLE stage_gates (
   created_at REAL NOT NULL, decided_at REAL, PRIMARY KEY (run_id, stage_id, kind)
 );
 CREATE UNIQUE INDEX idx_gate_occurrence ON stage_gates (occurrence_id);
+CREATE TABLE decisions (
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  sequence INTEGER NOT NULL, occurrence_id TEXT NOT NULL, kind TEXT NOT NULL,
+  request_json TEXT NOT NULL, outcome TEXT NOT NULL, answer_json TEXT,
+  source TEXT, input_sources_json TEXT, decided_at REAL, submission_hash TEXT,
+  PRIMARY KEY (run_id, sequence), UNIQUE (run_id, kind, occurrence_id)
+);
 CREATE TABLE cache_index (
   cache_key TEXT PRIMARY KEY, result_json TEXT NOT NULL, created_at REAL NOT NULL, last_accessed_at REAL NOT NULL
 );
@@ -426,9 +433,15 @@ CREATE TABLE cache_index (
 Gate kinds:
 - `approval`: Opened when all nodes in a stage with `require_approval: true` reach `SUCCESS`. Pauses execution before any later stage begins. Approved via `POST /runs/{id}/stages/{stage_id}/approve` (or terminal prompt).
 - `input`: The run persists `input_review_mode`. In `review` mode each eligible stage with editable fields waits for one submission. In `missing` mode (the API default), a stage waits only for absent required values. Both modes use supplied values and Python defaults. An empty stage form needs no gate.
-- Each open gate has an opaque `occurrence_id` scoped to its run, stage and kind. Read it from run state or the opening event and echo it to the matching endpoint. A closed, mismatched or canceled request returns 409. An invalid form returns 422 with `error.fields` keyed by `node.port`. The gate stays open and no values change.
+- Each open gate has an opaque `occurrence_id` scoped to its run, stage and kind. Read it from run state or the opening event and echo it to the matching endpoint. An identical retry returns the original receipt. A conflicting, mismatched or canceled request returns 409. An invalid form returns 422 with `error.fields` keyed by `node.port`. The gate stays open and no values change.
 
-An answer is written with `UPDATE checkpoints SET answer=?, answered_at=? WHERE ... AND answer IS NULL`. Zero rows changed means someone else answered first. `questions_json` is the JSON list of `CheckpointQuestion` objects (`NULL` for rows created before version 2). For a single-question checkpoint `answer` is the plain string. For a batch checkpoint `answer` is the JSON-encoded answer map.
+SQLite assigns each request a per-run sequence when it opens. The same write transaction saves the frozen form and its checkpoint or gate. Answering commits the resolution, answer and effective stage inputs together. A checkpoint keeps its SDK replay key `node_id.checkpoint_id`. Cancellation closes all open occurrences. Resume issues fresh IDs for canceled requests and preserves earlier answers. A superseded node's open checkpoint also closes.
+
+`GET /runs/{id}` returns `decisions` in request arrival order. Each entry has an occurrence ID, kind, owner, label, frozen questions or fields, creation time, decision time and outcome (`open`, `answered`, `canceled` or `superseded`). Single answers are strings, batches are keyed by question ID, approvals are `true`, and stage input answers map port keys to effective values. `source` identifies the submitting interface when known. `input_sources` preserves provenance for each stage value. SSE request and resolution events tell clients to refresh run state. Event sequence numbers and decision sequence numbers are independent.
+
+Migrated entries have `historical_detail: "partial"`. Migration orders surviving rows by their recorded creation time and breaks ties by kind and occurrence ID. It recovers fields, answers, and ownership from the stored rows and run snapshot where available. Unknown details are null or empty. A legacy approval can be retried when its recorded decision proves the same answer. Legacy input submissions without an original payload fingerprint cannot be verified as identical.
+
+The run-state response also includes `recorded_ports`. Each entry names a node, port and direction. The run's saved inputs supply `submitted` values. Materialized inputs and results, including cache hits, supply `consumed` and `produced` protocol values. A declared output with no result is `never_produced`. A completed node missing its result manifest has `unavailable` detail. A recorded file or directory whose content is missing from CAS is `cleaned_up` and retains its recorded digest. The projection reads run manifests and CAS metadata. Environment variables and logs are excluded.
 
 ## 8. Run directory
 
@@ -458,8 +471,8 @@ Blob store: `.plynx/cache/blobs/<first 2 hex>/<sha256>`, mode read-only. Link or
 |---|---|
 | `run_status` | `run_id`, `status`, `error?` |
 | `node_status` | `run_id`, `node_id`, `status`, `cache_hit`, `attempt`, `exit_code?`, `error?`, `warnings` |
-| `node_checkpoint` | `run_id`, `node_id`, `checkpoint_id`, `question`, `options`, `allow_freeform`, `questions` (list of `CheckpointQuestion`; `question` is a one-line summary for batch checkpoints), `graph_patch?` (`{ reason, add_nodes, rewire_inputs }` for patch-confirmation checkpoints) |
-| `checkpoint_resolved` | `run_id`, `node_id`, `checkpoint_id` |
+| `node_checkpoint` | `run_id`, `node_id`, `checkpoint_id`, `occurrence_id`, `question`, `options`, `allow_freeform`, `questions` (list of `CheckpointQuestion`; `question` is a one-line summary for batch checkpoints), `graph_patch?` (`{ reason, add_nodes, rewire_inputs }` for patch-confirmation checkpoints) |
+| `checkpoint_resolved` | `run_id`, `node_id`, `checkpoint_id`, `occurrence_id` |
 | `stage_approval` | `run_id`, `stage_id`, `title`, `occurrence_id`, `fields`, `kind` (`input`/`approval`) |
 | `stage_resolved` | `run_id`, `stage_id`, `occurrence_id`, `kind` (`input`/`approval`) |
 | `node_log` | `run_id`, `node_id`, `stream` (`stdout`/`stderr`), `offset`, `lines` |
@@ -485,10 +498,10 @@ SSE (`GET /api/v1/runs/{run_id}/stream`): frames `id: <seq>`, `event: <type>`, `
 | `POST /runs` | `{ workflow_path, workflow?: Workflow, layout?: WorkflowLayout, input_review_mode?: "missing" | "review", reviewed_stage?: str, occurrence_id?: str, inputs?: { "node.name": value }, no_cache?: bool, agent_provider?: AgentProvider, agent_model?: str, max_injected_nodes?: int }`, returns `{ run_id }` |
 | `GET /runs` | list runs, newest first, `?limit=50&cursor=...&workflow_path=...`, returns `{ runs: [...], next_cursor: ..., drift_alerts?: [...] }` |
 | `GET /runs/stats` | aggregated per-node execution stats & baseline drift alerts (`?workflow_path=...`), returns `{ total_runs, nodes: [...], drift_alerts: [...] }` (`RunStatsResponse`) |
-| `GET /runs/{id}` | full state: run, nodes, open checkpoints (including `graph_patch` when applicable), stage gates, run inputs (`RunState`) |
+| `GET /runs/{id}` | full state: run, nodes, open checkpoints (including `graph_patch` when applicable), stage gates, run inputs, ordered decisions and recorded ports (`RunState`) |
 | `POST /runs/{id}/cancel` | request cancel |
 | `POST /runs/{id}/resume` | take ownership and continue run, returns `{ run_id }` |
-| `POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer` | `{ answer: string }` for a single-question checkpoint, or `{ answers: { "<question_id>": string \| string[] } }` for a batch checkpoint. Send exactly one of the two. Invalid answers return `422 invalid_answer`. `RunState.checkpoints[]` carries `questions`, `answer`, and the decoded `answers` for batch checkpoints. |
+| `POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer` | `{ answer: string }` for a single-question checkpoint, or `{ answers: { "<question_id>": string \| string[] } }` for a batch checkpoint. Send exactly one answer shape and echo the checkpoint’s `occurrence_id`. Older clients can omit the ID for the first occurrence. After cancellation and resume the new ID is required. Invalid answers return `422 invalid_answer`. `RunState.checkpoints[]` carries `questions`, `answer`, and the decoded `answers` for batch checkpoints. |
 | `POST /runs/{id}/stages/{stage_id}/approve` | approve the end-of-stage gate with `{ occurrence_id }` |
 | `POST /runs/{id}/stages/{stage_id}/inputs` | submit deferred stage inputs (body `{ occurrence_id, inputs: { "node.name": value } }`) and resolve its `input` gate |
 | `GET /runs/{id}/stream` | SSE (section 9, supports `?last_event_id=N&initial_log_offset=N` or `Last-Event-ID` header) |
@@ -502,11 +515,11 @@ Server binds `127.0.0.1` (or loopback host). CORS allows only the Vite dev origi
 
 `StageFields` carries the registry port metadata (section 3) plus `ref`, `node_id`, `label`, and `source` on each field. Authored fields have `source: "declared"`. Inputs list those fields first (including optional ones and their Python defaults), then append unlisted, unbound required inputs in node declaration and Python signature order, followed by required validator inputs. Appended inputs have `source: "required"`. Outputs contain the authored list in order. These descriptions represent the workflow definition. Values from a particular run are available from the run and node APIs.
 
-A browser launch submits the first form with `input_review_mode: "review"`, `reviewed_stage` equal to the first stage ID, and a fresh client-generated `occurrence_id` (1–128 characters). Keep that ID when correcting errors or retrying the same form. Only first-stage editable keys are accepted in `inputs` on this request. The server validates before creating the run, records the review in the same transaction, and returns 409 if the ID already launched a run. A client can also create a review-mode run without a first-stage submission and answer the resulting gate.
+A browser launch submits the first form with `input_review_mode: "review"`, `reviewed_stage` equal to the first stage ID, and a fresh client-generated `occurrence_id` (1–128 characters). Keep that ID when correcting errors or retrying the same form. Only first-stage editable keys are accepted in `inputs` on this request. The server validates before creating the run, records the review in the same transaction, and returns the same run ID for an identical retry or 409 for a changed request. A client can also create a review-mode run without a first-stage submission and answer the resulting gate.
 
 On later input gates, use `stage_gates[stage_id].fields` in display order. Submit edited values keyed by `node.port`. Omitting a key keeps its supplied value or Python default. An absent required value is an error. An explicit JSON `null` requires a nullable port. Empty strings, zero and false are values. File inputs accept an uploaded path or an existing path, and directories accept an existing directory path. File and directory path defaults resolve against the workspace like literal paths. The SDK scalar size limit applies at submission. Validation errors preserve the upload for correction and retry. The run exposes effective values in `run_inputs` and their origins in `input_sources` (`cli`, `api`, `stage`, or `default`). Node input manifests record materialized file and directory references.
 
-The input and approval endpoints require the occurrence ID from the open request. Resuming an ordinary wait preserves it. Resuming a canceled run opens a fresh occurrence for each pending gate. A duplicate or stale answer returns 409. Checkpoints retain their own answer endpoint.
+The input and approval endpoints require the occurrence ID from the open request. Resuming an ordinary wait preserves it. Resuming a canceled run opens a fresh occurrence for each pending gate. An identical retry succeeds. A conflicting or stale answer returns 409. Checkpoints retain their own answer endpoint.
 
 For the example in section 2, `compose.inputs` contains `Suffix` (`$join.b`, default `" "`) followed by `a` (`$join.a`, required). `compose.outputs` contains `Message` (`$join.text`, `str`).
 

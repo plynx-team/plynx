@@ -244,6 +244,8 @@ describe("Phase 4 Stage Validator, Patch Diff, & Drift UI (FEAT-AGT-3)", () => {
       workflow_path: "workflows/demo.yaml",
       workflow_sha256: "sha",
       status: "WAITING_FOR_USER",
+      decisions: [],
+      recorded_ports: [],
       input_review_mode: "missing" as const,
       input_sources: {},
       run_inputs: {},
@@ -336,6 +338,8 @@ describe("Phase 4 Stage Validator, Patch Diff, & Drift UI (FEAT-AGT-3)", () => {
       workflow_path: "workflows/demo.yaml",
       workflow_sha256: "sha",
       status: "WAITING_FOR_USER",
+      decisions: [],
+      recorded_ports: [],
       input_review_mode: "missing" as const,
       input_sources: {},
       run_inputs: {},
@@ -423,6 +427,7 @@ describe("Phase 4 Stage Validator, Patch Diff, & Drift UI (FEAT-AGT-3)", () => {
         "__stage_validator__s1",
         "cp_patch_1",
         "Approve Patch",
+        undefined,
       );
       expect(onCheckpointAnswered).toHaveBeenCalledTimes(1);
     });
@@ -451,6 +456,8 @@ describe("Phase 4 Stage Validator, Patch Diff, & Drift UI (FEAT-AGT-3)", () => {
       workflow_path: "workflows/demo.yaml",
       workflow_sha256: "sha",
       status: "SUCCESS",
+      decisions: [],
+      recorded_ports: [],
       input_review_mode: "missing" as const,
       input_sources: {},
       run_inputs: {},

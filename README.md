@@ -8,7 +8,7 @@
 - **Isolated Environments**: Custom Node Packs run in isolated `uv` virtual environments with pinned `uv.lock` dependencies. Built-in `standard_io` ops run with stdlib only.
 - **Content-Addressed Caching**: Cache keys hash the op entrypoint, op source file bytes, pack `uv.lock`, input file/directory hashes, scalar parameters, and checkpoint answers, with automatic early cutoff.
 - **Stage inputs**: The browser and interactive CLI review editable inputs before each stage. Unattended runs use supplied values and Python defaults. [Stage declarations and input review](docs/guides/create_workflow.md)
-- **Human-in-the-Loop**: `checkpoint()` prompts and stage approval gates (`require_approval: true`) pause runs for terminal or web UI input and resume cleanly.
+- **Human-in-the-Loop**: `checkpoint()` prompts and stage approval gates (`require_approval: true`) pause runs for terminal or web UI input. Each run retains its questions, answers and stage decisions in arrival order. Retrying the same submission returns its recorded result. [Decision history](docs/PROTOCOL.md#7-sqlite-plynxplynxdb)
 - **Web UI**: Stepper view and editable React Flow DAG canvas with live SSE logs, run inspection, and artifact previews.
 - **Scratch Debugging**: Reproduce and fix any failed node in an isolated scratch copy with `plynx run-node <node_dir>`, then resume with `plynx resume <run_id>`.
 

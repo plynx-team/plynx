@@ -17,6 +17,8 @@ export function createInitialRunState(
     status: "RUNNING",
     run_inputs: {},
     input_sources: {},
+    decisions: [],
+    recorded_ports: [],
     input_review_mode: "missing",
     owner_pid: null,
     cancel_requested: false,
@@ -75,11 +77,15 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
           cp.node_id === event.data.node_id &&
           cp.checkpoint_id === event.data.checkpoint_id,
       );
+      const occurrence = event.data.occurrence_id ?? `${event.data.node_id}.${event.data.checkpoint_id}`;
+      if (state.decisions.some(d => d.kind === "checkpoint" && d.occurrence_id === occurrence && d.outcome !== "open")) return state;
+      if (existingCp?.occurrence_id && existingCp.occurrence_id !== occurrence && existingCp.created_at >= event.ts) return state;
       // Do not revert an already-resolved checkpoint when historical SSE events replay
       if (existingCp && existingCp.answered_at !== null && existingCp.answered_at !== undefined) {
         return state;
       }
       const newCp: CheckpointState = {
+        occurrence_id: occurrence,
         node_id: event.data.node_id,
         checkpoint_id: event.data.checkpoint_id,
         question: event.data.question,
@@ -107,7 +113,8 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
     case "checkpoint_resolved": {
       const updatedCheckpoints = state.checkpoints.map((cp) =>
         cp.node_id === event.data.node_id &&
-        cp.checkpoint_id === event.data.checkpoint_id
+        cp.checkpoint_id === event.data.checkpoint_id &&
+        (!cp.occurrence_id || cp.occurrence_id === (event.data.occurrence_id ?? `${cp.node_id}.${cp.checkpoint_id}`)) && cp.answered_at == null
           ? { ...cp, answered_at: event.ts }
           : cp,
       );
@@ -122,6 +129,7 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
       const occurrenceId = event.data.occurrence_id;
       // Historical events without IDs cannot identify an actionable gate.
       if (!occurrenceId || (prevGate && event.ts < prevGate.created_at)) return state;
+      if (state.decisions.some(d => d.kind === eventKind && d.occurrence_id === occurrenceId && d.outcome !== "open")) return state;
       const sameOccurrence = prevGate?.occurrence_id === occurrenceId;
       if (sameOccurrence && prevGate.status === "APPROVED") return state;
       const gate: StageGateState = {

@@ -93,7 +93,7 @@ test.describe("PLynx UI Smoke Test", () => {
     // Task 6.5: Wait for Checkpoint card to appear when node pauses at AskFooOrWoo
     const checkpointCard = page.getByTestId("checkpoint-card-cp_0");
     await expect(checkpointCard).toBeVisible({ timeout: 10000 });
-    await expect(page.getByText("foo or woo?")).toBeVisible();
+    await expect(checkpointCard.getByText("foo or woo?", {exact:true})).toBeVisible();
 
     // Select option "foo" and submit to answer the checkpoint
     const fooRadio = checkpointCard.getByRole("radio", { name: "foo", exact: true });
@@ -454,6 +454,92 @@ nodes:
     }
   });
 
+  test("canceling with an open draft rejects that occurrence after resume", async ({page, request}) => {
+    const response = await request.post("/api/v1/runs", {data: {workflow_path: "examples/workflows/foo_or_woo.yaml"}});
+    const {run_id} = await response.json();
+    const url = `/api/v1/runs/${run_id}`;
+    await page.goto(`/#/runs/${run_id}`);
+    const card = page.getByTestId("checkpoint-card-cp_0");
+    await card.getByRole("radio", {name:"foo",exact:true}).check();
+    const before = await (await request.get(url)).json();
+    const old = before.checkpoints[0].occurrence_id;
+    expect((await request.post(url + "/cancel")).ok()).toBe(true);
+    await expect(page.getByTestId("run-status-badge")).toHaveText("CANCELED");
+    await expect(card).toHaveCount(0);
+    await page.getByRole("button", {name:"Resume Run"}).click();
+    await expect(card).toBeVisible();
+    await expect(card.getByRole("radio", {name:"foo",exact:true})).not.toBeChecked();
+    const stale = await request.post(url + "/checkpoints/pick/cp_0/answer", {data:{occurrence_id:old,answer:"foo"}});
+    expect(stale.status()).toBe(409);
+    await card.getByRole("radio", {name:"woo",exact:true}).check();
+    await card.getByRole("button", {name:"Submit Answers"}).click();
+    await expect(page.getByTestId("run-status-badge")).toHaveText("SUCCESS");
+    const {decisions} = await (await request.get(url)).json();
+    expect(decisions).toMatchObject([
+      {sequence:1,occurrence_id:old,outcome:"canceled",answer:null},
+      {sequence:2,outcome:"answered",answer:"woo"},
+    ]);
+    expect(decisions[1].occurrence_id).not.toBe(old);
+  });
+
+  test("Graph, Stepper and the interactive CLI race one checkpoint", async ({ page, context, request }) => {
+    const root = path.dirname(process.cwd());
+    const name = `race-${process.pid}-${Date.now()}.yaml`;
+    const file = path.join(root, name);
+    const bin = path.join(root, ".venv", process.platform === "win32" ? "Scripts/plynx.exe" : "bin/plynx");
+    const workflow = fs.readFileSync(path.join(root, "examples/workflows/foo_or_woo.yaml"), "utf8");
+    fs.writeFileSync(file, workflow.replace('"foo, woo"', '"foo, woo, third"'));
+    const cli = spawn(bin, ["run", name, "--no-cache"], { cwd: root, env: { ...process.env, CI: "false" } });
+    let output = "";
+    cli.stdout.on("data", data => { output += data; });
+    try {
+      await expect.poll(() => output).toContain("Select [1-3]");
+      const runs = await (await request.get("/api/v1/runs", {params: {workflow_path: name}})).json();
+      const runId = runs.runs.find((r: {workflow_path: string}) => r.workflow_path === name).id;
+      const graph = await context.newPage();
+      await Promise.all([page, graph].map(view => view.goto(`/#/runs/${runId}`)));
+      await graph.getByTestId("view-toggle-graph").click();
+      const cards = [page, graph].map(view => view.getByTestId("checkpoint-card-cp_0"));
+      await cards[0].getByRole("radio", {name: "foo", exact: true}).check();
+      await cards[1].getByRole("radio", {name: "woo", exact: true}).check();
+
+      // Hold both browser submissions until both drafts have been sent.
+      let arrived = 0;
+      let release!: () => void;
+      const barrier = new Promise<void>(resolve => { release = resolve; });
+      await context.route("**/checkpoints/pick/cp_0/answer", async route => {
+        expect(route.request().postDataJSON().occurrence_id).toBe("pick.cp_0");
+        if (++arrived === 2) {
+          cli.stdin.end("3\n");
+          release();
+        }
+        await barrier;
+        await route.continue();
+      });
+      const replies = [page, graph].map(view => view.waitForResponse(r => r.url().endsWith("/cp_0/answer")));
+      await Promise.all(cards.map(card => card.getByRole("button", {name: "Submit Answers"}).click()));
+      const statuses = (await Promise.all(replies)).map(r => r.status());
+      await expect.poll(() => cli.exitCode).toBe(0);
+      const state = await (await request.get(`/api/v1/runs/${runId}`)).json();
+      expect(state.decisions).toHaveLength(1);
+      const decision = state.decisions[0];
+      expect(decision.outcome).toBe("answered");
+      expect(["foo","woo","third"]).toContain(decision.answer);
+      expect(statuses).toEqual(["foo","woo"].map(v => v === decision.answer ? 200 : 409));
+      expect(state.recorded_ports).toContainEqual(expect.objectContaining({
+        node_id: "echo", direction: "input", value: {kind: "scalar", value: decision.answer},
+      }));
+      for (const view of [page, graph]) {
+        await view.reload();
+        await expect(view.getByTestId("run-status-badge")).toHaveText("SUCCESS");
+        await expect(view.getByTestId("checkpoint-card-cp_0")).toHaveCount(0);
+      }
+    } finally {
+      await stopProcess(cli);
+      fs.unlinkSync(file);
+    }
+  });
+
   test("Task 6.13: refresh during a run, during a checkpoint, and after a real server restart restores view from SQLite", async ({ page }) => {
     // Part A: Refresh during an active run & checkpoint (also verifying Graph view persists)
     await page.goto("/#/workflows");
@@ -473,7 +559,7 @@ nodes:
     await expect(page.getByTestId("graph-view")).toBeVisible();
     await expect(page.getByTestId("run-status-badge")).toHaveText("WAITING_FOR_USER");
     await expect(page.getByTestId("checkpoint-card-cp_0")).toBeVisible({ timeout: 10000 });
-    await expect(page.getByText("foo or woo?")).toBeVisible();
+    await expect(checkpointCard.getByText("foo or woo?", {exact:true})).toBeVisible();
 
     // Answer after reload -> run completes to SUCCESS, and reloading again restores SUCCESS from SQLite
     const reloadedCard = page.getByTestId("checkpoint-card-cp_0");

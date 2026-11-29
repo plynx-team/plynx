@@ -148,6 +148,8 @@ const RUN_STATE: RunState = {
   workflow_path: "examples/workflows/demo.yaml",
   workflow_sha256: "deadbeef",
   status: "SUCCESS",
+  decisions: [],
+  recorded_ports: [],
   input_review_mode: "missing" as const,
   input_sources: {},
   run_inputs: {},
@@ -263,6 +265,19 @@ describe("NodeInspector component (Task 6.11)", () => {
       target: { value: "producer.text" },
     });
     expect(onBind).toHaveBeenCalledWith("rich", "text", "producer", "text");
+  });
+
+  it("shows recorded values and artifact availability in a read-only run", () => {
+    render(<NodeInspector nodeId="rich" workflow={WORKFLOW} opsMap={OPS_MAP} readOnly
+      runState={{...RUN_STATE, recorded_ports: [
+        {node_id: "rich", direction: "input", port: "mode", status: "consumed", value: {kind: "scalar", value: "original"}},
+        {node_id: "rich", direction: "input", port: "old_port", status: "submitted", value: false},
+        {node_id: "rich", direction: "output", port: "report", status: "cleaned_up", value: {kind: "file", sha256: "saved-digest"}},
+      ]}} />);
+    expect(screen.getByTestId("inspector-port-mode")).toHaveTextContent('consumed · "original"');
+    expect(screen.getByTestId("inspector-port-old_port")).toHaveTextContent("submitted · false");
+    expect(screen.getByTestId("inspector-output-report")).toHaveTextContent("cleaned up ·");
+    expect(screen.queryByTestId("inspector-preview-output-report")).toBeNull();
   });
 
   it("triggers artifact preview for completed node outputs", () => {

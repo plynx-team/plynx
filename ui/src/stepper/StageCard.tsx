@@ -272,7 +272,7 @@ export function StageCard({
 
           {runActive &&
             openValidatorCheckpoints.map((cp) => (
-              <div key={cp.checkpoint_id} className="mt-2">
+              <div key={cp.occurrence_id ?? cp.checkpoint_id} className="mt-2">
                 <CheckpointCard
                   runId={runId}
                   checkpoint={cp}

@@ -153,7 +153,7 @@ export function RunInspector({
               ))}
               {openCheckpoints.map((cp) => (
                 <CheckpointCard
-                  key={`${cp.node_id}-${cp.checkpoint_id}`}
+                  key={cp.occurrence_id ?? `${cp.node_id}-${cp.checkpoint_id}`}
                   runId={runState.id}
                   checkpoint={cp}
                   onAnswered={() => onCheckpointAnswered?.()}

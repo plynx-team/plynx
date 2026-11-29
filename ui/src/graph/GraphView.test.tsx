@@ -139,6 +139,8 @@ const MOCK_RUN_STATE: RunState = {
   workflow_path: "examples/workflows/foo_or_woo.yaml",
   workflow_sha256: "abc123",
   status: "RUNNING",
+  decisions: [],
+  recorded_ports: [],
   input_review_mode: "missing" as const,
   input_sources: {},
   run_inputs: {},
@@ -277,6 +279,10 @@ describe("GraphView component (Task 6.8)", () => {
 
     expect(screen.getByTestId("graph-node-status-echo")).toHaveTextContent("RUNNING");
 
+    vi.mocked(client.fetchRunState).mockResolvedValue({
+      ...MOCK_RUN_STATE,
+      nodes: {...MOCK_RUN_STATE.nodes, echo: {...MOCK_RUN_STATE.nodes.echo, status: "SUCCESS"}},
+    });
     // Emit live SSE node_status update -> echo transitions to SUCCESS
     emitEvent?.({
       seq: 2,

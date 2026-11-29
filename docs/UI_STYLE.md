@@ -26,7 +26,7 @@ Visual, interaction, and styling invariants for `ui/`.
   - *Operations* (`.hub-panel`): Search input, stage selector, and draggable operation cards. Collapses automatically in Run Inspection mode.
 - **Center Workspace**:
   - *Editor Mode*: Clean blueprint canvas (`var(--bg-canvas)`), neutral headers, draggable nodes.
-  - *Run Inspection Mode*: Read-only snapshot overlay with inset status border, HUD banner (`Inspecting Run #<id>`), run diffs (`NOT IN RUN`, `DIFF`), and collapsible logs drawer.
+  - *Run Inspection Mode*: Read-only snapshot overlay with inset status border, HUD banner (`Inspecting Run #<id>`), run diffs (`NOT IN RUN`, `DIFF`), and collapsible logs drawer. Read-only port values show the selected run’s submission or execution record, including cache hits. A missing record displays as unavailable. Cleaned-up artifacts retain their digest and have no preview action.
 - **Right Dock (300px, `.PropertiesBar`)**:
   - Workflow properties when nothing is selected; selected node properties (title, op ID, markdown docs, input controls, output links, and inline artifact previews) when a node is selected.
 

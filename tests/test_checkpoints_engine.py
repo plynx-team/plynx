@@ -372,3 +372,42 @@ def test_sequential_multiple_checkpoints_in_single_node(tmp_path: Path) -> None:
     events = store.event_log(state.id).read_after(0)
     resolved_ids = [e.data.checkpoint_id for e in events if isinstance(e, CheckpointResolvedEvent)]
     assert resolved_ids == ["cp_0", "cp_1"]
+
+
+def test_parallel_prompts_answered_in_reverse_arrival_order(tmp_path: Path) -> None:
+    store = RunStore(tmp_path)
+    wf = Workflow.model_validate(
+        {
+            "version": 1,
+            "nodes": {
+                nid: {
+                    "op": "standard_io/interactive:AskChoice",
+                    "inputs": {"question": nid, "options_csv": "foo, woo"},
+                }
+                for nid in ("left", "right")
+            },
+        }
+    )
+
+    async def scenario() -> None:
+        scheduler = Scheduler(store, FakeExecutor())
+        paused = await scheduler.run(
+            wf, options=SchedulerOptions(concurrency=2, non_interactive=True)
+        )
+        assert len(paused.decisions) == 2 and all(d.outcome == "open" for d in paused.decisions)
+        for index, d in enumerate(reversed(paused.decisions)):
+            assert d.node_id and d.checkpoint_id and d.stage_id == "main"
+            assert store.answer_checkpoint(
+                paused.id, d.node_id, d.checkpoint_id, "woo", answered_at=10 + index
+            )
+        final = await scheduler.resume(paused.id, options=SchedulerOptions(non_interactive=True))
+        assert final.status == RunStatus.SUCCESS
+        assert [(d.sequence, d.decided_at, d.answer) for d in final.decisions] == [
+            (1, 11, "woo"),
+            (2, 10, "woo"),
+        ]
+        assert [d.occurrence_id for d in final.decisions] == [
+            d.occurrence_id for d in paused.decisions
+        ]
+
+    asyncio.run(scenario())

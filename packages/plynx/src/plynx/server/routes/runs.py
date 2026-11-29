@@ -53,6 +53,8 @@ from plynx.server.state import (
     error_response,
 )
 from plynx.store import StoreError
+from plynx.store.decisions import fingerprint
+from plynx.store.recorded_ports import recorded_ports
 from plynx.store.run_store import StageOccurrenceConflict
 from plynx.store.telemetry import compute_run_stats, detect_baseline_drift
 from plynx.workflow.models import (
@@ -320,6 +322,12 @@ async def get_run(
     run_state = await asyncio.to_thread(state.store.get_run_state, resolved_id)
     if run_state is None:
         return error_response(404, "run_not_found", f"Run {run_id!r} not found")
+    run_state.recorded_ports = await asyncio.to_thread(
+        recorded_ports,
+        run_state,
+        state.store.run_dir(resolved_id),
+        BlobStore.from_workspace(state.workspace_root),
+    )
     _restore_legacy_gate_fields(run_state, state)
     return run_state
 
@@ -350,6 +358,16 @@ async def create_run_endpoint(
     state: ServerStateDep,
 ) -> Any:
     """Start a new workflow run asynchronously and return ``{ run_id }``."""
+    launch_hash = fingerprint(body.model_dump(mode="json")) if body.occurrence_id else None
+    if launch_hash and body.occurrence_id:
+        try:
+            prior = await asyncio.to_thread(
+                state.store.launch_receipt, body.occurrence_id, launch_hash
+            )
+        except StageOccurrenceConflict as exc:
+            return error_response(409, "stage_gate_conflict", str(exc))
+        if prior:
+            return CreateRunResponse(run_id=prior)
     wf_candidate = (state.workspace_root / body.workflow_path).resolve()
     try:
         rel_wf = wf_candidate.relative_to(state.workspace_root).as_posix()
@@ -428,6 +446,8 @@ async def create_run_endpoint(
             input_review_mode=body.input_review_mode,
             reviewed_stage=stages[0] if body.reviewed_stage is not None else None,
             occurrence_id=body.occurrence_id,
+            stage_label=wf_model.stages[body.reviewed_stage].title if body.reviewed_stage else None,
+            launch_hash=launch_hash,
             input_sources=sources,
             workflow_path=rel_wf,
             workflow_bytes=workflow_bytes,
@@ -436,6 +456,15 @@ async def create_run_endpoint(
             run_inputs=initial_inputs,
         )
     except StageOccurrenceConflict as exc:
+        if body.occurrence_id and launch_hash:
+            try:
+                prior = await asyncio.to_thread(
+                    state.store.launch_receipt, body.occurrence_id, launch_hash
+                )
+            except StageOccurrenceConflict:
+                prior = None
+            if prior:
+                return CreateRunResponse(run_id=prior)
         return error_response(409, "stage_gate_conflict", str(exc))
 
     executor = state.executor_factory(state.workspace_root)
@@ -575,17 +604,19 @@ async def answer_checkpoint_endpoint(
             "checkpoint_not_found",
             f"Checkpoint '{node_id}.{checkpoint_id}' not found in run {resolved_id!r}",
         )
-    if cp.answer is not None:
+    expected = f"{node_id}.{checkpoint_id}" if body.occurrence_id is None else body.occurrence_id
+    if expected != cp.occurrence_id:
         return error_response(
-            409,
-            "checkpoint_already_answered",
-            f"Checkpoint '{node_id}.{checkpoint_id}' has already been answered",
+            409, "checkpoint_already_answered", "This checkpoint occurrence is no longer open"
         )
-
     stored, answer_error = _encode_request_answer(cp, body)
     if answer_error is not None:
         return error_response(422, "invalid_answer", answer_error)
     assert stored is not None
+    try:
+        cp.validate_answer(stored)
+    except ValueError as exc:
+        return error_response(422, "invalid_answer", str(exc))
 
     applied = await asyncio.to_thread(
         state.store.answer_checkpoint,
@@ -593,14 +624,17 @@ async def answer_checkpoint_endpoint(
         node_id,
         checkpoint_id,
         stored,
+        occurrence_id=body.occurrence_id,
+        source="api",
     )
     if not applied:
         return error_response(
             409,
             "checkpoint_already_answered",
-            f"Checkpoint '{node_id}.{checkpoint_id}' has already been answered",
+            "The checkpoint is closed or belongs to a different occurrence",
         )
-    await state.auto_resume_if_unowned(resolved_id)
+    if cp.answer is None:
+        await state.auto_resume_if_unowned(resolved_id)
     if is_batch_checkpoint(cp.questions):
         return {"status": "ok", "checkpoint_id": checkpoint_id, "answers": json.loads(stored)}
     return {"status": "ok", "checkpoint_id": checkpoint_id, "answer": stored}
@@ -640,6 +674,13 @@ async def _submit_stage(
     run = await asyncio.to_thread(state.store.get_run_state, resolved_id)
     gate = run.stage_gates.get(stage_id) if run else None
     conflict = error_response(409, "stage_gate_conflict", "This stage request is no longer open")
+    submitted = body.inputs if isinstance(body, StageInputsRequest) else {}
+    receipt = {
+        "status": "ok",
+        "stage_id": stage_id,
+        "kind": kind,
+        "occurrence_id": body.occurrence_id,
+    }
     if (
         run is None
         or gate is None
@@ -649,6 +690,15 @@ async def _submit_stage(
         or run.cancel_requested
         or run.status in TERMINAL_RUN_STATUSES
     ):
+        if await asyncio.to_thread(
+            state.store.same_stage_submission,
+            resolved_id,
+            stage_id,
+            kind,
+            body.occurrence_id,
+            submitted,
+        ):
+            return receipt
         return conflict
 
     values: dict[str, Any] = {}
@@ -669,11 +719,13 @@ async def _submit_stage(
         occurrence_id=body.occurrence_id,
         inputs=values,
         sources=sources,
+        submitted=submitted,
+        source="api",
     )
     if not applied:
         return conflict
     await state.auto_resume_if_unowned(resolved_id)
-    return {"status": "ok", "stage_id": stage_id, "kind": kind, "occurrence_id": body.occurrence_id}
+    return receipt
 
 
 @router.get("/runs/{run_id}/nodes/{node_id}/logs/{stream}")

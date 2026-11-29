@@ -100,6 +100,8 @@ describe("RunInspector (R4.2 snapshot fidelity)", () => {
       workflow_path: "workflows/demo.yaml",
       workflow_sha256: "sha1",
       status: "RUNNING",
+      decisions: [],
+      recorded_ports: [],
       input_review_mode: "missing" as const,
       input_sources: {},
       run_inputs: {},

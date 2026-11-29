@@ -690,6 +690,7 @@ class _RunExecution:
         cp: CheckpointManifest,
         *,
         already_passed: bool,
+        occurrence_id: str | None,
         attempt: int,
     ) -> tuple[bool, bool]:
         """Wait for a checkpoint answer. Returns ``(answered, mark_done_if_not_answered)``."""
@@ -704,6 +705,7 @@ class _RunExecution:
             self.opts,
             self.resolved_answers,
             already_passed=already_passed,
+            occurrence_id=occurrence_id,
             cancel_event=self.cancel_event,
         )
         if answer is None:
@@ -729,6 +731,7 @@ class _RunExecution:
                     run_id=self.active_run_id,
                     node_id=nid,
                     checkpoint_id=cp.checkpoint_id,
+                    occurrence_id=occurrence_id,
                 ),
             )
         self.resolved_answers[f"{nid}.{cp.checkpoint_id}"] = (
@@ -1125,12 +1128,13 @@ class _RunExecution:
         cp = result.checkpoint
         assert cp is not None
         question_states = [CheckpointQuestionState(**asdict(q)) for q in cp.questions]
-        await asyncio.to_thread(
+        saved = await asyncio.to_thread(
             self.store.create_checkpoint,
             self.active_run_id,
             nid,
             cp.checkpoint_id,
             cp.display_question(),
+            stage_id=self._spec_for_node(nid).stage,
             options=cp.options,
             allow_freeform=cp.allow_freeform,
             questions=question_states,
@@ -1150,7 +1154,8 @@ class _RunExecution:
                 run_id=self.active_run_id,
                 node_id=nid,
                 checkpoint_id=cp.checkpoint_id,
-                question=cp.display_question(),
+                occurrence_id=saved.occurrence_id,
+                question=saved.question,
                 options=cp.options,
                 allow_freeform=cp.allow_freeform,
                 questions=question_states,
@@ -1159,6 +1164,7 @@ class _RunExecution:
         answered, mark_done = await self._await_checkpoint_resolution(
             nid,
             cp,
+            occurrence_id=saved.occurrence_id,
             already_passed=cp.checkpoint_id in inputs_manifest.checkpoint_answers,
             attempt=attempt,
         )
@@ -1216,6 +1222,7 @@ class _RunExecution:
                 cp_manifest,
                 already_passed=False,
                 attempt=self.node_attempts[nid],
+                occurrence_id=pending_cp.occurrence_id,
             )
             if not answered:
                 return nid, mark_done
@@ -1331,7 +1338,8 @@ class _RunExecution:
 
         if effective_patch_policy == GraphEditPolicy.CONFIRM:
             if pending.existing_checkpoint is not None:
-                cp_id = pending.existing_checkpoint.checkpoint_id
+                saved = pending.existing_checkpoint
+                cp_id = saved.checkpoint_id
                 cp_manifest = CheckpointManifest(
                     checkpoint_id=cp_id,
                     question=pending.existing_checkpoint.question,
@@ -1373,12 +1381,13 @@ class _RunExecution:
                     pending.node_dir / "checkpoint.json",
                     cp_manifest.to_json(),
                 )
-                await asyncio.to_thread(
+                saved = await asyncio.to_thread(
                     self.store.create_checkpoint,
                     self.active_run_id,
                     patch_nid,
                     cp_id,
                     cp_manifest.display_question(),
+                    stage_id=self._spec_for_node(patch_nid).stage,
                     options=cp_manifest.options,
                     allow_freeform=False,
                     questions=question_states,
@@ -1403,7 +1412,8 @@ class _RunExecution:
                         run_id=self.active_run_id,
                         node_id=patch_nid,
                         checkpoint_id=cp_id,
-                        question=cp_manifest.display_question(),
+                        occurrence_id=saved.occurrence_id,
+                        question=saved.question,
                         options=cp_manifest.options,
                         allow_freeform=False,
                         questions=question_states,
@@ -1420,6 +1430,7 @@ class _RunExecution:
                 cp_manifest,
                 already_passed=False,
                 attempt=pending.attempt,
+                occurrence_id=saved.occurrence_id,
             )
             if not answered:
                 self.runnable_nodes.discard(patch_nid)
@@ -1543,6 +1554,7 @@ class _RunExecution:
             self.store.update_workflow_snapshot,
             self.active_run_id,
             candidate_bytes,
+            superseded_nodes=mutation_res.superseded_failed_node_ids,
         )
         all_exec_ids = execution_node_ids(candidate_wf)
         await asyncio.to_thread(self.store.add_node_runs, self.active_run_id, all_exec_ids)
@@ -1672,6 +1684,7 @@ class _RunExecution:
             self.active_run_id,
             sid,
             kind=kind,
+            label=title,
             fields=self._stage_review_fields(sid) if kind == StageGateKind.INPUT else [],
         )
         await asyncio.to_thread(
@@ -2084,7 +2097,12 @@ class Scheduler:
                             attempt=0,
                         ),
                     )
-                await asyncio.to_thread(self.store.update_workflow_snapshot, run_id, wf_bytes)
+                await asyncio.to_thread(
+                    self.store.update_workflow_snapshot,
+                    run_id,
+                    wf_bytes,
+                    superseded_nodes=mutation_res.superseded_failed_node_ids,
+                )
                 return new_wf, wf_bytes
 
         await asyncio.to_thread(self.store.add_node_runs, run_id, execution_node_ids(new_wf))
@@ -2406,13 +2424,16 @@ class Scheduler:
         node_id: str,
         checkpoint_id: str,
         candidate: str,
-    ) -> str:
+        occurrence_id: str | None,
+    ) -> str | None:
         won = await asyncio.to_thread(
             self.store.answer_checkpoint,
             run_id,
             node_id,
             checkpoint_id,
             candidate,
+            occurrence_id=occurrence_id,
+            source="cli",
         )
         if won:
             return candidate
@@ -2422,9 +2443,13 @@ class Scheduler:
             node_id,
             checkpoint_id,
         )
-        if existing is not None and existing.answer is not None:
+        if (
+            existing is not None
+            and existing.occurrence_id == occurrence_id
+            and existing.answer is not None
+        ):
             return existing.answer
-        return candidate
+        return None
 
     async def _resolve_checkpoint_answer(
         self,
@@ -2434,11 +2459,25 @@ class Scheduler:
         opts: SchedulerOptions,
         resolved_answers: Mapping[str, CheckpointAnswer],
         *,
+        occurrence_id: str | None,
         already_passed: bool = False,
         cancel_event: asyncio.Event | None = None,
     ) -> str | None:
         if cancel_event is not None and cancel_event.is_set():
             return None
+
+        existing = await asyncio.to_thread(
+            self.store.get_checkpoint,
+            run_id,
+            node_id,
+            cp.checkpoint_id,
+        )
+        if (
+            existing is not None
+            and existing.occurrence_id == occurrence_id
+            and existing.answer is not None
+        ):
+            return existing.answer
 
         key = f"{node_id}.{cp.checkpoint_id}"
         if not already_passed and key in resolved_answers:
@@ -2449,16 +2488,8 @@ class Scheduler:
                     node_id,
                     cp.checkpoint_id,
                     encoded,
+                    occurrence_id,
                 )
-
-        existing = await asyncio.to_thread(
-            self.store.get_checkpoint,
-            run_id,
-            node_id,
-            cp.checkpoint_id,
-        )
-        if existing is not None and existing.answer is not None:
-            return existing.answer
 
         if opts.non_interactive:
             return None
@@ -2474,7 +2505,11 @@ class Scheduler:
                     node_id,
                     cp.checkpoint_id,
                 )
-                if row is not None and row.answer is not None:
+                if (
+                    row is not None
+                    and row.occurrence_id == occurrence_id
+                    and row.answer is not None
+                ):
                     return row.answer
 
         poll_task: asyncio.Task[str] = asyncio.create_task(_poll_db_answer())
@@ -2531,6 +2566,7 @@ class Scheduler:
                     node_id,
                     cp.checkpoint_id,
                     cb_ans,
+                    occurrence_id,
                 )
             return None
         finally:
@@ -2663,6 +2699,8 @@ class Scheduler:
                         occurrence_id=occurrence_id,
                         inputs=values,
                         sources=sources,
+                        submitted=provided,
+                        source="cli",
                     ):
                         return True
                 latest = await asyncio.to_thread(
@@ -2719,6 +2757,7 @@ class Scheduler:
                     stage_id,
                     kind=StageGateKind.APPROVAL,
                     occurrence_id=occurrence_id,
+                    source="cli",
                 ):
                     return True
                 latest = await asyncio.to_thread(

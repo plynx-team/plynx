@@ -5,6 +5,7 @@ Single source of truth for REST/SSE contracts and generated TypeScript types (Ta
 
 from __future__ import annotations
 
+import json
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
@@ -14,6 +15,7 @@ from plynx_sdk.protocol import (
 from plynx_sdk.protocol import (
     AgentTurnStatus as AgentTurnStatus,
 )
+from plynx_sdk.protocol import CheckpointQuestion, validate_batch_answers
 from plynx_sdk.protocol import (
     GraphEditPolicy as GraphEditPolicy,
 )
@@ -148,6 +150,7 @@ class CheckpointState(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid")
+    occurrence_id: str | None = None
 
     node_id: str
     checkpoint_id: str
@@ -160,6 +163,17 @@ class CheckpointState(BaseModel):
     answers: dict[str, str | list[str]] | None = None
     created_at: float
     answered_at: float | None = None
+
+    def validate_answer(self, encoded: str) -> str | dict[str, str | list[str]]:
+        if is_batch_checkpoint(self.questions):
+            return validate_batch_answers(
+                [CheckpointQuestion(**q.model_dump()) for q in self.questions], json.loads(encoded)
+            )
+        if not encoded.strip() or (
+            self.options and not self.allow_freeform and encoded not in self.options
+        ):
+            raise ValueError("Expected a non-empty answer matching the checkpoint options")
+        return encoded
 
 
 class StageGateState(BaseModel):
@@ -223,6 +237,39 @@ class WorkflowLayout(BaseModel):
     viewport: Viewport | None = None
 
 
+class DecisionOccurrence(BaseModel):
+    """Frozen request and its committed resolution in run-local arrival order."""
+
+    sequence: int
+    occurrence_id: str
+    kind: Literal["input", "approval", "checkpoint"]
+    stage_id: str | None = None
+    node_id: str | None = None
+    checkpoint_id: str | None = None
+    label: str | None = None
+    fields: list[StageInputField] = Field(default_factory=list)
+    questions: list[CheckpointQuestionState] = Field(default_factory=list)
+    answer: Any = None
+    source: str | None = None
+    input_sources: dict[str, InputSource] = Field(default_factory=dict)
+    created_at: float
+    decided_at: float | None = None
+    outcome: Literal["open", "answered", "canceled", "superseded"] = "open"
+    historical_detail: Literal["recorded", "partial"] = "recorded"
+
+
+class RecordedPort(BaseModel):
+    """A submitted, materialized or produced port in the selected run."""
+
+    node_id: str
+    port: str
+    direction: Literal["input", "output"]
+    status: Literal[
+        "submitted", "consumed", "produced", "never_produced", "cleaned_up", "unavailable"
+    ]
+    value: Any = None
+
+
 class RunState(BaseModel):
     """Full state of a run returned by ``GET /runs/{id}``."""
 
@@ -244,6 +291,8 @@ class RunState(BaseModel):
     error: str | None = None
     nodes: dict[str, NodeRunState] = Field(default_factory=dict)
     checkpoints: list[CheckpointState] = Field(default_factory=list)
+    decisions: list[DecisionOccurrence] = Field(default_factory=list)
+    recorded_ports: list[RecordedPort] = Field(default_factory=list)
     stage_gates: dict[str, StageGateState] = Field(default_factory=dict)
     workflow_snapshot: Workflow | None = None
     layout_snapshot: WorkflowLayout | None = None
@@ -283,6 +332,7 @@ class NodeCheckpointData(BaseModel):
     """Payload for ``node_checkpoint`` events."""
 
     model_config = ConfigDict(extra="forbid")
+    occurrence_id: str | None = None
 
     run_id: str
     node_id: str
@@ -298,6 +348,7 @@ class CheckpointResolvedData(BaseModel):
     """Payload for ``checkpoint_resolved`` events."""
 
     model_config = ConfigDict(extra="forbid")
+    occurrence_id: str | None = None
 
     run_id: str
     node_id: str
@@ -669,6 +720,7 @@ class AnswerCheckpointRequest(BaseModel):
     """Request body for ``POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer``."""
 
     model_config = ConfigDict(extra="forbid")
+    occurrence_id: str | None = None
 
     answer: str | None = None
     answers: dict[str, str | list[str]] | None = None

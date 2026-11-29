@@ -1,3 +1,4 @@
+import { needsRunSnapshot, snapshotRefresh } from "../api/runSnapshot";
 import { useEffect, useMemo, useState } from "react";
 import {
   cancelRun,
@@ -15,7 +16,6 @@ import type {
 } from "../api/types.gen";
 import type { ArtifactPreviewTarget } from "../graph/NodeInspector";
 import { computeWorkflowRunDiff } from "../graph/runDiff";
-import { isStageValidatorNodeId } from "../graph/types";
 import { ArtifactPreviewDialog } from "../previewers/ArtifactPreviewDialog";
 import { useRouter } from "../router/Router";
 import { ControlButton, ControlPanel, ControlSeparator } from "./ControlPanel";
@@ -89,7 +89,12 @@ export function RunDetail({ runId }: { runId: string }) {
   useEffect(() => {
     let active = true;
     let unsubscribe: (() => void) | undefined;
-    let resyncPending = false;
+    let snapshot: RunState;
+    const triggerResync = snapshotRefresh(() => fetchRunState(runId), (latest) => {
+      snapshot = latest;
+      setRunState(latest);
+      if (TERMINAL_RUN_STATUSES.has(latest.status)) unsubscribe?.();
+    }, () => active);
     setLoading(true);
     setError(null);
 
@@ -104,6 +109,7 @@ export function RunDetail({ runId }: { runId: string }) {
     fetchRunState(runId)
       .then((initial) => {
         if (!active) return;
+        snapshot = initial;
         setRunState(initial);
         setLoading(false);
 
@@ -122,47 +128,10 @@ export function RunDetail({ runId }: { runId: string }) {
             runId,
             (event) => {
               if (!active) return;
-              let shouldResyncSnapshot = false;
-              setRunState((prev) => {
-                if (
-                  event.type === "node_status" &&
-                  prev?.workflow_snapshot?.nodes &&
-                  !isStageValidatorNodeId(event.data.node_id) &&
-                  !prev.workflow_snapshot.nodes[event.data.node_id]
-                ) {
-                  shouldResyncSnapshot = true;
-                }
-                return applyRunEvent(prev ?? createInitialRunState(runId), event);
-              });
-              if (shouldResyncSnapshot && !resyncPending) {
-                resyncPending = true;
-                fetchRunState(runId)
-                  .then((latest) => {
-                    if (active) setRunState(latest);
-                  })
-                  .catch(() => {})
-                  .finally(() => {
-                    resyncPending = false;
-                  });
-              }
+              setRunState(prev => applyRunEvent(prev ?? createInitialRunState(runId), event));
+              if (needsRunSnapshot(event, snapshot)) void triggerResync();
             },
-            () => {
-              if (!active || resyncPending) return;
-              resyncPending = true;
-              fetchRunState(runId)
-                .then((latest) => {
-                  if (!active) return;
-                  setRunState(latest);
-                  if (TERMINAL_RUN_STATUSES.has(latest.status)) {
-                    unsubscribe?.();
-                    unsubscribe = undefined;
-                  }
-                })
-                .catch(() => {})
-                .finally(() => {
-                  resyncPending = false;
-                });
-            },
+            triggerResync,
           );
         }
       })

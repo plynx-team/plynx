@@ -587,6 +587,12 @@ nodes:
             assert ans_resp.status_code == 200
             assert ans_resp.json()["status"] == "ok"
 
+            retry = await client.post(
+                f"/runs/{cp_run_id}/checkpoints/pick/cp_0/answer",
+                json={"answer": "foo", "occurrence_id": cps[0]["occurrence_id"]},
+            )
+            assert retry.status_code == 200 and retry.json() == ans_resp.json()
+
             # Double-answer returns 409 conflict
             double_resp = await client.post(
                 f"/runs/{cp_run_id}/checkpoints/pick/cp_0/answer",
@@ -633,13 +639,13 @@ nodes:
             assert app_resp.status_code == 200
             assert app_resp.json()["status"] == "ok"
 
-            # Double-approve returns 409 conflict
+            # An identical approval returns its original receipt
             double_app_resp = await client.post(
                 f"/runs/{staged_run_id}/stages/s1/approve",
                 json={"occurrence_id": gates["s1"]["occurrence_id"]},
             )
-            assert double_app_resp.status_code == 409
-            assert double_app_resp.json()["error"]["code"] == "stage_gate_conflict"
+            assert double_app_resp.status_code == 200
+            assert double_app_resp.json() == app_resp.json()
 
             # Wait for staged run to finish successfully
             deadline = time.monotonic() + 10.0

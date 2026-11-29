@@ -205,6 +205,7 @@ stages:
     inputs: [{ref: $join.b, label: Suffix}]
   inspect:
     inputs: [{ref: $files.recursive}, {ref: $extract.json_file}]
+    outputs: [{ref: $read.text}]
 nodes:
   join: {op: 'standard_io/text:Concat', stage: compose}
   read: {op: 'standard_io/demo:ReadText', stage: inspect}
@@ -246,7 +247,8 @@ nodes:
             launches = await asyncio.gather(
                 *(client.post("/runs", json={**launch, "inputs": {"join.a": ""}}) for _ in range(2))
             )
-            assert sorted(resp.status_code for resp in launches) == [201, 409]
+            assert sorted(resp.status_code for resp in launches) == [201, 201]
+            assert launches[0].json() == launches[1].json()
             assert len(app.state.server.store.list_runs()) == 1
             created = next(resp for resp in launches if resp.status_code == 201)
             run_url = "/runs/" + created.json()["run_id"]
@@ -262,6 +264,15 @@ nodes:
             assert state["input_sources"]["join.b"] == "default"
             assert state["stage_gates"]["compose"]["status"] == "APPROVED"
             assert state["stage_gates"]["compose"]["occurrence_id"] == "launch-form-1"
+            assert [d["outcome"] for d in state["decisions"]] == ["answered", "open"]
+            assert any(
+                p["status"] == "never_produced" and p["node_id"] == "read"
+                for p in state["recorded_ports"]
+            )
+            conflict = await client.post(
+                "/runs", json={**launch, "inputs": {"join.a": "different"}}
+            )
+            assert conflict.status_code == 409
             gate = state["stage_gates"]["inspect"]
             assert gate["fields"] == desc[1]["inputs"]
             assert gate["kind"] == "input"
@@ -291,7 +302,8 @@ nodes:
             replies = await asyncio.gather(
                 *(client.post(endpoint, json={**occurrence, "inputs": inputs}) for _ in range(2))
             )
-            assert sorted(r.status_code for r in replies) == [200, 409]
+            assert sorted(r.status_code for r in replies) == [200, 200]
+            assert replies[0].json() == replies[1].json()
             await asyncio.wait_for(asyncio.gather(*app.state.background_tasks), timeout=10)
             final = (await client.get(run_url)).json()
             assert final["status"] == "SUCCESS"
@@ -299,6 +311,25 @@ nodes:
             for key, value in inputs.items():
                 assert final["run_inputs"][key] == value
                 assert final["input_sources"][key] == "stage"
+
+            first, later = final["decisions"]
+            assert first["fields"] == desc[0]["inputs"]
+            assert first["answer"] == {"join.a": "", "join.b": " "}
+            assert later["outcome"] == "answered" and later["input_sources"]["read.path"] == "stage"
+            artifact = next(
+                p
+                for p in final["recorded_ports"]
+                if p["node_id"] == "read" and p["direction"] == "input" and p["port"] == "path"
+            )
+            assert artifact["status"] == "consumed"
+            digest = artifact["value"]["sha256"]
+            (tmp_path / ".plynx" / "cache" / "blobs" / digest[:2] / digest).unlink()
+            (tmp_path / inputs["read.path"]).unlink()
+            retry = await client.post(endpoint, json={**occurrence, "inputs": inputs})
+            assert retry.json() == replies[0].json() and retry.status_code == 200
+            after = (await client.get(run_url)).json()
+            assert after["decisions"] == final["decisions"]
+            assert {**artifact, "status": "cleaned_up"} in after["recorded_ports"]
 
     asyncio.run(scenario())
 

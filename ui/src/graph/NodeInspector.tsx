@@ -29,6 +29,7 @@ import {
   getOrderedStageIds,
   resolveNodePorts,
 } from "./layout";
+import { describeRecordedPort, includeRecordedPorts } from "./recordedPorts";
 import { LiteralWidget } from "./LiteralWidget";
 import { toSnakeCaseId } from "./mutations";
 import type { NodeDiff } from "./runDiff";
@@ -619,6 +620,8 @@ export function NodeInspector({
 
   const opEntry = opsMap[spec.op];
   const ports = resolveNodePorts(nodeId, spec, workflow, opEntry);
+  const records = effectiveReadOnly && runState ? runState.recorded_ports?.filter(p => p.node_id === nodeId) ?? [] : undefined;
+  if (records) includeRecordedPorts(ports, records);
   const currentStage = spec.stage || DEFAULT_STAGE_ID;
   const nodeRunState = runState?.nodes?.[nodeId];
   const displayTitle = spec.title || opEntry?.title || nodeId;
@@ -702,7 +705,7 @@ export function NodeInspector({
             .filter((cp) => cp.node_id === nodeId && !cp.answered_at)
             .map((cp) => (
               <div
-                key={cp.checkpoint_id}
+                key={cp.occurrence_id ?? cp.checkpoint_id}
                 data-testid={`inspector-checkpoint-${cp.checkpoint_id}`}
                 className="mb-2"
               >
@@ -1304,7 +1307,11 @@ export function NodeInspector({
                         </div>
 
                         <div className="ParameterValueCell">
-                          {ref ? (
+                          {records ? (
+                            <span className="break-all font-mono text-xs">
+                              {describeRecordedPort(records.find(p => p.direction === "input" && p.port === port.name))}
+                            </span>
+                          ) : ref ? (
                             <div className="flex items-center justify-between gap-1">
                               <span
                                 data-testid={`inspector-ref-${port.name}`}
@@ -1361,7 +1368,7 @@ export function NodeInspector({
 
                       {!ref && (
                         <div className="flex items-center justify-end gap-1.5 mt-1">
-                          {rawVal === undefined &&
+                          {!records && rawVal === undefined &&
                             port.required &&
                             port.default === null && (
                               <span
@@ -1467,8 +1474,8 @@ export function NodeInspector({
               </p>
             ) : (
               ports.outputs.map((out) => {
-                const canPreview =
-                  Boolean(runState) && nodeRunState?.status === "SUCCESS";
+                const recorded = records?.find(p => p.direction === "output" && p.port === out.name);
+                const canPreview = records ? recorded?.status === "produced" : Boolean(runState) && nodeRunState?.status === "SUCCESS";
                 const target =
                   canPreview && runState
                     ? buildOutputPreviewTarget(runState.id, nodeId, out)
@@ -1522,7 +1529,7 @@ export function NodeInspector({
                             className="text-[11px]"
                             style={{ color: "var(--text-tertiary)" }}
                           >
-                            {runState
+                            {records ? describeRecordedPort(recorded) : runState
                               ? nodeRunState?.status ?? "PENDING"
                               : out.type}
                           </span>

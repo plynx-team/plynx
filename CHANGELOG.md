@@ -17,7 +17,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - **Batch checkpoints**: `self.checkpoint_batch([...])` asks several questions (radio, checkbox, or freeform) in one pause. Supported by the REST answer endpoint (`answers`), SSE `node_checkpoint` (`questions`), CLI `--answers` / `--answer node.cp_n.question_id=value`, terminal prompts, and the Stepper / run inspector checkpoint card (**Submit Answers**).
 
 ### Changed
-- SQLite schema 3 persists stage input review mode, effective input sources and gate occurrence IDs. Versions 1 and 2 upgrade in place on open.
+- SQLite schema 4 retains ordered checkpoint, stage input and approval decisions. Versions 1 through 3 upgrade in place. Run state includes recorded inputs and artifact availability.
+- Identical launch, checkpoint and gate retries return the original result. Resuming a canceled request issues a new occurrence ID.
 - Interactive runs review declared and required inputs before each stage. Stage input and approval requests require the open gate's `occurrence_id`.
 - `POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer` accepts `{ "answer": str }` or `{ "answers": {...} }`.
 

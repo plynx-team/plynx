@@ -10,6 +10,7 @@ afterEach(() => {
 });
 
 const singleCheckpoint: CheckpointState = {
+  occurrence_id: "pick.cp_0",
   node_id: "pick",
   checkpoint_id: "cp_0",
   question: "Choose between foo or woo:",
@@ -22,6 +23,7 @@ const singleCheckpoint: CheckpointState = {
 };
 
 const batchCheckpoint: CheckpointState = {
+  occurrence_id: "interview.cp_0",
   node_id: "interview",
   checkpoint_id: "cp_0",
   question: "Target track? | Skills? | Note?",
@@ -93,6 +95,7 @@ describe("CheckpointCard component", () => {
         "pick",
         "cp_0",
         "foo",
+        "pick.cp_0",
       );
       expect(onAnswered).toHaveBeenCalledWith("pick", "cp_0", "foo");
     });
@@ -112,6 +115,7 @@ describe("CheckpointCard component", () => {
         "pick",
         "cp_0",
         "bar",
+        "pick.cp_0",
       );
     });
   });
@@ -166,6 +170,7 @@ describe("CheckpointCard component", () => {
         "interview",
         "cp_0",
         expected,
+        "interview.cp_0",
       );
       expect(onAnswered).toHaveBeenCalledWith("interview", "cp_0", expected);
     });
@@ -188,6 +193,7 @@ describe("CheckpointCard component", () => {
         "interview",
         "cp_0",
         { role: "ML", skills: ["sql"], note: "n" },
+        "interview.cp_0",
       );
     });
   });

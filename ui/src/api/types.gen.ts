@@ -116,6 +116,7 @@ export interface CheckpointQuestionState {
 
 /** State of a checkpoint prompt requested by a node. */
 export interface CheckpointState {
+  occurrence_id?: string | null;
   node_id: string;
   checkpoint_id: string;
   question: string;
@@ -173,6 +174,8 @@ export interface RunState {
   error?: string | null;
   nodes: Record<string, NodeRunState>;
   checkpoints: Array<CheckpointState>;
+  decisions: Array<DecisionOccurrence>;
+  recorded_ports: Array<RecordedPort>;
   stage_gates: Record<string, StageGateState>;
   workflow_snapshot?: Workflow | null;
   layout_snapshot?: WorkflowLayout | null;
@@ -199,6 +202,7 @@ export interface NodeStatusData {
 
 /** Payload for ``node_checkpoint`` events. */
 export interface NodeCheckpointData {
+  occurrence_id?: string | null;
   run_id: string;
   node_id: string;
   checkpoint_id: string;
@@ -211,6 +215,7 @@ export interface NodeCheckpointData {
 
 /** Payload for ``checkpoint_resolved`` events. */
 export interface CheckpointResolvedData {
+  occurrence_id?: string | null;
   run_id: string;
   node_id: string;
   checkpoint_id: string;
@@ -524,6 +529,7 @@ export interface RunListResponse {
 
 /** Request body for ``POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer``. */
 export interface AnswerCheckpointRequest {
+  occurrence_id?: string | null;
   answer?: string | null;
   answers?: Record<string, string | Array<string>> | null;
 }
@@ -593,6 +599,35 @@ export interface ApiErrorDetail {
 /** Standard REST error response body. */
 export interface ApiErrorResponse {
   error: ApiErrorDetail;
+}
+
+/** Frozen request and its committed resolution in run-local arrival order. */
+export interface DecisionOccurrence {
+  sequence: number;
+  occurrence_id: string;
+  kind: "input" | "approval" | "checkpoint";
+  stage_id?: string | null;
+  node_id?: string | null;
+  checkpoint_id?: string | null;
+  label?: string | null;
+  fields: Array<StageInputField>;
+  questions: Array<CheckpointQuestionState>;
+  answer: unknown;
+  source?: string | null;
+  input_sources: Record<string, "cli" | "api" | "stage" | "default">;
+  created_at: number;
+  decided_at?: number | null;
+  outcome: "open" | "answered" | "canceled" | "superseded";
+  historical_detail: "recorded" | "partial";
+}
+
+/** A submitted, materialized or produced port in the selected run. */
+export interface RecordedPort {
+  node_id: string;
+  port: string;
+  direction: "input" | "output";
+  status: "submitted" | "consumed" | "produced" | "never_produced" | "cleaned_up" | "unavailable";
+  value: unknown;
 }
 
 export type StageGateKind = "input" | "approval";

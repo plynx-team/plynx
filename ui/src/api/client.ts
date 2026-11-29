@@ -196,9 +196,11 @@ export async function answerCheckpoint(
   nodeId: string,
   checkpointId: string,
   answer: string | Record<string, string | string[]>,
+  occurrenceId?: string | null,
 ): Promise<void> {
   const payload: AnswerCheckpointRequest =
     typeof answer === "string" ? { answer } : { answers: answer };
+  if (occurrenceId) payload.occurrence_id = occurrenceId;
   const response = await fetch(
     `/api/v1/runs/${encodeURIComponent(runId)}/checkpoints/${encodeURIComponent(
       nodeId,
@@ -333,7 +335,15 @@ export function subscribeRunEvents(
       source.addEventListener(eventName, handleMessage as EventListener);
     }
 
+    let disconnected = false;
+    source.onopen = (event: Event) => {
+      if (disconnected) {
+        disconnected = false;
+        for (const refresh of errorListeners) refresh(event);
+      }
+    };
     source.onerror = (err: Event) => {
+      disconnected = true;
       for (const errorListener of errorListeners) {
         errorListener(err);
       }

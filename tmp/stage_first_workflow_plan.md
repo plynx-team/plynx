@@ -53,10 +53,16 @@ Ruff lint and format, mypy, generated TypeScript verification, 406 Python tests 
 
 ## Phase 3 — Durable decisions and safe retries
 
-- [ ] Extend the SQLite store and run-state API to retain each request occurrence, including both input and approval gates. Reuse checkpoint replay IDs. Persist a stable occurrence ID, per-run sequence, owning stage/Op, question or decision label, answer or artifact ref, source when known, timestamps and outcome. Preserve individual answers within a batch.
-- [ ] Commit the answer and resolution together. First valid answer wins. An identical retry returns the recorded result; conflicting, superseded or canceled submissions cannot overwrite it. SSE notifies clients to reconcile against stored state. On reconnect or resume, restore resolved history and open requests without duplicating either.
-- [ ] Read old runs using available checkpoint/gate data. Mark missing historical detail unavailable. Use recorded inputs and artifacts for historical views, including cache hits. Distinguish submitted, consumed, never produced and cleaned-up artifacts. Keep environment secrets out of history.
-- [ ] **Verify:** migrate an existing DB; answer parallel prompts in reverse order; submit a batch; race Graph, Stepper and CLI answers; cancel with a draft open; reload after editing workflow labels or Python defaults. Extend store, checkpoint, server and UI reducer tests.
+- [x] Extend the SQLite store and run-state API to retain each request occurrence, including both input and approval gates. Reuse checkpoint replay IDs. Persist a stable occurrence ID, per-run sequence, owning stage/Op, question or decision label, answer or artifact ref, source when known, timestamps and outcome. Preserve individual answers within a batch.
+- [x] Commit the answer and resolution together. First valid answer wins. An identical retry returns the recorded result; conflicting, superseded or canceled submissions cannot overwrite it. SSE notifies clients to reconcile against stored state. On reconnect or resume, restore resolved history and open requests without duplicating either.
+- [x] Read old runs using available checkpoint/gate data. Mark missing historical detail unavailable. Use recorded inputs and artifacts for historical views, including cache hits. Distinguish submitted, consumed, never produced and cleaned-up artifacts. Keep environment secrets out of history.
+- [x] **Verify:** migrate an existing DB; answer parallel prompts in reverse order; submit a batch; race Graph, Stepper and CLI answers; cancel with a draft open; reload after editing workflow labels or Python defaults. Extend store, checkpoint, server and UI reducer tests.
+
+| Acceptance criterion | Verification |
+|---|---|
+| Ordered, durable occurrences | Answered parallel checkpoints in reverse order and resumed the run. Checked stable IDs, sequence, owners, timestamps and each answer in a batch. Verified that both gate kinds survive on the same stage. [Checkpoint tests](../tests/test_checkpoints_engine.py) · [Batch tests](../tests/test_batch_checkpoints.py) · [Store tests](../tests/test_store.py) |
+| Safe retries, cancellation and reconnect | Raced live Graph, Stepper and terminal submissions. Checked one stored answer and the downstream value. Retried launches and stage submissions, canceled an open browser draft, resumed and rejected the old occurrence. Replayed stale SSE events and reconciled overlapping snapshot reads. [Chromium tests](../ui/e2e/smoke.spec.ts) · [Stage input tests](../tests/test_stage_inputs.py) · [Reducer tests](../ui/src/api/reducer.test.ts) |
+| Old runs and historical values | Migrated v1, v2 and v3 fixtures and reopened the v3 database twice. Edited a workflow label and an Op default after a cache hit, then reloaded the original run. Checked submitted and consumed values, never-produced outputs, missing CAS content and exclusion of a workspace environment secret. [Store tests](../tests/test_store.py) · [Reload test](../tests/test_batch_checkpoints.py) · [Inspector tests](../ui/src/graph/NodeInspector.test.tsx) |
 
 ## Phase 4 — Validator repairs and featured results
 

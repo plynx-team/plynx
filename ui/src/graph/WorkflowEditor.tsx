@@ -1,3 +1,4 @@
+import { needsRunSnapshot, snapshotRefresh } from "../api/runSnapshot";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Connection } from "@xyflow/react";
 import {
@@ -41,7 +42,6 @@ import {
 } from "./layout";
 import {
   inputHandleId,
-  isStageValidatorNodeId,
   outputHandleId,
   parseHandleId,
 } from "./types";
@@ -908,42 +908,33 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
 
     let active = true;
     let unsubscribe: (() => void) | undefined;
-    let resyncPending = false;
-
-    const triggerResync = () => {
-      if (!active || resyncPending) return;
-      resyncPending = true;
-      fetchRunState(selectedRunId)
-        .then((latest) => {
-          if (!active) return;
-          setSelectedRun(latest);
-          setWorkflowRuns((prev) =>
-            prev.map((item) =>
-              item.id === latest.id
-                ? {
-                    ...item,
-                    status: latest.status,
-                    started_at: latest.started_at,
-                    finished_at: latest.finished_at,
-                    error: latest.error,
-                  }
-                : item,
-            ),
-          );
-          if (TERMINAL_RUN_STATUSES.has(latest.status)) {
-            unsubscribe?.();
-            unsubscribe = undefined;
-          }
-        })
-        .catch(() => {})
-        .finally(() => {
-          resyncPending = false;
-        });
-    };
+    let snapshot: RunState;
+    const triggerResync = snapshotRefresh(() => fetchRunState(selectedRunId), (latest) => {
+      snapshot = latest;
+      setSelectedRun(latest);
+      setWorkflowRuns((prev) =>
+        prev.map((item) =>
+          item.id === latest.id
+            ? {
+                ...item,
+                status: latest.status,
+                started_at: latest.started_at,
+                finished_at: latest.finished_at,
+                error: latest.error,
+              }
+            : item,
+        ),
+      );
+      if (TERMINAL_RUN_STATUSES.has(latest.status)) {
+        unsubscribe?.();
+        unsubscribe = undefined;
+      }
+    }, () => active);
 
     fetchRunState(selectedRunId)
       .then((initial) => {
         if (!active) return;
+        snapshot = initial;
         setSelectedRun(initial);
         setWorkflowRuns((prev) =>
           prev.map((item) =>
@@ -967,28 +958,8 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
             selectedRunId,
             (event) => {
               if (!active) return;
-              let shouldResyncSnapshot = false;
-              setSelectedRun((prev) => {
-                if (
-                  event.type === "node_status" &&
-                  !isStageValidatorNodeId(event.data.node_id) &&
-                  prev?.workflow_snapshot?.nodes &&
-                  !(event.data.node_id in prev.workflow_snapshot.nodes)
-                ) {
-                  shouldResyncSnapshot = true;
-                }
-                if (event.type === "checkpoint_resolved") {
-                  shouldResyncSnapshot = true;
-                }
-                const updated = applyRunEvent(
-                  prev ?? createInitialRunState(selectedRunId),
-                  event,
-                );
-                return updated;
-              });
-              if (shouldResyncSnapshot) {
-                triggerResync();
-              }
+              setSelectedRun(prev => applyRunEvent(prev ?? createInitialRunState(selectedRunId), event));
+              if (needsRunSnapshot(event, snapshot)) void triggerResync();
               if (event.type === "run_status") {
                 setWorkflowRuns((prev) =>
                   prev.map((item) =>

@@ -102,6 +102,7 @@ export function CheckpointCard({
         checkpoint.node_id,
         checkpoint.checkpoint_id,
         decision,
+        checkpoint.occurrence_id,
       );
       onAnswered?.(checkpoint.node_id, checkpoint.checkpoint_id, decision);
     } catch (err: unknown) {
@@ -127,6 +128,7 @@ export function CheckpointCard({
         checkpoint.node_id,
         checkpoint.checkpoint_id,
         payload,
+        checkpoint.occurrence_id,
       );
       onAnswered?.(checkpoint.node_id, checkpoint.checkpoint_id, payload);
     } catch (err: unknown) {

@@ -1,3 +1,4 @@
+import { describeRecordedPort } from "./recordedPorts";
 import { useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import type { InputPortSpec, NodeStatus } from "../api/types.gen";
@@ -53,6 +54,7 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
     spec,
     opEntry,
     nodeState,
+    records,
     nodeDiff,
     inputs,
     outputs,
@@ -301,7 +303,7 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
             {/* Right Column: Output Sockets */}
             <div className="flow-node-sockets-col">
               {outputs.map((port) => {
-                const canPreview = nodeState?.status === "SUCCESS";
+                const canPreview = records ? records.some(p => p.direction === "output" && p.port === port.name && p.status === "produced") : nodeState?.status === "SUCCESS";
                 const dotColor = getPortIconColor(port.type);
                 return (
                   <div key={port.name} className="flow-node-socket-row output">
@@ -351,6 +353,13 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
             onClick={(e) => e.stopPropagation()}
           >
             {unwiredInputs.map((port) => {
+              if (records) {
+                const text = describeRecordedPort(records.find(p => p.direction === "input" && p.port === port.name));
+                return <div key={port.name} className="comfy-widget-pill" title={text}>
+                  <span className="comfy-widget-label">{port.name}</span>
+                  <span className="truncate">{text}</span>
+                </div>;
+              }
               const inputDiff = nodeDiff?.changedInputs?.[port.name];
               const diffTitle = inputDiff
                 ? `Modified in editor (Run: ${JSON.stringify(
