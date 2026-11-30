@@ -207,7 +207,23 @@ def test_installed_wheel_validates_and_runs_standard_io_workflow_isolated(
         check=False,
     )
     assert init_res.returncode == 0, f"stdout={init_res.stdout}\nstderr={init_res.stderr}"
-    assert (workspace / ".agents" / "skills" / "plynx-create-workflow" / "SKILL.md").is_file()
+    skill = Path("skills") / "plynx-create-workflow" / "SKILL.md"
+    source_skill = ROOT / "packages" / "plynx" / "src" / "plynx" / skill
+    assert (workspace / ".agents" / skill).read_text(encoding="utf-8") == source_skill.read_text(
+        encoding="utf-8"
+    )
+
+    guide_res = subprocess.run(
+        [str(venv_plynx), "agent-guide"],
+        cwd=workspace,
+        env={**clean_env, "PYTHONIOENCODING": "utf-8"},
+        capture_output=True,
+        text=True,
+        check=False,
+        encoding="utf-8",
+    )
+    assert guide_res.returncode == 0, guide_res.stderr
+    assert guide_res.stdout == (ROOT / "docs" / "AGENT_GUIDE.md").read_text(encoding="utf-8")
 
     workflow_file = workspace / "workflows" / "wheel_smoke.yaml"
     workflow_file.write_text(

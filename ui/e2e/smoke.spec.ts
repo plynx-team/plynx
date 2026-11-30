@@ -69,6 +69,13 @@ test.describe("PLynx UI Smoke Test", () => {
     await page.goto("/#/workflows");
     await expect(page.getByText("examples/workflows/foo_or_woo.yaml")).toBeVisible();
 
+    const descriptors = await page.request.get("/api/v1/workflows/examples/workflows/foo_or_woo.yaml/stage-fields");
+    expect(descriptors.ok()).toBe(true);
+    expect(await descriptors.json()).toEqual([
+      { stage_id: "ask", inputs: [], outputs: [] },
+      { stage_id: "print", inputs: [], outputs: [] },
+    ]);
+
     // Click "Run" on the foo_or_woo workflow
     const fooCard = page.getByTestId("workflow-card-examples/workflows/foo_or_woo.yaml");
     await fooCard.getByRole("button", { name: "Run" }).click();
@@ -129,39 +136,37 @@ test.describe("PLynx UI Smoke Test", () => {
     await expect(page.getByTestId("artifact-preview-dialog")).not.toBeVisible();
   });
 
-  test("first-stage review launches once and Graph starts a later optional-only stage", async ({page}) => {
-    const relPath = `examples/workflows/review_${Date.now()}.yaml`;
-    const file = path.resolve("..", relPath);
-    fs.writeFileSync(file, `version: 1
-stages:
-  first:
-    inputs: [{ref: $join.b, label: Suffix}]
-  last:
-    inputs: [{ref: $end.b, label: Ending}]
-nodes:
-  join: {op: 'standard_io/text:Concat', stage: first}
-  end: {op: 'standard_io/text:Concat', stage: last, inputs: {a: $join.text}}
-`);
-    try {
-      await page.goto(`/#/workflows/${relPath}`);
-      await expect(page.getByLabel(/Suffix/)).toHaveValue(" ");
-      await expect(page.getByLabel(/Ending/)).toHaveCount(0);
-      await page.getByTestId("port-input-a").fill("Hello");
-      await page.getByRole("button", {name: "Start Run"}).click();
+  test("runs the stage example from launch review through featured results", async ({ page }) => {
+    await page.goto("/#/workflows/examples/workflows/stage_example.yaml");
+    await expect(page.getByLabel(/Suffix/)).toHaveValue(" ");
+    await expect(page.getByLabel(/Ending/)).toHaveCount(0);
+    await page.getByTestId("port-input-a").fill("Hello");
+    await page.getByRole("button", { name: "Start Run" }).click();
 
-      const gate = page.getByTestId("stage-approval-card-last");
-      await expect(gate.getByLabel(/Ending/)).toHaveValue(" ");
-      await page.getByTestId("view-toggle-graph").click();
-      await gate.getByLabel(/Ending/).fill("!");
-      await gate.getByRole("button", {name: "Start stage"}).click();
-      await expect(page.getByTestId("run-status-badge")).toHaveText("SUCCESS");
-      const runId = page.url().split("/").pop();
-      const state = await (await page.request.get(`/api/v1/runs/${runId}`)).json();
-      expect(state.run_inputs).toEqual({"join.a":"Hello", "join.b":" ", "end.b":"!"});
-      expect(state.input_sources).toEqual({"join.a":"stage", "join.b":"default", "end.b":"stage"});
-    } finally {
-      fs.unlinkSync(file);
+    const gate = page.getByTestId("stage-approval-card-finish");
+    await expect(gate.getByLabel(/Ending/)).toHaveValue(" ");
+    const compose = page.getByTestId("stage-card-compose");
+    if (await compose.getAttribute("open") === null) {
+      await compose.getByRole("heading", { name: "Compose message" }).click();
     }
+    const draftResults = compose.getByRole("region", { name: "Results" });
+    await expect(draftResults.getByText("Draft message", { exact: true })).toBeVisible();
+    await expect(draftResults.getByText('"Hello "', { exact: true })).toBeVisible();
+
+    await page.getByTestId("view-toggle-graph").click();
+    await gate.getByLabel(/Ending/).fill("!");
+    await gate.getByRole("button", { name: "Start stage" }).click();
+    await expect(page.getByTestId("run-status-badge")).toHaveText("SUCCESS");
+    const finalResults = page.getByTestId("stage-run-content-finish").getByRole("region", { name: "Results" });
+    await expect(finalResults.getByText("Message", { exact: true })).toBeVisible();
+    await expect(finalResults.getByText('"Hello !"', { exact: true })).toBeVisible();
+
+    const runId = page.url().split("/").pop();
+    const response = await page.request.get(`/api/v1/runs/${runId}`);
+    expect(response.ok()).toBe(true);
+    const state = await response.json();
+    expect(state.run_inputs).toEqual({ "join.a": "Hello", "join.b": " ", "end.b": "!" });
+    expect(state.input_sources).toEqual({ "join.a": "stage", "join.b": "default", "end.b": "stage" });
   });
 
   test("keeps a later stage draft while inspecting earlier results in Stepper and Graph", async ({ page }) => {
@@ -665,9 +670,14 @@ nodes:
       // A fixed value would make the declared input non-editable, so saving must fail.
       await page.getByTestId("inspector-input-allow_freeform").check();
       await page.getByTestId("btn-save-workflow").click();
-      await expect(page.getByTestId("save-error-banner")).toContainText(
-        "Stage 'ask' inputs '$pick.allow_freeform': input is already fixed in YAML",
-      );
+      const declarationError = "Stage 'ask' inputs '$pick.allow_freeform': input is already fixed in YAML";
+      await expect(page.getByTestId("save-error-banner")).toContainText(declarationError);
+
+      await page.getByTestId("btn-run-workflow").click();
+      await page.getByTestId("btn-run-without-saving").click();
+      const launch = page.getByTestId("run-inputs-modal");
+      await expect(launch.getByRole("alert")).toContainText(declarationError);
+      await expect(launch.getByRole("button", { name: "Start Run" })).toHaveCount(0);
     } finally {
       if (fs.existsSync(wfFile)) {
         fs.unlinkSync(wfFile);

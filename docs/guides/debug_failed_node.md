@@ -17,7 +17,7 @@ cat .plynx/runs/<run_id>/logs/<node_id>.stdout.log
 cat .plynx/runs/<run_id>/logs/<node_id>.stderr.log
 ```
 
-To inspect a previous answer, fetch `GET /api/v1/runs/<run_id>` and find its occurrence in `decisions`. Compare a stage submission with the node’s `recorded_ports` to see which values reached execution. A `cleaned_up` file still has a digest. A migrated request marked `partial` may lack the original form or source. [Run-state contract](../PROTOCOL.md#7-sqlite-plynxplynxdb)
+To inspect a previous answer, fetch `GET /api/v1/runs/<run_id>` and find its occurrence in `decisions`. Compare a stage submission with the node’s `recorded_ports` to see which values reached execution. Compare **Activity** and **History** in the affected stage when a validator attempted a repair. An approval records the decision. A separate **DAG changed** entry confirms application. A `never_produced` output has no result. A `cleaned_up` artifact retains its digest. A migrated request marked `partial` may lack the original form or source. [Run-state contract](../PROTOCOL.md#7-sqlite-plynxplynxdb)
 
 ## 2. Reproduce in Scratch with `plynx run-node`
 

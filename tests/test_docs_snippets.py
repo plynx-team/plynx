@@ -5,6 +5,7 @@ from __future__ import annotations
 import ast
 import json
 import re
+import shlex
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,7 @@ from plynx.registry import PackRegistry
 from plynx.registry.extractor import extract_ops_from_source
 from plynx.workflow.models import Workflow
 from plynx.workflow.validator import validate_workflow
+from plynx_sdk.protocol import GraphPatchPayload
 from ruamel.yaml import YAML
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -21,6 +23,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DOC_FILES: list[Path] = [
     ROOT / "README.md",
     ROOT / "docs" / "AGENT_GUIDE.md",
+    ROOT / "docs" / "PROTOCOL.md",
     ROOT / "docs" / "guides" / "create_workflow.md",
     ROOT / "docs" / "guides" / "author_pack.md",
     ROOT / "docs" / "guides" / "agentic_workflows.md",
@@ -135,23 +138,42 @@ def test_agent_guide_cli_and_blank_repo_workflow_loop(
     assert "standard_io/agent:AgentPrompt" in op_ids
     assert "standard_io/agent:StageSupervisor" in op_ids
 
-    # 4. Extract starter workflow from README.md, write to workflows/hello.yaml, validate & run
+    # 4. Run the documented example with the published CLI commands.
     readme_yaml_blocks = [
         code for lang, code in _extract_code_blocks(ROOT / "README.md") if lang in ("yaml", "yml")
     ]
     assert readme_yaml_blocks, "README.md must contain a starter workflow YAML block"
-    wf_file = tmp_path / "workflows" / "hello.yaml"
+    example = ROOT / "examples" / "workflows" / "stage_example.yaml"
+    assert readme_yaml_blocks[0] == example.read_text(encoding="utf-8")
+    wf_file = tmp_path / "workflows" / example.name
     wf_file.write_text(readme_yaml_blocks[0], encoding="utf-8")
 
-    val_res = runner.invoke(cli_main, ["validate", str(wf_file)])
-    assert val_res.exit_code == 0, val_res.output
-
-    run_res = runner.invoke(
-        cli_main,
-        ["run", "--non-interactive", "--answer", "pick.cp_0=Hello", str(wf_file)],
-    )
-    assert run_res.exit_code == 0, run_res.output
+    commands = [
+        line
+        for lang, block in _extract_code_blocks(ROOT / "README.md")
+        if lang == "bash"
+        for line in block.splitlines()
+        if line.startswith(("plynx validate ", "plynx run ")) and example.name in line
+    ]
+    assert [shlex.split(line)[1] for line in commands] == ["validate", "run"]
+    for line in commands:
+        result = runner.invoke(cli_main, shlex.split(line)[1:])
+        assert result.exit_code == 0, result.output
 
     runs_res = runner.invoke(cli_main, ["runs"])
     assert runs_res.exit_code == 0, runs_res.output
     assert "SUCCESS" in runs_res.output
+
+    (result_path,) = (tmp_path / ".plynx" / "runs").glob("*/nodes/end/result.json")
+    result_manifest = json.loads(result_path.read_text(encoding="utf-8"))
+    assert result_manifest["outputs"]["text"] == {"kind": "scalar", "value": "Hello, world!"}
+
+
+def test_documented_graph_patch_matches_sdk() -> None:
+    blocks = _extract_code_blocks(ROOT / "docs" / "PROTOCOL.md")
+    (snippet,) = [
+        json.loads(code)
+        for lang, code in blocks
+        if lang == "json" and '"retarget_stage_outputs"' in code
+    ]
+    assert GraphPatchPayload.from_dict(snippet).to_dict() == snippet

@@ -48,7 +48,9 @@ Exit codes for `plynx run` and `plynx resume`:
 
 Design for handoff. When the original author is absent and the input is slightly wrong, can the next operator get the right result and explain why they trust it? Try one normal input, one unexpected but recoverable input, and one where the evidence is insufficient.
 
-Give a stage supervisor the required outcome and the evidence needed to accept it. Let it diagnose the failure from the source, error, and registered op schemas. If the repair is already known when authoring the workflow, encode that behavior directly. For a repair proposal, identify the failed assumption, cite the source evidence, and explain the downstream change. Prefer a parameter correction when the same op can still fulfill its contract. Use a separate replacement node when the method changes. A registered agent op with a task-specific prompt can supply missing interpretation. Ask for clarification when the source cannot support a decision. For missing repair values, reuse a compatible completed output or ask a validator checkpoint with `repair_input` set to the destination `<op>.<port>`. Bind the accepted value before proposing a patch. Use existing artifact refs for repair files and directories. When a fallback replaces a featured result, list the old and new refs in `retarget_stage_outputs`.
+Give a stage supervisor the required outcome and the evidence needed to accept it. Let it diagnose the failure from the source, error, and registered op schemas. If the repair is already known when authoring the workflow, encode that behavior directly. For a repair proposal, identify the failed assumption, cite the source evidence, and explain the downstream change. Prefer a parameter correction when the same op can still fulfill its contract. Use a separate replacement node when the method changes. A registered agent op with a task-specific prompt can supply missing interpretation. Ask for clarification when the source cannot support a decision. For missing repair values, reuse a compatible completed output or ask a validator checkpoint with `repair_input` set to the destination `<op>.<port>`. Bind the accepted value before proposing a patch. Reuse compatible completed outputs or existing artifact refs for repair files and directories. Bind file and directory repair inputs directly in the patch. Use repair checkpoints for scalar or choice values. Explain when a repair needs a fresh upload before proposing a patch. When a fallback replaces a featured result, include its stage and the old and new refs in `retarget_stage_outputs`.
+
+Label exposed ports with what the operator should supply. Feature results the operator needs to verify or hand off. Keep execution wiring under node inputs. Validate edits to declared nodes and ports before launch.
 
 Follow these heuristics when designing or refactoring PLynx workflows:
 
@@ -106,6 +108,8 @@ Rules:
   - Literal: YAML scalar, list, or mapping. For `file`/`directory` ports, strings are workspace-relative paths.
   - Literal starting with `$`: escape with `$$` (e.g. `$$PATH`).
 - Any required input port omitted from `inputs:` becomes an unbound run input: pass scalars with `--set node.port=value` and files/directories with `--input node.port=path`.
+
+The interactive CLI reviews exposed optional fields and unbound required fields at each stage. `--non-interactive` and API launches that omit `input_review_mode` use supplied values and defaults. API clients can request `"review"`. In Stepper or Graph properties, use **Inputs used** and **Results** to inspect the selected run, and **History** to inspect resolved decisions and applied repairs.
 
 ## 5. Agentic Execution, Credentials & Dynamic DAG Repair
 

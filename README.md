@@ -36,49 +36,47 @@ mkdir my-project && cd my-project
 plynx init
 ```
 
-Create a starter workflow `workflows/hello.yaml`:
+Create `workflows/stage_example.yaml` with two stages. The first exposes a suffix and features the draft. The second receives the draft through a wire and exposes an ending.
 
 ```yaml
 version: 1
-name: hello
+name: stage_example
 stages:
-  ask:
-    title: "1. Ask"
-  greet:
-    title: "2. Greet"
+  compose:
+    title: Compose message
+    inputs:
+      - ref: $join.b
+        label: Suffix
+    outputs:
+      - ref: $join.text
+        label: Draft message
+  finish:
+    title: Finish message
+    inputs:
+      - ref: $end.b
+        label: Ending
+    outputs:
+      - ref: $end.text
+        label: Message
 nodes:
-  pick:
-    op: standard_io/interactive:AskChoice
-    stage: ask
+  join:
+    op: standard_io/text:Concat
+    stage: compose
+  end:
+    op: standard_io/text:Concat
+    stage: finish
     inputs:
-      question: "Pick a greeting:"
-      options_csv: "Hello, Welcome"
-  echo:
-    op: standard_io/demo:Echo
-    stage: greet
-    inputs:
-      text: $pick.choice
+      a: $join.text
 ```
-
-Validate and run it:
 
 ```bash
-# 1. Static validation (no code executed)
-plynx validate workflows/hello.yaml
-
-# 2. Run interactively (prompts in terminal) or pass answers non-interactively
-plynx run --answer pick.cp_0=Hello workflows/hello.yaml
-
-# 3. Inspect runs and available operations
+plynx validate workflows/stage_example.yaml
+plynx run --non-interactive --set join.a=Hello --set 'join.b=, world' --set 'end.b=!' workflows/stage_example.yaml
 plynx runs
-plynx ops
-
-# 4. Launch the local web UI (http://127.0.0.1:8080)
 plynx ui
-
-# 5. Prune old unpinned runs and unreferenced blobs
-plynx clean --days 7
 ```
+
+The unattended run supplies all three editable fields and produces `Hello, world!`. To review the fields at each stage, run `plynx run workflows/stage_example.yaml` in a terminal, or open the workflow in the browser and select **Run**. The launch form shows **Suffix** with its Python default and the required `join.a` input. After **Compose message** finishes, check **Draft message** in **Results**, then enter **Ending** and select **Start stage**.
 
 ## Built-in Operations (`standard_io`)
 
@@ -98,6 +96,7 @@ This repository includes optional demo packs (`examples/custom_packs/`: `languag
 
 | Workflow | Focus |
 | :--- | :--- |
+| [`stage_example.yaml`](examples/workflows/stage_example.yaml) | Labeled input review, a draft result and a final message. Uses only `standard_io`. |
 | [`foo_or_woo.yaml`](examples/workflows/foo_or_woo.yaml) | Minimal 2-node checkpoint workflow using `standard_io`. |
 | [`interactive_wizard_staged.yaml`](examples/workflows/interactive_wizard_staged.yaml) | Multi-stage interactive survey with `require_approval: true` and Markdown report. |
 | [`adaptive_doc_review.yaml`](examples/workflows/adaptive_doc_review.yaml) | End-to-end agentic workflow with `self.warn()`, `StageSupervisor` graph repair, and batch multi-question `checkpoint_batch()`. |
@@ -112,7 +111,7 @@ Stage validators can ask for a missing repair value, reuse a completed artifact 
 
 ## AI Coding Agents
 
-`plynx init` materializes a thin-shim skill at `.agents/skills/plynx-create-workflow/SKILL.md`, and PLynx ships a self-contained reference for AI coding agents. From any workspace, print it with:
+`plynx init` installs the workflow authoring skill at `.agents/skills/plynx-create-workflow/SKILL.md`, and PLynx ships a self-contained reference for AI coding agents. From any workspace, print it with:
 
 ```bash
 plynx agent-guide

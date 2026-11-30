@@ -1729,17 +1729,11 @@ def test_list_runs_pagination_and_workflow_path_filter(tmp_path: Path) -> None:
 def test_review_mode_prompts_with_supplied_inputs_and_missing_mode_uses_defaults(
     tmp_path: Path,
 ) -> None:
-    workflow = tmp_path / "input_modes.yaml"
-    workflow.write_text(
-        """\
-version: 1
-stages:
-  main: {inputs: [{ref: $join.b, label: Suffix}]}
-nodes:
-  join: {op: 'standard_io/text:Concat'}
-""",
-        encoding="utf-8",
-    )
+    workflows = tmp_path / "workflows"
+    workflows.mkdir()
+    example = Path(__file__).resolve().parents[1] / "examples" / "workflows" / "stage_example.yaml"
+    shutil.copyfile(example, workflows / example.name)
+    workflow_path = f"workflows/{example.name}"
     app = create_app(tmp_path)
 
     async def scenario() -> None:
@@ -1749,34 +1743,52 @@ nodes:
                 transport=httpx.ASGITransport(app=app), base_url="http://test"
             ) as client,
         ):
+            descriptors = await client.get(f"/api/v1/workflows/{workflow_path}/stage-fields")
+            assert descriptors.status_code == 200
+            compose, finish = descriptors.json()
+            assert [field["label"] for field in compose["inputs"]] == ["Suffix", "a"]
+            assert compose["inputs"][0]["default"] == " "
+            assert [field["label"] for field in finish["outputs"]] == ["Message"]
+
             for mode in ({}, {"input_review_mode": "review"}):
                 launch = await client.post(
-                    "/runs",
-                    json={"workflow_path": workflow.name, "inputs": {"join.a": "x"}, **mode},
+                    "/api/v1/runs",
+                    json={"workflow_path": workflow_path, "inputs": {"join.a": "Hello"}, **mode},
                 )
                 assert launch.status_code == 201
-                path = "/runs/" + launch.json()["run_id"]
+                path = "/api/v1/runs/" + launch.json()["run_id"]
                 if mode:
-                    async with asyncio.timeout(10):
-                        while True:
-                            run = (await client.get(path)).json()
-                            if run["status"] == "WAITING_FOR_USER":
-                                break
-                            await asyncio.sleep(0.02)
-                    gate = run["stage_gates"]["main"]
-                    assert [f["label"] for f in gate["fields"]] == ["Suffix", "a"]
-                    assert (
-                        await client.post(
-                            path + "/stages/main/inputs",
+                    for stage in (compose, finish):
+                        stage_id = stage["stage_id"]
+                        async with asyncio.timeout(10):
+                            while True:
+                                run = (await client.get(path)).json()
+                                gate = run["stage_gates"].get(stage_id)
+                                if gate is not None:
+                                    break
+                                await asyncio.sleep(0.02)
+                        assert gate["fields"] == stage["inputs"]
+                        answer = await client.post(
+                            f"{path}/stages/{stage_id}/inputs",
                             json={"occurrence_id": gate["occurrence_id"], "inputs": {}},
                         )
-                    ).status_code == 200
+                        assert answer.status_code == 200
                 await asyncio.wait_for(asyncio.gather(*app.state.background_tasks), timeout=10)
                 final = (await client.get(path)).json()
                 assert final["status"] == "SUCCESS"
                 assert final["input_review_mode"] == mode.get("input_review_mode", "missing")
                 assert bool(final["stage_gates"]) == bool(mode)
-                assert final["run_inputs"] == {"join.a": "x", "join.b": " "}
-                assert final["input_sources"] == {"join.a": "api", "join.b": "default"}
+                assert final["run_inputs"] == {"join.a": "Hello", "join.b": " ", "end.b": " "}
+                assert final["input_sources"] == {
+                    "join.a": "api",
+                    "join.b": "default",
+                    "end.b": "default",
+                }
+                (result,) = [
+                    port
+                    for port in final["recorded_ports"]
+                    if port["node_id"] == "end" and port["direction"] == "output"
+                ]
+                assert result["value"] == {"kind": "scalar", "value": "Hello  "}
 
     asyncio.run(scenario())

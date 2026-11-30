@@ -35,11 +35,12 @@ stages:                        # optional
         prompt: "Inspect anomalies."
 nodes:
   pick:
-    op: standard_io/demo:AskFooOrWoo
+    op: standard_io/interactive:AskChoice
     title: "Pick one"          # optional display override
     stage: ask                 # optional; default stage id "main", title "Workflow"
     inputs:
-      prompt: "foo or woo?"
+      question: "foo or woo?"
+      options_csv: "foo, woo"
   echo:
     op: standard_io/demo:Echo
     stage: print
@@ -71,7 +72,7 @@ Rules:
 
 - `op` is `<pack>/<module>:<Name>` (see 3). `Name` is a class name or a decorated function name.
 - `stages.<stage_id>.inputs` and `outputs` are optional, ordered lists of `{ ref: "$node.port", label?: str }`. The list determines port direction, and the label defaults to the port name. Each reference must name a declared port on a workflow node in that stage and be unique within its list. An exposed input must be absent from the node's `inputs` mapping. A port name shared by an input and an output can appear in both lists.
-- Stage declarations are preserved in workflow documents and run snapshots. They add no DAG edges or cache key components. Existing run input collection and CLI overrides continue to apply.
+- Existing version 1 YAML can omit both lists. Stage declarations are preserved in workflow documents and run snapshots. They add no DAG edges or cache key components. Existing run input collection and CLI overrides continue to apply.
 - `stages.<stage_id>.validator`: optional stage-end supervisor (`StageValidatorOp` or `AgentOp`). Scheduled as reserved node `__stage_validator__<stage_id>` depending on all regular nodes in `<stage_id>`. `mode` defaults to `on_anomaly`; `allow_graph_edits` defaults to `confirm`.
 - `nodes.<id>.allow_graph_edits`: optional `GraphEditPolicy` override (`forbidden | confirm | auto`), valid only on `AgentOp` nodes (defaults to the op class `ALLOW_GRAPH_EDITS`).
 - `nodes.<id>.meta`: optional provenance mapping `{ injected_by?: str, reason?: str, superseded_by?: str }` written into `workflow.snapshot.yaml` when an agent or outer harness splices or supersedes nodes at runtime.
@@ -452,7 +453,7 @@ SQLite assigns each request a per-run sequence when it opens. The same write tra
 
 The web UI places open requests under **Needs your attention** in their owning stage. It uses the decision sequence when the snapshot includes the request. An SSE notification may supply a newly opened request before the next snapshot. Batches submit one answer while other open requests remain independently answerable. **History** lists resolved requests and applied changes by sequence. Repair reports in **Activity** link to their approval occurrence or automatic application receipt.
 
-Migrated entries have `historical_detail: "partial"`. Migration orders surviving rows by their recorded creation time and breaks ties by kind and occurrence ID. It recovers fields, answers, and ownership from the stored rows and run snapshot where available. Unknown details are null or empty. A legacy approval can be retried when its recorded decision proves the same answer. Legacy input submissions without an original payload fingerprint cannot be verified as identical.
+Opening a workspace upgrades SQLite schema versions 1 through 3 in place to schema 4. Migrated entries have `historical_detail: "partial"`. Migration orders surviving rows by their recorded creation time and breaks ties by kind and occurrence ID. It recovers fields, answers, and ownership from the stored rows and run snapshot where available. Unknown details are null or empty. A legacy approval can be retried when its recorded decision proves the same answer. Legacy input submissions without an original payload fingerprint cannot be verified as identical.
 
 The run-state response also includes `recorded_ports`. Each entry names a node, port and direction. The run's saved inputs supply `submitted` values. Materialized inputs and results, including cache hits, supply `consumed` and `produced` protocol values. A declared output with no result is `never_produced`. A completed node missing its result manifest has `unavailable` detail. A recorded file or directory whose content is missing from CAS is `cleaned_up` and retains its recorded digest. The projection reads run manifests and CAS metadata. Environment variables and logs are excluded.
 
@@ -494,7 +495,9 @@ Blob store: `.plynx/cache/blobs/<first 2 hex>/<sha256>`, mode read-only. Link or
 
 SSE (`GET /api/v1/runs/{run_id}/stream`): frames `id: <seq>`, `event: <type>`, `data: <json>`. `Last-Event-ID` resumes after that `seq`. `node_log` frames have no `id`. A client opening a page first calls `GET /runs/{id}` (full state from SQLite) and `GET .../logs/...` (history), then connects the stream.
 
-## 10. REST (JSON, loopback only, no auth; mounted at `/api/v1` and root `/`)
+## 10. REST API
+
+JSON over loopback, with no auth. Routes are mounted at `/api/v1` and root `/`.
 
 | Method and path | Purpose |
 |---|---|
@@ -528,6 +531,8 @@ Server binds `127.0.0.1` (or loopback host). CORS allows only the Vite dev origi
 
 `StageFields` carries the registry port metadata (section 3) plus `ref`, `node_id`, `label`, and `source` on each field. Authored fields have `source: "declared"`. Inputs list those fields first (including optional ones and their Python defaults), then append unlisted, unbound required inputs in node declaration and Python signature order, followed by required validator inputs. Appended inputs have `source: "required"`. Outputs contain the authored list in order. These descriptions represent the workflow definition. Values from a particular run are available from the run and node APIs.
 
+For an unattended API launch, send `workflow_path` and any supplied `inputs` to `POST /runs`. Omit `input_review_mode` to use `"missing"`. For example, `{"workflow_path":"workflows/stage_example.yaml","inputs":{"join.a":"Hello","join.b":", world","end.b":"!"}}` runs both stages of the README example without an input gate.
+
 A browser launch submits the first form with `input_review_mode: "review"`, `reviewed_stage` equal to the first stage ID, and a fresh client-generated `occurrence_id` (1–128 characters). Keep that ID when correcting errors or retrying the same form. Only first-stage editable keys are accepted in `inputs` on this request. The server validates before creating the run, records the review in the same transaction, and returns the same run ID for an identical retry or 409 for a changed request. A client can also create a review-mode run without a first-stage submission and answer the resulting gate.
 
 On later input gates, use `stage_gates[stage_id].fields` in display order. Submit edited values keyed by `node.port`. Omitting a key keeps its supplied value or Python default. An absent required value is an error. An explicit JSON `null` requires a nullable port. Empty strings, zero and false are values. File inputs accept an uploaded path or an existing path, and directories accept an existing directory path. File and directory path defaults resolve against the workspace like literal paths. The SDK scalar size limit applies at submission. Validation errors preserve the upload for correction and retry. The run exposes effective values in `run_inputs` and their origins in `input_sources` (`cli`, `api`, `stage`, or `default`). Node input manifests record materialized file and directory references.
@@ -540,7 +545,7 @@ For the example in section 2, `compose.inputs` contains `Suffix` (`$join.b`, def
 
 | Command | Behavior |
 |---|---|
-| `plynx init [target_dir]` | create `.plynx/`, `workflows/.gitkeep`, `custom_packs/.gitkeep`, `plynx.yaml`, `.gitignore` entries |
+| `plynx init [target_dir]` | create `.plynx/`, `workflows/.gitkeep`, `custom_packs/.gitkeep`, `plynx.yaml`, `.gitignore` entries, and `.agents/skills/plynx-create-workflow/SKILL.md` |
 | `plynx validate <workflow>` | static check, no code executed. Exit 0 ok, 1 issues |
 | `plynx run <workflow> [options]` | run in-process with `LocalExecutor` |
 | `plynx resume <run_id> [options]` | continue a failed, canceled, or waiting run, reusing completed node outputs |

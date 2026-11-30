@@ -60,13 +60,13 @@ plynx run \
   workflows/parametrized.yaml
 ```
 
-The browser and interactive CLI review the stage's declared inputs and unbound required ports together. At launch, review the first stage. Later forms appear when their stage is ready. Unattended CLI runs use supplied values and Python defaults, and exit with code `2` if an input, approval or checkpoint still needs an answer.
+The browser and interactive CLI review the stage's declared inputs and unbound required ports together. At launch, review the first stage. Later forms appear when their stage is ready. Unattended CLI runs use supplied values and Python defaults, and exit with code `2` if an input, approval or checkpoint still needs an answer. The API defaults to the same missing-input policy. Set `input_review_mode: "review"` on launch to review editable fields in each stage. [Run API](../PROTOCOL.md#10-rest-api)
 
 ## 3. Stages and Approval Gates
 
 Group nodes into ordered stages using the top-level `stages:` mapping and assign each node via `stage: <stage_id>`. Edges must stay within the same stage or point to a later stage.
 
-Use stage `inputs` and `outputs` lists to expose unbound inputs and feature results. Each entry uses `ref: $node.port` for a port in the same stage and an optional `label`. The workflow's `stage-fields` API describes these ports using their Python schemas and defaults. See the [stage declarations example](../PROTOCOL.md#2-workflowyaml).
+Use stage `inputs` and `outputs` lists to expose unbound inputs and feature results. Each entry uses `ref: $node.port` for a port in the same stage and an optional `label`. The workflow's `stage-fields` API describes these ports using their Python schemas and defaults. The [quickstart](../../README.md#quickstart) exposes **Suffix** and **Ending** across two stages and features the draft and final messages. Label inputs with what the operator should supply and feature results the operator needs to check or use. Required unbound ports appear after the declared fields. Keep wiring on node inputs and edit stage declarations in YAML. Existing workflows can omit stage port declarations and still collect required inputs and list their outputs.
 
 Set `require_approval: true` on a stage to pause the run after all nodes in that stage succeed, before any later stage begins:
 
@@ -97,7 +97,7 @@ Resolving a stage approval gate:
 
 - **CLI (interactive)**: `plynx run` and `plynx resume` prompt in the terminal to approve or cancel when the stage finishes.
 - **CLI (non-interactive / CI)**: `plynx run --non-interactive` exits with code `2` (`WAITING_FOR_USER`).
-- **Web UI / REST**: Click **Approve & Continue** under **Needs your attention** in the Stepper card or Graph properties, or call `POST /api/v1/runs/{run_id}/stages/{stage_id}/approve`.
+- **Web UI / REST**: Click **Approve & Continue** under **Needs your attention** in the Stepper card or Graph properties, or call `POST /api/v1/runs/{run_id}/stages/{stage_id}/approve` with the open approval's `occurrence_id`.
 
 ## 4. Validating and Running
 
@@ -134,4 +134,4 @@ plynx ui
 
 In Stepper, the stage needing attention opens on its own. Open an earlier stage to check **Inputs used**, preview or download a featured result, or expand **View outputs** for the remaining outputs. In Graph, choose the stage in the properties bar or select one of its operations. The run ID stays visible across views. Unsubmitted answers and uploads stay with the open request while you inspect that run.
 
-Open **History** to review previous answers and approvals. **Activity** shows reports and links to any repair decisions they produced.
+Open **History** to review previous answers and approvals in request arrival order. Older runs show the details recovered from their stored requests. **Activity** shows reports and links to any repair decisions they produced.
