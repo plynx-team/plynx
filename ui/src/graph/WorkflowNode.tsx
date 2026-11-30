@@ -58,6 +58,8 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
     nodeDiff,
     inputs,
     outputs,
+    stageInputs,
+    stageOutputs,
     isSelected,
     readOnly,
     onLiteralChange,
@@ -108,7 +110,6 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
         <div className="flex items-center justify-between gap-1.5">
           <div className="flex items-center gap-1.5 min-w-0">
             <span
-              data-testid={status ? `graph-node-status-${nodeId}` : undefined}
               title={getStatusHint(status, isNotInRun, nodeState?.error)}
               className="inline-flex items-center shrink-0 cursor-help"
             >
@@ -118,7 +119,6 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
                 className={statusIcon.spin ? "animate-spin" : ""}
                 style={{ color: statusIcon.color }}
               />
-              {status && <span className="sr-only">{status}</span>}
             </span>
             <div className="flow-title-text" title={displayTitle}>
               {displayTitle}
@@ -234,14 +234,7 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
           >
             {nodeId}
           </span>
-          {spec.stage && (
-            <span
-              className="truncate font-mono"
-              style={{ color: "rgba(235, 235, 235, 0.55)" }}
-            >
-              {spec.stage}
-            </span>
-          )}
+          {status && <span data-testid={`graph-node-status-${nodeId}`}>{status}</span>}
         </div>
       </div>
 
@@ -266,6 +259,7 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
                 const rawVal = spec.inputs?.[port.name];
                 const ref = extractNodeRef(rawVal);
                 const dotColor = getPortIconColor(port.type);
+                const stageLabel = stageInputs?.[port.name];
                 return (
                   <div key={port.name} className="flow-node-socket-row input">
                     <Handle
@@ -288,12 +282,13 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
                           : "var(--text-secondary)",
                       }}
                       title={
-                        ref
+                        stageLabel ? `Stage input: ${stageLabel} (${port.name})` : ref
                           ? `${port.name} <- $${ref.from_node}.${ref.output}`
                           : `${port.name} (${port.type})`
                       }
                     >
-                      {port.name}
+                      {stageLabel && <FeatherIcon name="edit-3" size={10} className="inline mr-1" />}
+                      {stageLabel ?? port.name}
                     </span>
                   </div>
                 );
@@ -305,6 +300,7 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
               {outputs.map((port) => {
                 const canPreview = records ? records.some(p => p.direction === "output" && p.port === port.name && p.status === "produced") : nodeState?.status === "SUCCESS";
                 const dotColor = getPortIconColor(port.type);
+                const stageLabel = stageOutputs?.[port.name];
                 return (
                   <div key={port.name} className="flow-node-socket-row output">
                     {canPreview && onPreviewOutput && (
@@ -323,9 +319,10 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
                     )}
                     <span
                       className="truncate font-semibold"
-                      title={`${port.name} (${port.type})`}
+                      title={stageLabel ? `Featured result: ${stageLabel} (${port.name})` : `${port.name} (${port.type})`}
                     >
-                      {port.name}
+                      {stageLabel && <FeatherIcon name="star" size={10} className="inline mr-1" />}
+                      {stageLabel ?? port.name}
                     </span>
                     <Handle
                       type="source"

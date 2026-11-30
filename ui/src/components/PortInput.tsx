@@ -36,6 +36,7 @@ export interface PortInputProps {
   /** Show drag-and-drop upload zone for file inputs (used in run/stage forms). */
   fileDropZone?: boolean;
   onUploadChange?: (delta: number) => void;
+  onUploadError?: (message: string) => void;
 }
 
 function getFileAccept(media?: string | null): string | undefined {
@@ -67,6 +68,7 @@ export function PortInput({
   allowListEditor = !compact,
   fileDropZone = false,
   onUploadChange,
+  onUploadError,
 }: PortInputProps) {
   const effectiveTestId = testId ?? `port-input-${port.name}`;
   const [multiline, setMultiline] = useState<boolean>(
@@ -118,11 +120,14 @@ export function PortInput({
       setUploading(true);
       onUploadChange?.(1);
       setUploadError(null);
+      onUploadError?.("");
       setUploadedFileName(file.name);
       const res = await uploadFile(file);
       onChange(res.path, res.path);
     } catch (err: unknown) {
-      setUploadError(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      if (onUploadError) onUploadError(message);
+      else setUploadError(message);
     } finally {
       setUploading(false);
       onUploadChange?.(-1);
@@ -593,13 +598,13 @@ export function PortInput({
               <span className="text-xs" style={{ color: "var(--color-primary)" }}>
                 Uploading {uploadedFileName}...
               </span>
-            ) : uploadedFileName && strVal ? (
+            ) : strVal.startsWith(".plynx/uploads/") ? (
               <div
                 className="flex items-center gap-1.5 text-xs"
                 style={{ color: "var(--color-status-success)" }}
               >
                 <FeatherIcon name="check-circle" size={14} />
-                <span>Uploaded: {uploadedFileName}</span>
+                <span>Uploaded: {strVal.split("/").pop()}</span>
                 <span
                   className="font-mono text-[10px]"
                   style={{ color: "var(--text-tertiary)" }}

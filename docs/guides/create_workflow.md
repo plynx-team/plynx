@@ -97,7 +97,7 @@ Resolving a stage approval gate:
 
 - **CLI (interactive)**: `plynx run` and `plynx resume` prompt in the terminal to approve or cancel when the stage finishes.
 - **CLI (non-interactive / CI)**: `plynx run --non-interactive` exits with code `2` (`WAITING_FOR_USER`).
-- **Web UI / REST**: Click **Approve & Continue** in the Stepper view, or call `POST /api/v1/runs/{run_id}/stages/{stage_id}/approve`.
+- **Web UI / REST**: Click **Approve & Continue** under **Needs your attention** in the Stepper card or Graph properties, or call `POST /api/v1/runs/{run_id}/stages/{stage_id}/approve`.
 
 ## 4. Validating and Running
 
@@ -128,3 +128,10 @@ plynx runs <run_id>
 # Launch local Web UI (http://127.0.0.1:8080)
 plynx ui
 ```
+
+
+## 5. Inspecting a Run
+
+In Stepper, the stage needing attention opens on its own. Open an earlier stage to check **Inputs used**, preview or download a featured result, or expand **View outputs** for the remaining outputs. In Graph, choose the stage in the properties bar or select one of its operations. The run ID stays visible across views. Unsubmitted answers and uploads stay with the open request while you inspect that run.
+
+Open **History** to review previous answers and approvals. **Activity** shows reports and links to any repair decisions they produced.

@@ -20,6 +20,7 @@ export interface NodeRowProps {
   opEntry?: OpEntry;
   nodeDiff?: NodeDiff;
   isSelected?: boolean;
+  validatorStageId?: string;
   onSelect?: (nodeId: string) => void;
 }
 
@@ -30,6 +31,7 @@ export function NodeRow({
   opEntry,
   nodeDiff,
   isSelected = false,
+  validatorStageId,
   onSelect,
 }: NodeRowProps) {
   const isNotInRun = nodeDiff ? nodeDiff.status === "not_in_run" : !nodeState;
@@ -40,17 +42,20 @@ export function NodeRow({
   const title = spec?.title || spec?.op || nodeId;
   const op = spec?.op;
 
+  const Row = onSelect ? "button" : "div";
   return (
-    <div
-      onClick={() => onSelect?.(nodeId)}
-      className={`list-row !block ${isSelected ? "selected" : ""} ${
+    <Row
+      type={onSelect ? "button" : undefined}
+      onClick={onSelect ? () => onSelect(nodeId) : undefined}
+      data-testid={validatorStageId ? `stage-validator-row-${validatorStageId}` : undefined}
+      className={`list-row !block w-full text-left ${validatorStageId && ["RUNNING", "BUILDING_ENVIRONMENT"].some(value => value === status) ? "stage-validator-running" : ""} ${isSelected ? "selected" : ""} ${
         isNotInRun ? "opacity-60" : ""
       }`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+      <span className="flex flex-wrap items-center justify-between gap-2">
+        <span className="flex items-center gap-2">
           <FeatherIcon
-            name={isNotInRun ? "slash" : "cpu"}
+            name={validatorStageId ? "shield" : isNotInRun ? "slash" : "cpu"}
             size={13}
             style={{
               color: isNotInRun
@@ -138,9 +143,9 @@ export function NodeRow({
               </span>
             </span>
           )}
-        </div>
+        </span>
 
-        <div className="flex items-center gap-3">
+        <span className="flex items-center gap-3">
           {nodeState?.attempt && nodeState.attempt > 1 && (
             <span
               className="text-[11px] font-mono"
@@ -170,12 +175,12 @@ export function NodeRow({
               {status ?? "PENDING"}
             </span>
           )}
-        </div>
-      </div>
+        </span>
+      </span>
 
       {op && (
-        <div
-          className="mt-1 flex items-center justify-between text-[11px] font-mono"
+        <span
+          className="block mt-1 flex items-center justify-between text-[11px] font-mono"
           style={{ color: "var(--text-tertiary)" }}
         >
           <span>op: {op}</span>
@@ -183,12 +188,12 @@ export function NodeRow({
             nodeState?.exit_code !== null && (
               <span>exit: {nodeState.exit_code}</span>
             )}
-        </div>
+        </span>
       )}
 
       {nodeState?.error && (
-        <div
-          className="mt-1.5 rounded p-2 text-xs font-mono"
+        <span
+          className="block mt-1.5 rounded p-2 text-xs font-mono"
           style={{
             border: "1px solid var(--color-error)",
             backgroundColor: "rgba(244, 67, 54, 0.15)",
@@ -196,8 +201,8 @@ export function NodeRow({
           }}
         >
           {nodeState.error}
-        </div>
+        </span>
       )}
-    </div>
+    </Row>
   );
 }

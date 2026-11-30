@@ -15,7 +15,7 @@ export function StageApprovalCard({ runId, stageId, stageTitle, gateState, runIn
   return <section data-testid={`stage-approval-card-${stageId}`} className="PropertiesBox p-3 space-y-3">
     <h3>{inputGate ? "Stage inputs" : "Stage Gate: Approval Required"}</h3>
     <p>{inputGate ? "Review inputs for" : "Review results for"} {stageTitle || stageId}.</p>
-    <StageInputForm key={gateState.occurrence_id} fields={gateState.fields} existing={runInputs}
+    <StageInputForm key={gateState.occurrence_id} occurrenceId={gateState.occurrence_id} fields={gateState.fields} existing={runInputs}
       action={inputGate ? "Start stage" : "Approve & Continue"}
       onSubmit={async inputs => {
         if (inputGate) await submitStageInputs(runId, stageId, gateState.occurrence_id, inputs);

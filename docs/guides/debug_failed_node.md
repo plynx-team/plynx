@@ -4,7 +4,9 @@ When a node fails, PLynx records the run state in `.plynx/plynx.db`, saves stdou
 
 ## 1. Inspect the Failure
 
-Check the run status and read the failing node's logs:
+In the web UI, open **View failure logs** on the affected stage. Use **Technical details** to inspect other operations and **Inputs used** to see recorded values.
+
+In the terminal, check the run status and read the failing node's logs:
 
 ```bash
 plynx runs

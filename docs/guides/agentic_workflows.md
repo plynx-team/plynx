@@ -129,6 +129,8 @@ Inspect `completed_output_refs` and the registry in `stage_context.json`. Wire a
 
 When a fallback becomes the featured result, include `retarget_stage_outputs` in the proposal and rewire any downstream consumers. The operator sees the original decision and a separate application receipt in the run history. [Patch format](../PROTOCOL.md#graph_patchjson-agentop--stagevalidatorop-writes-inside-nodesnode_id)
 
+In the web UI, open **Activity** on the validator’s stage to see its report and follow the link to the repair decision. Open **History** to see the recorded answer and any **DAG changed** receipt. The same stage content appears in Stepper and Graph.
+
 ## 5. Offline Testing with `provider: mock`
 
 For CI or fast local testing without calling external LLMs, set `--agent-provider mock` and supply scripted JSON envelopes via `PLYNX_MOCK_AGENT_RESPONSES` (either an inline JSON string or a path to a JSON file):

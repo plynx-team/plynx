@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type {
   OpEntry,
   OutputPortSpec,
@@ -14,11 +14,12 @@ import {
   type ArtifactPreviewTarget,
 } from "../graph/NodeInspector";
 import { computeWorkflowRunDiff, type WorkflowRunDiff } from "../graph/runDiff";
-import { CheckpointCard } from "../stepper/CheckpointCard";
-import { StageApprovalCard } from "../stepper/StageApprovalCard";
+import { StageStatus } from "../stepper/StageCard";
 import { StepperView } from "../stepper/StepperView";
 import { FeatherIcon } from "./FeatherIcon";
-import { StageRepairHistory } from "./StageRepairHistory";
+import { RunActionDraftContext, type RunActionDrafts } from "./runActionDrafts";
+import { getRunStages, stageOfNode } from "./runStages";
+import { StageRunContent } from "./StageRunContent";
 import { LogsPanel } from "./LogsPanel";
 
 export type RunViewMode = "stepper" | "graph";
@@ -41,8 +42,6 @@ export interface RunInspectorProps {
   onCheckpointAnswered?: () => void;
   /** Optional header strip above LogsPanel showing selected node id + status. */
   showLogsHeader?: boolean;
-  /** Render the right-side NodeInspector inside RunInspector (default true). */
-  showNodeInspector?: boolean;
   /** Optional controlled run DAG layout mode (when hosted in an external toolbar). */
   runLayoutMode?: RunLayoutMode;
   onChangeRunLayoutMode?: (mode: RunLayoutMode) => void;
@@ -57,7 +56,16 @@ export interface RunInspectorProps {
  * Always renders the run's true `workflow_snapshot` and `layout_snapshot` (falling back
  * to `editorWorkflow` / `fallbackLayout` only when a legacy run lacks snapshots).
  */
-export function RunInspector({
+export function RunInspector(props: RunInspectorProps) {
+  return <RunActionDraftProvider key={props.runState.id}><RunInspection {...props} /></RunActionDraftProvider>;
+}
+
+function RunActionDraftProvider({ children }: { children: ReactNode }) {
+  const [drafts, setDrafts] = useState<RunActionDrafts>({});
+  return <RunActionDraftContext.Provider value={{ drafts, setDrafts }}>{children}</RunActionDraftContext.Provider>;
+}
+
+function RunInspection({
   runState,
   viewMode,
   ops,
@@ -71,7 +79,6 @@ export function RunInspector({
   onApproved,
   onCheckpointAnswered,
   showLogsHeader = false,
-  showNodeInspector = true,
   runLayoutMode: controlledLayoutMode,
   onChangeRunLayoutMode,
   showLayoutToggle = true,
@@ -89,7 +96,9 @@ export function RunInspector({
     }
   }, [runLayoutMode]);
 
-  const snapshotWorkflow = runState.workflow_snapshot ?? editorWorkflow ?? null;
+  const [selectedStageId, setSelectedStageId] = useState<string>();
+  const [logsNodeId, setLogsNodeId] = useState<string>();
+  const snapshotWorkflow = runState.workflow_snapshot ?? editorWorkflow ?? { version: 1 };
   const snapshotLayout = runState.layout_snapshot ?? fallbackLayout ?? null;
 
   const computedDiff = useMemo(
@@ -114,10 +123,52 @@ export function RunInspector({
     }
   };
 
-  const openCheckpoints = runState.checkpoints.filter((cp) => !cp.answered_at);
-  const waitingGates = Object.values(runState.stage_gates).filter(
-    (g) => g.status === "WAITING" && !runState.cancel_requested &&
-      (runState.status === "RUNNING" || runState.status === "WAITING_FOR_USER"),
+  const stages = getRunStages(snapshotWorkflow, runState);
+  const activeStage = stages.find(stage => stage.actions.length) ??
+    stages.find(stage => stage.failedNode) ?? stages.find(stage => stage.running) ?? stages.at(-1);
+  const stage = stages.find(stage => stage.id === (
+    selectedNodeId ? stageOfNode(snapshotWorkflow, selectedNodeId) : selectedStageId
+  )) ?? activeStage;
+
+  function selectStage(stageId: string | undefined) {
+    setSelectedStageId(stageId);
+    onSelectNode(undefined);
+    setLogsNodeId(undefined);
+  }
+
+  function viewLogs(nodeId: string) {
+    onSelectNode(nodeId);
+    setLogsNodeId(nodeId);
+  }
+
+  function closeLogs() {
+    setLogsNodeId(undefined);
+  }
+
+  const stagePicker = stage && (
+    <label className="flex flex-col gap-1 text-xs font-semibold">
+      Stage
+      <select aria-label="Stage" value={stage.id} className="w-full px-2 py-1"
+        onChange={event => selectStage(event.target.value)}>
+        {stages.map(item => (
+          <option key={item.id} value={item.id}>
+            {item.title}{item.actions.length ? ` · ${item.actions.length} waiting` : ""}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  const failedNodeId = stage?.failedNode?.id;
+  const stagePanel = stage && (
+    <div key={stage.id} className="space-y-3 px-1 pb-3">
+      {stagePicker}
+      <StageStatus stage={stage} />
+      <StageRunContent run={runState} stage={stage} onApproved={onApproved}
+        onCheckpointAnswered={onCheckpointAnswered} onPreviewArtifact={onPreviewArtifact} />
+      {failedNodeId && (
+        <button type="button" className="control-button" onClick={() => viewLogs(failedNodeId)}>View failure logs</button>
+      )}
+    </div>
   );
 
   return (
@@ -133,35 +184,6 @@ export function RunInspector({
             ? "Workflow Stages (Stepper)"
             : "Workflow DAG (Graph)"}
         </h2>
-
-        {/* Open Checkpoints & Stage Approvals overlay in Graph view */}
-        {viewMode === "graph" &&
-          (waitingGates.length > 0 || openCheckpoints.length > 0) && (
-            <div className="p-2.5 space-y-2 shrink-0 max-h-[40vh] overflow-y-auto">
-              {waitingGates.map((gate) => (
-                <StageApprovalCard
-                  key={gate.occurrence_id}
-                  runId={runState.id}
-                  stageId={gate.stage_id}
-                  stageTitle={
-                    snapshotWorkflow?.stages?.[gate.stage_id]?.title ||
-                    gate.stage_id
-                  }
-                  gateState={gate}
-                  runInputs={runState.run_inputs}
-                  onApproved={onApproved}
-                />
-              ))}
-              {openCheckpoints.map((cp) => (
-                <CheckpointCard
-                  key={cp.occurrence_id ?? `${cp.node_id}-${cp.checkpoint_id}`}
-                  runId={runState.id}
-                  checkpoint={cp}
-                  onAnswered={() => onCheckpointAnswered?.()}
-                />
-              ))}
-            </div>
-          )}
 
         {/* Client-side layout toggle in standalone Graph view */}
         {showLayoutToggle && viewMode === "graph" && snapshotWorkflow && (
@@ -214,14 +236,11 @@ export function RunInspector({
           {viewMode === "stepper" ? (
             <StepperView
               runState={runState}
-              workflowDoc={
-                snapshotWorkflow
-                  ? { workflow: snapshotWorkflow, layout: snapshotLayout }
-                  : null
-              }
+              stages={stages}
               runDiff={computedDiff}
               selectedNodeId={selectedNodeId}
-              onSelectNode={onSelectNode}
+              onViewLogs={viewLogs}
+              onPreviewArtifact={onPreviewArtifact}
               opsMap={opsMap}
               onApproved={onApproved}
               onCheckpointAnswered={onCheckpointAnswered}
@@ -235,8 +254,16 @@ export function RunInspector({
               runDiff={computedDiff}
               ops={ops}
               selectedNodeId={selectedNodeId}
-              onSelectNode={onSelectNode}
-              onSelectValidator={(_sid, valNodeId) => onSelectNode(valNodeId)}
+              onSelectNode={nodeId => {
+                onSelectNode(nodeId);
+                closeLogs();
+              }}
+              selectedStageId={selectedNodeId ? undefined : stage?.id}
+              onSelectStage={selectStage}
+              onSelectValidator={(_sid, valNodeId) => {
+                onSelectNode(valNodeId);
+                closeLogs();
+              }}
               onPreviewOutput={handlePreviewNodeOutput}
               readOnly={true}
               fitViewTrigger={fitTrigger}
@@ -245,16 +272,7 @@ export function RunInspector({
           )}
         </div>
 
-        {viewMode === "graph" && (
-          <div className="max-h-[25vh] overflow-y-auto">
-            {Object.keys(snapshotWorkflow?.stages ?? {}).map(sid =>
-              <StageRepairHistory key={sid} stageId={sid} decisions={runState.decisions} />
-            )}
-          </div>
-        )}
-
-        {/* Bottom Docked Logs Drawer when a node is selected */}
-        {selectedNodeId && (
+        {logsNodeId && (
           <div>
             {showLogsHeader && (
               <div
@@ -265,33 +283,52 @@ export function RunInspector({
                 }}
               >
                 <span className="font-mono">
-                  Selected Node: <strong>{selectedNodeId}</strong> (
-                  {runState.nodes[selectedNodeId]?.status ?? "PENDING"})
+                  Selected Node: <strong>{logsNodeId}</strong> (
+                  {runState.nodes[logsNodeId]?.status ?? "PENDING"})
                 </span>
               </div>
             )}
             <LogsPanel
               runId={runState.id}
-              nodeId={selectedNodeId}
-              onClose={() => onSelectNode(undefined)}
+              nodeId={logsNodeId}
+              onClose={closeLogs}
             />
           </div>
         )}
       </div>
 
-      {/* Right Docked PropertiesBar */}
-      {showNodeInspector && snapshotWorkflow && (
+      {viewMode === "graph" && stage && !selectedNodeId ? (
+        <aside className="PropertiesBar" aria-label="Stage properties">
+          <div className="PropertiesHeader">{stage.title}</div>
+          <div className="PropertiesBoxRoot">
+            {stagePanel}
+            {stage.nodes.length + Number(Boolean(stage.validator)) > 0 && (
+              <details className="px-1 text-xs">
+                <summary className="cursor-pointer font-semibold">Technical details</summary>
+                <ul className="mt-2 space-y-1">
+                  {[...stage.nodes, ...(stage.validator ? [stage.validator] : [])].map(node => (
+                    <li key={node.id}>
+                      <button type="button" className="control-button" onClick={() => onSelectNode(node.id)}>
+                        {node.spec?.title || node.id}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
+        </aside>
+      ) : selectedNodeId && (
         <NodeInspector
           nodeId={selectedNodeId}
           workflow={snapshotWorkflow}
           opsMap={opsMap}
           runState={runState}
-          nodeDiff={
-            selectedNodeId ? computedDiff?.nodes?.[selectedNodeId] : undefined
-          }
+          nodeDiff={computedDiff?.nodes?.[selectedNodeId]}
           readOnly={true}
           onPreviewArtifact={onPreviewArtifact}
-          onCheckpointAnswered={onCheckpointAnswered}
+          runStagePanel={viewMode === "graph" ? stagePanel : undefined}
+          onViewLogs={viewLogs}
         />
       )}
     </div>

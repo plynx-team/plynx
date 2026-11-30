@@ -621,8 +621,9 @@ describe("WorkflowEditor palette & node operations (Task 6.9)", () => {
       expect(screen.getByTestId("btn-save-workflow")).toBeDisabled();
       expect(screen.getByTestId("btn-auto-layout")).toBeDisabled();
 
-      // Open checkpoint cp1 is shown, answered checkpoint cp2 is not shown
-      expect(screen.getByText("Is this open?")).toBeInTheDocument();
+      // Terminal runs expose a direct failure link and no actionable checkpoints.
+      expect(screen.getByRole("button", { name: "View failure logs" })).toBeVisible();
+      expect(screen.queryByText("Is this open?")).not.toBeInTheDocument();
       expect(screen.queryByText("Already answered?")).not.toBeInTheDocument();
 
       // Resume run triggers re-subscription
@@ -632,6 +633,7 @@ describe("WorkflowEditor palette & node operations (Task 6.9)", () => {
       await waitFor(() => {
         expect(client.resumeRun).toHaveBeenCalledWith("20261120-120000-failed");
         expect(client.subscribeRunEvents).toHaveBeenCalled();
+        expect(screen.getByText("Is this open?")).toBeVisible();
       });
     });
 

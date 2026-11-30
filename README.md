@@ -9,7 +9,7 @@
 - **Content-Addressed Caching**: Cache keys hash the op entrypoint, op source file bytes, pack `uv.lock`, input file/directory hashes, scalar parameters, and checkpoint answers, with automatic early cutoff.
 - **Stage inputs**: The browser and interactive CLI review editable inputs before each stage. Unattended runs use supplied values and Python defaults. [Stage declarations and input review](docs/guides/create_workflow.md)
 - **Human-in-the-Loop**: `checkpoint()` prompts and stage approval gates (`require_approval: true`) pause runs for terminal or web UI input. Each run retains its questions, answers and stage decisions in arrival order. Retrying the same submission returns its recorded result. [Decision history](docs/PROTOCOL.md#7-sqlite-plynxplynxdb)
-- **Web UI**: Stepper view and editable React Flow DAG canvas with live SSE logs, run inspection, and artifact previews.
+- **Web UI**: Answer requests and review stage results in Stepper cards or the Graph properties bar. Both views retain drafts while you inspect the run. Graph also provides an editable React Flow canvas for authoring workflows.
 - **Scratch Debugging**: Reproduce and fix any failed node in an isolated scratch copy with `plynx run-node <node_dir>`, then resume with `plynx resume <run_id>`.
 
 ## Installation
@@ -108,7 +108,7 @@ This repository includes optional demo packs (`examples/custom_packs/`: `languag
 | [`bach_prelude_c_major.yaml`](examples/workflows/bach_prelude_c_major.yaml) | Acoustic piano synthesis and Pedalboard spatial effects. |
 | [`podcast_producer_macos.yaml`](examples/workflows/podcast_producer_macos.yaml) | macOS speech synthesis (`say`), sidechain ducking, and show notes. *(macOS only)* |
 
-Stage validators can ask for a missing repair value, reuse a completed artifact and redirect a featured result to a fallback. Open the stage’s repair history in Stepper or Graph to see the decision and when it changed the DAG. [Validator repairs](docs/guides/agentic_workflows.md#collecting-repair-inputs)
+Stage validators can ask for a missing repair value, reuse a completed artifact and redirect a featured result to a fallback. Open the stage’s **Activity** for the repair report and its decision link. **History** records the answer and any applied DAG change. [Validator repairs](docs/guides/agentic_workflows.md#collecting-repair-inputs)
 
 ## AI Coding Agents
 

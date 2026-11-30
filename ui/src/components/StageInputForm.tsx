@@ -1,30 +1,34 @@
-import { useState, type ReactNode, type FormEvent } from "react";
+import { useId, type ReactNode, type FormEvent } from "react";
 import type { StageInputField } from "../api/types.gen";
 import { StageFormError } from "../api/client";
 import { PortInput } from "./PortInput";
 
-type Draft = { value: unknown; raw?: string };
+import { useRunActionDraft, type StageFormDraft } from "./runActionDrafts";
+
+const initialDraft: StageFormDraft = { fields: {}, errors: {}, error: "", busy: false, uploadCount: 0 };
 
 interface StageInputFormProps {
   fields: StageInputField[];
   existing?: Record<string, unknown>;
   action: string;
+  occurrenceId?: string;
   onSubmit: (inputs: Record<string, unknown>) => Promise<void>;
   children?: ReactNode;
 }
 
 export function StageInputForm({
-  fields, existing = {}, action, onSubmit, children,
+  fields, existing = {}, action, occurrenceId, onSubmit, children,
 }: StageInputFormProps) {
-  const [draft, setDraft] = useState<Record<string, Draft>>({});
-  const [errors, setErrors] = useState<Record<string, string>>({});
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [uploadCount, setUploadCount] = useState(0);
+  const formId = useId();
+  const [{ fields: draft, errors, error, busy, uploadCount }, updateDraft] =
+    useRunActionDraft("gate", occurrenceId, initialDraft);
 
   function change(key: string, value: unknown, raw?: string) {
-    setDraft(prev => ({ ...prev, [key]: { value, raw } }));
-    setErrors(prev => ({ ...prev, [key]: "" }));
+    updateDraft(prev => ({
+      ...prev,
+      fields: { ...prev.fields, [key]: { value, raw } },
+      errors: { ...prev.errors, [key]: "" },
+    }));
   }
 
   async function submit(event: FormEvent) {
@@ -45,16 +49,18 @@ export function StageInputForm({
         else issues[key] = `${field.label} is required`;
       }
     }
-    setErrors(issues);
-    if (Object.keys(issues).length) return;
-    setBusy(true);
-    setError("");
+    const valid = Object.keys(issues).length === 0;
+    updateDraft(prev => ({ ...prev, errors: issues, busy: valid, error: "" }));
+    if (!valid) return;
     try {
       await onSubmit(inputs);
     } catch (e) {
-      if (e instanceof StageFormError) setErrors(e.fields);
-      setError(e instanceof Error ? e.message : String(e));
-      setBusy(false);
+      updateDraft(prev => ({
+        ...prev,
+        errors: e instanceof StageFormError ? e.fields : prev.errors,
+        error: e instanceof Error ? e.message : String(e),
+        busy: false,
+      }));
     }
   }
 
@@ -65,31 +71,33 @@ export function StageInputForm({
         let value = field.required ? undefined : field.default;
         if (key in existing) value = existing[key];
         if (draft[key]) value = draft[key].value;
+        const inputId = `${formId}-${key}`;
         const freeText = field.type === "str" && !field.options;
         return (
           <div key={key} className="space-y-1">
-            <label htmlFor={`input-${key}`} className="text-xs font-semibold">
+            <label htmlFor={inputId} className="text-xs font-semibold">
               {field.label}{field.required && " *"} <small>({key})</small>
             </label>
             <PortInput
-              id={`input-${key}`}
+              id={inputId}
               port={field}
               value={value}
               rawText={draft[key]?.raw}
-              readOnly={busy}
+              readOnly={busy || uploadCount > 0}
               fileDropZone
               allowListEditor={false}
               showPresets={false}
-              onUploadChange={delta => setUploadCount(n => n + delta)}
+              onUploadChange={delta => updateDraft(prev => ({ ...prev, uploadCount: prev.uploadCount + delta }))}
+              onUploadError={message => updateDraft(prev => ({ ...prev, errors: { ...prev.errors, [key]: message } }))}
               onChange={(next, raw) => change(key, freeText && raw === "" ? "" : next, raw)}
             />
             {field.nullable && (
-              <button type="button" disabled={busy} className="control-button" onClick={() => change(key, null)}>
+              <button type="button" disabled={busy || uploadCount > 0} className="control-button" onClick={() => change(key, null)}>
                 {value === null ? "Null selected" : "Use null"}
               </button>
             )}
             {freeText && value == null && (
-              <button type="button" disabled={busy} className="control-button" onClick={() => change(key, "")}>
+              <button type="button" disabled={busy || uploadCount > 0} className="control-button" onClick={() => change(key, "")}>
                 Use empty text
               </button>
             )}
@@ -97,6 +105,7 @@ export function StageInputForm({
           </div>
         );
       })}
+      {uploadCount > 0 && <p role="status">Uploading stage files…</p>}
       {error && <p role="alert">{error}</p>}
       {children}
       <button type="submit" className="control-button primary" disabled={busy || uploadCount > 0}>{action}</button>

@@ -155,6 +155,8 @@ export interface WorkflowNodeData extends Record<string, unknown> {
   nodeDiff?: NodeDiff;
   inputs: ReadonlyArray<InputPortSpec>;
   outputs: ReadonlyArray<OutputPortSpec>;
+  stageInputs?: Record<string, string>;
+  stageOutputs?: Record<string, string>;
   isSelected: boolean;
   readOnly: boolean;
   onLiteralChange?: (nodeId: string, portName: string, value: unknown) => void;

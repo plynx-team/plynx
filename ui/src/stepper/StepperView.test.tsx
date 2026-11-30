@@ -1,5 +1,6 @@
+import "@testing-library/jest-dom/vitest";
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
 import { StepperView } from "./StepperView";
 import type { RunState, WorkflowDocument } from "../api/types.gen";
 
@@ -189,27 +190,18 @@ describe("StepperView component (Task 6.3)", () => {
     expect(screen.getByText("NEW")).toBeDefined();
   });
 
-  it("dims inactive stages and progress when a checkpoint or stage approval gate is waiting", () => {
-    render(
-      <StepperView
-        runState={mockRunState}
-        workflowDoc={mockWorkflowDoc}
-      />,
-    );
-
-    // s2 is WAITING in mockRunState, s1 is not waiting
-    const s1Title = screen.getByText("1. Ingest Stage");
-    const s1Wrapper = s1Title.closest(".transition-opacity");
-    expect(s1Wrapper?.className).toContain("opacity-40");
-
-    const s2Title = screen.getByText("2. Processing Stage");
-    const s2Wrapper = s2Title.closest(".transition-opacity");
-    expect(s2Wrapper?.className).toContain("opacity-100");
-    expect(s2Wrapper?.className).not.toContain("opacity-40");
-
-    // Progress header should also be dimmed
-    const progressHeader = screen.getByText("Overall Progress").closest(".transition-opacity");
-    expect(progressHeader?.className).toContain("opacity-40");
+  it("opens the stage needing attention and keeps it open when a previous stage is expanded", () => {
+    render(<StepperView runState={mockRunState} workflowDoc={mockWorkflowDoc} />);
+    const first = screen.getByTestId("stage-card-s1");
+    const waiting = screen.getByTestId("stage-card-s2");
+    expect(first).not.toHaveAttribute("open");
+    expect(waiting).toHaveAttribute("open");
+    expect(within(waiting).getByText("Stage approval required")).toBeVisible();
+    expect(within(waiting).getByText("1 running")).toBeVisible();
+    fireEvent.click(within(first).getByText("1. Ingest Stage"));
+    expect(first).toHaveAttribute("open");
+    expect(waiting).toHaveAttribute("open");
+    expect(within(first).getByText("COMPLETED")).toBeVisible();
   });
 
   it("renders clear draft mode banner when runState is null without fabricating a fake RUNNING run state", () => {

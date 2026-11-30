@@ -87,8 +87,8 @@ test.describe("PLynx UI Smoke Test", () => {
     // Task 6.3: Stepper view elements are visible
     await expect(page.getByText("Overall Progress")).toBeVisible();
     await expect(page.getByRole("heading", { name: "1. Ask" })).toBeVisible();
-    const pickNode = page.getByText("pick", { exact: true });
-    await expect(pickNode).toBeVisible();
+    const askStage = page.getByTestId("stage-card-ask");
+    const pickNode = askStage.getByRole("button", { name: /^pick / });
 
     // Task 6.5: Wait for Checkpoint card to appear when node pauses at AskFooOrWoo
     const checkpointCard = page.getByTestId("checkpoint-card-cp_0");
@@ -105,7 +105,11 @@ test.describe("PLynx UI Smoke Test", () => {
     await expect(checkpointCard).not.toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId("run-status-badge")).toHaveText("SUCCESS", { timeout: 10000 });
 
-    // Task 6.4: Click node row to open Logs panel
+    await askStage.getByText("View outputs", { exact: true }).click();
+    await expect(askStage.getByRole("link", { name: "Download pick.choice" })).toBeVisible();
+
+    // Task 6.4: Click node row under Technical details to open Logs panel.
+    await askStage.getByText("Technical details", { exact: true }).click();
     await pickNode.click();
     await expect(page.getByTestId("logs-panel")).toBeVisible();
     await expect(page.getByRole("button", { name: "Download" })).toBeVisible();
@@ -160,6 +164,167 @@ nodes:
     }
   });
 
+  test("keeps a later stage draft while inspecting earlier results in Stepper and Graph", async ({ page }) => {
+    const name = `shared_${process.pid}_${Date.now()}`;
+    const relPath = `examples/workflows/${name}.yaml`;
+    const file = path.resolve("..", relPath);
+    const uploadName = `${name}.txt`;
+    fs.writeFileSync(file, `version: 1
+stages:
+  first:
+    title: Compose
+    inputs: [{ref: $join.b, label: Suffix}]
+    outputs: [{ref: $save.file, label: Message file}]
+  last:
+    title: Finish
+    inputs: [{ref: $read.path, label: Attachment}, {ref: $end.b, label: Ending}]
+nodes:
+  join: {op: 'standard_io/text:Concat', stage: first}
+  save: {op: 'standard_io/demo:WriteText', stage: first, inputs: {text: $join.text}}
+  read: {op: 'standard_io/demo:ReadText', stage: last}
+  end: {op: 'standard_io/text:Concat', stage: last, inputs: {a: $read.text}}
+`);
+    let releaseUpload!: () => void;
+    const uploadBarrier = new Promise<void>(resolve => { releaseUpload = resolve; });
+    await page.route("**/api/v1/uploads", async route => {
+      await uploadBarrier;
+      await route.continue();
+    });
+    try {
+      await page.goto(`/#/workflows/${relPath}`);
+      await page.getByTestId("port-input-a").fill(`Hello ${name}`);
+      await page.getByLabel(/Suffix/).fill("!");
+      await page.getByRole("button", { name: "Start Run" }).click();
+      const gate = page.getByTestId("stage-approval-card-last");
+      const first = page.getByTestId("stage-card-first");
+      const last = page.getByTestId("stage-card-last");
+      await expect(gate).toBeVisible();
+      const runId = page.url().split("/").pop()!;
+      await expect(last.getByText("Stage inputs required", { exact: true })).toBeVisible();
+      await expect(last.getByText("0/2 completed")).toBeVisible();
+      await gate.getByLabel(/Ending/).fill(" draft ending");
+      await gate.getByLabel("Upload file for path").setInputFiles({
+        name: uploadName,
+        mimeType: "text/plain",
+        buffer: Buffer.from("Uploaded contents"),
+      });
+      await expect(gate.getByRole("button", { name: "Start stage" })).toBeDisabled();
+
+      if (await first.getAttribute("open") === null) await first.locator(":scope > summary").press("Enter");
+      await expect(first).toHaveAttribute("open");
+      await expect(last).toHaveAttribute("open");
+      await expect(first.getByText("COMPLETED", { exact: true })).toBeVisible();
+      await first.getByText("Inputs used", { exact: true }).press("Enter");
+      await expect(first.getByText(/"!" · consumed · stage/)).toBeVisible();
+      await first.getByRole("button", { name: "Preview Message file" }).press("Enter");
+      await expect(page.getByTestId("artifact-preview-dialog")).toContainText(`Hello ${name}!`);
+      await page.getByRole("button", { name: "Close dialog" }).click();
+      const download = page.waitForEvent("download");
+      await first.getByRole("link", { name: "Download Message file" }).click();
+      expect((await download).suggestedFilename()).toBe("out.txt");
+
+      const graphToggle = page.getByTestId("view-toggle-graph");
+      await graphToggle.press("Enter");
+      await expect(page.getByText(runId, { exact: true })).toBeVisible();
+      const properties = page.getByRole("complementary", { name: "Stage properties" });
+      await expect(properties.getByTestId("stage-approval-card-last")).toBeVisible();
+      await expect(gate.getByLabel(/Ending/)).toHaveValue(" draft ending");
+      await expect(gate.getByRole("button", { name: "Start stage" })).toBeDisabled();
+      await properties.getByLabel("Stage", { exact: true }).selectOption("first");
+      await expect(page.getByTestId("graph-node-join").getByTitle("Stage input: Suffix (b)")).toBeVisible();
+      await expect(page.getByTestId("graph-node-save").getByTitle("Featured result: Message file (file)")).toBeVisible();
+      await expect(properties.getByRole("button", { name: "Preview Message file" })).toBeVisible();
+      releaseUpload();
+
+      await page.getByTestId("view-toggle-stepper").press("Enter");
+      await expect(page.getByText(runId, { exact: true })).toBeVisible();
+      await expect(gate.getByLabel(/Ending/)).toHaveValue(" draft ending");
+      await expect(gate.getByLabel(/Attachment/)).toHaveValue(`.plynx/uploads/${uploadName}`);
+      await expect(gate.getByText(`Uploaded: ${uploadName}`)).toBeVisible();
+      await gate.getByRole("button", { name: "Start stage" }).press("Enter");
+      await expect(page.getByTestId("run-status-badge")).toHaveText("SUCCESS");
+
+      const readHistory = async (mode: "stepper" | "graph") => {
+        await page.getByTestId(`view-toggle-${mode}`).click();
+        await page.reload();
+        await expect(page.getByText(runId, { exact: true })).toBeVisible();
+        if (mode === "graph") await page.getByLabel("Stage", { exact: true }).selectOption("last");
+        const history = page.getByTestId("stage-history-last");
+        await history.getByText("History", { exact: true }).press("Enter");
+        await expect(history.getByText("Stage inputs submitted")).toBeVisible();
+        await expect(history.getByText(/draft ending/)).toBeVisible();
+        await expect(history.getByRole("button")).toHaveCount(0);
+        return history.locator("ol").innerText();
+      };
+      expect(await readHistory("stepper")).toBe(await readHistory("graph"));
+
+      await page.route(`**/api/v1/runs/${runId}`, async route => {
+        const response = await route.fetch();
+        const snapshot = await response.json();
+        const artifact = snapshot.recorded_ports.find((port: { node_id: string; direction: string }) =>
+          port.node_id === "save" && port.direction === "output");
+        artifact.status = "cleaned_up";
+        await route.fulfill({ response, json: snapshot });
+      });
+      await page.reload();
+      await page.getByLabel("Stage", { exact: true }).selectOption("first");
+      const results = page.getByRole("region", { name: "Results" });
+      await expect(results.getByText(/cleaned up/)).toBeVisible();
+      await expect(results.getByRole("button", { name: "Preview Message file" })).toHaveCount(0);
+      await expect(results.getByRole("link", { name: "Download Message file" })).toHaveCount(0);
+    } finally {
+      releaseUpload();
+      fs.unlinkSync(file);
+      fs.rmSync(path.resolve("..", ".plynx", "uploads", uploadName), { force: true });
+    }
+  });
+
+  test("opens the failed operation's logs directly from its stage", async ({ page }) => {
+    const relPath = `examples/workflows/failure_${process.pid}_${Date.now()}.yaml`;
+    const file = path.resolve("..", relPath);
+    fs.writeFileSync(file, `version: 1
+nodes:
+  save:
+    op: standard_io/demo:WriteText
+    inputs: {text: 'Example', filename: '../invalid.txt'}
+`);
+    try {
+      await page.goto(`/#/workflows/${relPath}`);
+      await page.getByRole("button", { name: "Start Run" }).click();
+      const run = page.getByTestId("stage-card-main");
+      await expect(run.getByText("FAILED", { exact: true }).first()).toBeVisible();
+      await run.getByRole("button", { name: "View failure logs" }).press("Enter");
+      await expect(page.getByTestId("logs-panel")).toContainText("filename must be a single relative file name");
+    } finally {
+      fs.unlinkSync(file);
+    }
+  });
+
+  test("selects implicit main in Graph without a frame and exposes unfeatured outputs", async ({ page }) => {
+    const name = `implicit_${process.pid}_${Date.now()}`;
+    const relPath = `examples/workflows/${name}.yaml`;
+    const file = path.resolve("..", relPath);
+    fs.writeFileSync(file, `version: 1
+nodes:
+  echo: {op: 'standard_io/demo:Echo', inputs: {text: 'Implicit stage'}}
+`);
+    try {
+      await page.goto(`/#/workflows/${relPath}`);
+      await page.getByRole("button", { name: "Start Run" }).click();
+      await expect(page.getByTestId("run-status-badge")).toHaveText("SUCCESS");
+      await page.getByTestId("view-toggle-graph").press("Enter");
+      await expect(page.getByLabel("Stage", { exact: true })).toHaveValue("main");
+      await expect(page.getByTestId("stage-group-main")).toHaveCount(0);
+      const stage = page.getByTestId("stage-run-content-main");
+      await stage.getByText("View outputs", { exact: true }).press("Enter");
+      await expect(stage.getByText('"Implicit stage"', { exact: true })).toBeVisible();
+      await expect(page.getByTestId("graph-node-status-echo")).toBeVisible();
+      await expect(page.getByTestId("graph-node-status-echo")).toHaveText("SUCCESS");
+    } finally {
+      fs.unlinkSync(file);
+    }
+  });
+
   test("approves an artifact-backed repair and reopens its history in both views", async ({ page }) => {
     const name = `repair_${Date.now()}`;
     const relPath = `examples/workflows/${name}.yaml`;
@@ -190,6 +355,8 @@ nodes:
       await page.goto(`/#/workflows/${relPath}`);
       await page.getByRole("button", { name: "Start Run" }).click();
       const approval = page.getByTestId("checkpoint-card-cp_0");
+      await page.getByRole("button", { name: "Review repair decision" }).click();
+      await expect(approval.locator("..")).toBeFocused();
       await approval.locator("summary").click();
       await expect(approval.getByText("read.path ← Output $save.file")).toBeVisible();
       await expect(approval.getByText("main · $source.text → $read.text")).toBeVisible();
@@ -198,7 +365,8 @@ nodes:
       for (const mode of ["stepper", "graph"]) {
         await page.getByTestId(`view-toggle-${mode}`).click();
         await page.reload();
-        await page.getByText("Repair history · main").click();
+        await page.getByRole("button", { name: "View repair decision" }).click();
+        await expect(page.getByText("Approve Patch", { exact: true }).locator("..")).toBeFocused();
         await expect(page.getByText("Approve Patch", { exact: true })).toBeVisible();
         await expect(page.getByText("DAG changed", { exact: true })).toHaveCount(1);
         await expect(page.getByText("DAG changed", { exact: true })).toBeVisible();
@@ -262,14 +430,22 @@ nodes:
     await expect(checkpointCard).toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId("graph-node-status-pick")).toHaveText("WAITING_FOR_USER");
 
+    await expect(page.getByRole("complementary", { name: "Stage properties" }).getByTestId("checkpoint-card-cp_0")).toBeVisible();
+    await page.getByTestId("graph-node-pick").click();
+    await expect(page.getByTestId("node-inspector").getByTestId("checkpoint-card-cp_0")).toBeVisible();
+    await expect(checkpointCard).toHaveCount(1);
+
     // Answer checkpoint while in Graph view and observe live transition to SUCCESS
     await checkpointCard.getByRole("radio", { name: "foo", exact: true }).check();
     await checkpointCard.getByRole("button", { name: "Submit Answers" }).click();
     await expect(page.getByTestId("graph-node-status-pick")).toHaveText("SUCCESS", { timeout: 10000 });
     await expect(page.getByTestId("graph-node-status-echo")).toHaveText("SUCCESS", { timeout: 10000 });
 
-    // Clicking a node in Graph view selects it and opens Logs panel
+    // Selecting an operation in Graph exposes its logs under Technical details.
     await page.getByTestId("graph-node-echo").click();
+    const properties = page.getByTestId("node-inspector");
+    await properties.getByText("Technical details", { exact: true }).click();
+    await properties.getByRole("button", { name: "View logs", exact: true }).click();
     await expect(page.getByTestId("logs-panel")).toBeVisible();
 
     // Toggle back to Stepper

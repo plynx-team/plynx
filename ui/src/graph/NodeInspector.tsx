@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type {
   GraphEditPolicy,
   NodeSpec,
@@ -17,7 +17,6 @@ import {
   detectPreviewKind,
   unwrapScalarOutput,
 } from "../previewers/ArtifactPreviewDialog";
-import { CheckpointCard } from "../stepper/CheckpointCard";
 import { CsvPreviewer } from "../previewers/CsvPreviewer";
 import { ImagePreviewer } from "../previewers/ImagePreviewer";
 import { JsonPreviewer } from "../previewers/JsonPreviewer";
@@ -71,7 +70,8 @@ export interface NodeInspectorProps {
   ) => void;
   onUnbindInput?: (targetNodeId: string, targetPort: string) => void;
   onPreviewArtifact?: (target: ArtifactPreviewTarget) => void;
-  onCheckpointAnswered?: () => void;
+  runStagePanel?: ReactNode;
+  onViewLogs?: (nodeId: string) => void;
   onAddStage?: (
     stageId: string,
     title?: string,
@@ -235,7 +235,8 @@ export function NodeInspector({
   onBindReference,
   onUnbindInput,
   onPreviewArtifact,
-  onCheckpointAnswered,
+  runStagePanel,
+  onViewLogs,
   onAddStage,
   onUpdateStage,
   onDeleteStage,
@@ -653,6 +654,7 @@ export function NodeInspector({
     }));
   };
 
+  const Technical = runStagePanel ? "details" : "div";
   return (
     <aside
       data-testid="node-inspector"
@@ -699,23 +701,10 @@ export function NodeInspector({
       </div>
 
       <div className="PropertiesBoxRoot">
-        {/* Active Checkpoint(s) for this node */}
-        {runState &&
-          runState.checkpoints
-            .filter((cp) => cp.node_id === nodeId && !cp.answered_at)
-            .map((cp) => (
-              <div
-                key={cp.occurrence_id ?? cp.checkpoint_id}
-                data-testid={`inspector-checkpoint-${cp.checkpoint_id}`}
-                className="mb-2"
-              >
-                <CheckpointCard
-                  runId={runState.id}
-                  checkpoint={cp}
-                  onAnswered={() => onCheckpointAnswered?.()}
-                />
-              </div>
-            ))}
+        {runStagePanel}
+        <Technical>
+          {runStagePanel && <summary className="cursor-pointer px-1 text-xs font-semibold">Technical details</summary>}
+          {onViewLogs && <button type="button" className="control-button mx-1 my-2" onClick={() => onViewLogs(nodeId)}>View logs</button>}
 
         {/* Agent Provenance Box (Dynamically Injected or Superseded Node) */}
         {(spec.meta?.injected_by || spec.meta?.superseded_by) && (
@@ -1544,6 +1533,7 @@ export function NodeInspector({
             )}
           </div>
         </div>
+        </Technical>
       </div>
     </aside>
   );

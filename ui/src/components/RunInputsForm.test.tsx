@@ -281,15 +281,13 @@ describe("RunInputsForm component", () => {
     ];
     vi.spyOn(client, "fetchStageFields").mockResolvedValue(describeFields(boolInputs));
 
-    const { container } = render(
+    render(
       <RouterProvider>
         <RunInputsForm workflowPath="workflows/bool.yaml" />
       </RouterProvider>,
     );
 
-    await waitFor(() => {
-      expect(container.querySelector("#input-step1\\.flag")).not.toBeNull();
-    });
+    expect((await screen.findByRole<HTMLInputElement>("checkbox", { name: /flag/ })).checked).toBe(false);
 
     const submitBtn = screen.getByRole("button", { name: "Start Run" });
     fireEvent.click(submitBtn);

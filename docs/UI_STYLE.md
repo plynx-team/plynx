@@ -28,20 +28,21 @@ Visual, interaction, and styling invariants for `ui/`.
   - *Editor Mode*: Clean blueprint canvas (`var(--bg-canvas)`), neutral headers, draggable nodes.
   - *Run Inspection Mode*: Read-only snapshot overlay with inset status border, HUD banner (`Inspecting Run #<id>`), run diffs (`NOT IN RUN`, `DIFF`), and collapsible logs drawer. Read-only port values show the selected run’s submission or execution record, including cache hits. A missing record displays as unavailable. Cleaned-up artifacts retain their digest and have no preview action.
 - **Right Dock (300px, `.PropertiesBar`)**:
-  - Workflow properties when nothing is selected; selected node properties (title, op ID, markdown docs, input controls, output links, and inline artifact previews) when a node is selected.
+  - The editor shows workflow, stage or node properties. Graph run inspection uses the stage selected on the canvas or in the **Stage** selector. Selecting an Op shows its stage and exposes Op properties under **Technical details**.
 
 ## 5. Graph Canvas & Node Cards
 
 - **Canvas**: React Flow with `#232323` background, `#383838` grid dots, subtle dashed stage group frames (`StageGroupNode`), and bottom-left watermark.
 - **Node Cards (`.flow-node`)**: 240px wide, rounded corners (10px), status-tinted Blender-style header with status icon, rotating border glow animation when `RUNNING`, socket zone (type-colored circular handle dots), and pill widget zone for unwired inputs.
 
-## 6. Stepper View, Checkpoints & Gates
+## 6. Stage Run Inspection
 
-- **Stepper**: Scrollable stages with progress bar, completion counts, and status-highlighted node rows.
-- **Repair approval** shows the reason and an expandable diff with literal and wired inputs, new nodes, rewires and featured output changes. Stage repair history shows the answer and a separate **DAG changed** entry after application.
-- **Stage forms** use the authored field order and labels. Show the first stage on launch. For later stages, use **Start stage** for input review and **Approve & Continue** for an end-of-stage approval. Keep the entered values and uploads visible after a field error.
-- **Stage validator** has a soft cyan pulse while running in Graph and Stepper. Reduced-motion settings keep the cyan outline static.
-- **Prompts**: Checkpoint and Stage Approval cards with distinct left accent borders, clear question text, and action buttons.
+- Stepper stage headers show the title, text status, blocker, completed count and running count. Stages needing attention open automatically. Each card can stay open while another is inspected. **Technical details** holds operations and logs. **View failure logs** opens the failed Op directly.
+- Stepper cards and Graph properties share **Needs your attention**. Requests follow durable arrival order. Independent requests can be answered in any order. Each batch stays together. The stage selector includes implicit `main` even when the canvas has no frame for it.
+- Stage forms use the authored field order and labels. Show the first stage on launch. For later stages, use **Start stage** for input review and **Approve & Continue** for end-of-stage approval. Keep unsubmitted values and uploads in the current run inspector across view and stage changes.
+- **Results** shows featured values in declaration order with previews and downloads when available. **View outputs** expands the remaining recorded outputs. **Inputs used** shows recorded values and sources. Graph sockets identify the same exposed inputs and featured outputs.
+- **Activity** shows warnings and reports. Repair reports link to their decisions. The live approval shows the reason and expandable input bindings, additions, rewires and output retargets. Read-only **History** shows the answer and a separate **DAG changed** entry after application.
+- The stage validator has a soft cyan pulse while running in Graph and Stepper technical details. Reduced-motion settings keep the cyan outline static.
 
 ## 7. List Pages & Modals
 

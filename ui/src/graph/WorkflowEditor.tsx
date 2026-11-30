@@ -1262,8 +1262,6 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     handleDuplicateSelected,
   ]);
 
-  const activeRunState = isInspectingRun ? selectedRun : null;
-
   const runDiff = useMemo(
     () =>
       isInspectingRun && selectedRun
@@ -1610,7 +1608,6 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
                 onPreviewArtifact={setPreviewTarget}
                 onApproved={handleStageApproved}
                 onCheckpointAnswered={() => void handleStageApproved()}
-                showNodeInspector={false}
                 runLayoutMode={runLayoutMode}
                 onChangeRunLayoutMode={setRunLayoutMode}
                 showLayoutToggle={false}
@@ -1664,7 +1661,6 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
                     selectedNodeId={selectedNodeId}
                     onSelectNode={handleSelectNode}
                     opsMap={opsMap}
-                    onApproved={handleStageApproved}
                   />
                 )}
               </div>
@@ -1672,31 +1668,23 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
           </div>
 
           {/* Right Docked PropertiesBar */}
-          <NodeInspector
-            nodeId={selectedNodeId}
-            selectedStageId={isInspectingRun ? undefined : selectedStageId}
-            onSelectStage={handleSelectStage}
-            workflow={
-              isInspectingRun && selectedRun?.workflow_snapshot
-                ? selectedRun.workflow_snapshot
-                : workflow
-            }
-            opsMap={opsMap}
-            runState={activeRunState}
-            nodeDiff={
-              selectedNodeId ? runDiff?.nodes?.[selectedNodeId] : undefined
-            }
-            readOnly={isInspectingRun}
-            onUpdateNodeSpec={handleUpdateNodeSpec}
-            onBindReference={handleBindReference}
-            onUnbindInput={handleUnbindInput}
-            onPreviewArtifact={setPreviewTarget}
-            onCheckpointAnswered={() => void handleStageApproved()}
-            onAddStage={handleAddStage}
-            onUpdateStage={handleUpdateStage}
-            onDeleteStage={handleDeleteStageRequest}
-            onReorderStages={handleReorderStages}
-          />
+          {!isInspectingRun && (
+            <NodeInspector
+              nodeId={selectedNodeId}
+              selectedStageId={selectedStageId}
+              onSelectStage={handleSelectStage}
+              workflow={workflow}
+              opsMap={opsMap}
+              onUpdateNodeSpec={handleUpdateNodeSpec}
+              onBindReference={handleBindReference}
+              onUnbindInput={handleUnbindInput}
+              onPreviewArtifact={setPreviewTarget}
+              onAddStage={handleAddStage}
+              onUpdateStage={handleUpdateStage}
+              onDeleteStage={handleDeleteStageRequest}
+              onReorderStages={handleReorderStages}
+            />
+          )}
         </div>
       ) : null}
 

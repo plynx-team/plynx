@@ -1,7 +1,9 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { OpEntry, RunState, Workflow } from "../api/types.gen";
+import type { CheckpointState, DecisionOccurrence, OpEntry, RunState, Workflow } from "../api/types.gen";
+import * as client from "../api/client";
+import { createInitialRunState } from "../api/reducer";
 import { RunInspector } from "./RunInspector";
 
 beforeAll(() => {
@@ -25,6 +27,7 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 const OPS: Array<OpEntry> = [
@@ -140,5 +143,101 @@ describe("RunInspector (R4.2 snapshot fidelity)", () => {
     expect(screen.getByText("0 of 1 nodes completed (0%)")).toBeInTheDocument();
     expect(screen.queryByText("brand_new_editor_node")).not.toBeInTheDocument();
     expect(screen.queryByText(/Brand New Editor Node/)).not.toBeInTheDocument();
+  });
+});
+
+describe("Shared stage inspection", () => {
+  const workflow: Workflow = {
+    version: 1,
+    nodes: {
+      first: { op: OPS[0].id },
+      second: { op: OPS[0].id },
+    },
+  };
+  const question = (id: string, prompt: string) => ({
+    id, question: prompt, header: "", options: ["yes", "no"], multi_select: false, allow_freeform: false,
+  });
+  const first: CheckpointState = {
+    node_id: "first", checkpoint_id: "cp_0", occurrence_id: "first.cp_0",
+    question: "First request?", questions: [question("default", "First request?")],
+    allow_freeform: false, created_at: 20,
+  };
+  const second: CheckpointState = {
+    ...first, node_id: "second", occurrence_id: "second.cp_0",
+    question: "", questions: [question("one", "First batch question?"), question("two", "Second batch question?")],
+    created_at: 10,
+  };
+  const decisions: DecisionOccurrence[] = [first, second].map((cp, index) => ({
+    sequence: index + 1, occurrence_id: cp.occurrence_id!, kind: "checkpoint", node_id: cp.node_id,
+    stage_id: "main", label: cp.question, fields: [], questions: cp.questions,
+    answer: null, input_sources: {}, created_at: cp.created_at, outcome: "open", historical_detail: "recorded",
+  }));
+  const run: RunState = {
+    ...createInitialRunState("parallel-run"), status: "WAITING_FOR_USER", workflow_snapshot: workflow,
+    checkpoints: [second, first], decisions,
+  };
+  const props = { ops: OPS, opsMap: OPS_MAP, onSelectNode: vi.fn(), onPreviewArtifact: vi.fn() };
+
+  it("shows durable arrival order, preserves independent drafts, and submits a batch as one answer", async () => {
+    const submit = vi.spyOn(client, "answerCheckpoint").mockResolvedValue(undefined);
+    const { rerender } = render(<RunInspector {...props} runState={run} viewMode="stepper" />);
+    const cards = () => screen.getAllByTestId("checkpoint-card-cp_0");
+    expect(cards()[0]).toHaveTextContent("First request?");
+    expect(cards()[1]).toHaveTextContent("First batch question?");
+    const yes = (index: number) => within(cards()[index]).getAllByRole("radio", { name: "yes" });
+    fireEvent.click(yes(0)[0]);
+    fireEvent.click(yes(1)[0]);
+    expect(yes(0)[0]).toBeChecked();
+    const submitBatch = () => within(cards()[1]).getByRole("button", { name: "Submit Answers" });
+    expect(submitBatch()).toBeDisabled();
+
+    rerender(<RunInspector {...props} runState={run} viewMode="graph" selectedNodeId="second" />);
+    expect(screen.getByTestId("node-inspector")).toContainElement(cards()[0]);
+    expect(cards()).toHaveLength(2);
+    expect(yes(0)[0]).toBeChecked();
+    expect(yes(1)[0]).toBeChecked();
+    fireEvent.click(within(cards()[1]).getAllByRole("radio", { name: "no" })[1]);
+    fireEvent.click(submitBatch());
+    await waitFor(() => expect(submit).toHaveBeenCalledWith(
+      run.id, "second", "cp_0", { one: "yes", two: "no" }, "second.cp_0",
+    ));
+
+    rerender(<RunInspector {...props} runState={{
+      ...run, checkpoints: [first],
+      decisions: [decisions[0], { ...decisions[1], outcome: "answered", answer: { one: "yes", two: "no" } }],
+    }} viewMode="stepper" />);
+    expect(yes(0)[0]).toBeChecked();
+    fireEvent.click(within(cards()[0]).getByRole("button", { name: "Submit Answers" }));
+    await waitFor(() => expect(submit).toHaveBeenNthCalledWith(2, run.id, "first", "cp_0", "yes", "first.cp_0"));
+    const history = screen.getByTestId("stage-history-main");
+    fireEvent.click(within(history).getByText("History"));
+    expect(within(history).getByText("First batch question?")).toBeVisible();
+    expect(within(history).getByText("Second batch question?")).toBeVisible();
+  });
+
+  it("shows cleaned-up featured artifacts without controls and lists other recorded outputs", () => {
+    const savedWorkflow: Workflow = {
+      ...workflow,
+      stages: { main: { title: "Saved title", require_approval: false, outputs: [{ ref: "$first.file", label: "Saved artifact" }] } },
+    };
+    const finished: RunState = {
+      ...run, status: "SUCCESS", workflow_snapshot: savedWorkflow, checkpoints: [], decisions: [],
+      recorded_ports: [
+        { node_id: "first", port: "file", direction: "output", status: "cleaned_up", value: { kind: "file", sha256: "digest" } },
+        { node_id: "second", port: "text", direction: "output", status: "produced", value: { kind: "scalar", value: "Other output" } },
+      ],
+    };
+    const { rerender } = render(<RunInspector {...props} runState={finished} viewMode="stepper" editorWorkflow={workflow} />);
+    for (const mode of ["stepper", "graph"] as const) {
+      rerender(<RunInspector {...props} runState={finished} viewMode={mode} editorWorkflow={workflow} />);
+      const stage = within(screen.getByTestId("stage-run-content-main"));
+      expect(stage.getByText("Saved artifact")).toBeVisible();
+      expect(stage.getByText(/cleaned up.*digest/)).toBeVisible();
+      expect(stage.queryByRole("button", { name: "Preview Saved artifact" })).toBeNull();
+      expect(stage.queryByRole("link", { name: "Download Saved artifact" })).toBeNull();
+      fireEvent.click(stage.getByText("View outputs"));
+      expect(stage.getByRole("link", { name: "Download second.text" })).toHaveAttribute("download", "second-text.json");
+      expect(stage.getByText('"Other output"')).toBeVisible();
+    }
   });
 });
