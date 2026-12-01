@@ -395,6 +395,7 @@ export interface WorkflowDocument {
 export interface ValidationIssue {
   severity: "error" | "warning";
   node_id?: string | null;
+  stage_id?: string | null;
   message: string;
 }
 
@@ -596,6 +597,8 @@ export interface ApiErrorDetail {
   code: string;
   message: string;
   fields?: Record<string, string> | null;
+  issues?: Array<ValidationIssue> | null;
+  stage_fields?: Array<StageFields> | null;
 }
 
 /** Standard REST error response body. */

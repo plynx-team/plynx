@@ -1655,9 +1655,8 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
                   />
                 ) : (
                   <StepperView
-                    runState={null}
+                    workflowPath={workflowPath}
                     workflowDoc={{ workflow, layout }}
-                    runDiff={null}
                     selectedNodeId={selectedNodeId}
                     onSelectNode={handleSelectNode}
                     opsMap={opsMap}

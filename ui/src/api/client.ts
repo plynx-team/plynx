@@ -1,6 +1,7 @@
 import type {
   AgentTurnsResponse,
   AnswerCheckpointRequest,
+  ApiErrorDetail,
   CreateRunRequest,
   CreateRunResponse,
   EventType,
@@ -150,12 +151,23 @@ export async function fetchStageFields(path: string, draft?: Workflow | null): P
 }
 
 export class StageFormError extends Error {
-  constructor(message: string, readonly fields: Record<string, string>) { super(message); }
+  constructor(
+    message: string,
+    readonly fields: Record<string, string>,
+    readonly issues: ApiErrorDetail["issues"] = undefined,
+    readonly stageFields: ApiErrorDetail["stage_fields"] = undefined,
+  ) { super(message); }
 }
 
 async function stageError(response: Response): Promise<StageFormError> {
   const body = await response.json().catch(() => null);
-  return new StageFormError(body?.error?.message ?? `Request failed (${response.status})`, body?.error?.fields ?? {});
+  const error: ApiErrorDetail | undefined = body?.error;
+  return new StageFormError(
+    error?.message ?? `Request failed (${response.status})`,
+    error?.fields ?? {},
+    error?.issues,
+    error?.stage_fields,
+  );
 }
 
 export async function createRun(

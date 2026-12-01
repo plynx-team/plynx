@@ -1,11 +1,13 @@
 import "@testing-library/jest-dom/vitest";
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup, within } from "@testing-library/react";
+import { act, render, screen, fireEvent, cleanup, within } from "@testing-library/react";
+import * as client from "../api/client";
 import { StepperView } from "./StepperView";
-import type { RunState, WorkflowDocument } from "../api/types.gen";
+import type { RunState, StageFields, WorkflowDocument } from "../api/types.gen";
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 const mockWorkflowDoc: WorkflowDocument = {
@@ -214,13 +216,56 @@ describe("StepperView component (Task 6.3)", () => {
 
     // Shows Draft banner instead of fake "Overall Progress" or "RUNNING"
     expect(screen.getByTestId("stepper-draft-banner")).toBeDefined();
-    expect(screen.getByText("Workflow Draft (Not Running)")).toBeDefined();
+    expect(screen.getAllByText("Draft")).toHaveLength(1);
     expect(screen.queryByText("Overall Progress")).toBeNull();
     expect(screen.queryByText("RUNNING")).toBeNull();
+    expect(screen.queryByText("NOT IN RUN")).toBeNull();
+    expect(screen.queryByText(/\d completed/)).toBeNull();
+    expect(screen.getAllByText("Technical details").every(summary => !summary.closest("details")?.open)).toBe(true);
 
     // Renders defined stages in draft mode
     expect(screen.getByText("1. Ingest Stage")).toBeDefined();
     expect(screen.getByText("2. Processing Stage")).toBeDefined();
+  });
+
+  it("refreshes descriptors on edits and discards a late response for the previous draft", async () => {
+    let finishFirstRequest: (fields: StageFields[]) => void = () => {};
+    const fetchFields = vi.spyOn(client, "fetchStageFields").mockImplementationOnce(() =>
+      new Promise(resolve => { finishFirstRequest = resolve; }),
+    );
+    const fields: StageFields[] = [{
+      stage_id: "s2",
+      inputs: [
+        { ref: "$branch_a.text", node_id: "branch_a", name: "text", label: "Text", source: "declared", type: "str", nullable: false, required: false, default: "" },
+        { ref: "$branch_b.text", node_id: "branch_b", name: "text", label: "Text", source: "declared", type: "str", nullable: false, required: true, default: null },
+        { ref: "$branch_a.count", node_id: "branch_a", name: "count", label: "count", source: "declared", type: "int", nullable: false, required: false, default: 0 },
+        { ref: "$branch_a.enabled", node_id: "branch_a", name: "enabled", label: "enabled", source: "declared", type: "bool", nullable: false, required: false, default: false },
+      ],
+      outputs: [],
+    }];
+    fetchFields.mockRejectedValueOnce(new client.StageFormError("Draft is invalid", {}, [
+      { severity: "error", stage_id: "s1", message: "Invalid input declaration" },
+    ], fields));
+    const workflowPath = "workflows/diamond.yaml";
+    const { rerender } = render(<StepperView workflowPath={workflowPath} workflowDoc={mockWorkflowDoc} />);
+    const edited = { workflow: { ...mockWorkflowDoc.workflow, name: "Edited" } };
+    rerender(<StepperView workflowPath={workflowPath} workflowDoc={edited} />);
+
+    const first = within(screen.getByTestId("stage-card-s1"));
+    const second = within(screen.getByTestId("stage-card-s2"));
+    expect(await first.findByRole("alert")).toHaveTextContent("Invalid input declaration");
+    expect(second.queryByRole("alert")).toBeNull();
+    expect(second.getByText("Empty text")).toBeVisible();
+    expect(second.getByText("Unset")).toBeVisible();
+    expect(second.getByLabelText("Text (branch_a)")).toBeDisabled();
+    expect(second.getByLabelText("Text (branch_b) *")).toHaveValue("");
+    expect(second.getByLabelText("count")).toHaveValue(0);
+    expect(second.getByLabelText("enabled")).not.toBeChecked();
+    expect(fetchFields).toHaveBeenLastCalledWith(workflowPath, edited.workflow);
+
+    await act(async () => finishFirstRequest([]));
+    expect(first.getByRole("alert")).toBeVisible();
+    expect(second.getByLabelText("count")).toBeVisible();
   });
 
   it("renders warning badge on nodes with non-empty warnings", () => {

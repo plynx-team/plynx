@@ -192,6 +192,7 @@ def _resolve_stage_declarations(
                     issues.append(
                         ValidationIssue(
                             severity="error",
+                            stage_id=stage_id,
                             message=f"Stage '{stage_id}' {list_name} {ref!r}: {exc}",
                         )
                     )
@@ -215,7 +216,7 @@ def _resolve_stage_declarations(
 
 
 def get_stage_fields(workflow: Workflow, registry: OpRegistry) -> list[StageFields]:
-    """Describe authored fields and unbound required inputs for a validated workflow."""
+    """Describe valid authored fields and unbound required inputs."""
     fields = _resolve_stage_declarations(workflow, registry, [])
     declared_refs = {field.ref for stage_fields in fields.values() for field in stage_fields.inputs}
     for stage_id, node_id, port in _iter_unbound_required_ports(workflow, registry):

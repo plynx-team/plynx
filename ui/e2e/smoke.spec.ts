@@ -137,11 +137,31 @@ test.describe("PLynx UI Smoke Test", () => {
   });
 
   test("runs the stage example from launch review through featured results", async ({ page }) => {
-    await page.goto("/#/workflows/examples/workflows/stage_example.yaml");
-    await expect(page.getByLabel(/Suffix/)).toHaveValue(" ");
-    await expect(page.getByLabel(/Ending/)).toHaveCount(0);
-    await page.getByTestId("port-input-a").fill("Hello");
-    await page.getByRole("button", { name: "Start Run" }).click();
+    await page.goto("/#/editor/examples/workflows/stage_example.yaml");
+    await page.getByRole("tab", { name: "Stepper" }).click();
+    const draftCompose = page.getByTestId("stage-card-compose");
+    const draftFinish = page.getByTestId("stage-card-finish");
+    const fields = draftCompose.getByRole("region", { name: "Inputs" }).getByRole("textbox");
+    await expect(fields).toHaveCount(2);
+    await expect(fields.nth(0)).toHaveAccessibleName("Suffix");
+    await expect(fields.nth(0)).toHaveValue(" ");
+    await expect(fields.nth(0)).toBeDisabled();
+    await expect(fields.nth(1)).toHaveAccessibleName("a *");
+    await expect(fields.nth(1)).toHaveValue("");
+    await expect(draftFinish.getByLabel("Ending", { exact: true })).toBeDisabled();
+    await expect(draftCompose.locator("details")).not.toHaveAttribute("open");
+    await draftCompose.getByText("Technical details").click();
+    await expect(draftCompose.getByText("join", { exact: true })).toBeVisible();
+    await expect(draftCompose.getByText("NOT IN RUN")).toHaveCount(0);
+
+    await page.getByTestId("btn-run-workflow").click();
+    const launch = page.getByTestId("run-inputs-modal");
+    await expect(launch.getByLabel(/Suffix/)).toHaveValue(" ");
+    await expect(launch.getByLabel(/Suffix/)).toBeEditable();
+    await expect(launch.getByLabel(/Ending/)).toHaveCount(0);
+    await expect(launch.getByRole("checkbox", { name: /Force re-run/ })).toBeVisible();
+    await launch.getByTestId("port-input-a").fill("Hello");
+    await launch.getByRole("button", { name: "Start Run" }).click();
 
     const gate = page.getByTestId("stage-approval-card-finish");
     await expect(gate.getByLabel(/Ending/)).toHaveValue(" ");
@@ -153,15 +173,16 @@ test.describe("PLynx UI Smoke Test", () => {
     await expect(draftResults.getByText("Draft message", { exact: true })).toBeVisible();
     await expect(draftResults.getByText('"Hello "', { exact: true })).toBeVisible();
 
-    await page.getByTestId("view-toggle-graph").click();
+    await page.getByRole("tab", { name: "Graph" }).click();
     await gate.getByLabel(/Ending/).fill("!");
     await gate.getByRole("button", { name: "Start stage" }).click();
-    await expect(page.getByTestId("run-status-badge")).toHaveText("SUCCESS");
+    await expect(page.getByTestId("run-mode-hud").getByText("SUCCESS", { exact: true })).toBeVisible();
     const finalResults = page.getByTestId("stage-run-content-finish").getByRole("region", { name: "Results" });
     await expect(finalResults.getByText("Message", { exact: true })).toBeVisible();
     await expect(finalResults.getByText('"Hello !"', { exact: true })).toBeVisible();
 
-    const runId = page.url().split("/").pop();
+    const runId = new URLSearchParams(new URL(page.url()).hash.split("?")[1]).get("run_id");
+    expect(runId).toBeTruthy();
     const response = await page.request.get(`/api/v1/runs/${runId}`);
     expect(response.ok()).toBe(true);
     const state = await response.json();
@@ -672,6 +693,10 @@ nodes:
       await page.getByTestId("btn-save-workflow").click();
       const declarationError = "Stage 'ask' inputs '$pick.allow_freeform': input is already fixed in YAML";
       await expect(page.getByTestId("save-error-banner")).toContainText(declarationError);
+
+      await page.getByRole("tab", { name: "Stepper" }).click();
+      await expect(page.getByTestId("stage-card-ask").getByRole("alert")).toContainText(declarationError);
+      await expect(page.getByTestId("stage-card-print").getByRole("alert")).toHaveCount(0);
 
       await page.getByTestId("btn-run-workflow").click();
       await page.getByTestId("btn-run-without-saving").click();

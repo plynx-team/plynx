@@ -136,11 +136,12 @@ export function PortInput({
 
   // 1. Strict Literal[...] / Enum options -> dropdown (+ optional presets), NO custom value option
   if (port.options && port.options.length > 0) {
-    const currentStr =
-      value !== undefined && value !== null ? String(value) : "";
-    const isUnknownLegacyValue =
-      currentStr !== "" &&
-      !port.options.some((opt) => String(opt) === currentStr);
+    const options = port.options;
+    const optionValues = options.map(String);
+    let unset = "";
+    while (optionValues.includes(unset)) unset += " ";
+    const selection = value == null ? unset : String(value);
+    const isUnknownLegacyValue = value != null && !optionValues.includes(selection);
 
     return (
       <div className={compact ? "w-full" : "space-y-1.5"}>
@@ -148,34 +149,33 @@ export function PortInput({
           id={id}
           data-testid={effectiveTestId}
           disabled={readOnly}
-          value={currentStr}
+          value={selection}
           onChange={(e) => {
             const raw = e.target.value;
-            if (raw === "") {
+            if (raw === unset) {
               onChange(undefined, "");
               return;
             }
-            const matched = port.options?.find((opt) => String(opt) === raw);
-            const nextVal = matched !== undefined ? matched : raw;
+            const nextVal = options[optionValues.indexOf(raw)] ?? raw;
             onChange(nextVal, String(nextVal));
           }}
           className={
             compact ? "comfy-widget-select" : "w-full px-1.5 py-1 text-xs"
           }
         >
-          <option value="">
+          <option value={unset}>
             {port.default !== null && port.default !== undefined
-              ? `(default: ${String(port.default)})`
+              ? `(default: ${port.default === "" ? "empty text" : String(port.default)})`
               : "-- select --"}
           </option>
-          {port.options.map((opt) => (
-            <option key={String(opt)} value={String(opt)}>
-              {String(opt)}
+          {options.map((opt) => (
+            <option key={JSON.stringify(opt)} value={String(opt)}>
+              {opt === "" ? "Empty text" : String(opt)}
             </option>
           ))}
           {isUnknownLegacyValue && (
-            <option value={currentStr} disabled>
-              {currentStr} (invalid)
+            <option value={selection} disabled>
+              {String(value)} (invalid)
             </option>
           )}
         </select>
@@ -188,9 +188,9 @@ export function PortInput({
             >
               Presets:
             </span>
-            {port.options.map((opt) => (
+            {options.map((opt) => (
               <button
-                key={String(opt)}
+                key={JSON.stringify(opt)}
                 type="button"
                 disabled={readOnly}
                 data-testid={`${effectiveTestId}-preset-${String(opt)}`}
@@ -198,17 +198,17 @@ export function PortInput({
                 className="px-1.5 py-0.5 text-[10px] rounded border hover:bg-white/10"
                 style={{
                   borderColor:
-                    String(opt) === currentStr
+                    String(opt) === selection
                       ? "var(--color-primary)"
                       : "var(--border-subtle)",
                   color:
-                    String(opt) === currentStr
+                    String(opt) === selection
                       ? "var(--color-primary)"
                       : "inherit",
                 }}
                 title={`Quick-fill preset: ${String(opt)}`}
               >
-                {String(opt)}
+                {opt === "" ? "Empty text" : String(opt)}
               </button>
             ))}
           </div>

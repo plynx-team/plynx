@@ -16,10 +16,11 @@ export function StageStatus({ stage }: { stage: RunStage }) {
 }
 
 export function StageCard({
-  stage, initiallyOpen, runDiff, selectedNodeId, onSelectNode, onViewLogs, opsMap, children,
+  stage, initiallyOpen, hasDraftErrors, runDiff, selectedNodeId, onSelectNode, onViewLogs, opsMap, children,
 }: {
   stage: RunStage;
   initiallyOpen: boolean;
+  hasDraftErrors?: boolean;
   runDiff?: WorkflowRunDiff | null;
   selectedNodeId?: string;
   onSelectNode?: (nodeId: string) => void;
@@ -28,7 +29,8 @@ export function StageCard({
   children?: ReactNode;
 }) {
   const attention = stage.actions.at(-1)?.id ??
-    (stage.status === "FAILED" || stage.status === "WAITING" ? stage.status : null);
+    (stage.status === "FAILED" || stage.status === "WAITING" ? stage.status : null) ??
+    (hasDraftErrors ? "draft-errors" : null);
   const [open, setOpen] = useState(initiallyOpen || Boolean(attention));
 
   useEffect(() => {
@@ -47,7 +49,10 @@ export function StageCard({
     >
       <summary className="cursor-pointer rounded bg-[var(--bg-header)] px-3 py-2">
         <h2 className="inline text-sm font-bold">{stage.title}</h2>
-        <span className="block pt-1 pl-4"><StageStatus stage={stage} /></span>
+        {stage.status !== "DRAFT" && (
+          <span className="block pt-1 pl-4"><StageStatus stage={stage} /></span>
+        )}
+        {hasDraftErrors && <span className="ml-2 text-xs text-[var(--color-error)]">Check inputs</span>}
       </summary>
       <div className="space-y-4 p-3">
         {children}
@@ -57,7 +62,7 @@ export function StageCard({
           </button>
         )}
         {stage.nodes.length + Number(Boolean(stage.validator)) > 0 && (
-          <details open={stage.status === "DRAFT" || undefined}>
+          <details>
             <summary className="cursor-pointer text-xs font-semibold">Technical details</summary>
             <div className="mt-2 space-y-1">
               {[...stage.nodes, ...(stage.validator ? [stage.validator] : [])].map(node => (

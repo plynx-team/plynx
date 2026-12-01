@@ -130,7 +130,9 @@ plynx ui
 ```
 
 
-## 5. Inspecting a Run
+## 5. Previewing Inputs and Inspecting a Run
+
+In the editor, open Stepper to preview each stage’s **Inputs** with Python defaults. The preview follows the current draft, including unsaved edits, and flags validation errors on affected stages. Click **Run Workflow** to edit the first stage’s values and choose whether to force a re-run. The browser asks for later stage values when those stages are ready.
 
 In Stepper, the stage needing attention opens on its own. Open an earlier stage to check **Inputs used**, preview or download a featured result, or expand **View outputs** for the remaining outputs. In Graph, choose the stage in the properties bar or select one of its operations. The run ID stays visible across views. Unsubmitted answers and uploads stay with the open request while you inspect that run.
 

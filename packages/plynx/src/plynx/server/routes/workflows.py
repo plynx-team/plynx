@@ -15,6 +15,8 @@ from plynx_sdk.protocol import AgentProvider
 from ruamel.yaml import YAML
 
 from plynx.api_models import (
+    ApiErrorDetail,
+    ApiErrorResponse,
     StageFields,
     ValidateWorkflowRequest,
     ValidateWorkflowResponse,
@@ -272,10 +274,21 @@ async def get_workflow_stage_fields(path: str, state: ServerStateDep) -> Any:
 async def describe_stage_fields(body: ValidateWorkflowRequest, state: ServerStateDep) -> Any:
     workflow = body.workflow
     issues = await asyncio.to_thread(validate_workflow, workflow, state.registry)
-    errors = [issue.message for issue in issues if issue.severity == "error"]
+    errors = [issue for issue in issues if issue.severity == "error"]
+    fields = get_stage_fields(workflow, state.registry)
     if errors:
-        return error_response(422, "validation_failed", "; ".join(errors))
-    return get_stage_fields(workflow, state.registry)
+        response = ApiErrorResponse(
+            error=ApiErrorDetail(
+                code="validation_failed",
+                message="; ".join(issue.message for issue in errors),
+                issues=errors,
+                stage_fields=fields,
+            )
+        )
+        return JSONResponse(
+            status_code=422, content=response.model_dump(mode="json", exclude_unset=True)
+        )
+    return fields
 
 
 @router.get("/workflows/{path:path}", response_model=WorkflowDocument)

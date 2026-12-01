@@ -37,7 +37,8 @@ Visual, interaction, and styling invariants for `ui/`.
 
 ## 6. Stage Run Inspection
 
-- Stepper stage headers show the title, text status, blocker, completed count and running count. Stages needing attention open automatically. Each card can stay open while another is inspected. **Technical details** holds operations and logs. **View failure logs** opens the failed Op directly.
+- The editor Stepper shows one **Draft** status. Stage cards lead with a read-only **Inputs** preview and keep **Technical details** collapsed by default. Input labels use the authored label or port name and include the node ID when labels repeat within the stage.
+- During a run, Stepper stage headers show the title, text status, blocker, completed count and running count. Stages needing attention open automatically. Each card can stay open while another is inspected. **Technical details** holds operations and logs. **View failure logs** opens the failed Op directly.
 - Stepper cards and Graph properties share **Needs your attention**. Requests follow durable arrival order. Independent requests can be answered in any order. Each batch stays together. The stage selector includes implicit `main` even when the canvas has no frame for it.
 - Stage forms use the authored field order and labels. Append unlisted required fields in descriptor order. Show the first stage on launch. For later stages, use **Start stage** for input review and **Approve & Continue** for end-of-stage approval. Keep unsubmitted values and uploads in the current run inspector across view and stage changes.
 - **Results** shows featured values in declaration order with previews and downloads when available. **View outputs** expands the remaining recorded outputs. **Inputs used** shows recorded values and sources. Graph sockets identify the same exposed inputs and featured outputs.

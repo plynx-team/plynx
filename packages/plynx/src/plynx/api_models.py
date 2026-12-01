@@ -587,6 +587,7 @@ class ValidationIssue(BaseModel):
 
     severity: Literal["error", "warning"]
     node_id: str | None = None
+    stage_id: str | None = None
     message: str
 
 
@@ -810,6 +811,8 @@ class ApiErrorDetail(BaseModel):
     code: str
     message: str
     fields: dict[str, str] | None = None
+    issues: list[ValidationIssue] | None = None
+    stage_fields: list[StageFields] | None = None
 
 
 class ApiErrorResponse(BaseModel):

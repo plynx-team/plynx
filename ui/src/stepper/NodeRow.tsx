@@ -34,10 +34,10 @@ export function NodeRow({
   validatorStageId,
   onSelect,
 }: NodeRowProps) {
-  const isNotInRun = nodeDiff ? nodeDiff.status === "not_in_run" : !nodeState;
-  const isNewInRun = nodeDiff ? nodeDiff.status === "new_in_run" : !spec;
-  const isAddedByAgent = Boolean(spec?.meta?.injected_by);
-  const isSuperseded = Boolean(spec?.meta?.superseded_by);
+  const isNotInRun = nodeDiff?.status === "not_in_run";
+  const isNewInRun = nodeDiff?.status === "new_in_run";
+  const isAddedByAgent = nodeState && Boolean(spec?.meta?.injected_by);
+  const isSuperseded = nodeState && Boolean(spec?.meta?.superseded_by);
   const status = nodeState?.status;
   const title = spec?.title || spec?.op || nodeId;
   const op = spec?.op;
@@ -145,7 +145,7 @@ export function NodeRow({
           )}
         </span>
 
-        <span className="flex items-center gap-3">
+        {(nodeState || isNotInRun) && <span className="flex items-center gap-3">
           {nodeState?.attempt && nodeState.attempt > 1 && (
             <span
               className="text-[11px] font-mono"
@@ -175,7 +175,7 @@ export function NodeRow({
               {status ?? "PENDING"}
             </span>
           )}
-        </span>
+        </span>}
       </span>
 
       {op && (

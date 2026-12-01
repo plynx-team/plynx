@@ -319,6 +319,15 @@ def test_cli_api_and_candidate_patch_reject_binding_a_declared_input(
             ):
                 assert response.status_code == 422
                 assert response.json()["error"]["message"] == expected
+            draft = parse_workflow_yaml(invalid).model_dump(mode="json")
+            preview = await client.post("/api/v1/workflows/stage-fields", json={"workflow": draft})
+            assert preview.status_code == 422
+            error = preview.json()["error"]
+            assert error["issues"] == [
+                {"severity": "error", "stage_id": "compose", "message": expected}
+            ]
+            (stage,) = [StageFields.model_validate(row) for row in error["stage_fields"]]
+            assert [field.ref for field in stage.inputs] == ["$join.a"]
             assert RunStore(tmp_path).list_runs() == []
 
     asyncio.run(scenario())

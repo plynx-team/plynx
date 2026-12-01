@@ -86,7 +86,7 @@ export function RunInputsForm({
             {inMemoryWorkflow && (
               <span
                 data-testid="badge-unsaved-draft"
-                className="status-badge NOT_IN_RUN !text-[9px]"
+                className="status-badge !text-[9px]"
                 title="Running in-memory draft from editor"
               >
                 Unsaved Draft
