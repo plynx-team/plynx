@@ -59,9 +59,9 @@ export function StepperView({
   });
   const selectedNodeId = onSelectNode ? controlledNodeId : selection.id;
   const tab = selection.id === selectedNodeId ? selection.tab : "Inputs";
-  function selectOperation(id: string, tab: OperationTab = "Inputs") {
+  function selectOperation(id: string) {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    setSelection(previous => ({ id, tab, revision: previous.revision + 1 }));
+    setSelection(previous => ({ id, tab: "Inputs", revision: previous.revision + 1 }));
     onSelectNode?.(id);
   }
   useEffect(() => {
@@ -161,7 +161,7 @@ export function StepperView({
               inlineInspector={inline && selectedNodeId && stageOfNode(workflow, selectedNodeId) === stage.id ? inspector : undefined}
               hasDraftErrors={Boolean(errors)}
               initiallyOpen={!runState || stages.length === 1 || stage === initialStage}
-              runDiff={runState ? runDiff : undefined} selectedNodeId={selectedNodeId} onSelectNode={selectOperation} onViewLogs={id => selectOperation(id, "Logs")} opsMap={opsMap}>
+              runDiff={runState ? runDiff : undefined} selectedNodeId={selectedNodeId} onSelectNode={selectOperation} onViewLogs={selectOperation} opsMap={opsMap}>
               {runState ? (
                 <StageRunContent run={runState} stage={stage} onApproved={onApproved}
                   onCheckpointAnswered={onCheckpointAnswered} onPreviewArtifact={onPreviewArtifact} />

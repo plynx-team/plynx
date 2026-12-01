@@ -98,7 +98,8 @@ function RunInspection({
   }, [runLayoutMode]);
 
   const [selectedStageId, setSelectedStageId] = useState<string>();
-  const [logsNodeId, setLogsNodeId] = useState<string>();
+  const [logsRevision, setLogsRevision] = useState(0);
+  const logsNodeId = logsRevision ? selectedNodeId : undefined;
   const snapshotWorkflow = runState.workflow_snapshot ?? editorWorkflow ?? { version: 1 };
   const snapshotLayout = runState.layout_snapshot ?? fallbackLayout ?? null;
 
@@ -134,16 +135,16 @@ function RunInspection({
   function selectStage(stageId: string | undefined) {
     setSelectedStageId(stageId);
     onSelectNode(undefined);
-    setLogsNodeId(undefined);
+    setLogsRevision(0);
   }
 
-  function viewLogs(nodeId: string) {
+  function selectOperation(nodeId: string | undefined) {
     onSelectNode(nodeId);
-    setLogsNodeId(nodeId);
+    setLogsRevision(previous => nodeId ? previous + 1 : 0);
   }
 
   function closeLogs() {
-    setLogsNodeId(undefined);
+    setLogsRevision(0);
   }
 
   const stagePicker = stage && (
@@ -166,9 +167,9 @@ function RunInspection({
       <StageStatus stage={stage} />
       <StageRunContent run={runState} stage={stage} onApproved={onApproved}
         onCheckpointAnswered={onCheckpointAnswered} onPreviewArtifact={onPreviewArtifact} />
-      <StageActivity collapsibleHistory run={runState} stage={stage} onSelectNode={id => { onSelectNode(id); closeLogs(); }} />
+      <StageActivity collapsibleHistory run={runState} stage={stage} onSelectNode={selectOperation} />
       {failedNodeId && (
-        <button type="button" className="control-button" onClick={() => viewLogs(failedNodeId)}>View failure logs</button>
+        <button type="button" className="control-button" onClick={() => selectOperation(failedNodeId)}>View failure logs</button>
       )}
     </div>
   );
@@ -242,7 +243,7 @@ function RunInspection({
               runDiff={computedDiff}
               selectedNodeId={selectedNodeId}
               workflowDoc={{ workflow: snapshotWorkflow }}
-              onSelectNode={onSelectNode}
+              onSelectNode={selectOperation}
               onPreviewArtifact={onPreviewArtifact}
               opsMap={opsMap}
               onApproved={onApproved}
@@ -257,16 +258,10 @@ function RunInspection({
               runDiff={computedDiff}
               ops={ops}
               selectedNodeId={selectedNodeId}
-              onSelectNode={nodeId => {
-                onSelectNode(nodeId);
-                closeLogs();
-              }}
+              onSelectNode={selectOperation}
               selectedStageId={selectedNodeId ? undefined : stage?.id}
               onSelectStage={selectStage}
-              onSelectValidator={(_sid, valNodeId) => {
-                onSelectNode(valNodeId);
-                closeLogs();
-              }}
+              onSelectValidator={(_sid, valNodeId) => selectOperation(valNodeId)}
               onPreviewOutput={handlePreviewNodeOutput}
               readOnly={true}
               fitViewTrigger={fitTrigger}
@@ -275,7 +270,7 @@ function RunInspection({
           )}
         </div>
 
-        {viewMode === "graph" && logsNodeId && logsNodeId === selectedNodeId && (
+        {logsNodeId && (
           <div>
             {showLogsHeader && (
               <div
@@ -291,7 +286,8 @@ function RunInspection({
                 </span>
               </div>
             )}
-            <LogsPanel
+            <LogsPanel key={`${logsNodeId}-${logsRevision}`}
+              initialTab={runState.nodes[logsNodeId]?.status === "FAILED" ? "stderr" : "stdout"}
               runId={runState.id}
               nodeId={logsNodeId}
               onClose={closeLogs}
@@ -311,7 +307,7 @@ function RunInspection({
                 <ul className="mt-2 space-y-1">
                   {[...stage.nodes, ...(stage.validator ? [stage.validator] : [])].map(node => (
                     <li key={node.id}>
-                      <button type="button" className="control-button" onClick={() => onSelectNode(node.id)}>
+                      <button type="button" className="control-button" onClick={() => selectOperation(node.id)}>
                         {node.spec?.title || node.id}
                       </button>
                     </li>
@@ -331,7 +327,6 @@ function RunInspection({
           readOnly={true}
           onPreviewArtifact={onPreviewArtifact}
           runStagePanel={viewMode === "graph" ? stagePanel : undefined}
-          onViewLogs={viewLogs}
         />
       )}
     </div>

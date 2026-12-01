@@ -1345,11 +1345,6 @@ textarea:read-only {
   border: 1px solid var(--border-subtle);
 }
 
-.stepper-workspace .logs-drawer-header {
-  flex-direction: column;
-  align-items: flex-start;
-}
-
 .PropertiesHeader {
   color: var(--text-primary);
   font-weight: 700;

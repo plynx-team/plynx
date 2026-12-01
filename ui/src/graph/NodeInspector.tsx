@@ -29,7 +29,6 @@ import {
   resolveNodePorts,
 } from "./layout";
 import { describeRecordedPort, includeRecordedPorts, recordedInputSource } from "./recordedPorts";
-import { LogsPanel } from "../components/LogsPanel";
 import { LiteralWidget } from "./LiteralWidget";
 import { toSnakeCaseId } from "./mutations";
 import type { NodeDiff } from "./runDiff";
@@ -50,7 +49,7 @@ export interface ArtifactPreviewTarget {
   mediaType?: string;
 }
 
-export type OperationTab = "Inputs" | "Outputs" | "Logs";
+export type OperationTab = "Inputs" | "Outputs";
 
 export interface NodeInspectorProps {
   operationTab?: OperationTab;
@@ -77,7 +76,6 @@ export interface NodeInspectorProps {
   onUnbindInput?: (targetNodeId: string, targetPort: string) => void;
   onPreviewArtifact?: (target: ArtifactPreviewTarget) => void;
   runStagePanel?: ReactNode;
-  onViewLogs?: (nodeId: string) => void;
   onAddStage?: (
     stageId: string,
     title?: string,
@@ -243,7 +241,6 @@ export function NodeInspector({
   onUnbindInput,
   onPreviewArtifact,
   runStagePanel,
-  onViewLogs,
   onAddStage,
   onUpdateStage,
   onDeleteStage,
@@ -713,7 +710,7 @@ export function NodeInspector({
 
       {operationTab && (
         <div role="group" aria-label="Operation properties" className="flex gap-1 py-2">
-          {(["Inputs", "Outputs", "Logs"] as const).filter(tab => runState || tab !== "Logs").map(tab => (
+          {(["Inputs", "Outputs"] as const).map(tab => (
             <button type="button" key={tab} aria-pressed={operationTab === tab} onClick={() => onChangeTab?.(tab)}
               className={`control-button ${operationTab === tab ? "primary" : ""}`}>{tab}</button>
           ))}
@@ -723,10 +720,6 @@ export function NodeInspector({
         {runStagePanel}
         <Technical>
           {runStagePanel && <summary className="cursor-pointer px-1 text-xs font-semibold">Technical details</summary>}
-          {onViewLogs && <button type="button" className="control-button mx-1 my-2" onClick={() => onViewLogs(nodeId)}>View logs</button>}
-
-        {operationTab === "Logs" && runState && <LogsPanel runId={runState.id} nodeId={nodeId}
-          initialTab={nodeRunState?.status === "FAILED" ? "stderr" : "stdout"} />}
         {(!operationTab || operationTab === "Inputs") && <Definition>
         {operationTab && <summary className="cursor-pointer text-xs font-semibold">Operation definition</summary>}
         {/* Agent Provenance Box (Dynamically Injected or Superseded Node) */}

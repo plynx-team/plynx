@@ -114,21 +114,23 @@ test.describe("PLynx UI Smoke Test", () => {
 
     await expect(askStage.getByRole("link", { name: "Download pick.choice" })).toBeVisible();
 
-    // Operation selection opens Inputs without fetching logs.
+    // Operation selection opens Inputs and the bottom log pane.
     await askStage.getByText("Technical details", { exact: true }).click();
     await pickNode.click();
     const inspector = page.getByTestId("node-inspector");
     await expect(inspector.getByRole("button", { name: "Inputs", exact: true })).toHaveAttribute("aria-pressed", "true");
-    await expect(page.getByTestId("logs-panel")).toHaveCount(0);
-    await inspector.getByRole("button", { name: "Logs", exact: true }).click();
-    await expect(inspector.getByTestId("logs-panel")).toBeVisible();
-    await expect(inspector.getByRole("tab", { name: "stdout" })).toHaveAttribute("aria-selected", "true");
-    await expect(inspector.getByText("--- attempt 2 ---", { exact: true })).toBeVisible();
+    const logs = page.getByTestId("logs-panel");
+    await expect(logs).toBeVisible();
+    await expect(inspector.getByTestId("logs-panel")).toHaveCount(0);
+    await expect(logs.getByRole("tab", { name: "stdout" })).toHaveAttribute("aria-selected", "true");
+    await expect(logs.getByText("--- attempt 2 ---", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Download" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Copy" })).toBeVisible();
 
     await inspector.getByRole("button", { name: "Outputs", exact: true }).click();
-    await expect(page.getByTestId("logs-panel")).not.toBeVisible();
+    await expect(logs).toBeVisible();
+    await logs.getByRole("button", { name: "Close logs" }).click();
+    await expect(logs).toHaveCount(0);
 
     // Preview the selected operation’s output.
     const previewBtn = page.getByTestId("inspector-preview-output-choice");
@@ -348,7 +350,7 @@ nodes:
       await expect(run.getByText("FAILED", { exact: true }).first()).toBeVisible();
       await run.getByRole("button", { name: "View failure logs" }).press("Enter");
       await expect(page.getByRole("tab", { name: "stderr" })).toHaveAttribute("aria-selected", "true");
-      await expect(page.getByTestId("node-inspector").getByTestId("logs-panel")).toContainText("filename must be a single relative file name");
+      await expect(page.getByTestId("logs-panel")).toContainText("filename must be a single relative file name");
     } finally {
       fs.unlinkSync(file);
     }
@@ -506,11 +508,10 @@ nodes:
     await expect(page.getByTestId("graph-node-status-pick")).toHaveText("SUCCESS", { timeout: 10000 });
     await expect(page.getByTestId("graph-node-status-echo")).toHaveText("SUCCESS", { timeout: 10000 });
 
-    // Selecting an operation in Graph exposes its logs under Technical details.
+    // Selecting an operation in Graph opens its bottom log pane.
     await page.getByTestId("graph-node-echo").click();
     const properties = page.getByTestId("node-inspector");
-    await properties.getByText("Technical details", { exact: true }).click();
-    await properties.getByRole("button", { name: "View logs", exact: true }).click();
+    await expect(properties.getByRole("button", { name: "View logs" })).toHaveCount(0);
     await expect(page.getByTestId("logs-panel")).toBeVisible();
 
     // Toggle back to Stepper
