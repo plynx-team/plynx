@@ -129,7 +129,7 @@ export function StepperView({
           <div className="space-y-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3 text-xs">
             <div className="flex flex-wrap items-center gap-3">
               <strong>Overall Progress</strong>
-              <span className="font-mono text-[var(--text-secondary)]">{completed} of {total} nodes completed ({percent}%)</span>
+              <span className="text-[var(--text-secondary)]">{completed} of {total} nodes completed ({percent}%)</span>
               {cached > 0 && <span className="status-badge READY">{cached} {cached === 1 ? "node" : "nodes"} cache hit</span>}
             </div>
             <div className="h-1.5 overflow-hidden rounded bg-[var(--bg-panel-secondary)]" aria-hidden="true">
@@ -137,10 +137,7 @@ export function StepperView({
             </div>
           </div>
         ) : (
-          <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span data-testid="stepper-draft-banner" className="status-badge">Draft</span>
-            <span className="text-[var(--text-secondary)]">Inputs are read-only until you start a run.</span>
-          </div>
+          <p data-testid="stepper-draft-banner" className="text-xs text-[var(--text-secondary)]">Draft</p>
         )}
         {Boolean(currentPreview?.errors.length) && (
           <ul role="alert" className="text-xs text-[var(--color-error)]">
@@ -167,7 +164,7 @@ export function StepperView({
                   onCheckpointAnswered={onCheckpointAnswered} onPreviewArtifact={onPreviewArtifact} />
               ) : draft && workflowPath && (
                 <section aria-label="Inputs" className="space-y-2">
-                  <h3 className="text-xs font-semibold">Inputs</h3>
+                  <h3 className="text-[length:var(--font-size-sm)] font-semibold">Inputs</h3>
                   {errors && (
                     <ul role="alert" className="text-xs text-[var(--color-error)]">
                       {errors.map(message => <li key={message}>{message}</li>)}

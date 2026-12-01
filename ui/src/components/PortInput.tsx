@@ -26,6 +26,7 @@ export interface PortInputProps {
   onChange: (value: unknown, rawText?: string) => void;
   /** HTML id for label association. */
   id?: string;
+  labelledBy?: string;
   testId?: string;
   /** Compact inline styling (e.g., inside graph nodes). */
   compact?: boolean;
@@ -62,6 +63,7 @@ export function PortInput({
   readOnly = false,
   onChange,
   id,
+  labelledBy,
   testId,
   compact = false,
   showPresets = !compact,
@@ -253,7 +255,7 @@ export function PortInput({
           onChange={(e) => onChange(e.target.checked, String(e.target.checked))}
           className="h-3.5 w-3.5"
         />
-        <span className="font-mono text-xs">{checked ? "true" : "false"}</span>
+        <span className="text-xs">{checked ? "true" : "false"}</span>
       </label>
     );
   }
@@ -298,6 +300,8 @@ export function PortInput({
             <input
               data-testid={`${effectiveTestId}-slider`}
               type="range"
+              aria-labelledby={labelledBy}
+              aria-label={labelledBy ? undefined : port.name}
               disabled={readOnly}
               min={port.min ?? undefined}
               max={port.max ?? undefined}
@@ -336,26 +340,20 @@ export function PortInput({
     return (
       <div className="space-y-1">
         {hasBounds && (
-          <div className="flex items-center gap-1.5">
-            <input
-              data-testid={`${effectiveTestId}-slider`}
-              type="range"
-              disabled={readOnly}
-              min={port.min ?? undefined}
-              max={port.max ?? undefined}
-              step={step}
-              value={sliderVal}
-              onChange={(e) => handleNumericInput(e.target.value)}
-              className="flex-1"
-              style={{ accentColor: "var(--color-primary)" }}
-            />
-            <span
-              className="w-10 text-right font-mono text-[11px]"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              {sliderVal}
-            </span>
-          </div>
+          <input
+            data-testid={`${effectiveTestId}-slider`}
+            type="range"
+            aria-labelledby={labelledBy}
+            aria-label={labelledBy ? undefined : port.name}
+            disabled={readOnly}
+            min={port.min ?? undefined}
+            max={port.max ?? undefined}
+            step={step}
+            value={sliderVal}
+            onChange={(e) => handleNumericInput(e.target.value)}
+            className="block w-full"
+            style={{ accentColor: "var(--color-primary)" }}
+          />
         )}
         <input
           id={id}
@@ -374,7 +372,7 @@ export function PortInput({
           }
           value={displayVal}
           onChange={(e) => handleNumericInput(e.target.value)}
-          className="w-full px-2 py-1 font-mono text-xs"
+          className="w-full px-2 py-1 text-xs"
         />
       </div>
     );
@@ -562,7 +560,7 @@ export function PortInput({
       return (
         <div className="space-y-1.5">
           <div
-            className="relative flex flex-col items-center justify-center rounded border-2 border-dashed p-3 text-center transition-colors"
+            className="stage-file-picker relative flex flex-col items-center justify-center rounded border border-dashed p-3 text-center"
             style={{
               borderColor: "var(--border-default)",
               backgroundColor: "var(--bg-app)",
@@ -600,17 +598,11 @@ export function PortInput({
               </span>
             ) : strVal.startsWith(".plynx/uploads/") ? (
               <div
-                className="flex items-center gap-1.5 text-xs"
+                className="flex max-w-full items-center gap-1.5 text-xs"
                 style={{ color: "var(--color-status-success)" }}
               >
-                <FeatherIcon name="check-circle" size={14} />
-                <span>Uploaded: {strVal.split("/").pop()}</span>
-                <span
-                  className="font-mono text-[10px]"
-                  style={{ color: "var(--text-tertiary)" }}
-                >
-                  ({strVal})
-                </span>
+                <FeatherIcon name="check-circle" size={14} className="shrink-0" />
+                <span className="[overflow-wrap:anywhere]">Uploaded: {strVal.split("/").pop()}</span>
               </div>
             ) : (
               <div

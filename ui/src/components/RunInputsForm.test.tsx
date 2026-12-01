@@ -57,6 +57,8 @@ const mockInputs: Array<WorkflowInputSpec> = [
     nullable: false,
     required: false,
     default: 1,
+    min: 0,
+    max: 12,
     stage_id: "s1",
   },
 ];
@@ -372,7 +374,12 @@ describe("RunInputsForm component", () => {
     fireEvent.click(submit);
     await screen.findByText("Outside the allowed range");
     expect(screen.getByDisplayValue(".plynx/uploads/data.txt")).toBeDefined();
-    fireEvent.change(screen.getByTestId("port-input-count"), {target: {value: "0"}});
+    const count = screen.getByRole("spinbutton", { name: "count" });
+    const slider = screen.getByRole<HTMLInputElement>("slider", { name: "count" });
+    fireEvent.change(slider, { target: { value: "6" } });
+    expect((count as HTMLInputElement).value).toBe("6");
+    fireEvent.change(count, {target: {value: "0"}});
+    expect(slider.value).toBe("0");
     fireEvent.click(submit);
     await waitFor(() => expect(client.createRun).toHaveBeenCalledTimes(2));
     const [first, second] = vi.mocked(client.createRun).mock.calls;

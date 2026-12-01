@@ -1059,7 +1059,6 @@ textarea:read-only {
 
 .run-history-item.is-running {
   border-left: 3px solid #00d8ff;
-  animation: runPulseGlow 2s ease-in-out infinite;
 }
 
 .stage-validator-running:not(:focus-visible) {
@@ -1068,6 +1067,10 @@ textarea:read-only {
 }
 
 @media (prefers-reduced-motion: no-preference) {
+  .run-history-item.is-running {
+    animation: runPulseGlow 2s ease-in-out infinite;
+  }
+
   .stage-validator-running {
     animation: stageValidatorGlow 2s ease-in-out infinite;
   }
@@ -1345,6 +1348,47 @@ textarea:read-only {
   border: 1px solid var(--border-subtle);
 }
 
+.stage-fields {
+  container: stage-fields / inline-size;
+}
+
+.stage-field {
+  display: grid;
+  grid-template-columns: min(32%, 12rem) minmax(0, 1fr);
+  align-items: start;
+  gap: 0.25rem 1rem;
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-base);
+}
+
+.stage-field-label {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.5;
+}
+
+@container stage-fields (width < 32rem) {
+  .stage-field {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.stage-output-image {
+  inline-size: auto;
+  block-size: auto;
+  max-inline-size: 100%;
+  max-block-size: 10rem;
+  object-fit: contain;
+}
+
+.stepper-workspace :focus-visible,
+.stage-input-form :focus-visible,
+.artifact-preview :focus-visible,
+.stage-file-picker:has(input:focus-visible) {
+  outline: 2px solid var(--color-primary-hover);
+  outline-offset: 2px;
+}
+
 .PropertiesHeader {
   color: var(--text-primary);
   font-weight: 700;
@@ -1473,7 +1517,21 @@ textarea:read-only {
   gap: 8px;
 }
 
-/* Legacy PreviewDialog styles (.PreviewDialogWindow) */
+/* Preview and launch dialogs */
+.artifact-preview {
+  position: fixed;
+  inset: 0;
+  width: min(100% - 2rem, 56rem);
+  margin: auto;
+  overflow: visible;
+  color: var(--text-primary);
+  background: transparent;
+}
+
+.artifact-preview::backdrop {
+  background: rgb(0 0 0 / 75%);
+}
+
 .PreviewDialogWindow {
   display: flex;
   flex-direction: column;
@@ -1501,6 +1559,7 @@ textarea:read-only {
   font-size: var(--font-size-sm);
   color: var(--text-secondary);
   line-height: 1.4;
+  overflow-wrap: anywhere;
 }
 
 .preview-download-button {

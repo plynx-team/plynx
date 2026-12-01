@@ -2,6 +2,8 @@ import { spawn, type ChildProcess } from "node:child_process";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { test, expect } from "@playwright/test";
+import { createInitialRunState } from "../src/api/reducer";
+import type { RunState } from "../src/api/types.gen";
 
 async function waitForHealth(baseUrl: string, timeoutMs = 15000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -139,6 +141,7 @@ test.describe("PLynx UI Smoke Test", () => {
     await expect(page.getByTestId("artifact-preview-dialog")).toBeVisible();
     await page.getByRole("button", { name: "Close dialog" }).click();
     await expect(page.getByTestId("artifact-preview-dialog")).not.toBeVisible();
+    await expect(previewBtn).toBeFocused();
   });
 
   test("runs the stage example from launch review through featured results", async ({ page }) => {
@@ -151,6 +154,8 @@ test.describe("PLynx UI Smoke Test", () => {
     await expect(fields.nth(0)).toHaveAccessibleName("Suffix");
     await expect(fields.nth(0)).toHaveValue(" ");
     await expect(fields.nth(0)).toBeDisabled();
+    await expect(draftCompose.getByText("1 space", { exact: true })).toBeVisible();
+    await expect(draftCompose.getByRole("heading", { name: "Inputs" })).toHaveCSS("font-size", "12px");
     await expect(fields.nth(1)).toHaveAccessibleName("a *");
     await expect(fields.nth(1)).toHaveValue("");
     await expect(draftFinish.getByLabel("Ending", { exact: true })).toBeDisabled();
@@ -180,7 +185,7 @@ test.describe("PLynx UI Smoke Test", () => {
     const compose = page.getByTestId("stage-card-compose");
     const submitted = compose.getByRole("region", { name: "Inputs" });
     await expect(submitted.getByText("Hello", { exact: true })).toBeVisible();
-    await expect(submitted.getByText(/default/)).toBeVisible();
+    await expect(submitted.locator("dd").first()).toHaveText("1 space · default");
     const draftResults = compose.getByRole("region", { name: "Outputs" });
     await expect(draftResults.getByText("Draft message", { exact: true })).toBeVisible();
     await expect(draftResults.getByText("Hello", { exact: true })).toBeVisible();
@@ -200,6 +205,84 @@ test.describe("PLynx UI Smoke Test", () => {
     const state = await response.json();
     expect(state.run_inputs).toEqual({ "join.a": "Hello", "join.b": " ", "end.b": "!" });
     expect(state.input_sources).toEqual({ "join.a": "stage", "join.b": "default", "end.b": "stage" });
+  });
+
+  test("aligns stage fields and stacks them when the inspector narrows a running card", async ({ page }) => {
+    const runId = "stepper_layout";
+    const workflowPath = "examples/workflows/stage_example.yaml";
+    const longLabel = "Portrait".repeat(11);
+    const validatorId = "__stage_validator__render";
+    const run: RunState = {
+      ...createInitialRunState(runId, workflowPath),
+      run_inputs: { "render.text": "Portrait image for review" },
+      nodes: {
+        render: { node_id: "render", status: "SUCCESS", cache_hit: false, attempt: 1, warnings: [] },
+        [validatorId]: { node_id: validatorId, status: "RUNNING", cache_hit: false, attempt: 1, warnings: [] },
+      },
+      recorded_ports: [{
+        node_id: "render", port: "file", direction: "output", status: "produced",
+        value: { kind: "file", filename: "portrait.svg", media: "image/svg+xml" },
+      }],
+      workflow_snapshot: {
+        stages: {
+          render: {
+            title: "Render artwork",
+            inputs: [{ ref: "$render.text", label: "Prompt" }],
+            outputs: [{ ref: "$render.file", label: longLabel }],
+            validator: { op: "standard_io/agent:StageSupervisor", mode: "always" },
+          },
+          finish: { title: "Finish" },
+        },
+        nodes: {
+          render: { op: "standard_io/demo:WriteText", stage: "render" },
+          finish: { op: "standard_io/demo:Echo", stage: "finish" },
+        },
+      },
+    };
+    await page.route(`**/api/v1/runs/${runId}`, route => route.fulfill({ json: run }));
+    await page.route(`**/api/v1/runs/${runId}/stream*`, route => route.fulfill({ contentType: "text/event-stream", body: ": idle\n\n" }));
+    await page.route(`**/api/v1/runs/${runId}/nodes/render/logs/**`, route => route.fulfill({ contentType: "text/plain", body: "" }));
+    await page.route(`**/api/v1/runs/${runId}/nodes/render/outputs/file`, route => route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="400"><rect width="160" height="400" fill="#2680eb"/><circle cx="80" cy="100" r="56" fill="#ebebeb"/></svg>',
+    }));
+    await page.setViewportSize({ width: 1030, height: 800 });
+    await page.goto(`/#/editor/${workflowPath}?view=stepper&run_id=${runId}`);
+
+    const stage = page.getByTestId("stage-card-render");
+    const input = stage.getByText("Portrait image for review", { exact: true });
+    const outputLabel = stage.getByText(longLabel, { exact: true });
+    const thumbnail = stage.getByRole("img", { name: longLabel });
+    const preview = stage.getByRole("button", { name: `Preview ${longLabel}` });
+    await expect(stage.getByText("1 running", { exact: true })).toBeVisible();
+    await expect(thumbnail).toHaveJSProperty("naturalHeight", 400);
+    const imageBox = (await thumbnail.boundingBox())!;
+    expect(imageBox.height).toBeLessThanOrEqual(160);
+    expect(imageBox.width / imageBox.height).toBeCloseTo(160 / 400);
+    expect((await input.boundingBox())!.x).toBe(imageBox.x);
+    expect((await outputLabel.boundingBox())!.x).toBeLessThan(imageBox.x);
+    expect((await preview.boundingBox())!.y).toBeGreaterThan(imageBox.y + imageBox.height);
+
+    await preview.press("Enter");
+    const dialog = page.getByRole("dialog", { name: longLabel });
+    await expect(dialog.getByRole("button", { name: "Close dialog" })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(preview).toBeFocused();
+    await expect(preview).toHaveCSS("outline-style", "solid");
+
+    await stage.getByText("Technical details", { exact: true }).press("Enter");
+    const validator = stage.getByTestId("stage-validator-row-render");
+    await expect(validator).toHaveCSS("animation-name", "stageValidatorGlow");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(validator).toHaveCSS("animation-name", "none");
+    await expect(validator).toHaveCSS("outline-style", "solid");
+    await stage.getByRole("button", { name: /^render / }).press("Enter");
+    await expect(page.getByTestId("node-inspector")).toBeVisible();
+    await expect(stage.getByTestId("node-inspector")).toHaveCount(0);
+    await expect.poll(async () => (await thumbnail.boundingBox())!.x).toBe((await outputLabel.boundingBox())!.x);
+    expect((await thumbnail.boundingBox())!.y).toBeGreaterThan((await outputLabel.boundingBox())!.y);
+    expect(await stage.evaluate(el => el.scrollWidth)).toBe(await stage.evaluate(el => el.clientWidth));
   });
 
   test("keeps a later stage draft while inspecting earlier results in Stepper and Graph", async ({ page }) => {
@@ -259,6 +342,7 @@ nodes:
       await first.getByRole("button", { name: "Preview Message file" }).press("Enter");
       await expect(page.getByTestId("artifact-preview-dialog")).toContainText(`Hello ${name}!`);
       await page.getByRole("button", { name: "Close dialog" }).click();
+      await expect(first.getByRole("button", { name: "Preview Message file" })).toBeFocused();
       const download = page.waitForEvent("download");
       await first.getByRole("link", { name: "Download Message file" }).click();
       expect((await download).suggestedFilename()).toBe("out.txt");

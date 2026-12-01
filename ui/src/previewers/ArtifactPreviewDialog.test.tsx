@@ -107,6 +107,11 @@ describe("Individual Previewers (Task 6.7)", () => {
 describe("ArtifactPreviewDialog component (Task 6.7)", () => {
   it("renders modal with title, download link, and close button", () => {
     const onClose = vi.fn();
+    // jsdom lacks native dialog methods. Chromium covers focus and dismissal.
+    Object.defineProperties(HTMLDialogElement.prototype, {
+      showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+      close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+    });
     render(
       <ArtifactPreviewDialog
         title="Sample JSON Output"

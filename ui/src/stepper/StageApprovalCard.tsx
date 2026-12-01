@@ -12,9 +12,10 @@ export function StageApprovalCard({ runId, stageId, stageTitle, gateState, runIn
 }) {
   if (gateState.status === "APPROVED") return null;
   const inputGate = gateState.kind === "input";
-  return <section aria-label={inputGate ? "Inputs" : "Stage approval"} data-testid={`stage-approval-card-${stageId}`} className="PropertiesBox p-3 space-y-3">
-    <h3>{inputGate ? "Inputs" : "Stage Gate: Approval Required"}</h3>
-    <p>{inputGate ? "Review inputs for" : "Review results for"} {stageTitle || stageId}.</p>
+  return <section aria-label={inputGate ? "Inputs" : "Stage approval"} data-testid={`stage-approval-card-${stageId}`}
+    className={inputGate ? "space-y-2" : "PropertiesBox space-y-3 p-3"}>
+    <h3 className="text-[length:var(--font-size-sm)] font-semibold">{inputGate ? "Inputs" : "Stage Gate: Approval Required"}</h3>
+    {!inputGate && <p>Review results for {stageTitle || stageId}.</p>}
     <StageInputForm key={gateState.occurrence_id} occurrenceId={gateState.occurrence_id} fields={gateState.fields} existing={runInputs}
       action={inputGate ? "Start stage" : "Approve & Continue"}
       onSubmit={async inputs => {

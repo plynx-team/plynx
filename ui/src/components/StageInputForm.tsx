@@ -2,6 +2,7 @@ import { useId, type ReactNode, type FormEvent } from "react";
 import type { StageInputField } from "../api/types.gen";
 import { StageFormError } from "../api/client";
 import { PortInput } from "./PortInput";
+import { displayValue } from "./SubmittedStageInputs";
 
 import { useRunActionDraft, type StageFormDraft } from "./runActionDrafts";
 
@@ -76,50 +77,53 @@ export function StageInputForm({
     const freeText = field.type === "str" && !field.options;
     const label = labels[index];
     const duplicate = labels.indexOf(label) !== labels.lastIndexOf(label);
-    const emptyState = value === "" ? "Empty text"
+    const valueHint = typeof value === "string" && (!value || (readOnly && !value.trim())) ? displayValue(value)
       : value === null ? "Null"
       : value === undefined && (readOnly || !field.required) ? "Unset"
       : undefined;
     return (
-      <div key={key} className="space-y-1">
-        <label htmlFor={inputId} className="text-xs font-semibold" title={key}>
-          {label}{duplicate && <small> ({field.node_id})</small>}{field.required && " *"}
+      <div key={key} className="stage-field">
+        <label id={`${inputId}-label`} htmlFor={inputId} className="stage-field-label" title={key}>
+          {label}{duplicate && <> (<code>{field.node_id}</code>)</>}{field.required && " *"}
         </label>
-        <PortInput
-          id={inputId}
-          port={field}
-          value={value}
-          rawText={draft[key]?.raw}
-          readOnly={disabled}
-          compact={readOnly && field.type === "bool" && !!emptyState}
-          fileDropZone={!readOnly}
-          allowListEditor={false}
-          showPresets={false}
-          onUploadChange={delta => updateDraft(prev => ({ ...prev, uploadCount: prev.uploadCount + delta }))}
-          onUploadError={message => updateDraft(prev => ({ ...prev, errors: { ...prev.errors, [key]: message } }))}
-          onChange={(next, raw) => change(key, freeText && raw === "" ? "" : next, raw)}
-        />
-        {emptyState && <p className="text-xs text-[var(--text-secondary)]">{emptyState}</p>}
-        {!readOnly && field.nullable && value !== null && (
-          <button type="button" disabled={disabled} className="control-button" onClick={() => change(key, null)}>
-            Use null
-          </button>
-        )}
-        {!readOnly && freeText && value == null && (
-          <button type="button" disabled={disabled} className="control-button" onClick={() => change(key, "")}>
-            Use empty text
-          </button>
-        )}
-        {errors[key] && <p role="alert" className="text-xs">{errors[key]}</p>}
+        <div className="min-w-0 space-y-1">
+          <PortInput
+            id={inputId}
+            port={field}
+            value={value}
+            rawText={draft[key]?.raw}
+            readOnly={disabled}
+            compact={readOnly && field.type === "bool" && !!valueHint}
+            labelledBy={`${inputId}-label`}
+            fileDropZone={!readOnly}
+            allowListEditor={false}
+            showPresets={false}
+            onUploadChange={delta => updateDraft(prev => ({ ...prev, uploadCount: prev.uploadCount + delta }))}
+            onUploadError={message => updateDraft(prev => ({ ...prev, errors: { ...prev.errors, [key]: message } }))}
+            onChange={(next, raw) => change(key, freeText && raw === "" ? "" : next, raw)}
+          />
+          {valueHint && <p className="text-xs text-[var(--text-secondary)]">{valueHint}</p>}
+          {!readOnly && field.nullable && value !== null && (
+            <button type="button" disabled={disabled} className="control-button" onClick={() => change(key, null)}>
+              Use null
+            </button>
+          )}
+          {!readOnly && freeText && value == null && (
+            <button type="button" disabled={disabled} className="control-button" onClick={() => change(key, "")}>
+              Use empty text
+            </button>
+          )}
+          {errors[key] && <p role="alert" className="text-xs">{errors[key]}</p>}
+        </div>
       </div>
     );
   });
 
-  if (readOnly) return <div className="space-y-3">{controls}</div>;
+  if (readOnly) return <div className="stage-fields space-y-2">{controls}</div>;
 
   return (
-    <form className="space-y-3" onSubmit={event => void submit(event)}>
-      {controls}
+    <form className="stage-input-form space-y-3" onSubmit={event => void submit(event)}>
+      {controls.length > 0 && <div className="stage-fields space-y-2">{controls}</div>}
       {uploadCount > 0 && <p role="status">Uploading stage files…</p>}
       {error && <p role="alert">{error}</p>}
       {children}

@@ -10,8 +10,8 @@ export function StageStatus({ stage }: { stage: RunStage }) {
     <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
       <span className={`status-badge ${stage.status}`}>{stage.status}</span>
       {stage.blocker && <span>{stage.blocker}</span>}
-      <span className="font-mono text-[var(--text-secondary)]">{stage.completed}/{stage.total} completed</span>
-      {stage.running > 0 && <span className="font-mono text-[var(--text-secondary)]">{stage.running} running</span>}
+      <span className="text-[var(--text-secondary)]">{stage.completed}/{stage.total} completed</span>
+      {stage.running > 0 && <span className="text-[var(--text-secondary)]">{stage.running} running</span>}
     </span>
   );
 }
@@ -66,7 +66,7 @@ export function StageCard({
       className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)]"
     >
       <summary onClick={() => { manuallyToggled.current = true; }} className="cursor-pointer rounded bg-[var(--bg-header)] px-3 py-2">
-        <h2 className="inline text-sm font-bold">{stage.title}</h2>
+        <h2 className="inline text-[length:var(--font-size-base)] font-semibold [overflow-wrap:anywhere]">{stage.title}</h2>
         {stage.status !== "DRAFT" && (
           <span className="block pt-1 pl-4"><StageStatus stage={stage} /></span>
         )}
@@ -77,7 +77,7 @@ export function StageCard({
         {failureId && onViewLogs && (
           <div className="flex flex-wrap items-center gap-2 text-xs">
             <span className="min-w-0 truncate" title={stage.failedNode?.state?.error ?? undefined}>
-              {failureId} · {stage.failedNode?.state?.error?.split("\n").find(Boolean) || "Operation failed"}
+              <code>{failureId}</code> · {stage.failedNode?.state?.error?.split("\n").find(Boolean) || "Operation failed"}
             </span>
             <button type="button" onClick={() => {
               if (detailsRef.current) detailsRef.current.open = true;
@@ -106,7 +106,7 @@ export function StageCard({
                   <h3 className="font-semibold">Stage settings</h3>
                   {stage.definition?.require_approval && <p>Approval required to continue</p>}
                   {validator && <dl className="grid grid-cols-[auto_1fr] gap-x-2">
-                    <dt>Validator</dt><dd className="break-all">{validator.op}</dd>
+                    <dt>Validator</dt><dd className="break-all"><code>{validator.op}</code></dd>
                     <dt>Validator mode</dt><dd>{validator.mode ?? "on_anomaly"}</dd>
                     <dt>Graph edits</dt><dd>{validator.allow_graph_edits ?? "confirm"}</dd>
                   </dl>}

@@ -1529,7 +1529,10 @@ export function NodeInspector({
                             type="button"
                             data-testid={`inspector-preview-output-${out.name}`}
                             className="OutputItemPreview"
-                            onClick={() => onPreviewArtifact?.(target)}
+                            onClick={event => {
+                              event.currentTarget.focus();
+                              onPreviewArtifact?.(target);
+                            }}
                           >
                             <FeatherIcon name="maximize-2" size={11} />
                             <span>Preview</span>
