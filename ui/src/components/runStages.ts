@@ -10,6 +10,10 @@ type StageAction = { id: string; time: number } & (
   { kind: "input" | "approval"; gate: StageGateState }
 );
 
+export function stageActionId(runId: string, stageId: string, action: StageAction) {
+  return JSON.stringify([runId, stageId, action.kind, action.id]);
+}
+
 export function stageOfNode(workflow: Workflow, nodeId: string) {
   return extractValidatorStageId(nodeId) ?? (workflow.nodes?.[nodeId]?.stage || DEFAULT_STAGE_ID);
 }

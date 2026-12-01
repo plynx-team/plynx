@@ -1657,6 +1657,8 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
                   <StepperView
                     workflowPath={workflowPath}
                     workflowDoc={{ workflow, layout }}
+                    editControls={{ onUpdateNodeSpec: handleUpdateNodeSpec, onBindReference: handleBindReference,
+                      onUnbindInput: handleUnbindInput, onAddStage: handleAddStage }}
                     selectedNodeId={selectedNodeId}
                     onSelectNode={handleSelectNode}
                     opsMap={opsMap}
@@ -1667,7 +1669,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
           </div>
 
           {/* Right Docked PropertiesBar */}
-          {!isInspectingRun && (
+          {!isInspectingRun && viewMode === "graph" && (
             <NodeInspector
               nodeId={selectedNodeId}
               selectedStageId={selectedStageId}

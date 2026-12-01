@@ -107,7 +107,7 @@ This repository includes optional demo packs (`examples/custom_packs/`: `languag
 | [`bach_prelude_c_major.yaml`](examples/workflows/bach_prelude_c_major.yaml) | Acoustic piano synthesis and Pedalboard spatial effects. |
 | [`podcast_producer_macos.yaml`](examples/workflows/podcast_producer_macos.yaml) | macOS speech synthesis (`say`), sidechain ducking, and show notes. *(macOS only)* |
 
-Stage validators can ask for a missing repair value, reuse a completed artifact and redirect a featured result to a fallback. Open the stage’s **Activity** for the repair report and its decision link. **History** records the answer and any applied DAG change. [Validator repairs](docs/guides/agentic_workflows.md#collecting-repair-inputs)
+Stage validators can ask for a missing repair value, reuse a completed artifact and redirect a featured result to a fallback. In Stepper, open **Technical details → Activity** to read the validator report, the operator’s decision and any applied change. [Validator repairs](docs/guides/agentic_workflows.md#collecting-repair-inputs)
 
 ## AI Coding Agents
 

@@ -1,4 +1,5 @@
-import type { InputPortSpec, OutputPortSpec, RecordedPort } from "../api/types.gen";
+import type { InputPortSpec, OutputPortSpec, RecordedPort, RunState } from "../api/types.gen";
+import { extractNodeRef } from "./types";
 
 export function describeRecordedPort(record?: RecordedPort): string {
   if (!record) return "Unavailable";
@@ -7,10 +8,22 @@ export function describeRecordedPort(record?: RecordedPort): string {
   let value = record.value;
   if (record.status !== "submitted" && value && typeof value === "object") {
     if ("kind" in value && value.kind === "scalar" && "value" in value) value = value.value;
+    else if (record.status === "consumed" && "path" in value) value = value.path;
     else if ("sha256" in value) value = value.sha256;
     else if ("tree_sha256" in value) value = value.tree_sha256;
   }
   return `${status} · ${JSON.stringify(value)}`;
+}
+
+export function recordedInputSource(run: RunState, record: RecordedPort, binding: unknown, agentConfig: boolean): string | undefined {
+  const key = `${record.node_id}.${record.port}`;
+  if (agentConfig && record.status === "consumed") return "resolved agent configuration";
+  if (Object.hasOwn(run.run_inputs ?? {}, key)) return run.input_sources?.[key] ?? "run input";
+  if (!run.workflow_snapshot) return undefined;
+  const ref = extractNodeRef(binding);
+  if (ref) return `$${ref.from_node}.${ref.output}`;
+  if (binding !== undefined) return "workflow literal";
+  if (record.status === "consumed" && run.workflow_snapshot.nodes?.[record.node_id]) return "default";
 }
 
 // A pack can remove a port after a run. Keep its recorded value accessible.

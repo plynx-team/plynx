@@ -28,7 +28,8 @@ import {
   getOrderedStageIds,
   resolveNodePorts,
 } from "./layout";
-import { describeRecordedPort, includeRecordedPorts } from "./recordedPorts";
+import { describeRecordedPort, includeRecordedPorts, recordedInputSource } from "./recordedPorts";
+import { LogsPanel } from "../components/LogsPanel";
 import { LiteralWidget } from "./LiteralWidget";
 import { toSnakeCaseId } from "./mutations";
 import type { NodeDiff } from "./runDiff";
@@ -49,7 +50,12 @@ export interface ArtifactPreviewTarget {
   mediaType?: string;
 }
 
+export type OperationTab = "Inputs" | "Outputs" | "Logs";
+
 export interface NodeInspectorProps {
+  operationTab?: OperationTab;
+  onChangeTab?: (tab: OperationTab) => void;
+  onClose?: () => void;
   nodeId: string | undefined;
   selectedStageId?: string | undefined;
   onSelectStage?: (stageId: string | undefined) => void;
@@ -223,6 +229,7 @@ function InlineOutputPreview({ target }: { target: ArtifactPreviewTarget }) {
 }
 
 export function NodeInspector({
+  operationTab, onChangeTab, onClose,
   nodeId,
   selectedStageId,
   onSelectStage,
@@ -654,16 +661,19 @@ export function NodeInspector({
     }));
   };
 
+  const Definition = operationTab ? "details" : "div";
   const Technical = runStagePanel ? "details" : "div";
   return (
     <aside
       data-testid="node-inspector"
       className="PropertiesBar"
+      aria-label={`Properties of ${displayTitle} (${nodeId})`}
       onClick={(e) => e.stopPropagation()}
     >
       <div className="PropertiesHeader">
         <span className="truncate" title={`Properties of ${displayTitle}`}>
           Properties of {displayTitle}
+          {operationTab && displayTitle !== nodeId && <small className="block truncate font-mono font-normal">{nodeId}</small>}
         </span>
         {nodeRunState && (
           <div className="flex items-center gap-1.5 shrink-0">
@@ -698,14 +708,27 @@ export function NodeInspector({
             </span>
           </div>
         )}
+        {onClose && <button type="button" aria-label="Close operation inspector" className="control-button" onClick={onClose}><FeatherIcon name="x" size={14} /></button>}
       </div>
 
+      {operationTab && (
+        <div role="group" aria-label="Operation properties" className="flex gap-1 py-2">
+          {(["Inputs", "Outputs", "Logs"] as const).filter(tab => runState || tab !== "Logs").map(tab => (
+            <button type="button" key={tab} aria-pressed={operationTab === tab} onClick={() => onChangeTab?.(tab)}
+              className={`control-button ${operationTab === tab ? "primary" : ""}`}>{tab}</button>
+          ))}
+        </div>
+      )}
       <div className="PropertiesBoxRoot">
         {runStagePanel}
         <Technical>
           {runStagePanel && <summary className="cursor-pointer px-1 text-xs font-semibold">Technical details</summary>}
           {onViewLogs && <button type="button" className="control-button mx-1 my-2" onClick={() => onViewLogs(nodeId)}>View logs</button>}
 
+        {operationTab === "Logs" && runState && <LogsPanel runId={runState.id} nodeId={nodeId}
+          initialTab={nodeRunState?.status === "FAILED" ? "stderr" : "stdout"} />}
+        {(!operationTab || operationTab === "Inputs") && <Definition>
+        {operationTab && <summary className="cursor-pointer text-xs font-semibold">Operation definition</summary>}
         {/* Agent Provenance Box (Dynamically Injected or Superseded Node) */}
         {(spec.meta?.injected_by || spec.meta?.superseded_by) && (
           <div
@@ -1122,10 +1145,11 @@ export function NodeInspector({
           </div>
         )}
 
+        </Definition>}
         {/* Parameters / Inputs Box */}
-        <div className="PropertiesBox">
+        {(!operationTab || operationTab === "Inputs") && <div className="PropertiesBox">
           <div className="PropertiesBoxHeader flex items-center justify-between">
-            <span>Parameters ({ports.inputs.length})</span>
+            <span>{operationTab ? "Inputs" : "Parameters"} ({ports.inputs.length})</span>
             {!effectiveReadOnly && opEntry?.allow_extra_inputs && (
               <button
                 type="button"
@@ -1234,6 +1258,9 @@ export function NodeInspector({
                 {ports.inputs.map((port) => {
                   const rawVal = spec.inputs?.[port.name];
                   const ref = extractNodeRef(rawVal);
+                  const record = records?.find(p => p.direction === "input" && p.port === port.name);
+                  const agentConfig = Boolean(opEntry?.agent_role || isValidatorNode) && ["provider", "model"].includes(port.name);
+                  const source = runState && record ? recordedInputSource(runState, record, rawVal, agentConfig) : undefined;
                   const isDynamicExtra = Boolean(
                     opEntry?.allow_extra_inputs &&
                       !opEntry.inputs.some((p) => p.name === port.name),
@@ -1298,7 +1325,8 @@ export function NodeInspector({
                         <div className="ParameterValueCell">
                           {records ? (
                             <span className="break-all font-mono text-xs">
-                              {describeRecordedPort(records.find(p => p.direction === "input" && p.port === port.name))}
+                              {describeRecordedPort(record)}
+                              {source && <small className="block">Source · {source}</small>}
                             </span>
                           ) : ref ? (
                             <div className="flex items-center justify-between gap-1">
@@ -1438,10 +1466,10 @@ export function NodeInspector({
               </div>
             )}
           </div>
-        </div>
+        </div>}
 
         {/* Outputs & Inline Previews Box */}
-        <div className="PropertiesBox">
+        {(!operationTab || operationTab === "Outputs") && <div className="PropertiesBox">
           <div className="PropertiesBoxHeader">
             <span>Outputs ({ports.outputs.length})</span>
             {runState && (
@@ -1532,7 +1560,7 @@ export function NodeInspector({
               })
             )}
           </div>
-        </div>
+        </div>}
         </Technical>
       </div>
     </aside>

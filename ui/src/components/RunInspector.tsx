@@ -19,6 +19,7 @@ import { StepperView } from "../stepper/StepperView";
 import { FeatherIcon } from "./FeatherIcon";
 import { RunActionDraftContext, type RunActionDrafts } from "./runActionDrafts";
 import { getRunStages, stageOfNode } from "./runStages";
+import { StageActivity } from "./StageActivity";
 import { StageRunContent } from "./StageRunContent";
 import { LogsPanel } from "./LogsPanel";
 
@@ -165,6 +166,7 @@ function RunInspection({
       <StageStatus stage={stage} />
       <StageRunContent run={runState} stage={stage} onApproved={onApproved}
         onCheckpointAnswered={onCheckpointAnswered} onPreviewArtifact={onPreviewArtifact} />
+      <StageActivity collapsibleHistory run={runState} stage={stage} onSelectNode={id => { onSelectNode(id); closeLogs(); }} />
       {failedNodeId && (
         <button type="button" className="control-button" onClick={() => viewLogs(failedNodeId)}>View failure logs</button>
       )}
@@ -239,7 +241,8 @@ function RunInspection({
               stages={stages}
               runDiff={computedDiff}
               selectedNodeId={selectedNodeId}
-              onViewLogs={viewLogs}
+              workflowDoc={{ workflow: snapshotWorkflow }}
+              onSelectNode={onSelectNode}
               onPreviewArtifact={onPreviewArtifact}
               opsMap={opsMap}
               onApproved={onApproved}
@@ -272,7 +275,7 @@ function RunInspection({
           )}
         </div>
 
-        {logsNodeId && (
+        {viewMode === "graph" && logsNodeId && logsNodeId === selectedNodeId && (
           <div>
             {showLogsHeader && (
               <div
@@ -318,7 +321,7 @@ function RunInspection({
             )}
           </div>
         </aside>
-      ) : selectedNodeId && (
+      ) : viewMode === "graph" && selectedNodeId && (
         <NodeInspector
           nodeId={selectedNodeId}
           workflow={snapshotWorkflow}

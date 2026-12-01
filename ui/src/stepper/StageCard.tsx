@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { OpEntry } from "../api/types.gen";
+import type { OpEntry, RunState } from "../api/types.gen";
 import type { RunStage } from "../components/runStages";
 import type { WorkflowRunDiff } from "../graph/runDiff";
+import { StageActivity } from "../components/StageActivity";
 import { NodeRow } from "./NodeRow";
 
 export function StageStatus({ stage }: { stage: RunStage }) {
@@ -16,9 +17,11 @@ export function StageStatus({ stage }: { stage: RunStage }) {
 }
 
 export function StageCard({
-  stage, initiallyOpen, hasReadyOutput, hasDraftErrors, runDiff, selectedNodeId, onSelectNode, onViewLogs, opsMap, children,
+  stage, run, inlineInspector, initiallyOpen, hasReadyOutput, hasDraftErrors, runDiff, selectedNodeId, onSelectNode, onViewLogs, opsMap, children,
 }: {
   stage: RunStage;
+  run?: RunState | null;
+  inlineInspector?: ReactNode;
   initiallyOpen: boolean;
   hasReadyOutput?: boolean;
   hasDraftErrors?: boolean;
@@ -43,6 +46,15 @@ export function StageCard({
     if (hasReadyOutput && !manuallyToggled.current) setOpen(true);
   }, [hasReadyOutput]);
 
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const showInline = Boolean(inlineInspector);
+  useEffect(() => {
+    if (showInline && detailsRef.current) {
+      setOpen(true);
+      detailsRef.current.open = true;
+    }
+  }, [showInline]);
+  const validator = stage.definition?.validator;
   const failureId = stage.failedNode?.id;
   return (
     <details
@@ -63,21 +75,43 @@ export function StageCard({
       <div className="space-y-4 p-3">
         {children}
         {failureId && onViewLogs && (
-          <button type="button" onClick={() => onViewLogs(failureId)} className="control-button">
-            View failure logs
-          </button>
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="min-w-0 truncate" title={stage.failedNode?.state?.error ?? undefined}>
+              {failureId} · {stage.failedNode?.state?.error?.split("\n").find(Boolean) || "Operation failed"}
+            </span>
+            <button type="button" onClick={() => {
+              if (detailsRef.current) detailsRef.current.open = true;
+              onViewLogs(failureId);
+            }} className="control-button">View failure logs</button>
+          </div>
         )}
-        {stage.nodes.length + Number(Boolean(stage.validator)) > 0 && (
-          <details>
+        {(stage.nodes.length > 0 || stage.validator || stage.definition?.require_approval || stage.decisions.length > 0 || stage.actions.length > 0) && (
+          <details ref={detailsRef}>
             <summary className="cursor-pointer text-xs font-semibold">Technical details</summary>
             <div className="mt-2 space-y-1">
+              {(stage.nodes.length > 0 || stage.validator) && <h3 className="text-xs font-semibold">Operations</h3>}
               {[...stage.nodes, ...(stage.validator ? [stage.validator] : [])].map(node => (
                 <NodeRow key={node.id} nodeId={node.id} nodeState={node.state} spec={node.spec}
                   opEntry={node.spec ? opsMap?.[node.spec.op] : undefined}
                   nodeDiff={runDiff?.nodes[node.id]} isSelected={selectedNodeId === node.id}
-                  onSelect={onViewLogs ?? onSelectNode}
+                  onSelect={onSelectNode}
                   validatorStageId={node.id === stage.validator?.id ? stage.id : undefined} />
               ))}
+            </div>
+            {inlineInspector}
+            <div className="mt-3 space-y-3">
+              {run && <StageActivity run={run} stage={stage} onSelectNode={onSelectNode} />}
+              {(stage.definition?.require_approval || validator) && (
+                <section aria-label="Stage settings" className="space-y-1 text-xs">
+                  <h3 className="font-semibold">Stage settings</h3>
+                  {stage.definition?.require_approval && <p>Approval required to continue</p>}
+                  {validator && <dl className="grid grid-cols-[auto_1fr] gap-x-2">
+                    <dt>Validator</dt><dd className="break-all">{validator.op}</dd>
+                    <dt>Validator mode</dt><dd>{validator.mode ?? "on_anomaly"}</dd>
+                    <dt>Graph edits</dt><dd>{validator.allow_graph_edits ?? "confirm"}</dd>
+                  </dl>}
+                </section>
+              )}
             </div>
           </details>
         )}

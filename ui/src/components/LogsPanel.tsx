@@ -4,7 +4,7 @@ import {
   fetchNodeLogs,
   subscribeRunEvents,
 } from "../api/client";
-import type { AgentTurnModel, NodeLogEvent } from "../api/types.gen";
+import type { AgentTurnModel } from "../api/types.gen";
 import { MarkdownPreviewer } from "../previewers/MarkdownPreviewer";
 import { parseAnsi, stripAnsi } from "../utils/ansi";
 import { ControlButton } from "./ControlPanel";
@@ -15,6 +15,7 @@ export type LogsDrawerTab = "all" | "stdout" | "stderr" | "agent_turns";
 export interface LogsPanelProps {
   runId: string;
   nodeId: string;
+  initialTab?: LogsDrawerTab;
   onClose?: () => void;
 }
 
@@ -48,8 +49,8 @@ function turnStatusStyle(status: AgentTurnModel["status"]): {
   };
 }
 
-export function LogsPanel({ runId, nodeId, onClose }: LogsPanelProps) {
-  const [activeTab, setActiveTab] = useState<LogsDrawerTab>("all");
+export function LogsPanel({ runId, nodeId, onClose, initialTab = "all" }: LogsPanelProps) {
+  const [activeTab, setActiveTab] = useState<LogsDrawerTab>(initialTab);
   const [combinedLines, setCombinedLines] = useState<Array<string>>([]);
   const [stdoutLines, setStdoutLines] = useState<Array<string>>([]);
   const [stderrLines, setStderrLines] = useState<Array<string>>([]);
@@ -79,7 +80,6 @@ export function LogsPanel({ runId, nodeId, onClose }: LogsPanelProps) {
 
   useEffect(() => {
     let active = true;
-    let unsubscribe: (() => void) | undefined;
     setLoading(true);
     setError(null);
     setCombinedLines([]);
@@ -89,51 +89,52 @@ export function LogsPanel({ runId, nodeId, onClose }: LogsPanelProps) {
 
     void refreshAgentTurns(() => active);
 
-    Promise.all([
-      fetchNodeLogs(runId, nodeId, 0, "stdout"),
-      fetchNodeLogs(runId, nodeId, 0, "stderr").catch(() => ({
-        lines: [],
-        offset: 0,
-      })),
-    ])
-      .then(([stdoutRes, stderrRes]) => {
-        if (!active) return;
-        setStdoutLines(stdoutRes.lines);
-        setStderrLines(stderrRes.lines);
-        setCombinedLines([...stdoutRes.lines, ...stderrRes.lines]);
-        setLoading(false);
-
-        unsubscribe = subscribeRunEvents(runId, (event) => {
-          if (!active) return;
-          if (event.type === "node_log") {
-            const logEvent = event as NodeLogEvent;
-            if (logEvent.data.node_id === nodeId) {
-              setCombinedLines((prev) => [...prev, ...logEvent.data.lines]);
-              if (logEvent.data.stream === "stderr") {
-                setStderrLines((prev) => [...prev, ...logEvent.data.lines]);
-              } else {
-                setStdoutLines((prev) => [...prev, ...logEvent.data.lines]);
-              }
+    // The shared SSE connection can replay bytes already returned by REST.
+    // Read from each file's own cursor and coalesce events during an active read.
+    function streamReader(stream: "stdout" | "stderr") {
+      let offset = 0;
+      let reading = false;
+      let pending = false;
+      const append = stream === "stdout" ? setStdoutLines : setStderrLines;
+      return async () => {
+        pending = true;
+        if (reading) return;
+        reading = true;
+        try {
+          while (active && pending) {
+            pending = false;
+            const chunk = await fetchNodeLogs(runId, nodeId, offset, stream);
+            if (!active) return;
+            offset = chunk.offset;
+            if (chunk.lines.length) {
+              append(previous => [...previous, ...chunk.lines]);
+              setCombinedLines(previous => [...previous, ...chunk.lines]);
             }
-          } else if (
-            (event.type === "node_status" ||
-              event.type === "node_checkpoint" ||
-              event.type === "checkpoint_resolved") &&
-            event.data.node_id === nodeId
-          ) {
-            void refreshAgentTurns(() => active);
           }
-        });
-      })
-      .catch((err: unknown) => {
-        if (!active) return;
-        setError(err instanceof Error ? err.message : String(err));
-        setLoading(false);
-      });
+        } catch (err) {
+          if (active) setError(err instanceof Error ? err.message : String(err));
+        } finally {
+          reading = false;
+        }
+      };
+    }
+    const readers = { stdout: streamReader("stdout"), stderr: streamReader("stderr") };
+    const refreshLogs = () => Promise.all([readers.stdout(), readers.stderr()]);
+    const unsubscribe = subscribeRunEvents(runId, event => {
+      if (event.type === "node_log" && event.data.node_id === nodeId) {
+        void readers[event.data.stream]();
+      } else if ((event.type === "node_status" || event.type === "node_checkpoint" ||
+          event.type === "checkpoint_resolved") && event.data.node_id === nodeId) {
+        void refreshAgentTurns(() => active);
+      }
+    }, event => {
+      if (event.type === "open") void refreshLogs();
+    });
+    void refreshLogs().then(() => { if (active) setLoading(false); });
 
     return () => {
       active = false;
-      unsubscribe?.();
+      unsubscribe();
     };
   }, [runId, nodeId, refreshAgentTurns]);
 
@@ -252,7 +253,7 @@ export function LogsPanel({ runId, nodeId, onClose }: LogsPanelProps) {
           {/* Stream & Agent Turns Tabs */}
           <div
             role="tablist"
-            aria-label="Node inspector tabs"
+            aria-label="Log streams"
             className="flex items-center gap-1 ml-1"
           >
             {(

@@ -209,8 +209,8 @@ describe("Shared stage inspection", () => {
     expect(yes(0)[0]).toBeChecked();
     fireEvent.click(within(cards()[0]).getByRole("button", { name: "Submit Answers" }));
     await waitFor(() => expect(submit).toHaveBeenNthCalledWith(2, run.id, "first", "cp_0", "yes", "first.cp_0"));
-    const history = screen.getByTestId("stage-history-main");
-    fireEvent.click(within(history).getByText("History"));
+    fireEvent.click(screen.getByText("Technical details"));
+    const history = screen.getByRole("region", { name: "Activity" });
     expect(within(history).getByText("First batch question?")).toBeVisible();
     expect(within(history).getByText("Second batch question?")).toBeVisible();
   });

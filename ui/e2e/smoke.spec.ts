@@ -114,19 +114,23 @@ test.describe("PLynx UI Smoke Test", () => {
 
     await expect(askStage.getByRole("link", { name: "Download pick.choice" })).toBeVisible();
 
-    // Task 6.4: Click node row under Technical details to open Logs panel.
+    // Operation selection opens Inputs without fetching logs.
     await askStage.getByText("Technical details", { exact: true }).click();
     await pickNode.click();
-    await expect(page.getByTestId("logs-panel")).toBeVisible();
+    const inspector = page.getByTestId("node-inspector");
+    await expect(inspector.getByRole("button", { name: "Inputs", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(page.getByTestId("logs-panel")).toHaveCount(0);
+    await inspector.getByRole("button", { name: "Logs", exact: true }).click();
+    await expect(inspector.getByTestId("logs-panel")).toBeVisible();
+    await expect(inspector.getByRole("tab", { name: "stdout" })).toHaveAttribute("aria-selected", "true");
+    await expect(inspector.getByText("--- attempt 2 ---", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Download" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Copy" })).toBeVisible();
 
-    // Close logs panel
-    await page.getByRole("button", { name: "Close logs" }).click();
+    await inspector.getByRole("button", { name: "Outputs", exact: true }).click();
     await expect(page.getByTestId("logs-panel")).not.toBeVisible();
 
-    // Task 6.7: Preview output via NodeInspector
-    await pickNode.click();
+    // Preview the selected operation’s output.
     const previewBtn = page.getByTestId("inspector-preview-output-choice");
     await expect(previewBtn).toBeVisible({ timeout: 5000 });
     await previewBtn.click();
@@ -152,6 +156,13 @@ test.describe("PLynx UI Smoke Test", () => {
     await draftCompose.getByText("Technical details").click();
     await expect(draftCompose.getByText("join", { exact: true })).toBeVisible();
     await expect(draftCompose.getByText("NOT IN RUN")).toHaveCount(0);
+    await draftFinish.getByText("Technical details").click();
+    await draftFinish.getByRole("button", { name: /^end / }).click();
+    const draftInspector = page.getByTestId("node-inspector");
+    await expect(draftInspector.getByTestId("inspector-ref-a")).toHaveText("$join.text");
+    await draftInspector.getByText("Operation definition").click();
+    await expect(draftInspector.getByText("standard_io/text:Concat", { exact: true })).toBeVisible();
+    await draftInspector.getByRole("button", { name: "Close operation inspector" }).click();
 
     await page.getByTestId("btn-run-workflow").click();
     const launch = page.getByTestId("run-inputs-modal");
@@ -250,6 +261,17 @@ nodes:
       await first.getByRole("link", { name: "Download Message file" }).click();
       expect((await download).suggestedFilename()).toBe("out.txt");
 
+      await first.getByText("Technical details", { exact: true }).click();
+      await first.getByRole("button", { name: /^save / }).click();
+      const inspector = page.getByTestId("node-inspector");
+      await expect(inspector.getByTestId("inspector-port-text")).toContainText(`Hello ${name}!`);
+      await expect(inspector.getByTestId("inspector-port-text")).toContainText("$join.text");
+      await page.setViewportSize({ width: 700, height: 800 });
+      await expect(first.getByTestId("node-inspector")).toBeVisible();
+      await expect(gate.getByLabel(/Ending/)).toHaveValue(" draft ending");
+      await inspector.getByRole("button", { name: "Close operation inspector" }).click();
+      await page.setViewportSize({ width: 1280, height: 720 });
+
       const graphToggle = page.getByTestId("view-toggle-graph");
       await graphToggle.press("Enter");
       await expect(page.getByText(runId, { exact: true })).toBeVisible();
@@ -279,8 +301,9 @@ nodes:
         const submitted = page.getByTestId("stage-run-content-last").getByRole("region", { name: "Inputs" });
         await expect(submitted.getByText(uploadName, { exact: true })).toBeVisible();
         await expect(submitted.getByText("draft ending", { exact: true })).toBeVisible();
-        const history = page.getByTestId("stage-history-last");
-        await history.getByText("History", { exact: true }).press("Enter");
+        const stage = mode === "graph" ? page.getByRole("complementary", { name: "Stage properties" }) : last;
+        await stage.getByText(mode === "graph" ? "History" : "Technical details", { exact: true }).press("Enter");
+        const history = stage.getByRole("region", { name: "Activity" });
         await expect(history.getByText("Stage inputs submitted")).toBeVisible();
         await expect(history.getByText(/draft ending/)).toBeVisible();
         await expect(history.getByRole("button")).toHaveCount(0);
@@ -324,7 +347,8 @@ nodes:
       const run = page.getByTestId("stage-card-main");
       await expect(run.getByText("FAILED", { exact: true }).first()).toBeVisible();
       await run.getByRole("button", { name: "View failure logs" }).press("Enter");
-      await expect(page.getByTestId("logs-panel")).toContainText("filename must be a single relative file name");
+      await expect(page.getByRole("tab", { name: "stderr" })).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByTestId("node-inspector").getByTestId("logs-panel")).toContainText("filename must be a single relative file name");
     } finally {
       fs.unlinkSync(file);
     }
@@ -384,6 +408,7 @@ nodes:
       await page.goto(`/#/workflows/${relPath}`);
       await page.getByRole("button", { name: "Start Run" }).click();
       const approval = page.getByTestId("checkpoint-card-cp_0");
+      await page.getByText("Technical details", { exact: true }).click();
       await page.getByRole("button", { name: "Review repair decision" }).click();
       await expect(approval.locator("..")).toBeFocused();
       await approval.locator("summary").click();
@@ -395,11 +420,21 @@ nodes:
         await page.getByTestId(`view-toggle-${mode}`).click();
         await page.reload();
         await expect(page.getByRole("link", { name: "Download Message" })).toHaveAttribute("href", /\/nodes\/read\/outputs\/text$/);
-        await page.getByRole("button", { name: "View repair decision" }).click();
-        await expect(page.getByText("Approve Patch", { exact: true }).locator("..")).toBeFocused();
-        await expect(page.getByText("Approve Patch", { exact: true })).toBeVisible();
-        await expect(page.getByText("DAG changed", { exact: true })).toHaveCount(1);
-        await expect(page.getByText("DAG changed", { exact: true })).toBeVisible();
+        if (mode === "stepper") {
+          await page.getByText("Technical details", { exact: true }).click();
+          const settings = page.getByRole("region", { name: "Stage settings" });
+          await expect(settings).toContainText("always");
+          await expect(settings).toContainText("confirm");
+        } else {
+          await page.getByRole("button", { name: "View repair decision" }).click();
+          await expect(page.getByText("Approve Patch", { exact: true }).locator("..")).toBeFocused();
+        }
+        const activity = page.getByRole("region", { name: "Activity" });
+        await expect(activity.getByText("Repair approved", { exact: true })).toBeVisible();
+        const applied = activity.getByRole("listitem").filter({ hasText: "Change applied" });
+        await expect(applied).toBeVisible();
+        await applied.getByRole("button", { name: "Inspect __stage_validator__main" }).click();
+        await expect(page.getByTestId("node-inspector")).toBeVisible();
       }
     } finally {
       fs.unlinkSync(file);

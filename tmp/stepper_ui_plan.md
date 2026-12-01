@@ -46,10 +46,10 @@ Recommended model: `gpt-6.2-astra`, high reasoning. Selection, live events, run 
 | **Activity** | Show the stage’s gates, questions, answers, warnings, validator reports, and repair decisions. Keep “repair approved” and “change applied” as distinct events. Link an event to its operation. |
 | **Stage settings** | Show relevant approval and validator settings from the draft or selected run snapshot, including validator mode and graph-edit policy. Skip an empty section. |
 
-- [ ] Reuse `NodeInspector`, `LogsPanel`, and the existing decision records. Inputs lists the operation’s actual values and sources when known. Outputs lists all of its recorded ports. Logs opens stdout and stderr for the selected operation, preserving retry boundaries.
-- [ ] Keep a one-line failure summary and **View failure logs** on the stage face. Open that operation directly on Logs. Keep pending decisions and their required actions visible. Put resolved decisions under Activity. A stage-wide event belongs in Activity, and raw log lines stay with their producer.
-- [ ] In Draft, show operation definitions, bindings, and configured settings. In a run, read from its snapshot. Keep Graph’s controls working where it shares components with Stepper.
-- [ ] **Pass:** Select a healthy operation and inspect its inputs without opening a log drawer. Follow a failure to stderr in one click. Reopen a repaired run and find both the approval and its application. Inspect an earlier stage while a later stage retains an unsent answer and file.
+- [x] Reuse `NodeInspector`, `LogsPanel`, and the existing decision records. Inputs lists the operation’s actual values and sources when known. Outputs lists all of its recorded ports. Logs opens stdout and stderr for the selected operation, preserving retry boundaries.
+- [x] Keep a one-line failure summary and **View failure logs** on the stage face. Open that operation directly on Logs. Keep pending decisions and their required actions visible. Put resolved decisions under Activity. A stage-wide event belongs in Activity, and raw log lines stay with their producer.
+- [x] In Draft, show operation definitions, bindings, and configured settings. In a run, read from its snapshot. Keep Graph’s controls working where it shares components with Stepper.
+- [x] **Pass:** Select a healthy operation and inspect its inputs without opening a log drawer. Follow a failure to stderr in one click. Reopen a repaired run and find both the approval and its application. Inspect an earlier stage while a later stage retains an unsent answer and file.
 
 ## Phase 4 — Style guide and visual checks
 

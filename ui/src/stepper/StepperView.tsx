@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { fetchStageFields, StageFormError } from "../api/client";
 import type { OpEntry, RunState, StageFields, Workflow, WorkflowDocument } from "../api/types.gen";
 import { StageInputForm } from "../components/StageInputForm";
 import { StageRunContent } from "../components/StageRunContent";
 import { getRunStages, stageOfNode, type RunStage } from "../components/runStages";
-import type { ArtifactPreviewTarget } from "../graph/NodeInspector";
+import { NodeInspector, type NodeInspectorProps, type OperationTab, type ArtifactPreviewTarget } from "../graph/NodeInspector";
 import type { WorkflowRunDiff } from "../graph/runDiff";
 import { StageCard } from "./StageCard";
 
@@ -15,8 +15,8 @@ export interface StepperViewProps {
   stages?: RunStage[];
   runDiff?: WorkflowRunDiff | null;
   selectedNodeId?: string;
-  onSelectNode?: (nodeId: string) => void;
-  onViewLogs?: (nodeId: string) => void;
+  onSelectNode?: (nodeId: string | undefined) => void;
+  editControls?: Pick<NodeInspectorProps, "onUpdateNodeSpec" | "onBindReference" | "onUnbindInput" | "onAddStage">;
   opsMap?: Record<string, OpEntry>;
   onApproved?: (stageId: string) => void;
   onCheckpointAnswered?: () => void;
@@ -37,14 +37,51 @@ export function StepperView({
   workflowDoc,
   stages = getRunStages(runState?.workflow_snapshot ?? workflowDoc?.workflow ?? { version: 1 }, runState),
   runDiff,
-  selectedNodeId,
+  selectedNodeId: controlledNodeId,
   onSelectNode,
-  onViewLogs,
+  editControls,
   opsMap,
   onApproved,
   onCheckpointAnswered,
   onPreviewArtifact,
 }: StepperViewProps) {
+  const workspace = useRef<HTMLDivElement>(null);
+  const [inline, setInline] = useState(false);
+  useEffect(() => {
+    if (!workspace.current || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(([entry]) => setInline(entry.contentRect.width < 760));
+    observer.observe(workspace.current);
+    return () => observer.disconnect();
+  }, []);
+  const opener = useRef<HTMLElement | null>(null);
+  const [selection, setSelection] = useState<{ id?: string; tab: OperationTab; revision: number }>({
+    id: controlledNodeId, tab: "Inputs", revision: 0,
+  });
+  const selectedNodeId = onSelectNode ? controlledNodeId : selection.id;
+  const tab = selection.id === selectedNodeId ? selection.tab : "Inputs";
+  function selectOperation(id: string, tab: OperationTab = "Inputs") {
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setSelection(previous => ({ id, tab, revision: previous.revision + 1 }));
+    onSelectNode?.(id);
+  }
+  useEffect(() => {
+    if (selection.revision) {
+      workspace.current?.querySelector<HTMLButtonElement>('.PropertiesBar button[aria-pressed="true"]')?.focus();
+    }
+  }, [selection.revision]);
+  function closeInspector() {
+    onSelectNode?.(undefined);
+    setSelection({ tab: "Inputs", revision: 0 });
+    opener.current?.focus();
+  }
+  const workflow = runState?.workflow_snapshot ?? workflowDoc?.workflow ?? { version: 1 };
+  const inspector = selectedNodeId && (
+    <NodeInspector key={`${selectedNodeId}-${selection.revision}`} nodeId={selectedNodeId}
+      workflow={workflow} runState={runState} opsMap={opsMap ?? {}} readOnly={Boolean(runState) || !editControls}
+      nodeDiff={runDiff?.nodes[selectedNodeId]} operationTab={tab}
+      onChangeTab={tab => setSelection(previous => ({ ...previous, id: selectedNodeId, tab }))}
+      onClose={closeInspector} onPreviewArtifact={onPreviewArtifact} {...editControls} />
+  );
   const draft = runState ? undefined : workflowDoc?.workflow;
   const [preview, setPreview] = useState<DraftPreview>();
   useEffect(() => {
@@ -86,65 +123,70 @@ export function StepperView({
     stages.find(stage => stage.status === "RUNNING") ?? stages.at(-1);
 
   return (
-    <div className="space-y-3 p-3">
-      {runState ? (
-        <div className="space-y-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3 text-xs">
-          <div className="flex flex-wrap items-center gap-3">
-            <strong>Overall Progress</strong>
-            <span className="font-mono text-[var(--text-secondary)]">{completed} of {total} nodes completed ({percent}%)</span>
-            {cached > 0 && <span className="status-badge READY">{cached} {cached === 1 ? "node" : "nodes"} cache hit</span>}
+    <div ref={workspace} className="stepper-workspace flex h-full min-h-0">
+      <div className="min-w-0 flex-1 space-y-3 overflow-y-auto p-3">
+        {runState ? (
+          <div className="space-y-2 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-3 text-xs">
+            <div className="flex flex-wrap items-center gap-3">
+              <strong>Overall Progress</strong>
+              <span className="font-mono text-[var(--text-secondary)]">{completed} of {total} nodes completed ({percent}%)</span>
+              {cached > 0 && <span className="status-badge READY">{cached} {cached === 1 ? "node" : "nodes"} cache hit</span>}
+            </div>
+            <div className="h-1.5 overflow-hidden rounded bg-[var(--bg-panel-secondary)]" aria-hidden="true">
+              <div className="h-full bg-[var(--color-status-success)]" style={{ width: `${percent}%` }} />
+            </div>
           </div>
-          <div className="h-1.5 overflow-hidden rounded bg-[var(--bg-panel-secondary)]" aria-hidden="true">
-            <div className="h-full bg-[var(--color-status-success)]" style={{ width: `${percent}%` }} />
+        ) : (
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span data-testid="stepper-draft-banner" className="status-badge">Draft</span>
+            <span className="text-[var(--text-secondary)]">Inputs are read-only until you start a run.</span>
           </div>
-        </div>
-      ) : (
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span data-testid="stepper-draft-banner" className="status-badge">Draft</span>
-          <span className="text-[var(--text-secondary)]">Inputs are read-only until you start a run.</span>
-        </div>
-      )}
-      {Boolean(currentPreview?.errors.length) && (
-        <ul role="alert" className="text-xs text-[var(--color-error)]">
-          {currentPreview?.errors.map(message => <li key={message}>{message}</li>)}
-        </ul>
-      )}
-      {stages.map(stage => {
-        const fields = currentPreview?.fields.find(field => field.stage_id === stage.id);
-        const errors = currentPreview?.stageErrors.get(stage.id);
-        return (
-          <StageCard key={JSON.stringify([runState?.id, stage.id])}
-            hasReadyOutput={runState?.recorded_ports?.some(record =>
-              record.direction === "output" && record.status === "produced" &&
-              (stage.definition?.outputs?.length
-                ? stage.definition.outputs.some(field => field.ref === `$${record.node_id}.${record.port}`)
-                : stage.nodes.some(node => node.id === record.node_id))
-            )} stage={stage} hasDraftErrors={Boolean(errors)}
-            initiallyOpen={!runState || stages.length === 1 || stage === initialStage}
-            runDiff={runState ? runDiff : undefined} selectedNodeId={selectedNodeId} onSelectNode={onSelectNode} onViewLogs={onViewLogs} opsMap={opsMap}>
-            {runState ? (
-              <StageRunContent run={runState} stage={stage} onApproved={onApproved}
-                onCheckpointAnswered={onCheckpointAnswered} onPreviewArtifact={onPreviewArtifact} />
-            ) : draft && workflowPath && (
-              <section aria-label="Inputs" className="space-y-2">
-                <h3 className="text-xs font-semibold">Inputs</h3>
-                {errors && (
-                  <ul role="alert" className="text-xs text-[var(--color-error)]">
-                    {errors.map(message => <li key={message}>{message}</li>)}
-                  </ul>
-                )}
-                {fields?.inputs.length ? (
-                  <StageInputForm fields={fields.inputs} />
-                ) : !currentPreview ? (
-                  <p role="status" className="text-xs">Loading stage fields…</p>
-                ) : !errors && !currentPreview.errors.length && (
-                  <p className="text-xs text-[var(--text-secondary)]">No run inputs for this stage.</p>
-                )}
-              </section>
-            )}
-          </StageCard>
-        );
-      })}
+        )}
+        {Boolean(currentPreview?.errors.length) && (
+          <ul role="alert" className="text-xs text-[var(--color-error)]">
+            {currentPreview?.errors.map(message => <li key={message}>{message}</li>)}
+          </ul>
+        )}
+        {stages.map(stage => {
+          const fields = currentPreview?.fields.find(field => field.stage_id === stage.id);
+          const errors = currentPreview?.stageErrors.get(stage.id);
+          return (
+            <StageCard key={JSON.stringify([runState?.id, stage.id])}
+              hasReadyOutput={runState?.recorded_ports?.some(record =>
+                record.direction === "output" && record.status === "produced" &&
+                (stage.definition?.outputs?.length
+                  ? stage.definition.outputs.some(field => field.ref === `$${record.node_id}.${record.port}`)
+                  : stage.nodes.some(node => node.id === record.node_id))
+              )} stage={stage} run={runState}
+              inlineInspector={inline && selectedNodeId && stageOfNode(workflow, selectedNodeId) === stage.id ? inspector : undefined}
+              hasDraftErrors={Boolean(errors)}
+              initiallyOpen={!runState || stages.length === 1 || stage === initialStage}
+              runDiff={runState ? runDiff : undefined} selectedNodeId={selectedNodeId} onSelectNode={selectOperation} onViewLogs={id => selectOperation(id, "Logs")} opsMap={opsMap}>
+              {runState ? (
+                <StageRunContent run={runState} stage={stage} onApproved={onApproved}
+                  onCheckpointAnswered={onCheckpointAnswered} onPreviewArtifact={onPreviewArtifact} />
+              ) : draft && workflowPath && (
+                <section aria-label="Inputs" className="space-y-2">
+                  <h3 className="text-xs font-semibold">Inputs</h3>
+                  {errors && (
+                    <ul role="alert" className="text-xs text-[var(--color-error)]">
+                      {errors.map(message => <li key={message}>{message}</li>)}
+                    </ul>
+                  )}
+                  {fields?.inputs.length ? (
+                    <StageInputForm fields={fields.inputs} />
+                  ) : !currentPreview ? (
+                    <p role="status" className="text-xs">Loading stage fields…</p>
+                  ) : !errors && !currentPreview.errors.length && (
+                    <p className="text-xs text-[var(--text-secondary)]">No run inputs for this stage.</p>
+                  )}
+                </section>
+              )}
+            </StageCard>
+          );
+        })}
+      </div>
+      {!inline && inspector}
     </div>
   );
 }

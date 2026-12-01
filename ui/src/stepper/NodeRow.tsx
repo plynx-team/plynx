@@ -6,7 +6,6 @@ import type {
 } from "../api/types.gen";
 import type { NodeDiff } from "../graph/runDiff";
 import { FeatherIcon } from "../components/FeatherIcon";
-import { formatDuration } from "../components/RunList";
 import { getCacheHint, getStatusHint } from "../graph/types";
 
 export function nodeStatusBadgeClasses(status: NodeStatus): string {
@@ -39,8 +38,8 @@ export function NodeRow({
   const isAddedByAgent = nodeState && Boolean(spec?.meta?.injected_by);
   const isSuperseded = nodeState && Boolean(spec?.meta?.superseded_by);
   const status = nodeState?.status;
-  const title = spec?.title || spec?.op || nodeId;
-  const op = spec?.op;
+  const title = spec?.title || opEntry?.title || spec?.op || nodeId;
+
 
   const Row = onSelect ? "button" : "div";
   return (
@@ -146,20 +145,6 @@ export function NodeRow({
         </span>
 
         {(nodeState || isNotInRun) && <span className="flex items-center gap-3">
-          {nodeState?.attempt && nodeState.attempt > 1 && (
-            <span
-              className="text-[11px] font-mono"
-              style={{ color: "var(--text-tertiary)" }}
-            >
-              attempt {nodeState.attempt}
-            </span>
-          )}
-          <span
-            className="text-xs font-mono"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            {formatDuration(nodeState?.started_at, nodeState?.finished_at)}
-          </span>
           {isNotInRun ? (
             <span
               className="status-badge NOT_IN_RUN cursor-help"
@@ -178,31 +163,6 @@ export function NodeRow({
         </span>}
       </span>
 
-      {op && (
-        <span
-          className="block mt-1 flex items-center justify-between text-[11px] font-mono"
-          style={{ color: "var(--text-tertiary)" }}
-        >
-          <span>op: {op}</span>
-          {nodeState?.exit_code !== undefined &&
-            nodeState?.exit_code !== null && (
-              <span>exit: {nodeState.exit_code}</span>
-            )}
-        </span>
-      )}
-
-      {nodeState?.error && (
-        <span
-          className="block mt-1.5 rounded p-2 text-xs font-mono"
-          style={{
-            border: "1px solid var(--color-error)",
-            backgroundColor: "rgba(244, 67, 54, 0.15)",
-            color: "#ff8a80",
-          }}
-        >
-          {nodeState.error}
-        </span>
-      )}
     </Row>
   );
 }
