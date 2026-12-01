@@ -29,12 +29,12 @@ Workflow-specific saved defaults remain in the backlog.
 
 Recommended model: `gpt-6.2-astra`, high reasoning. Submitted values, consumed values, cache hits, and repaired outputs can differ.
 
-- [ ] Give each card a stable reading order: pending action, Inputs, Outputs, Technical details. When the pending action collects inputs, use the editable Inputs section once. After submission, show one read-only row per exposed field, including accepted defaults and uploaded filenames.
-- [ ] Read the selected run’s saved field and submission records. Use known run inputs and snapshot declarations as a fallback for older runs. Show unavailable values explicitly. Keep wired values and operation-only parameters in the inspector.
-- [ ] Show produced featured outputs immediately in authored order. Reuse the existing terminal-node snapshot refresh. If a stage declares no featured outputs, show its first available produced output in workflow order and put the rest under **View all outputs**. Exclude validator reports from this fallback.
-- [ ] Show short text directly, long text as an excerpt, images as bounded thumbnails, and supported audio with compact playback. Use a filename for other files. **Preview** opens the existing artifact dialog. Keep downloads and directory manifests available where supported. Load heavy previews on demand. Show the reason when an artifact is unavailable.
-- [ ] Make ready results visible on first open of a live or completed run, including earlier stages. Respect manual collapse and preserve focus and pending answers when new results arrive.
-- [ ] **Pass:** While Finish waits, read Compose’s submitted inputs and Draft message without opening details. See one result while another operation in the same stage still runs. Open and close Preview, finish the run, then reload and check the same values. Cover a cache hit, a retargeted output, and a cleaned-up file.
+- [x] Give each card a stable reading order: pending action, Inputs, Outputs, Technical details. When the pending action collects inputs, use the editable Inputs section once. After submission, show one read-only row per exposed field, including accepted defaults and uploaded filenames.
+- [x] Read the selected run’s saved field and submission records. Use known run inputs and snapshot declarations as a fallback for older runs. Show unavailable values explicitly. Keep wired values and operation-only parameters in the inspector.
+- [x] Show produced featured outputs immediately in authored order. Reuse the existing terminal-node snapshot refresh. If a stage declares no featured outputs, show its first available produced output in workflow order and put the rest under **View all outputs**. Exclude validator reports from this fallback.
+- [x] Show short text directly, long text as an excerpt, images as bounded thumbnails, and supported audio with compact playback. Use a filename for other files. **Preview** opens the existing artifact dialog. Keep downloads and directory manifests available where supported. Load heavy previews on demand. Show the reason when an artifact is unavailable.
+- [x] Make ready results visible on first open of a live or completed run, including earlier stages. Respect manual collapse and preserve focus and pending answers when new results arrive.
+- [x] **Pass:** While Finish waits, read Compose’s submitted inputs and Draft message without opening details. See one result while another operation in the same stage still runs. Open and close Preview, finish the run, then reload and check the same values. Cover a cache hit, a retargeted output, and a cleaned-up file.
 
 ## Phase 3 — Technical details
 

@@ -117,7 +117,7 @@ describe("StageApprovalCard component (Task 6.6)", () => {
       />,
     );
 
-    expect(screen.getByText("Stage inputs")).toBeDefined();
+    expect(screen.getByText("Inputs")).toBeDefined();
 
     const submitBtn = screen.getByRole("button", { name: "Start stage" });
 

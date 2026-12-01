@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { OpEntry } from "../api/types.gen";
 import type { RunStage } from "../components/runStages";
 import type { WorkflowRunDiff } from "../graph/runDiff";
@@ -16,10 +16,11 @@ export function StageStatus({ stage }: { stage: RunStage }) {
 }
 
 export function StageCard({
-  stage, initiallyOpen, hasDraftErrors, runDiff, selectedNodeId, onSelectNode, onViewLogs, opsMap, children,
+  stage, initiallyOpen, hasReadyOutput, hasDraftErrors, runDiff, selectedNodeId, onSelectNode, onViewLogs, opsMap, children,
 }: {
   stage: RunStage;
   initiallyOpen: boolean;
+  hasReadyOutput?: boolean;
   hasDraftErrors?: boolean;
   runDiff?: WorkflowRunDiff | null;
   selectedNodeId?: string;
@@ -31,11 +32,16 @@ export function StageCard({
   const attention = stage.actions.at(-1)?.id ??
     (stage.status === "FAILED" || stage.status === "WAITING" ? stage.status : null) ??
     (hasDraftErrors ? "draft-errors" : null);
-  const [open, setOpen] = useState(initiallyOpen || Boolean(attention));
+  const [open, setOpen] = useState(initiallyOpen || Boolean(attention) || hasReadyOutput === true);
 
   useEffect(() => {
     if (attention) setOpen(true);
   }, [attention]);
+
+  const manuallyToggled = useRef(false);
+  useEffect(() => {
+    if (hasReadyOutput && !manuallyToggled.current) setOpen(true);
+  }, [hasReadyOutput]);
 
   const failureId = stage.failedNode?.id;
   return (
@@ -47,7 +53,7 @@ export function StageCard({
       }}
       className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)]"
     >
-      <summary className="cursor-pointer rounded bg-[var(--bg-header)] px-3 py-2">
+      <summary onClick={() => { manuallyToggled.current = true; }} className="cursor-pointer rounded bg-[var(--bg-header)] px-3 py-2">
         <h2 className="inline text-sm font-bold">{stage.title}</h2>
         {stage.status !== "DRAFT" && (
           <span className="block pt-1 pl-4"><StageStatus stage={stage} /></span>

@@ -109,7 +109,7 @@ Rules:
   - Literal starting with `$`: escape with `$$` (e.g. `$$PATH`).
 - Any required input port omitted from `inputs:` becomes an unbound run input: pass scalars with `--set node.port=value` and files/directories with `--input node.port=path`.
 
-The interactive CLI reviews exposed optional fields and unbound required fields at each stage. `--non-interactive` and API launches that omit `input_review_mode` use supplied values and defaults. API clients can request `"review"`. In Stepper or Graph properties, use **Inputs used** and **Results** to inspect the selected run, and **History** to inspect resolved decisions and applied repairs.
+The interactive CLI reviews exposed optional fields and unbound required fields at each stage. `--non-interactive` and API launches that omit `input_review_mode` use supplied values and defaults. API clients can request `"review"`. In Stepper or Graph properties, use **Inputs** and **Outputs** to inspect the selected run, and **History** to inspect resolved decisions and applied repairs.
 
 ## 5. Agentic Execution, Credentials & Dynamic DAG Repair
 

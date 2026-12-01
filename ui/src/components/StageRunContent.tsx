@@ -2,6 +2,9 @@ import { useId } from "react";
 import type { DecisionOccurrence, RecordedPort, RunState } from "../api/types.gen";
 import { buildOutputPreviewTarget, type ArtifactPreviewTarget } from "../graph/NodeInspector";
 import { describeRecordedPort } from "../graph/recordedPorts";
+import { detectPreviewKind } from "../previewers/ArtifactPreviewDialog";
+import { StageTextExcerpt, excerpt } from "./StageTextExcerpt";
+import { SubmittedStageInputs, displayValue } from "./SubmittedStageInputs";
 import { MarkdownPreviewer } from "../previewers/MarkdownPreviewer";
 import { CheckpointCard } from "../stepper/CheckpointCard";
 import { StageApprovalCard } from "../stepper/StageApprovalCard";
@@ -53,6 +56,8 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
     title: label,
   } : undefined;
   if (target && filename) target.filename = filename;
+  const preview = kind === "file" ? detectPreviewKind(media, filename) : undefined;
+  const textFile = media?.startsWith("text/") || preview === "json" || /\.(txt|md|csv|tsv|log)$/i.test(filename ?? "");
   return (
     <li className="space-y-1 [overflow-wrap:anywhere]">
       <div className="flex flex-wrap items-baseline gap-x-2">
@@ -62,8 +67,11 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
       {target ? (
         <>
           {(kind === "scalar" || filename) && (
-            <p className="whitespace-pre-wrap font-mono">{filename ?? formatValue(recordedValue(record))}</p>
+            <p className="whitespace-pre-wrap font-mono">{filename ?? excerpt(displayValue(recordedValue(record)))}</p>
           )}
+          {preview === "image" && <img loading="lazy" className="max-h-40 max-w-full object-contain" src={target.url} alt={label} />}
+          {preview === "audio" && <audio controls preload="none" className="h-9 max-w-full" src={target.url} aria-label={label} />}
+          {kind === "file" && textFile && ("size_bytes" in manifest && manifest.size_bytes === 0 ? <p>Empty text</p> : <StageTextExcerpt key={target.url} url={target.url} />)}
           <div className="flex flex-wrap gap-2">
             {onPreviewArtifact && <button className="control-button" type="button" onClick={() => onPreviewArtifact(target)} aria-label={`Preview ${label}`}>Preview</button>}
             <a className="control-button" href={target.url} download={target.filename} aria-label={`Download ${label}`}>
@@ -114,15 +122,21 @@ export function StageRunContent({ run, stage, onApproved, onCheckpointAnswered, 
   const targetId = (kind: string, occurrence: string) => `${id}-${kind}-${occurrence}`;
   const stageNodeIds = new Set(stage.nodes.map(node => node.id));
   const stageRecords = (run.recorded_ports ?? []).filter(record => stageNodeIds.has(record.node_id) || record.node_id === stage.validator?.id);
-  const inputs = new Map(stageRecords.filter(record => record.direction === "input").map(record => [portRef(record), record]));
   const outputs = new Map(stageRecords.filter(record => record.direction === "output").map(record => [portRef(record), record]));
-  const declaredInputs = stage.definition?.inputs ?? [];
   const featured = stage.definition?.outputs ?? [];
-  const inputRefs = new Set([...declaredInputs.map(({ ref }) => ref), ...inputs.keys()]);
-  const otherOutputs = [...outputs].filter(([ref, record]) =>
-    !(record.node_id === stage.validator?.id && record.port === "summary") &&
-    !featured.some(declaration => declaration.ref === ref)
-  );
+  const otherOutputs = stage.nodes.flatMap(node => stageRecords.filter(record =>
+    record.node_id === node.id && record.direction === "output" &&
+    !featured.some(field => field.ref === portRef(record))
+  ));
+  const fallback = !featured.length && otherOutputs.find(record => record.status === "produced");
+  const visible = fallback ? [{ ref: portRef(fallback), label: `${fallback.node_id}.${fallback.port}` }] : featured;
+  const remaining = [
+    ...otherOutputs.filter(record => record !== fallback),
+    ...stageRecords.filter(record => record.node_id === stage.validator?.id &&
+      record.direction === "output" && record.port !== "summary"),
+  ];
+  const inputAction = stage.actions.find(action => action.kind === "input");
+  const pending = stage.actions.filter(action => action.kind !== "input");
   const summary = stage.validator && outputs.get(`$${stage.validator.id}.summary`);
   const validatorSummary = summary?.status === "produced" ? recordedValue(summary) : undefined;
   const history = stage.decisions.filter(d => d.outcome !== "open");
@@ -150,10 +164,10 @@ export function StageRunContent({ run, stage, onApproved, onCheckpointAnswered, 
 
   return (
     <div className="space-y-4 text-xs" data-testid={`stage-run-content-${stage.id}`}>
-      {stage.actions.length > 0 && (
+      {pending.length > 0 && (
         <section aria-labelledby={`${id}-attention`} className="space-y-2">
           <h3 id={`${id}-attention`} className="text-sm font-semibold">Needs your attention</h3>
-          {stage.actions.map(action => (
+          {pending.map(action => (
             <div key={`${action.kind}:${action.id}`} id={targetId("live", action.id)} tabIndex={-1}>
               {action.kind === "checkpoint" ? (
                 <CheckpointCard runId={run.id} checkpoint={action.checkpoint} onAnswered={onCheckpointAnswered} />
@@ -165,50 +179,33 @@ export function StageRunContent({ run, stage, onApproved, onCheckpointAnswered, 
           ))}
         </section>
       )}
-      {(featured.length > 0 || otherOutputs.length > 0) && (
+      {inputAction?.kind === "input" ? (
+        <StageApprovalCard runId={run.id} stageId={stage.id} stageTitle={stage.title}
+          gateState={inputAction.gate} runInputs={run.run_inputs} onApproved={onApproved} />
+      ) : <SubmittedStageInputs run={run} stage={stage} />}
+      {(visible.length > 0 || remaining.length > 0) && (
         <section aria-labelledby={`${id}-results`} className="space-y-2">
-          <h3 id={`${id}-results`} className="text-sm font-semibold">Results</h3>
-          {featured.length > 0 && (
+          <h3 id={`${id}-results`} className="text-sm font-semibold">Outputs</h3>
+          {visible.length > 0 && (
             <ul className="space-y-3">
-              {featured.map(({ ref, label }) => (
+              {visible.map(({ ref, label }) => (
                 <Result key={ref} runId={run.id} refName={ref.slice(1)} label={label ?? ref.split(".")[1]}
                   record={outputs.get(ref)} onPreviewArtifact={onPreviewArtifact} />
               ))}
             </ul>
           )}
-          {otherOutputs.length > 0 && (
+          {remaining.length > 0 && (
             <details>
-              <summary className="cursor-pointer font-semibold">View outputs</summary>
+              <summary className="cursor-pointer font-semibold">View all outputs</summary>
               <ul className="mt-2 space-y-3">
-                {otherOutputs.map(([ref, record]) => (
-                  <Result key={ref} runId={run.id} refName={ref.slice(1)} label={`${record.node_id}.${record.port}`}
+                {remaining.map(record => (
+                  <Result key={portRef(record)} runId={run.id} refName={portRef(record).slice(1)} label={`${record.node_id}.${record.port}`}
                     record={record} onPreviewArtifact={onPreviewArtifact} />
                 ))}
               </ul>
             </details>
           )}
         </section>
-      )}
-      {inputRefs.size > 0 && (
-        <details>
-          <summary className="cursor-pointer text-sm font-semibold">Inputs used</summary>
-          <dl className="mt-2 space-y-2 [overflow-wrap:anywhere]">
-            {[...inputRefs].map(ref => {
-              const record = inputs.get(ref);
-              const name = ref.slice(1);
-              const label = declaredInputs.find(field => field.ref === ref)?.label;
-              const source = run.input_sources?.[name];
-              return <div key={ref}>
-                <dt><strong>{label ?? name}</strong>{label && <> · <code>{name}</code></>}</dt>
-                <dd className="whitespace-pre-wrap font-mono">
-                  {record && ["consumed", "submitted"].includes(record.status)
-                    ? `${formatValue(recordedValue(record))} · ${record.status}${source ? ` · ${source}` : ""}`
-                    : describeRecordedPort(record)}
-                </dd>
-              </div>;
-            })}
-          </dl>
-        </details>
       )}
       {(validatorSummary != null || reports.length > 0 || warningNodes.length > 0) && (
         <section aria-labelledby={`${id}-activity`} className="space-y-2 [overflow-wrap:anywhere]">

@@ -112,7 +112,6 @@ test.describe("PLynx UI Smoke Test", () => {
     await expect(checkpointCard).not.toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId("run-status-badge")).toHaveText("SUCCESS", { timeout: 10000 });
 
-    await askStage.getByText("View outputs", { exact: true }).click();
     await expect(askStage.getByRole("link", { name: "Download pick.choice" })).toBeVisible();
 
     // Task 6.4: Click node row under Technical details to open Logs panel.
@@ -166,20 +165,20 @@ test.describe("PLynx UI Smoke Test", () => {
     const gate = page.getByTestId("stage-approval-card-finish");
     await expect(gate.getByLabel(/Ending/)).toHaveValue(" ");
     const compose = page.getByTestId("stage-card-compose");
-    if (await compose.getAttribute("open") === null) {
-      await compose.getByRole("heading", { name: "Compose message" }).click();
-    }
-    const draftResults = compose.getByRole("region", { name: "Results" });
+    const submitted = compose.getByRole("region", { name: "Inputs" });
+    await expect(submitted.getByText("Hello", { exact: true })).toBeVisible();
+    await expect(submitted.getByText(/default/)).toBeVisible();
+    const draftResults = compose.getByRole("region", { name: "Outputs" });
     await expect(draftResults.getByText("Draft message", { exact: true })).toBeVisible();
-    await expect(draftResults.getByText('"Hello "', { exact: true })).toBeVisible();
+    await expect(draftResults.getByText("Hello", { exact: true })).toBeVisible();
 
     await page.getByRole("tab", { name: "Graph" }).click();
     await gate.getByLabel(/Ending/).fill("!");
     await gate.getByRole("button", { name: "Start stage" }).click();
     await expect(page.getByTestId("run-mode-hud").getByText("SUCCESS", { exact: true })).toBeVisible();
-    const finalResults = page.getByTestId("stage-run-content-finish").getByRole("region", { name: "Results" });
+    const finalResults = page.getByTestId("stage-run-content-finish").getByRole("region", { name: "Outputs" });
     await expect(finalResults.getByText("Message", { exact: true })).toBeVisible();
-    await expect(finalResults.getByText('"Hello !"', { exact: true })).toBeVisible();
+    await expect(finalResults.getByText("Hello !", { exact: true })).toBeVisible();
 
     const runId = new URLSearchParams(new URL(page.url()).hash.split("?")[1]).get("run_id");
     expect(runId).toBeTruthy();
@@ -236,12 +235,14 @@ nodes:
       });
       await expect(gate.getByRole("button", { name: "Start stage" })).toBeDisabled();
 
-      if (await first.getAttribute("open") === null) await first.locator(":scope > summary").press("Enter");
       await expect(first).toHaveAttribute("open");
       await expect(last).toHaveAttribute("open");
       await expect(first.getByText("COMPLETED", { exact: true })).toBeVisible();
-      await first.getByText("Inputs used", { exact: true }).press("Enter");
-      await expect(first.getByText(/"!" · consumed · stage/)).toBeVisible();
+      await expect(first.getByRole("region", { name: "Inputs" }).getByText("!", { exact: true })).toBeVisible();
+      const messageFile = first.getByRole("listitem").filter({
+        has: page.getByRole("button", { name: "Preview Message file" }),
+      });
+      await expect(messageFile.getByText(`Hello ${name}!`, { exact: true })).toBeVisible();
       await first.getByRole("button", { name: "Preview Message file" }).press("Enter");
       await expect(page.getByTestId("artifact-preview-dialog")).toContainText(`Hello ${name}!`);
       await page.getByRole("button", { name: "Close dialog" }).click();
@@ -275,6 +276,9 @@ nodes:
         await page.reload();
         await expect(page.getByText(runId, { exact: true })).toBeVisible();
         if (mode === "graph") await page.getByLabel("Stage", { exact: true }).selectOption("last");
+        const submitted = page.getByTestId("stage-run-content-last").getByRole("region", { name: "Inputs" });
+        await expect(submitted.getByText(uploadName, { exact: true })).toBeVisible();
+        await expect(submitted.getByText("draft ending", { exact: true })).toBeVisible();
         const history = page.getByTestId("stage-history-last");
         await history.getByText("History", { exact: true }).press("Enter");
         await expect(history.getByText("Stage inputs submitted")).toBeVisible();
@@ -294,7 +298,7 @@ nodes:
       });
       await page.reload();
       await page.getByLabel("Stage", { exact: true }).selectOption("first");
-      const results = page.getByRole("region", { name: "Results" });
+      const results = page.getByRole("region", { name: "Outputs" });
       await expect(results.getByText(/cleaned up/)).toBeVisible();
       await expect(results.getByRole("button", { name: "Preview Message file" })).toHaveCount(0);
       await expect(results.getByRole("link", { name: "Download Message file" })).toHaveCount(0);
@@ -342,8 +346,7 @@ nodes:
       await expect(page.getByLabel("Stage", { exact: true })).toHaveValue("main");
       await expect(page.getByTestId("stage-group-main")).toHaveCount(0);
       const stage = page.getByTestId("stage-run-content-main");
-      await stage.getByText("View outputs", { exact: true }).press("Enter");
-      await expect(stage.getByText('"Implicit stage"', { exact: true })).toBeVisible();
+      await expect(stage.getByText("Implicit stage", { exact: true })).toBeVisible();
       await expect(page.getByTestId("graph-node-status-echo")).toBeVisible();
       await expect(page.getByTestId("graph-node-status-echo")).toHaveText("SUCCESS");
     } finally {
@@ -391,6 +394,7 @@ nodes:
       for (const mode of ["stepper", "graph"]) {
         await page.getByTestId(`view-toggle-${mode}`).click();
         await page.reload();
+        await expect(page.getByRole("link", { name: "Download Message" })).toHaveAttribute("href", /\/nodes\/read\/outputs\/text$/);
         await page.getByRole("button", { name: "View repair decision" }).click();
         await expect(page.getByText("Approve Patch", { exact: true }).locator("..")).toBeFocused();
         await expect(page.getByText("Approve Patch", { exact: true })).toBeVisible();

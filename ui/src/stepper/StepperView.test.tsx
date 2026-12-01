@@ -137,6 +137,64 @@ describe("StepperView component (Task 6.3)", () => {
     expect(screen.getAllByText("PENDING").length).toBeGreaterThan(0);
   });
 
+  it("shows a cached result during a sibling operation and preserves a manual collapse on refresh", () => {
+    const workflow = { ...mockWorkflowDoc.workflow, nodes: {
+      ...mockWorkflowDoc.workflow.nodes,
+      branch_a: { op: "standard_io/demo:Echo", stage: "s1" },
+    } };
+    const run = { ...mockRunState, workflow_snapshot: workflow };
+    const view = render(<StepperView runState={run} />);
+    const card = screen.getByTestId("stage-card-s1");
+    expect(card).not.toHaveAttribute("open");
+    const result: RunState = { ...run, recorded_ports: [
+      { node_id: "source", direction: "output", port: "text", status: "produced", value: { kind: "scalar", value: "Cached result" } },
+    ] };
+    view.rerender(<StepperView runState={result} />);
+    expect(within(card).getByText("Cached result")).toBeVisible();
+    expect(within(card).getByText("1 running")).toBeVisible();
+    fireEvent.click(within(card).getByRole("heading", { name: "1. Ingest Stage" }));
+    expect(card).not.toHaveAttribute("open");
+    view.rerender(<StepperView runState={{ ...result, recorded_ports: [
+      { node_id: "branch_a", direction: "output", port: "text", status: "produced", value: { kind: "scalar", value: "Later result" } },
+      ...result.recorded_ports,
+    ] }} />);
+    expect(card).not.toHaveAttribute("open");
+    fireEvent.click(within(card).getByRole("heading", { name: "1. Ingest Stage" }));
+    expect(within(card).getByText("Cached result")).toBeVisible();
+    expect(within(card).getByText("Later result")).not.toBeVisible();
+  });
+
+  it("reads historical fields from the submission and uses the snapshot for legacy runs", () => {
+    const workflow = { ...mockWorkflowDoc.workflow, stages: {
+      s1: { require_approval: false, inputs: [{ ref: "$source.path", label: "Document" }, { ref: "$source.note" }] },
+    } };
+    const legacy: RunState = { ...mockRunState, workflow_snapshot: workflow,
+      run_inputs: { "source.path": ".plynx/uploads/old.txt", "source.count": 0 },
+      recorded_ports: [
+        { node_id: "source", port: "internal", direction: "input", status: "consumed", value: { kind: "scalar", value: "internal" } },
+      ],
+    };
+    const view = render(<StepperView runState={legacy} />);
+    const card = within(screen.getByTestId("stage-card-s1"));
+    fireEvent.click(card.getByRole("heading", { name: "s1" }));
+    const inputs = within(card.getByRole("region", { name: "Inputs" }));
+    expect(inputs.getByText("old.txt")).toBeVisible();
+    expect(inputs.getByText("Unavailable")).toBeVisible();
+    expect(inputs.getByText("0")).toBeVisible();
+    expect(inputs.queryByText("internal")).toBeNull();
+    view.rerender(<StepperView runState={{ ...legacy, decisions: [{
+      stage_id: "s1", sequence: 1, occurrence_id: "review", kind: "input", outcome: "answered",
+      fields: [{ ref: "$source.path", node_id: "source", name: "path", type: "file", source: "required",
+        label: "Submitted document", required: true, nullable: false, default: null }],
+      answer: { "source.path": ".plynx/uploads/reviewed.txt" }, input_sources: { "source.path": "api" },
+      questions: [], historical_detail: "recorded", created_at: 1,
+    }] }} />);
+    expect(inputs.getByText("Submitted document")).toBeVisible();
+    expect(inputs.getByText("reviewed.txt")).toBeVisible();
+    expect(inputs.queryByText("old.txt")).toBeNull();
+    expect(inputs.queryByText("count")).toBeNull();
+  });
+
   it("handles node selection callback", () => {
     const onSelect = vi.fn();
     render(

@@ -235,9 +235,9 @@ describe("Shared stage inspection", () => {
       expect(stage.getByText(/cleaned up.*digest/)).toBeVisible();
       expect(stage.queryByRole("button", { name: "Preview Saved artifact" })).toBeNull();
       expect(stage.queryByRole("link", { name: "Download Saved artifact" })).toBeNull();
-      fireEvent.click(stage.getByText("View outputs"));
+      fireEvent.click(stage.getByText("View all outputs"));
       expect(stage.getByRole("link", { name: "Download second.text" })).toHaveAttribute("download", "second-text.json");
-      expect(stage.getByText('"Other output"')).toBeVisible();
+      expect(stage.getByText("Other output")).toBeVisible();
     }
   });
 });

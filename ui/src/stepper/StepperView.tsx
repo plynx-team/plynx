@@ -113,7 +113,13 @@ export function StepperView({
         const fields = currentPreview?.fields.find(field => field.stage_id === stage.id);
         const errors = currentPreview?.stageErrors.get(stage.id);
         return (
-          <StageCard key={stage.id} stage={stage} hasDraftErrors={Boolean(errors)}
+          <StageCard key={JSON.stringify([runState?.id, stage.id])}
+            hasReadyOutput={runState?.recorded_ports?.some(record =>
+              record.direction === "output" && record.status === "produced" &&
+              (stage.definition?.outputs?.length
+                ? stage.definition.outputs.some(field => field.ref === `$${record.node_id}.${record.port}`)
+                : stage.nodes.some(node => node.id === record.node_id))
+            )} stage={stage} hasDraftErrors={Boolean(errors)}
             initiallyOpen={!runState || stages.length === 1 || stage === initialStage}
             runDiff={runState ? runDiff : undefined} selectedNodeId={selectedNodeId} onSelectNode={onSelectNode} onViewLogs={onViewLogs} opsMap={opsMap}>
             {runState ? (

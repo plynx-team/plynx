@@ -134,6 +134,6 @@ plynx ui
 
 In the editor, open Stepper to preview each stage’s **Inputs** with Python defaults. The preview follows the current draft, including unsaved edits, and flags validation errors on affected stages. Click **Run Workflow** to edit the first stage’s values and choose whether to force a re-run. The browser asks for later stage values when those stages are ready.
 
-In Stepper, the stage needing attention opens on its own. Open an earlier stage to check **Inputs used**, preview or download a featured result, or expand **View outputs** for the remaining outputs. In Graph, choose the stage in the properties bar or select one of its operations. The run ID stays visible across views. Unsubmitted answers and uploads stay with the open request while you inspect that run.
+In Stepper, the stage needing attention opens on its own. Stages with ready results also open automatically. Read submitted values under **Inputs**. Under **Outputs**, preview or download featured results in declaration order. Without featured results, the first available operation output appears on the card. Expand **View all outputs** for the rest. In Graph, choose the stage in the properties bar or select one of its operations. The run ID stays visible across views. Unsubmitted answers and uploads stay with the open request while you inspect that run.
 
 Open **History** to review previous answers and approvals in request arrival order. Older runs show the details recovered from their stored requests. **Activity** shows reports and links to any repair decisions they produced.
