@@ -10,10 +10,14 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter
+from fastapi.responses import JSONResponse
 from plynx_sdk.protocol import AgentProvider
 from ruamel.yaml import YAML
 
 from plynx.api_models import (
+    ApiErrorDetail,
+    ApiErrorResponse,
+    StageFields,
     ValidateWorkflowRequest,
     ValidateWorkflowResponse,
     WorkflowDocument,
@@ -25,7 +29,7 @@ from plynx.config import load_workspace_config
 from plynx.server.state import ServerStateDep, error_response
 from plynx.store import atomic_write_text
 from plynx.workflow.models import NodeRef, Workflow, load_workflow
-from plynx.workflow.validator import get_unbound_run_inputs, validate_workflow
+from plynx.workflow.validator import get_stage_fields, get_unbound_run_inputs, validate_workflow
 
 router = APIRouter()
 
@@ -110,8 +114,11 @@ def workflow_to_dict(wf: Workflow) -> dict[str, Any]:
     for sid, stage in wf.stages.items():
         if (
             sid == "main"
+            and len(wf.stages) == 1
             and not stage.require_approval
             and stage.validator is None
+            and not stage.inputs
+            and not stage.outputs
             and (stage.title in (None, "Workflow"))
         ):
             continue
@@ -120,6 +127,10 @@ def workflow_to_dict(wf: Workflow) -> dict[str, Any]:
             s_data["title"] = stage.title
         if stage.require_approval:
             s_data["require_approval"] = True
+        if stage.inputs:
+            s_data["inputs"] = [entry.model_dump(exclude_none=True) for entry in stage.inputs]
+        if stage.outputs:
+            s_data["outputs"] = [entry.model_dump(exclude_none=True) for entry in stage.outputs]
         if stage.validator is not None:
             val_data: dict[str, Any] = {
                 "op": stage.validator.op,
@@ -168,10 +179,15 @@ def _render_workflow_yaml(wf_candidate: Path, workflow: Workflow) -> str:
     """Render ``workflow`` as YAML, preserving comments and formatting when editing existing files."""
     yaml = YAML()
     yaml.preserve_quotes = True
+    existing_wf = None
     if wf_candidate.is_file():
         try:
             existing_wf = load_workflow(wf_candidate)
-            if existing_wf == workflow:
+            if (
+                existing_wf == workflow
+                and list(existing_wf.stages) == list(workflow.stages)
+                and list(existing_wf.nodes) == list(workflow.nodes)
+            ):
                 data = yaml.load(wf_candidate.read_text(encoding="utf-8"))
                 buf = StringIO()
                 yaml.dump(data, buf)
@@ -184,6 +200,14 @@ def _render_workflow_yaml(wf_candidate: Path, workflow: Workflow) -> str:
             new_dict = workflow_to_dict(workflow)
             if isinstance(data, MutableMapping):
                 for k, v in new_dict.items():
+                    if (
+                        k == "stages"
+                        and k in data
+                        and existing_wf is not None
+                        and existing_wf.stages == workflow.stages
+                        and list(existing_wf.stages) == list(workflow.stages)
+                    ):
+                        continue
                     data[k] = v
                 for k in list(data.keys()):
                     if k not in new_dict:
@@ -210,12 +234,7 @@ async def list_workflows_endpoint(
     return await asyncio.to_thread(discover_workflows, state.workspace_root)
 
 
-@router.get("/workflows/{path:path}/inputs", response_model=list[WorkflowInputSpec])
-async def get_workflow_inputs(
-    path: str,
-    state: ServerStateDep,
-) -> Any:
-    """Return run inputs still unbound for the given workflow path."""
+async def _read_workflow(path: str, state: ServerStateDep) -> tuple[Path, Workflow] | JSONResponse:
     wf_candidate = (state.workspace_root / path).resolve()
     try:
         wf_candidate.relative_to(state.workspace_root)
@@ -228,10 +247,48 @@ async def get_workflow_inputs(
     if not wf_candidate.is_file():
         return error_response(404, "workflow_not_found", f"Workflow file not found: {path}")
     try:
-        wf_model = await asyncio.to_thread(load_workflow, wf_candidate)
+        return wf_candidate, await asyncio.to_thread(load_workflow, wf_candidate)
     except Exception as exc:
         return error_response(400, "invalid_workflow", str(exc))
-    return get_unbound_run_inputs(wf_model, state.registry)
+
+
+@router.get("/workflows/{path:path}/inputs", response_model=list[WorkflowInputSpec])
+async def get_workflow_inputs(path: str, state: ServerStateDep) -> Any:
+    """Return run inputs still unbound for the given workflow path."""
+    result = await _read_workflow(path, state)
+    if isinstance(result, JSONResponse):
+        return result
+    return get_unbound_run_inputs(result[1], state.registry)
+
+
+@router.get("/workflows/{path:path}/stage-fields", response_model=list[StageFields])
+async def get_workflow_stage_fields(path: str, state: ServerStateDep) -> Any:
+    """Return the editable inputs and featured outputs for each workflow stage."""
+    result = await _read_workflow(path, state)
+    if isinstance(result, JSONResponse):
+        return result
+    return await describe_stage_fields(ValidateWorkflowRequest(workflow=result[1]), state)
+
+
+@router.post("/workflows/stage-fields", response_model=list[StageFields])
+async def describe_stage_fields(body: ValidateWorkflowRequest, state: ServerStateDep) -> Any:
+    workflow = body.workflow
+    issues = await asyncio.to_thread(validate_workflow, workflow, state.registry)
+    errors = [issue for issue in issues if issue.severity == "error"]
+    fields = get_stage_fields(workflow, state.registry)
+    if errors:
+        response = ApiErrorResponse(
+            error=ApiErrorDetail(
+                code="validation_failed",
+                message="; ".join(issue.message for issue in errors),
+                issues=errors,
+                stage_fields=fields,
+            )
+        )
+        return JSONResponse(
+            status_code=422, content=response.model_dump(mode="json", exclude_unset=True)
+        )
+    return fields
 
 
 @router.get("/workflows/{path:path}", response_model=WorkflowDocument)
@@ -240,21 +297,10 @@ async def get_workflow_endpoint(
     state: ServerStateDep,
 ) -> Any:
     """Return the workflow document and optional layout sidecar."""
-    wf_candidate = (state.workspace_root / path).resolve()
-    try:
-        wf_candidate.relative_to(state.workspace_root)
-    except ValueError:
-        return error_response(
-            400,
-            "invalid_workflow_path",
-            "workflow path must stay inside the workspace root",
-        )
-    if not wf_candidate.is_file():
-        return error_response(404, "workflow_not_found", f"Workflow file not found: {path}")
-    try:
-        wf_model = await asyncio.to_thread(load_workflow, wf_candidate)
-    except Exception as exc:
-        return error_response(400, "invalid_workflow", str(exc))
+    result = await _read_workflow(path, state)
+    if isinstance(result, JSONResponse):
+        return result
+    wf_candidate, wf_model = result
 
     sidecar = wf_candidate.with_name(f".{wf_candidate.stem}.layout.json")
     layout: WorkflowLayout | None = None

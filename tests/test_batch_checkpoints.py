@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import sqlite3
@@ -360,6 +361,9 @@ def test_store_migrates_v1_database_in_place(tmp_path: Path) -> None:
 
     # Downgrade the database to the v2.0.0 layout.
     conn = sqlite3.connect(db_path)
+    conn.execute("DROP TABLE decisions")
+    conn.execute("ALTER TABLE checkpoints DROP COLUMN occurrence_id")
+    conn.execute("ALTER TABLE runs DROP COLUMN launch_hash")
     conn.execute("ALTER TABLE checkpoints DROP COLUMN questions_json;")
     conn.execute("ALTER TABLE node_runs DROP COLUMN warnings_json;")
     conn.execute("PRAGMA user_version = 1;")
@@ -368,7 +372,7 @@ def test_store_migrates_v1_database_in_place(tmp_path: Path) -> None:
 
     migrated = RunStore(tmp_path)
     conn = sqlite3.connect(db_path)
-    assert conn.execute("PRAGMA user_version;").fetchone()[0] == USER_VERSION == 2
+    assert conn.execute("PRAGMA user_version;").fetchone()[0] == USER_VERSION == 4
     conn.close()
     cp = migrated.get_checkpoint(run_id, "n", "cp_0")
     assert cp is not None
@@ -635,3 +639,74 @@ def test_e2e_batch_checkpoint_via_answers_and_stdin(tmp_path: Path) -> None:
     assert len(cps) == 1
     assert cps[0].answers == {"role": "ML", "skills": ["python", "go"], "note": "hello"}
     assert [q.id for q in cps[0].questions] == ["role", "skills", "note"]
+    [decision] = state_2.decisions
+    assert decision.questions == cps[0].questions
+    assert decision.answer == cps[0].answers and decision.source == "cli"
+    assert decision.outcome == "answered" and decision.occurrence_id == "interview.cp_0"
+
+
+def test_history_survives_workflow_and_python_edits_on_cache_hit(tmp_path: Path) -> None:
+    _create_e2e_pack(tmp_path)
+    op_path = tmp_path / "custom_packs/batch_pack/src/batch_pack/ops.py"
+    original = (ROOT / "builtin_packs/standard_io/src/standard_io/text.py").read_text(
+        encoding="utf-8"
+    )
+    op_path.write_text(original, encoding="utf-8")
+    wf = tmp_path / "labels.yaml"
+    wf.write_text(
+        """version: 1
+stages:
+  main:
+    title: Original stage
+    inputs: [{ref: $join.b, label: Original suffix}]
+    outputs: [{ref: $join.text, label: Original output}]
+nodes:
+  join: {op: 'batch_pack/ops:Concat', inputs: {a: hello}}
+""",
+        encoding="utf-8",
+    )
+    (tmp_path / ".env").write_text(
+        "PLYNX_TEST_HISTORY_SECRET=hidden-from-history\n", encoding="utf-8"
+    )
+    # The first run creates the pack lockfile, which becomes part of the cache key.
+    for _ in range(3):
+        result = _run_cli(tmp_path, "run", str(wf), stdin_text="\n")
+        assert result.returncode == 0, result.stderr
+    store = RunStore(tmp_path)
+    runs = [store.get_run_state(r.id) for r in store.list_runs()]
+    cached = next(r for r in runs if r and r.nodes["join"].cache_hit)
+    wf.write_text(wf.read_text().replace("Original", "Edited"), encoding="utf-8")
+    op_path.write_text(original.replace('b: str = " "', 'b: str = "CHANGED"'), encoding="utf-8")
+    app = create_app(tmp_path)
+
+    async def inspect() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            live = (await client.get("/workflows/labels.yaml/stage-fields")).json()
+            assert live[0]["inputs"][0]["default"] == "CHANGED"
+            assert live[0]["inputs"][0]["label"] == "Edited suffix"
+            response = await client.get(f"/runs/{cached.id}")
+            assert response.status_code == 200
+            state = response.json()
+            [decision] = state["decisions"]
+            assert decision["label"] == "Original stage"
+            assert decision["fields"][0]["label"] == "Original suffix"
+            assert decision["answer"] == {"join.b": " "} and decision["input_sources"] == {
+                "join.b": "default"
+            }
+            assert (
+                state["workflow_snapshot"]["stages"]["main"]["outputs"][0]["label"]
+                == "Original output"
+            )
+            values = {
+                (p["direction"], p["port"]): p["value"]["value"] for p in state["recorded_ports"]
+            }
+            assert values == {
+                ("input", "a"): "hello",
+                ("input", "b"): " ",
+                ("output", "text"): "hello ",
+            }
+            assert "hidden-from-history" not in response.text
+
+    asyncio.run(inspect())

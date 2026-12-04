@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
 
+import pytest
 from plynx.registry import OpRegistry, PackRegistry, discover_packs
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -193,3 +195,39 @@ def test_corrupted_cache_recovers_gracefully(tmp_path: Path) -> None:
     assert cache_file.is_file()
     # File is now valid JSON
     assert "schema" in cache_file.read_text(encoding="utf-8")
+
+
+def test_refresh_keeps_ops_visible_during_concurrent_reads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Concurrent readers must never see an empty or partial registry while refresh() runs."""
+    import plynx.registry.pack_registry as pack_registry_mod
+
+    pack_dir = tmp_path / "custom_packs" / "test_pack"
+    _create_mock_pack(pack_dir, "test_pack", ops={"op_a": OP_A_CODE})
+
+    reg = PackRegistry(workspace_root=tmp_path)
+    assert reg.get("test_pack/op_a:OpA") is not None
+
+    entered = threading.Event()
+    release = threading.Event()
+    real_discover = pack_registry_mod.discover_packs
+
+    def blocking_discover(*args: object, **kwargs: object) -> dict[str, Path]:
+        entered.set()
+        assert release.wait(timeout=5.0)
+        return real_discover(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(pack_registry_mod, "discover_packs", blocking_discover)
+
+    worker = threading.Thread(target=reg.refresh, kwargs={"force": True})
+    worker.start()
+    try:
+        assert entered.wait(timeout=5.0)
+        assert reg.get("test_pack/op_a:OpA") is not None
+        assert any(op.id == "test_pack/op_a:OpA" for op in reg.list_ops())
+    finally:
+        release.set()
+        worker.join(timeout=5.0)
+    assert not worker.is_alive()
+    assert reg.get("test_pack/op_a:OpA") is not None

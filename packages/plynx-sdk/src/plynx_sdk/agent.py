@@ -18,7 +18,8 @@ import types
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from fractions import Fraction
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import (
     TYPE_CHECKING,
@@ -135,6 +136,7 @@ def agent_context(
     node_dir: Path,
     workdir: Path | None = None,
     inputs_manifest: InputsManifest | None = None,
+    start_index: int = 0,
 ) -> Iterator[None]:
     """Bind ``node_dir`` and ``workdir`` for an ``AgentOp`` execution attempt."""
     resolved_node = node_dir.resolve()
@@ -144,7 +146,7 @@ def agent_context(
         node_dir=resolved_node,
         workdir=resolved_work,
         inputs_manifest=inputs_manifest,
-        turn_counter=0,
+        turn_counter=start_index,
     )
     token = _CURRENT_AGENT_STATE.set(state)
     try:
@@ -386,6 +388,10 @@ def generate_turn_schema(
                 "properties": {
                     "id": {"type": "string"},
                     "header": {"type": "string"},
+                    "repair_input": {
+                        "type": "string",
+                        "description": "Stage validator destination <pack>/<module>:<Op>.<input> for a repair value.",
+                    },
                     "question": {"type": "string"},
                     "options": {"type": "array", "items": {"type": "string"}},
                     "multi_select": {"type": "boolean"},
@@ -411,6 +417,15 @@ def generate_turn_schema(
                         'Mapping of new_node_id -> {"op": "<pack>/<mod>:<Op>", '
                         '"stage": "<stage_id>", "title": "...", "inputs": {"<port>": "$<up>.<out>"}}.'
                     ),
+                },
+                "retarget_stage_outputs": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {k: {"type": "string"} for k in ("stage", "from", "to")},
+                        "required": ["stage", "from", "to"],
+                        "additionalProperties": False,
+                    },
                 },
                 "rewire_inputs": {
                     "type": "object",
@@ -652,6 +667,12 @@ def _build_full_turn_prompt(
                 '(`{"reason": "...", "add_nodes": {"<new_id>": {"op": "<pack>/<mod>:<Op>", "stage": "<stage_id>", "inputs": {"<port>": "$<up>.<out>"}}}, '
                 '"rewire_inputs": {"<downstream_id>": {"<port>": "$<new_id>.<out>"}}}`) '
                 "if the workflow graph needs bounded repair (omit `outputs` when proposing a patch)."
+                " Bind known literals and compatible completed output refs. For a missing human "
+                "value, use needs_input before proposing. In a stage validator, set repair_input to "
+                "<pack>/<module>:<Op>.<port>. Bind the answer using the destination JSON type. "
+                "For files/directories use existing artifact refs. If a fresh upload is needed, "
+                "explain the limitation and stop before approval. When replacing a featured result "
+                "include retarget_stage_outputs with its stage, exact old ref (from), and new ref (to)."
                 f"\n  For `graph_patch.reason`: {_GRAPH_PATCH_REASON_GUIDANCE}"
                 if allow_graph_edits != GraphEditPolicy.FORBIDDEN
                 else ""
@@ -724,6 +745,38 @@ def load_agent_turns(node_dir: Path) -> AgentTurnsManifest:
 def save_agent_turns(node_dir: Path, manifest: AgentTurnsManifest) -> None:
     """Atomically write ``nodes/<node_id>/agent_turns.json``."""
     _atomic_write_text(node_dir / AGENT_TURNS_FILENAME, manifest.to_json())
+
+
+def _repair_answer_error(port: Mapping[str, Any], answer: AnswerValue) -> str | None:
+    kind = port["type"]
+    try:
+        value = json.loads(answer) if kind != "str" and isinstance(answer, str) else answer
+        if value is None and port.get("nullable"):
+            return None
+        types = {
+            "int": (int,),
+            "float": (float, int),
+            "bool": (bool,),
+            "str": (str,),
+            "json": (list, dict),
+        }
+        if type(value) not in types[kind]:
+            return f"Expected {kind}"
+        if port.get("options") is not None and value not in port["options"]:
+            return f"Choose one of {port['options']}"
+        if kind in ("int", "float"):
+            number = Fraction(str(value))
+            if port.get("min") is not None and number < Fraction(str(port["min"])):
+                return f"Minimum is {port['min']}"
+            if port.get("max") is not None and number > Fraction(str(port["max"])):
+                return f"Maximum is {port['max']}"
+            if port.get("step") and (number - Fraction(str(port.get("min") or 0))) % Fraction(
+                str(port["step"])
+            ):
+                return f"Expected increments of {port['step']}"
+    except ValueError:
+        return f"Expected {kind}"
+    return None
 
 
 class AgentOp(Op):
@@ -988,6 +1041,38 @@ class AgentOp(Op):
             )
         return record
 
+    def _ask_turn_questions(
+        self, questions: list[CheckpointQuestion], node_dir: Path
+    ) -> dict[str, AnswerValue]:
+        if not any(q.repair_input for q in questions):
+            return self.checkpoint_batch(questions)
+        stage_context = node_dir / STAGE_CONTEXT_FILENAME
+        if not stage_context.is_file():
+            raise ProtocolError("A repair_input question requires a stage validator context")
+        context = json.loads(stage_context.read_bytes())
+        ports = {
+            f"{op['id']}.{p['name']}": p for op in context["registered_ops"] for p in op["inputs"]
+        }
+        for q in questions:
+            if q.repair_input:
+                if q.repair_input not in ports:
+                    raise ProtocolError(f"Unknown repair input {q.repair_input}")
+                if ports[q.repair_input]["type"] in ("file", "directory"):
+                    raise ValueError(
+                        f"{q.repair_input}: fresh uploads are unavailable during repair. Bind an existing artifact reference."
+                    )
+        pending = questions
+        answers: dict[str, AnswerValue] = {}
+        while pending:
+            answers.update(self.checkpoint_batch(pending))
+            pending = [
+                replace(q, question=f"{q.question} ({q.repair_input}: {error})")
+                for q in questions
+                if q.repair_input
+                and (error := _repair_answer_error(ports[q.repair_input], answers[q.id]))
+            ]
+        return answers
+
     def run_agent(
         self,
         *,
@@ -1005,7 +1090,8 @@ class AgentOp(Op):
         """Run the multi-turn agent loop with 0-token checkpoint replay and output materialization."""
         node_dir, workdir, _ = _resolve_dirs()
         schema_target: type[Any] = output_schema if output_schema is not None else type(self)
-        turn_idx = 0
+        state = _CURRENT_AGENT_STATE.get()
+        turn_idx = state.turn_counter if state else 0
         prev_session_id: str | None = None
         latest_answers: dict[str, AnswerValue] | None = None
 
@@ -1033,7 +1119,7 @@ class AgentOp(Op):
                 raise RuntimeError(turn.error or "Agent turn failed")
 
             if turn.status == AgentTurnStatus.NEEDS_INPUT:
-                answers = self.checkpoint_batch(turn.questions)
+                answers = self._ask_turn_questions(turn.questions, node_dir)
                 if turn.user_answers != answers:
                     manifest = load_agent_turns(node_dir)
                     if turn_idx < len(manifest.turns):

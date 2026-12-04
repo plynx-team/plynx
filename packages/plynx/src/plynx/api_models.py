@@ -5,6 +5,7 @@ Single source of truth for REST/SSE contracts and generated TypeScript types (Ta
 
 from __future__ import annotations
 
+import json
 from enum import StrEnum
 from typing import Annotated, Any, Literal
 
@@ -14,6 +15,7 @@ from plynx_sdk.protocol import (
 from plynx_sdk.protocol import (
     AgentTurnStatus as AgentTurnStatus,
 )
+from plynx_sdk.protocol import CheckpointQuestion, validate_batch_answers
 from plynx_sdk.protocol import (
     GraphEditPolicy as GraphEditPolicy,
 )
@@ -50,6 +52,10 @@ class RunStatus(StrEnum):
     SUCCESS = "SUCCESS"
     FAILED = "FAILED"
     CANCELED = "CANCELED"
+
+
+InputReviewMode = Literal["missing", "review"]
+InputSource = Literal["cli", "api", "stage", "default"]
 
 
 class StageGateStatus(StrEnum):
@@ -115,6 +121,7 @@ class CheckpointQuestionState(BaseModel):
     options: list[str] = Field(default_factory=list)
     multi_select: bool = False
     allow_freeform: bool = True
+    repair_input: str | None = None
 
 
 def is_batch_checkpoint(questions: list[CheckpointQuestionState]) -> bool:
@@ -122,6 +129,14 @@ def is_batch_checkpoint(questions: list[CheckpointQuestionState]) -> bool:
     if not questions:
         return False
     return not (len(questions) == 1 and questions[0].id == SINGLE_QUESTION_ID)
+
+
+class StageOutputRetarget(BaseModel):
+    model_config = ConfigDict(extra="forbid", serialize_by_alias=True)
+
+    stage: str
+    from_ref: str = Field(alias="from")
+    to: str
 
 
 class GraphPatchModel(BaseModel):
@@ -132,6 +147,7 @@ class GraphPatchModel(BaseModel):
     reason: str
     add_nodes: dict[str, dict[str, Any]] = Field(default_factory=dict)
     rewire_inputs: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    retarget_stage_outputs: list[StageOutputRetarget] = Field(default_factory=list)
 
 
 class CheckpointState(BaseModel):
@@ -144,6 +160,7 @@ class CheckpointState(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid")
+    occurrence_id: str | None = None
 
     node_id: str
     checkpoint_id: str
@@ -157,6 +174,17 @@ class CheckpointState(BaseModel):
     created_at: float
     answered_at: float | None = None
 
+    def validate_answer(self, encoded: str) -> str | dict[str, str | list[str]]:
+        if is_batch_checkpoint(self.questions):
+            return validate_batch_answers(
+                [CheckpointQuestion(**q.model_dump()) for q in self.questions], json.loads(encoded)
+            )
+        if not encoded.strip() or (
+            self.options and not self.allow_freeform and encoded not in self.options
+        ):
+            raise ValueError("Expected a non-empty answer matching the checkpoint options")
+        return encoded
+
 
 class StageGateState(BaseModel):
     """State of a stage gate (input collection or post-stage approval)."""
@@ -165,6 +193,8 @@ class StageGateState(BaseModel):
 
     stage_id: str
     kind: StageGateKind = StageGateKind.APPROVAL
+    occurrence_id: str
+    fields: list[StageInputField] = Field(default_factory=list)
     status: StageGateStatus
     created_at: float
     decided_at: float | None = None
@@ -217,6 +247,39 @@ class WorkflowLayout(BaseModel):
     viewport: Viewport | None = None
 
 
+class DecisionOccurrence(BaseModel):
+    """Frozen request and its committed resolution in run-local arrival order."""
+
+    sequence: int
+    occurrence_id: str
+    kind: Literal["input", "approval", "checkpoint", "dag_changed"]
+    stage_id: str | None = None
+    node_id: str | None = None
+    checkpoint_id: str | None = None
+    label: str | None = None
+    fields: list[StageInputField] = Field(default_factory=list)
+    questions: list[CheckpointQuestionState] = Field(default_factory=list)
+    answer: Any = None
+    source: str | None = None
+    input_sources: dict[str, InputSource] = Field(default_factory=dict)
+    created_at: float
+    decided_at: float | None = None
+    outcome: Literal["open", "answered", "canceled", "superseded", "applied"] = "open"
+    historical_detail: Literal["recorded", "partial"] = "recorded"
+
+
+class RecordedPort(BaseModel):
+    """A submitted, materialized or produced port in the selected run."""
+
+    node_id: str
+    port: str
+    direction: Literal["input", "output"]
+    status: Literal[
+        "submitted", "consumed", "produced", "never_produced", "cleaned_up", "unavailable"
+    ]
+    value: Any = None
+
+
 class RunState(BaseModel):
     """Full state of a run returned by ``GET /runs/{id}``."""
 
@@ -226,6 +289,8 @@ class RunState(BaseModel):
     workflow_path: str
     workflow_sha256: str
     status: RunStatus
+    input_review_mode: InputReviewMode = "missing"
+    input_sources: dict[str, InputSource] = Field(default_factory=dict)
     run_inputs: dict[str, Any] = Field(default_factory=dict)
     owner_pid: int | None = None
     cancel_requested: bool = False
@@ -236,6 +301,8 @@ class RunState(BaseModel):
     error: str | None = None
     nodes: dict[str, NodeRunState] = Field(default_factory=dict)
     checkpoints: list[CheckpointState] = Field(default_factory=list)
+    decisions: list[DecisionOccurrence] = Field(default_factory=list)
+    recorded_ports: list[RecordedPort] = Field(default_factory=list)
     stage_gates: dict[str, StageGateState] = Field(default_factory=dict)
     workflow_snapshot: Workflow | None = None
     layout_snapshot: WorkflowLayout | None = None
@@ -275,6 +342,7 @@ class NodeCheckpointData(BaseModel):
     """Payload for ``node_checkpoint`` events."""
 
     model_config = ConfigDict(extra="forbid")
+    occurrence_id: str | None = None
 
     run_id: str
     node_id: str
@@ -290,6 +358,7 @@ class CheckpointResolvedData(BaseModel):
     """Payload for ``checkpoint_resolved`` events."""
 
     model_config = ConfigDict(extra="forbid")
+    occurrence_id: str | None = None
 
     run_id: str
     node_id: str
@@ -304,6 +373,8 @@ class StageApprovalData(BaseModel):
     run_id: str
     stage_id: str
     title: str
+    occurrence_id: str | None = None
+    fields: list[StageInputField] = Field(default_factory=list)
     kind: StageGateKind = StageGateKind.APPROVAL
 
 
@@ -314,6 +385,7 @@ class StageResolvedData(BaseModel):
 
     run_id: str
     stage_id: str
+    occurrence_id: str | None = None
     kind: StageGateKind = StageGateKind.APPROVAL
 
 
@@ -437,6 +509,7 @@ class InputPortSpec(BaseModel):
     min: int | float | None = None
     max: int | float | None = None
     step: int | float | None = None
+    nullable: bool = False
     required: bool = True
     default: Any = None
     description: str | None = None
@@ -514,6 +587,7 @@ class ValidationIssue(BaseModel):
 
     severity: Literal["error", "warning"]
     node_id: str | None = None
+    stage_id: str | None = None
     message: str
 
 
@@ -533,24 +607,40 @@ class ValidateWorkflowResponse(BaseModel):
     issues: list[ValidationIssue] = Field(default_factory=list)
 
 
-class WorkflowInputSpec(BaseModel):
+class WorkflowInputSpec(InputPortSpec):
     """Unbound run input returned by ``GET /workflows/{path}/inputs``."""
+
+    node_id: str
+    required: bool = Field()
+    stage_id: str
+
+
+class StageInputField(InputPortSpec):
+    """An editable stage input and its registry schema."""
+
+    ref: str
+    node_id: str
+    label: str
+    source: Literal["declared", "required"]
+
+
+class StageOutputField(OutputPortSpec):
+    """A featured stage output and its registry schema."""
+
+    ref: str
+    node_id: str
+    label: str
+    source: Literal["declared"] = "declared"
+
+
+class StageFields(BaseModel):
+    """Ordered stage fields returned by ``GET /workflows/{path}/stage-fields``."""
 
     model_config = ConfigDict(extra="forbid")
 
-    node_id: str
-    name: str
-    type: PortType
-    media: str | None = None
-    options: list[str | int] | None = None
-    suggestions: list[str] | None = None
-    min: int | float | None = None
-    max: int | float | None = None
-    step: int | float | None = None
-    required: bool
-    default: Any = None
-    description: str | None = None
     stage_id: str
+    inputs: list[StageInputField]
+    outputs: list[StageOutputField]
 
 
 class UploadResponse(BaseModel):
@@ -567,6 +657,9 @@ class CreateRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     workflow_path: str
+    input_review_mode: InputReviewMode = "missing"
+    reviewed_stage: str | None = None
+    occurrence_id: str | None = Field(default=None, min_length=1, max_length=128)
     inputs: dict[str, Any] = Field(default_factory=dict)
     no_cache: bool = False
     agent_provider: AgentProvider | None = None
@@ -638,6 +731,7 @@ class AnswerCheckpointRequest(BaseModel):
     """Request body for ``POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer``."""
 
     model_config = ConfigDict(extra="forbid")
+    occurrence_id: str | None = None
 
     answer: str | None = None
     answers: dict[str, str | list[str]] | None = None
@@ -648,7 +742,7 @@ class StageApproveRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    inputs: dict[str, Any] = Field(default_factory=dict)
+    occurrence_id: str
 
 
 class StageInputsRequest(BaseModel):
@@ -656,6 +750,7 @@ class StageInputsRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    occurrence_id: str
     inputs: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -715,6 +810,9 @@ class ApiErrorDetail(BaseModel):
 
     code: str
     message: str
+    fields: dict[str, str] | None = None
+    issues: list[ValidationIssue] | None = None
+    stage_fields: list[StageFields] | None = None
 
 
 class ApiErrorResponse(BaseModel):

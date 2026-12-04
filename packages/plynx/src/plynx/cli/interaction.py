@@ -22,12 +22,13 @@ from plynx_sdk.protocol import (
     CheckpointQuestion,
 )
 
-from plynx.api_models import WorkflowInputSpec
+from plynx.api_models import StageInputField
+from plynx.workflow.stage_inputs import field_error
 
 CheckpointPromptCallback = Callable[[str, str, CheckpointManifest], Awaitable[str | None]]
 StagePromptCallback = Callable[[str, str], Awaitable[bool]]
 StageInputsPromptCallback = Callable[
-    [str, str, list[WorkflowInputSpec]],
+    [str, str, list[StageInputField]],
     Awaitable[dict[str, Any] | None],
 ]
 _T = TypeVar("_T")
@@ -291,60 +292,68 @@ def make_terminal_stage_inputs_callback(
     *,
     input_stream: TextIO | None = None,
     prompt_lock: asyncio.Lock | None = None,
+    existing: dict[str, Any] | None = None,
+    workspace_root: Path | None = None,
 ) -> StageInputsPromptCallback:
-    """Return an async callback that prompts the user on the terminal for deferred stage inputs."""
+    """Review one stage and return only values explicitly entered by the user."""
     lock = prompt_lock if prompt_lock is not None else asyncio.Lock()
+    values = existing or {}
+    root = workspace_root or Path.cwd()
 
     async def _prompt(
-        stage_id: str,
-        title: str,
-        missing_inputs: list[WorkflowInputSpec],
+        stage_id: str, title: str, fields: list[StageInputField]
     ) -> dict[str, Any] | None:
         stream = input_stream if input_stream is not None else sys.stdin
         provided: dict[str, Any] = {}
         async with lock:
-            click.echo(f"\n[stage:{stage_id}] Stage '{title}' requires inputs:")
-            for spec in missing_inputs:
-                key = f"{spec.node_id}.{spec.name}"
+            click.echo(f"\n[stage:{stage_id}] Review inputs for {title}")
+            for field in fields:
+                options = f", choices {field.options}" if field.options else ""
+                bounds = f", range {field.min} to {field.max}" if field.min is not None else ""
+                click.echo(f"  {field.label} ({field.ref[1:]}): {field.type}{options}{bounds}")
+            click.echo(
+                "Enter keeps a displayed value. Use :empty for empty text or :null for null."
+            )
+            for spec in fields:
+                key = spec.ref[1:]
+                has_value = key in values or not spec.required
+                current = values.get(key, spec.default)
+                hint = f" [{json.dumps(current, ensure_ascii=False)}]" if has_value else ""
                 while True:
-                    click.echo(f"  {key} ({spec.type}): ", nl=False)
+                    click.echo(f"  {spec.label} ({key}, {spec.type}){hint}: ", nl=False)
                     sys.stdout.flush()
                     raw = await read_line_async(stream)
                     if raw is None:
                         return None
-                    val_str = raw.rstrip("\r\n")
-                    if spec.type == "str":
-                        provided[key] = val_str
-                        break
-                    trimmed = val_str.strip()
-                    if spec.type in ("file", "directory"):
-                        if not trimmed:
-                            click.echo(f"Please enter a non-empty {spec.type} path.", err=True)
+                    raw = raw.rstrip("\r\n")
+                    if raw == "" and has_value:
+                        error = field_error(spec, current, root)
+                        if error:
+                            click.echo(error, err=True)
                             continue
-                        provided[key] = trimmed
                         break
-                    try:
-                        parsed = json.loads(trimmed)
-                    except json.JSONDecodeError:
-                        click.echo(f"Invalid {spec.type} value: {trimmed!r}", err=True)
+                    value: Any
+                    if raw == ":null":
+                        value = None
+                    elif spec.type == "str":
+                        value = raw
+                        if raw == ":empty":
+                            value = ""
+                        elif raw.startswith("::"):
+                            value = raw[1:]
+                    elif spec.type in ("file", "directory"):
+                        value = raw
+                    else:
+                        try:
+                            value = json.loads(raw)
+                        except ValueError:
+                            click.echo(f"Invalid {spec.type} value", err=True)
+                            continue
+                    error = field_error(spec, value, root)
+                    if error:
+                        click.echo(error, err=True)
                         continue
-                    if spec.type == "int" and (
-                        isinstance(parsed, bool) or not isinstance(parsed, int)
-                    ):
-                        click.echo(f"Expected int, got {trimmed!r}", err=True)
-                        continue
-                    if spec.type == "float" and (
-                        isinstance(parsed, bool) or not isinstance(parsed, (int, float))
-                    ):
-                        click.echo(f"Expected float, got {trimmed!r}", err=True)
-                        continue
-                    if spec.type == "bool" and not isinstance(parsed, bool):
-                        click.echo(f"Expected bool (true/false), got {trimmed!r}", err=True)
-                        continue
-                    if spec.type == "json" and not isinstance(parsed, (dict, list)):
-                        click.echo(f"Expected JSON object or array, got {trimmed!r}", err=True)
-                        continue
-                    provided[key] = parsed
+                    provided[key] = value
                     break
         return provided
 

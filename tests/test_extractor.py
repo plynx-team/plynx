@@ -163,6 +163,7 @@ def test_extract_from_uninstalled_fixture_without_importing() -> None:
     # Optional
     assert inputs_by_name["opt_choice"] == InputPortSpec(
         name="opt_choice",
+        nullable=True,
         type="str",
         required=False,
         default=None,

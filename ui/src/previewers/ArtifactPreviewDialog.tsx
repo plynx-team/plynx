@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { FeatherIcon } from "../components/FeatherIcon";
 import { CsvPreviewer } from "./CsvPreviewer";
 import { ImagePreviewer } from "./ImagePreviewer";
@@ -104,6 +104,8 @@ export function ArtifactPreviewDialog({
   initialContent,
   onClose,
 }: ArtifactPreviewDialogProps) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
   const [content, setContent] = useState<string>(initialContent || "");
   const [loading, setLoading] = useState<boolean>(!initialContent);
   const [error, setError] = useState<string | null>(null);
@@ -117,6 +119,12 @@ export function ArtifactPreviewDialog({
   const effectiveKind =
     kind === "json" && unwrapped.isScalarPrimitive ? "text" : kind;
   const displayContent = unwrapped.text;
+
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current!;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
 
   useEffect(() => {
     if (isDirectUrl || initialContent !== undefined) {
@@ -153,13 +161,17 @@ export function ArtifactPreviewDialog({
   }, [url, isDirectUrl, initialContent]);
 
   return (
-    <div
-      role="dialog"
-      aria-modal="true"
+    <dialog
+      ref={dialogRef}
+      aria-labelledby={titleId}
+      onCancel={event => {
+        event.preventDefault();
+        onClose();
+      }}
       data-testid="artifact-preview-dialog"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+      className="artifact-preview"
     >
-      <div className="PreviewDialogWindow max-h-[90vh] w-full max-w-4xl">
+      <div className="PreviewDialogWindow max-h-[90vh]">
         {/* Dialog Header */}
         <div
           className="flex items-center justify-between px-4 py-2.5"
@@ -174,13 +186,13 @@ export function ArtifactPreviewDialog({
               size={15}
               style={{ color: "var(--color-primary)" }}
             />
-            <h2 className="text-sm font-bold">{title}</h2>
+            <h2 id={titleId} className="text-sm font-semibold [overflow-wrap:anywhere]">{title}</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close dialog"
-            className="p-1"
+            className="shrink-0 p-1"
             style={{ color: "var(--text-secondary)" }}
           >
             <FeatherIcon name="x" size={16} />
@@ -258,6 +270,6 @@ export function ArtifactPreviewDialog({
           )}
         </div>
       </div>
-    </div>
+    </dialog>
   );
 }

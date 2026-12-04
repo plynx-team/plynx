@@ -81,8 +81,17 @@ def test_stage_inputs_deferred_until_previous_stage_completes(tmp_path: Path) ->
         assert mid_state.nodes["s2_concat"].status == NodeStatus.PENDING
 
         # Now user provides the input for stage 2 and approves the gate
-        store.update_run_inputs(run_id, {"s2_concat.a": "hello_"})
-        assert store.approve_stage_gate(run_id, "process") is True
+        gate = mid_state.stage_gates["process"]
+        assert (
+            store.approve_stage_gate(
+                run_id,
+                "process",
+                kind=gate.kind,
+                occurrence_id=gate.occurrence_id,
+                inputs={"s2_concat.a": "hello_"},
+            )
+            is True
+        )
 
         final_state = await run_task
         assert final_state.status == RunStatus.SUCCESS
@@ -160,7 +169,10 @@ nodes:
             # 3. Submit inputs for stage 2 via POST /stages/{stage_id}/inputs
             inp_res = await client.post(
                 f"/runs/{run_id}/stages/stage2/inputs",
-                json={"inputs": {"n2.a": "hello_"}},
+                json={
+                    "occurrence_id": state["stage_gates"]["stage2"]["occurrence_id"],
+                    "inputs": {"n2.a": "hello_"},
+                },
             )
             assert inp_res.status_code == 200
 
@@ -178,3 +190,207 @@ nodes:
             assert success is True
 
     asyncio.run(_test())
+
+
+def test_reviewed_launch_and_atomic_later_form(tmp_path: Path) -> None:
+    """Exercise the browser contract with real uploaded bytes and real node processes."""
+    import httpx
+
+    path = tmp_path / "review.yaml"
+    path.write_text(
+        """\
+version: 1
+stages:
+  compose:
+    inputs: [{ref: $join.b, label: Suffix}]
+  inspect:
+    inputs: [{ref: $files.recursive}, {ref: $extract.json_file}]
+    outputs: [{ref: $read.text}]
+nodes:
+  join: {op: 'standard_io/text:Concat', stage: compose}
+  read: {op: 'standard_io/demo:ReadText', stage: inspect}
+  number: {op: 'standard_io/data:MathOp', stage: inspect}
+  files: {op: 'standard_io/files:ListDirectory', stage: inspect}
+  extract: {op: 'standard_io/data:JsonExtract', stage: inspect}
+  echo: {op: 'standard_io/demo:Echo', stage: inspect, inputs: {text: $join.text}}
+""",
+        encoding="utf-8",
+    )
+    (tmp_path / "folder").mkdir()
+    app = create_app(tmp_path)
+
+    async def scenario() -> None:
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client,
+        ):
+            desc = (await client.get("/workflows/review.yaml/stage-fields")).json()
+            doc = (await client.get("/workflows/review.yaml")).json()
+            assert (
+                await client.post("/workflows/stage-fields", json={"workflow": doc["workflow"]})
+            ).json() == desc
+            launch = {
+                "workflow_path": "review.yaml",
+                "input_review_mode": "review",
+                "reviewed_stage": "compose",
+                "occurrence_id": "launch-form-1",
+            }
+            bad = await client.post(
+                "/runs", json={**launch, "inputs": {"read.path": "foreign.txt"}}
+            )
+            assert bad.status_code == 422
+            assert set(bad.json()["error"]["fields"]) == {"join.a", "read.path"}
+            assert not app.state.server.store.list_runs()
+
+            launches = await asyncio.gather(
+                *(client.post("/runs", json={**launch, "inputs": {"join.a": ""}}) for _ in range(2))
+            )
+            assert sorted(resp.status_code for resp in launches) == [201, 201]
+            assert launches[0].json() == launches[1].json()
+            assert len(app.state.server.store.list_runs()) == 1
+            created = next(resp for resp in launches if resp.status_code == 201)
+            run_url = "/runs/" + created.json()["run_id"]
+            async with asyncio.timeout(10):
+                while True:
+                    state = (await client.get(run_url)).json()
+                    if state["status"] == "WAITING_FOR_USER":
+                        break
+                    await asyncio.sleep(0.02)
+            assert state["nodes"]["join"]["status"] == "SUCCESS"
+            assert state["nodes"]["read"]["attempt"] == 0
+            assert state["run_inputs"]["join.a"] == ""
+            assert state["input_sources"]["join.b"] == "default"
+            assert state["stage_gates"]["compose"]["status"] == "APPROVED"
+            assert state["stage_gates"]["compose"]["occurrence_id"] == "launch-form-1"
+            assert [d["outcome"] for d in state["decisions"]] == ["answered", "open"]
+            assert any(
+                p["status"] == "never_produced" and p["node_id"] == "read"
+                for p in state["recorded_ports"]
+            )
+            conflict = await client.post(
+                "/runs", json={**launch, "inputs": {"join.a": "different"}}
+            )
+            assert conflict.status_code == 409
+            gate = state["stage_gates"]["inspect"]
+            assert gate["fields"] == desc[1]["inputs"]
+            assert gate["kind"] == "input"
+            occurrence = {"occurrence_id": gate["occurrence_id"]}
+            endpoint = run_url + "/stages/inspect/inputs"
+            uploaded = await client.post(
+                "/uploads", files={"file": ("data.txt", b"hello", "text/plain")}
+            )
+            inputs = {
+                "read.path": uploaded.json()["path"],
+                "number.a": 0,
+                "files.directory": "folder",
+                "files.recursive": False,
+                "extract.json_file": None,
+            }
+            invalid = await client.post(
+                endpoint,
+                json={**occurrence, "inputs": {**inputs, "number.a": False, "echo.text": "wired"}},
+            )
+            assert invalid.status_code == 422
+            assert set(invalid.json()["error"]["fields"]) == {"number.a", "echo.text"}
+            unchanged = (await client.get(run_url)).json()
+            assert unchanged["run_inputs"] == state["run_inputs"]
+            assert unchanged["stage_gates"] == state["stage_gates"]
+            assert (tmp_path / inputs["read.path"]).read_bytes() == b"hello"
+
+            replies = await asyncio.gather(
+                *(client.post(endpoint, json={**occurrence, "inputs": inputs}) for _ in range(2))
+            )
+            assert sorted(r.status_code for r in replies) == [200, 200]
+            assert replies[0].json() == replies[1].json()
+            await asyncio.wait_for(asyncio.gather(*app.state.background_tasks), timeout=10)
+            final = (await client.get(run_url)).json()
+            assert final["status"] == "SUCCESS"
+            assert all(node["attempt"] == 1 for node in final["nodes"].values())
+            for key, value in inputs.items():
+                assert final["run_inputs"][key] == value
+                assert final["input_sources"][key] == "stage"
+
+            first, later = final["decisions"]
+            assert first["fields"] == desc[0]["inputs"]
+            assert first["answer"] == {"join.a": "", "join.b": " "}
+            assert later["outcome"] == "answered" and later["input_sources"]["read.path"] == "stage"
+            artifact = next(
+                p
+                for p in final["recorded_ports"]
+                if p["node_id"] == "read" and p["direction"] == "input" and p["port"] == "path"
+            )
+            assert artifact["status"] == "consumed"
+            from plynx.cas.blob_store import make_writable
+
+            digest = artifact["value"]["sha256"]
+            blob_path = tmp_path / ".plynx" / "cache" / "blobs" / digest[:2] / digest
+            make_writable(blob_path)
+            blob_path.unlink()
+            (tmp_path / inputs["read.path"]).unlink()
+            retry = await client.post(endpoint, json={**occurrence, "inputs": inputs})
+            assert retry.json() == replies[0].json() and retry.status_code == 200
+            after = (await client.get(run_url)).json()
+            assert after["decisions"] == final["decisions"]
+            assert {**artifact, "status": "cleaned_up"} in after["recorded_ports"]
+
+    asyncio.run(scenario())
+
+
+def test_stage_form_preserves_choices_bounds_and_nullable_required(tmp_path: Path) -> None:
+    import pytest
+    from plynx.api_models import StageInputField
+    from plynx.workflow.stage_inputs import StageInputError, resolve_stage_inputs
+
+    number = StageInputField(
+        ref="$n.count",
+        node_id="n",
+        name="count",
+        label="Count",
+        source="required",
+        type="int",
+        min=0,
+        max=12,
+        step=2,
+        nullable=True,
+    )
+    choice = StageInputField(
+        ref="$n.mode",
+        node_id="n",
+        name="mode",
+        label="Mode",
+        source="declared",
+        type="str",
+        options=["a", "b"],
+        default="a",
+        required=False,
+    )
+    for bad in ({"n.count": False, "n.mode": ""}, {"n.count": 13}, {"n.count": 3}, {}):
+        with pytest.raises(StageInputError) as exc:
+            resolve_stage_inputs([number, choice], bad, {}, tmp_path, source="stage")
+        assert "n.count" in exc.value.fields
+
+    values, sources = resolve_stage_inputs(
+        [number, choice], {"n.count": None}, {}, tmp_path, source="stage"
+    )
+    assert values == {"n.count": None, "n.mode": "a"}
+    assert sources == {"n.count": "stage", "n.mode": "default"}
+
+
+def test_exposing_nullable_default_keeps_cache_key(tmp_path: Path) -> None:
+    from plynx.engine import LocalExecutor
+    from plynx.workflow.models import parse_workflow_yaml
+
+    scheduler = Scheduler(RunStore(tmp_path), LocalExecutor(tmp_path))
+    nodes = "nodes:\n  read: {op: 'standard_io/data:JsonExtract'}\n"
+    original = parse_workflow_yaml("version: 1\n" + nodes)
+    exposed = parse_workflow_yaml(
+        "version: 1\nstages:\n  main: {inputs: [{ref: $read.json_file}]}\n" + nodes
+    )
+    assert asyncio.run(scheduler.run(original)).status == RunStatus.SUCCESS
+    run = asyncio.run(scheduler.run(exposed))
+    assert run.status == RunStatus.SUCCESS
+    assert run.run_inputs["read.json_file"] is None
+    assert run.input_sources["read.json_file"] == "default"
+    assert run.nodes["read"].cache_hit

@@ -26,6 +26,7 @@ export interface PortInputProps {
   onChange: (value: unknown, rawText?: string) => void;
   /** HTML id for label association. */
   id?: string;
+  labelledBy?: string;
   testId?: string;
   /** Compact inline styling (e.g., inside graph nodes). */
   compact?: boolean;
@@ -35,6 +36,8 @@ export interface PortInputProps {
   allowListEditor?: boolean;
   /** Show drag-and-drop upload zone for file inputs (used in run/stage forms). */
   fileDropZone?: boolean;
+  onUploadChange?: (delta: number) => void;
+  onUploadError?: (message: string) => void;
 }
 
 function getFileAccept(media?: string | null): string | undefined {
@@ -60,11 +63,14 @@ export function PortInput({
   readOnly = false,
   onChange,
   id,
+  labelledBy,
   testId,
   compact = false,
   showPresets = !compact,
   allowListEditor = !compact,
   fileDropZone = false,
+  onUploadChange,
+  onUploadError,
 }: PortInputProps) {
   const effectiveTestId = testId ?? `port-input-${port.name}`;
   const [multiline, setMultiline] = useState<boolean>(
@@ -114,24 +120,30 @@ export function PortInput({
   const handleUpload = async (file: File) => {
     try {
       setUploading(true);
+      onUploadChange?.(1);
       setUploadError(null);
+      onUploadError?.("");
       setUploadedFileName(file.name);
       const res = await uploadFile(file);
       onChange(res.path, res.path);
     } catch (err: unknown) {
-      setUploadError(err instanceof Error ? err.message : String(err));
+      const message = err instanceof Error ? err.message : String(err);
+      if (onUploadError) onUploadError(message);
+      else setUploadError(message);
     } finally {
       setUploading(false);
+      onUploadChange?.(-1);
     }
   };
 
   // 1. Strict Literal[...] / Enum options -> dropdown (+ optional presets), NO custom value option
   if (port.options && port.options.length > 0) {
-    const currentStr =
-      value !== undefined && value !== null ? String(value) : "";
-    const isUnknownLegacyValue =
-      currentStr !== "" &&
-      !port.options.some((opt) => String(opt) === currentStr);
+    const options = port.options;
+    const optionValues = options.map(String);
+    let unset = "";
+    while (optionValues.includes(unset)) unset += " ";
+    const selection = value == null ? unset : String(value);
+    const isUnknownLegacyValue = value != null && !optionValues.includes(selection);
 
     return (
       <div className={compact ? "w-full" : "space-y-1.5"}>
@@ -139,34 +151,33 @@ export function PortInput({
           id={id}
           data-testid={effectiveTestId}
           disabled={readOnly}
-          value={currentStr}
+          value={selection}
           onChange={(e) => {
             const raw = e.target.value;
-            if (raw === "") {
+            if (raw === unset) {
               onChange(undefined, "");
               return;
             }
-            const matched = port.options?.find((opt) => String(opt) === raw);
-            const nextVal = matched !== undefined ? matched : raw;
+            const nextVal = options[optionValues.indexOf(raw)] ?? raw;
             onChange(nextVal, String(nextVal));
           }}
           className={
             compact ? "comfy-widget-select" : "w-full px-1.5 py-1 text-xs"
           }
         >
-          <option value="">
+          <option value={unset}>
             {port.default !== null && port.default !== undefined
-              ? `(default: ${String(port.default)})`
+              ? `(default: ${port.default === "" ? "empty text" : String(port.default)})`
               : "-- select --"}
           </option>
-          {port.options.map((opt) => (
-            <option key={String(opt)} value={String(opt)}>
-              {String(opt)}
+          {options.map((opt) => (
+            <option key={JSON.stringify(opt)} value={String(opt)}>
+              {opt === "" ? "Empty text" : String(opt)}
             </option>
           ))}
           {isUnknownLegacyValue && (
-            <option value={currentStr} disabled>
-              {currentStr} (invalid)
+            <option value={selection} disabled>
+              {String(value)} (invalid)
             </option>
           )}
         </select>
@@ -179,9 +190,9 @@ export function PortInput({
             >
               Presets:
             </span>
-            {port.options.map((opt) => (
+            {options.map((opt) => (
               <button
-                key={String(opt)}
+                key={JSON.stringify(opt)}
                 type="button"
                 disabled={readOnly}
                 data-testid={`${effectiveTestId}-preset-${String(opt)}`}
@@ -189,17 +200,17 @@ export function PortInput({
                 className="px-1.5 py-0.5 text-[10px] rounded border hover:bg-white/10"
                 style={{
                   borderColor:
-                    String(opt) === currentStr
+                    String(opt) === selection
                       ? "var(--color-primary)"
                       : "var(--border-subtle)",
                   color:
-                    String(opt) === currentStr
+                    String(opt) === selection
                       ? "var(--color-primary)"
                       : "inherit",
                 }}
                 title={`Quick-fill preset: ${String(opt)}`}
               >
-                {String(opt)}
+                {opt === "" ? "Empty text" : String(opt)}
               </button>
             ))}
           </div>
@@ -244,7 +255,7 @@ export function PortInput({
           onChange={(e) => onChange(e.target.checked, String(e.target.checked))}
           className="h-3.5 w-3.5"
         />
-        <span className="font-mono text-xs">{checked ? "true" : "false"}</span>
+        <span className="text-xs">{checked ? "true" : "false"}</span>
       </label>
     );
   }
@@ -289,6 +300,8 @@ export function PortInput({
             <input
               data-testid={`${effectiveTestId}-slider`}
               type="range"
+              aria-labelledby={labelledBy}
+              aria-label={labelledBy ? undefined : port.name}
               disabled={readOnly}
               min={port.min ?? undefined}
               max={port.max ?? undefined}
@@ -327,26 +340,20 @@ export function PortInput({
     return (
       <div className="space-y-1">
         {hasBounds && (
-          <div className="flex items-center gap-1.5">
-            <input
-              data-testid={`${effectiveTestId}-slider`}
-              type="range"
-              disabled={readOnly}
-              min={port.min ?? undefined}
-              max={port.max ?? undefined}
-              step={step}
-              value={sliderVal}
-              onChange={(e) => handleNumericInput(e.target.value)}
-              className="flex-1"
-              style={{ accentColor: "var(--color-primary)" }}
-            />
-            <span
-              className="w-10 text-right font-mono text-[11px]"
-              style={{ color: "var(--text-secondary)" }}
-            >
-              {sliderVal}
-            </span>
-          </div>
+          <input
+            data-testid={`${effectiveTestId}-slider`}
+            type="range"
+            aria-labelledby={labelledBy}
+            aria-label={labelledBy ? undefined : port.name}
+            disabled={readOnly}
+            min={port.min ?? undefined}
+            max={port.max ?? undefined}
+            step={step}
+            value={sliderVal}
+            onChange={(e) => handleNumericInput(e.target.value)}
+            className="block w-full"
+            style={{ accentColor: "var(--color-primary)" }}
+          />
         )}
         <input
           id={id}
@@ -365,7 +372,7 @@ export function PortInput({
           }
           value={displayVal}
           onChange={(e) => handleNumericInput(e.target.value)}
-          className="w-full px-2 py-1 font-mono text-xs"
+          className="w-full px-2 py-1 text-xs"
         />
       </div>
     );
@@ -553,7 +560,7 @@ export function PortInput({
       return (
         <div className="space-y-1.5">
           <div
-            className="relative flex flex-col items-center justify-center rounded border-2 border-dashed p-3 text-center transition-colors"
+            className="stage-file-picker relative flex flex-col items-center justify-center rounded border border-dashed p-3 text-center"
             style={{
               borderColor: "var(--border-default)",
               backgroundColor: "var(--bg-app)",
@@ -589,19 +596,13 @@ export function PortInput({
               <span className="text-xs" style={{ color: "var(--color-primary)" }}>
                 Uploading {uploadedFileName}...
               </span>
-            ) : uploadedFileName && strVal ? (
+            ) : strVal.startsWith(".plynx/uploads/") ? (
               <div
-                className="flex items-center gap-1.5 text-xs"
+                className="flex max-w-full items-center gap-1.5 text-xs"
                 style={{ color: "var(--color-status-success)" }}
               >
-                <FeatherIcon name="check-circle" size={14} />
-                <span>Uploaded: {uploadedFileName}</span>
-                <span
-                  className="font-mono text-[10px]"
-                  style={{ color: "var(--text-tertiary)" }}
-                >
-                  ({strVal})
-                </span>
+                <FeatherIcon name="check-circle" size={14} className="shrink-0" />
+                <span className="[overflow-wrap:anywhere]">Uploaded: {strVal.split("/").pop()}</span>
               </div>
             ) : (
               <div

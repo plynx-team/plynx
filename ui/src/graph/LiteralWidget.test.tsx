@@ -20,6 +20,7 @@ describe("LiteralWidget / PortInput component", () => {
       min: null,
       max: null,
       step: null,
+      nullable: false,
       required: false,
       default: "I - V - vi - IV",
     };
@@ -60,6 +61,7 @@ describe("LiteralWidget / PortInput component", () => {
       min: null,
       max: null,
       step: null,
+      nullable: false,
       required: false,
       default: null,
     };
@@ -87,6 +89,7 @@ describe("LiteralWidget / PortInput component", () => {
       min: null,
       max: null,
       step: null,
+      nullable: false,
       required: false,
       default: [],
     };
@@ -140,6 +143,7 @@ describe("LiteralWidget / PortInput component", () => {
       min: null,
       max: null,
       step: null,
+      nullable: false,
       required: false,
       default: null,
     };
@@ -172,6 +176,7 @@ describe("LiteralWidget / PortInput component", () => {
       min: null,
       max: null,
       step: null,
+      nullable: false,
       required: false,
       default: "",
     };

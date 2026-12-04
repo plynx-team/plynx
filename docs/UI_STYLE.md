@@ -5,7 +5,7 @@ Visual, interaction, and styling invariants for `ui/`.
 ## 1. Design Tokens & Theme
 
 - **Tokens**: Defined in `ui/src/index.css`. Photoshop-inspired neutral dark gray (`--bg-app: #1e1e1e`, `--bg-canvas: #232323`, `--bg-panel: #2b2b2b`) and blue accents (`--color-primary: #2680eb`). Never use default Tailwind `slate-*` or `emerald-*`.
-- **Typography**: Sans-serif (`var(--font-sans)`, Source Sans Pro / system fallback) for general UI; Monospace (`var(--font-mono)`, IBM Plex Mono) for technical IDs, run IDs, and code.
+- Use the system sans stack (`var(--font-sans)`) for labels and values. Use the system monospace stack (`var(--font-mono)`) for IDs, paths, and code.
 - **Scrollbars**: Custom 8px rounded scrollbars styled with `var(--bg-app)` and `var(--border-default)`.
 
 ## 2. Icons & Assets
@@ -26,22 +26,28 @@ Visual, interaction, and styling invariants for `ui/`.
   - *Operations* (`.hub-panel`): Search input, stage selector, and draggable operation cards. Collapses automatically in Run Inspection mode.
 - **Center Workspace**:
   - *Editor Mode*: Clean blueprint canvas (`var(--bg-canvas)`), neutral headers, draggable nodes.
-  - *Run Inspection Mode*: Read-only snapshot overlay with inset status border, HUD banner (`Inspecting Run #<id>`), run diffs (`NOT IN RUN`, `DIFF`), and collapsible logs drawer.
+  - *Run Inspection Mode*: Read-only snapshot overlay with inset status border, HUD banner (`Inspecting Run #<id>`), run diffs (`NOT IN RUN`, `DIFF`), and a collapsible logs drawer in Stepper and Graph. Read-only port values show the selected run’s submission or execution record, including cache hits. A missing record displays as unavailable. Cleaned-up artifacts retain their digest and have no preview action.
 - **Right Dock (300px, `.PropertiesBar`)**:
-  - Workflow properties when nothing is selected; selected node properties (title, op ID, markdown docs, input controls, output links, and inline artifact previews) when a node is selected.
+  - The editor shows workflow, stage or node properties. Graph run inspection uses the stage selected on the canvas or in the **Stage** selector. Selecting an Op shows its stage and exposes Op properties under **Technical details**.
 
 ## 5. Graph Canvas & Node Cards
 
 - **Canvas**: React Flow with `#232323` background, `#383838` grid dots, subtle dashed stage group frames (`StageGroupNode`), and bottom-left watermark.
 - **Node Cards (`.flow-node`)**: 240px wide, rounded corners (10px), status-tinted Blender-style header with status icon, rotating border glow animation when `RUNNING`, socket zone (type-colored circular handle dots), and pill widget zone for unwired inputs.
 
-## 6. Stepper View, Checkpoints & Gates
+## 6. Stepper Stage Cards
 
-- **Stepper**: Scrollable stages with progress bar, completion counts, and status-highlighted node rows.
-- **Stage validator** has a soft cyan pulse while running in Graph and Stepper. Reduced-motion settings keep the cyan outline static.
-- **Prompts**: Checkpoint and Stage Approval cards with distinct left accent borders, clear question text, and action buttons.
+- Use one vertically stacked panel per stage with a subtle border and a semibold title. The editor shows a single muted **Draft** status. The cards start with the read-only **Inputs** preview and keep **Technical details** collapsed by default.
+- Keep **Needs your attention**, **Inputs**, **Outputs**, and **Technical details** in that order when present. Use the same label and value columns for inputs and outputs. Stack the label above its value when the rows have less than `32rem` of available width. Wrap long labels and values within their columns. Put inline media in the value column and **Preview** and **Download** below it. Limit image height to `10rem` and keep its aspect ratio.
+- During a run, Stepper stage headers show the title, text status, blocker, completed count and running count. Stages needing attention open automatically. Each card can stay open while another is inspected. **Technical details** groups **Operations**, **Activity** and configured **Stage settings**. Selecting an operation opens **Inputs** in the properties dock, or below its list in a narrow pane. The inspector also offers **Outputs**. Selecting a run operation in either view opens its logs in the bottom pane. **View failure logs** opens the failed operation on stderr.
+- Stepper cards and Graph properties share **Needs your attention**. Requests follow durable arrival order. Independent requests can be answered in any order. Each batch stays together. Input review appears in **Inputs** with **Start stage** as the primary action. End-of-stage approval uses **Approve & Continue**. Keep unsubmitted values and uploads across view and stage changes.
+- Stage forms preserve the authored field order and labels, with the port name as the fallback. Include the node ID when input labels repeat. Append unlisted required fields in descriptor order. Use a text field, select, checkbox, or file picker for the corresponding port. Give bounded numbers a slider and an exact entry. Show submitted values as regular-weight text and name whitespace-only values, such as **1 space**.
+- Show available featured results in declaration order, or the first produced operation output if none are featured. Show text excerpts, thumbnails, and audio controls inline. Use the filename for other files. **View all outputs** expands the remaining recorded outputs. Graph sockets identify the same exposed inputs and featured outputs. The Graph stage selector includes implicit `main` even when the canvas has no frame for it.
+- **Activity** shows warnings, reports and decisions with links to their operations. The live approval shows the reason and expandable input bindings, additions, rewires and output retargets. Graph keeps resolved requests under **History**. A successful repair adds a separate **Change applied** entry. Historical proposal diffs are deferred.
+- Stage port declarations are authored in YAML. Validate the draft before launch so Graph edits that break a declaration report a validation error. Use labeled controls, the blue primary action, Feather icons, and text status alongside status colors. Give keyboard focus a visible outline. The stage validator has a soft cyan pulse while running. Reduced-motion settings keep the outline static.
+- Use contextual operation properties and keep authored controls and results inside their owning stage. [Photoshop workspace](https://helpx.adobe.com/photoshop/desktop/get-started/learn-the-basics/workspace-overview.html) · [ComfyUI App Mode](https://docs.comfy.org/interface/app-mode)
 
 ## 7. List Pages & Modals
 
 - **List Pages (`/workflows`, `/runs`)**: Search bar, table headers, monospace run IDs/paths, and status badges.
-- **Preview Modal (`ArtifactPreviewDialog`)**: Dark panel with note banner, download button, and monospace preview content.
+- The artifact preview opens as a modal with a filename and a download action. Close it with the close button or Escape to return focus to **Preview**.

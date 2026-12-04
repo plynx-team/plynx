@@ -60,11 +60,13 @@ plynx run \
   workflows/parametrized.yaml
 ```
 
-If an unbound input is omitted in interactive mode, PLynx prompts for it in the terminal (or in the Web UI before/during the stage). In `--non-interactive` mode, missing inputs pause the run with exit code `2`.
+The browser and interactive CLI review the stage's declared inputs and unbound required ports together. At launch, review the first stage. Later forms appear when their stage is ready. Unattended CLI runs use supplied values and Python defaults, and exit with code `2` if an input, approval or checkpoint still needs an answer. The API defaults to the same missing-input policy. Set `input_review_mode: "review"` on launch to review editable fields in each stage. [Run API](../PROTOCOL.md#10-rest-api)
 
 ## 3. Stages and Approval Gates
 
 Group nodes into ordered stages using the top-level `stages:` mapping and assign each node via `stage: <stage_id>`. Edges must stay within the same stage or point to a later stage.
+
+Use stage `inputs` and `outputs` lists to expose unbound inputs and feature results. Each entry uses `ref: $node.port` for a port in the same stage and an optional `label`. The workflow's `stage-fields` API describes these ports using their Python schemas and defaults. The [quickstart](../../README.md#quickstart) exposes **Suffix** and **Ending** across two stages and features the draft and final messages. Label inputs with what the operator should supply and feature results the operator needs to check or use. Required unbound ports appear after the declared fields. Keep wiring on node inputs and edit stage declarations in YAML. Existing workflows can omit stage port declarations and still collect required inputs and list their outputs.
 
 Set `require_approval: true` on a stage to pause the run after all nodes in that stage succeed, before any later stage begins:
 
@@ -95,7 +97,7 @@ Resolving a stage approval gate:
 
 - **CLI (interactive)**: `plynx run` and `plynx resume` prompt in the terminal to approve or cancel when the stage finishes.
 - **CLI (non-interactive / CI)**: `plynx run --non-interactive` exits with code `2` (`WAITING_FOR_USER`).
-- **Web UI / REST**: Click **Approve & Continue** in the Stepper view, or call `POST /api/v1/runs/{run_id}/stages/{stage_id}/approve`.
+- **Web UI / REST**: Click **Approve & Continue** under **Needs your attention** in the Stepper card or Graph properties, or call `POST /api/v1/runs/{run_id}/stages/{stage_id}/approve` with the open approval's `occurrence_id`.
 
 ## 4. Validating and Running
 
@@ -105,7 +107,7 @@ Always validate statically before running:
 plynx validate workflows/greet.yaml
 ```
 
-Static validation checks YAML schema, DAG cycles, op existence, port wiring, type/media compatibility, stage ordering, unguarded `SideEffect.WRITE` nodes (emitting a warning if no `require_approval: true` gate precedes an external write), and missing `uv.lock` files.
+Static validation checks YAML schema, DAG cycles, op existence, port wiring, type/media compatibility, stage ordering and port declarations, unguarded `SideEffect.WRITE` nodes (emitting a warning if no `require_approval: true` gate precedes an external write), and missing `uv.lock` files.
 
 Run, inspect, and view in the UI:
 
@@ -126,3 +128,16 @@ plynx runs <run_id>
 # Launch local Web UI (http://127.0.0.1:8080)
 plynx ui
 ```
+
+
+## 5. Previewing Inputs and Inspecting a Run
+
+In the editor, open Stepper to preview each stage’s **Inputs** with Python defaults. The preview follows the current draft, including unsaved edits, and flags validation errors on affected stages. Click **Run Workflow** to edit the first stage’s values and choose whether to force a re-run. The browser asks for later stage values when those stages are ready.
+
+In Stepper, the stage needing attention opens on its own. Stages with ready results also open automatically. **Inputs** shows values as text after submission, including whitespace labels such as **1 space**. **Outputs** shows featured results in declaration order and displays text, image, and supported audio previews inline. Use **Preview** for the full artifact and **Download** to save it. Press Escape or close the preview to return focus to its button. If a stage has no featured outputs, the first available operation output appears on the card. Expand **View all outputs** for the rest.
+
+Both sections use the same columns. In a narrow pane, each label appears above its value. In Graph, choose the stage in the properties bar or select one of its operations. The run ID stays visible across views. Unsubmitted answers and uploads stay with the open request while you inspect that run.
+
+Expand **Technical details** in a Stepper card. Select an operation or its validator under **Operations** to open its properties. The inspector opens beside the cards, or below the operation list in a narrow workspace. **Inputs** shows bindings in a draft and recorded values and known sources in a run. **Outputs** lists the operation’s ports. Selecting a run operation in Stepper or Graph also opens its stdout and stderr in the bottom pane, with attempt separators. **View failure logs** opens stderr directly.
+
+**Activity** shows warnings, validator reports and decisions. Follow an operation link to inspect the producer. Previous answers and approvals appear in request arrival order. **Stage settings** shows configured approval and validator policies. In Graph, expand **History** in the stage properties to review the recorded decisions.

@@ -587,6 +587,12 @@ nodes:
             assert ans_resp.status_code == 200
             assert ans_resp.json()["status"] == "ok"
 
+            retry = await client.post(
+                f"/runs/{cp_run_id}/checkpoints/pick/cp_0/answer",
+                json={"answer": "foo", "occurrence_id": cps[0]["occurrence_id"]},
+            )
+            assert retry.status_code == 200 and retry.json() == ans_resp.json()
+
             # Double-answer returns 409 conflict
             double_resp = await client.post(
                 f"/runs/{cp_run_id}/checkpoints/pick/cp_0/answer",
@@ -626,14 +632,20 @@ nodes:
             assert found_gate, "Stage gate s1 was not WAITING in time"
 
             # Approve stage gate
-            app_resp = await client.post(f"/runs/{staged_run_id}/stages/s1/approve")
+            app_resp = await client.post(
+                f"/runs/{staged_run_id}/stages/s1/approve",
+                json={"occurrence_id": gates["s1"]["occurrence_id"]},
+            )
             assert app_resp.status_code == 200
             assert app_resp.json()["status"] == "ok"
 
-            # Double-approve returns 409 conflict
-            double_app_resp = await client.post(f"/runs/{staged_run_id}/stages/s1/approve")
-            assert double_app_resp.status_code == 409
-            assert double_app_resp.json()["error"]["code"] == "stage_gate_already_approved"
+            # An identical approval returns its original receipt
+            double_app_resp = await client.post(
+                f"/runs/{staged_run_id}/stages/s1/approve",
+                json={"occurrence_id": gates["s1"]["occurrence_id"]},
+            )
+            assert double_app_resp.status_code == 200
+            assert double_app_resp.json() == app_resp.json()
 
             # Wait for staged run to finish successfully
             deadline = time.monotonic() + 10.0
@@ -1712,3 +1724,71 @@ def test_list_runs_pagination_and_workflow_path_filter(tmp_path: Path) -> None:
             assert set(collected) == set(wf_a_ids)
 
     asyncio.run(_test())
+
+
+def test_review_mode_prompts_with_supplied_inputs_and_missing_mode_uses_defaults(
+    tmp_path: Path,
+) -> None:
+    workflows = tmp_path / "workflows"
+    workflows.mkdir()
+    example = Path(__file__).resolve().parents[1] / "examples" / "workflows" / "stage_example.yaml"
+    shutil.copyfile(example, workflows / example.name)
+    workflow_path = f"workflows/{example.name}"
+    app = create_app(tmp_path)
+
+    async def scenario() -> None:
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client,
+        ):
+            descriptors = await client.get(f"/api/v1/workflows/{workflow_path}/stage-fields")
+            assert descriptors.status_code == 200
+            compose, finish = descriptors.json()
+            assert [field["label"] for field in compose["inputs"]] == ["Suffix", "a"]
+            assert compose["inputs"][0]["default"] == " "
+            assert [field["label"] for field in finish["outputs"]] == ["Message"]
+
+            for mode in ({}, {"input_review_mode": "review"}):
+                launch = await client.post(
+                    "/api/v1/runs",
+                    json={"workflow_path": workflow_path, "inputs": {"join.a": "Hello"}, **mode},
+                )
+                assert launch.status_code == 201
+                path = "/api/v1/runs/" + launch.json()["run_id"]
+                if mode:
+                    for stage in (compose, finish):
+                        stage_id = stage["stage_id"]
+                        async with asyncio.timeout(10):
+                            while True:
+                                run = (await client.get(path)).json()
+                                gate = run["stage_gates"].get(stage_id)
+                                if gate is not None:
+                                    break
+                                await asyncio.sleep(0.02)
+                        assert gate["fields"] == stage["inputs"]
+                        answer = await client.post(
+                            f"{path}/stages/{stage_id}/inputs",
+                            json={"occurrence_id": gate["occurrence_id"], "inputs": {}},
+                        )
+                        assert answer.status_code == 200
+                await asyncio.wait_for(asyncio.gather(*app.state.background_tasks), timeout=10)
+                final = (await client.get(path)).json()
+                assert final["status"] == "SUCCESS"
+                assert final["input_review_mode"] == mode.get("input_review_mode", "missing")
+                assert bool(final["stage_gates"]) == bool(mode)
+                assert final["run_inputs"] == {"join.a": "Hello", "join.b": " ", "end.b": " "}
+                assert final["input_sources"] == {
+                    "join.a": "api",
+                    "join.b": "default",
+                    "end.b": "default",
+                }
+                (result,) = [
+                    port
+                    for port in final["recorded_ports"]
+                    if port["node_id"] == "end" and port["direction"] == "output"
+                ]
+                assert result["value"] == {"kind": "scalar", "value": "Hello  "}
+
+    asyncio.run(scenario())

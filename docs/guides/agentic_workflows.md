@@ -123,6 +123,14 @@ nodes:
       source: $source_text.text
 ```
 
+### Collecting repair inputs
+
+Inspect `completed_output_refs` and the registry in `stage_context.json`. Wire a compatible completed output when available. For a missing scalar or choice, ask within the validator stage using `needs_input` and set the question's `repair_input` to the destination Op and port, for example `standard_io/text:Concat.b`. After checkpoint replay, use the accepted answer as a typed literal. For a file or directory, wire a compatible completed output or bind an existing artifact ref. The validator checks the answer against the destination port and asks again with a field error if it is invalid. Ordinary stage input forms accept file uploads and paths to existing directories. In this release, bind repair artifacts directly in the patch. If the repair needs a fresh upload, explain the limit before proposing a patch.
+
+When a fallback becomes the featured result, include `retarget_stage_outputs` in the proposal with the stage ID, the exact old featured ref and an active compatible output ref in the same stage. The label and position carry over. Rewire downstream consumers explicitly in the same proposal. The operator sees the original decision and a separate application receipt in the run history. [Patch format](../PROTOCOL.md#graph_patchjson-agentop--stagevalidatorop-writes-inside-nodesnode_id)
+
+In Stepper, open **Technical details → Activity** on the validator’s stage to read its report. **Repair approved** records the answer and **Change applied** records the successful application. Select the operation on either entry to inspect it. Graph shows the same records in **History**.
+
 ## 5. Offline Testing with `provider: mock`
 
 For CI or fast local testing without calling external LLMs, set `--agent-provider mock` and supply scripted JSON envelopes via `PLYNX_MOCK_AGENT_RESPONSES` (either an inline JSON string or a path to a JSON file):

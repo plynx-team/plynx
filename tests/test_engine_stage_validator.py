@@ -9,15 +9,21 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import subprocess
+import sys
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
+import httpx
 import pytest
 from click.testing import CliRunner
-from plynx.api_models import NodeStatus, RunStatus
+from plynx.api_models import NodeStatus, RunState, RunStatus
 from plynx.cli import main as cli_main
 from plynx.registry import PackRegistry
-from plynx.store import RunStore
+from plynx.store import RunStore, atomic_write_text
 from plynx.workflow.models import (
     NodeSpec,
     Workflow,
@@ -25,6 +31,7 @@ from plynx.workflow.models import (
     stage_validator_node_id,
 )
 from plynx.workflow.mutation import (
+    SnapshotMutationResult,
     prepare_and_validate_patch,
     validate_snapshot_mutation,
 )
@@ -805,6 +812,7 @@ def test_failure_interception_both_fallback_bypass_and_retry_rewire_plus_reject(
     state_a = store.get_run_state(run_a)
     assert state_a is not None
     assert state_a.status == RunStatus.SUCCESS
+    assert [(d.kind, d.source) for d in state_a.decisions] == [("dag_changed", "auto")]
     assert state_a.nodes["parse"].status == NodeStatus.FAILED
     assert state_a.nodes["fallback_parse"].status == NodeStatus.SUCCESS
     assert state_a.nodes["summarize"].status == NodeStatus.SUCCESS
@@ -881,6 +889,7 @@ def test_failure_interception_both_fallback_bypass_and_retry_rewire_plus_reject(
     assert res_c2.exit_code == 1
     state_c_final = store.get_run_state(run_c)
     assert state_c_final is not None
+    assert [(d.kind, d.answer) for d in state_c_final.decisions] == [("checkpoint", "Reject")]
     assert state_c_final.status == RunStatus.FAILED
     assert state_c_final.nodes[val_id].status == NodeStatus.FAILED
     assert state_c_final.nodes["summarize"].status == NodeStatus.BLOCKED
@@ -985,7 +994,9 @@ def test_regular_agent_op_graph_edits_and_outer_agent_snapshot_resume(
     r_gate = runner.invoke(cli_main, ["run", "--non-interactive", "--no-cache", str(wf_outer)])
     assert r_gate.exit_code == 2, r_gate.output
     outer_run_id = store.list_runs(limit=1)[0].id
-    store.approve_stage_gate(outer_run_id, "s1")
+    gate = store.get_stage_gate(outer_run_id, "s1")
+    assert gate is not None
+    store.approve_stage_gate(outer_run_id, "s1", kind=gate.kind, occurrence_id=gate.occurrence_id)
     snap_path = store.run_dir(outer_run_id) / "workflow.snapshot.yaml"
 
     # First try an ILLEGAL outer edit (mutating completed `ingest` node) -> `plynx resume` must reject!
@@ -1134,3 +1145,471 @@ def test_auto_graph_edits_downgrades_to_confirm_when_splicing_write_op(
     assert final_state.status == RunStatus.SUCCESS
     assert final_state.nodes["notify_ext"].status == NodeStatus.SUCCESS
     assert final_state.nodes["summarize"].status == NodeStatus.SUCCESS
+
+
+def test_validator_retries_typed_answer_and_retargets_twice(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from plynx.server.app import create_app
+
+    _init_workspace(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    pack = tmp_path / "custom_packs/phase4_ops/src/phase4_ops/ops.py"
+    with pack.open("a", encoding="utf-8") as f:
+        f.write("""
+from typing import Literal
+
+class Repeat(Op):
+    TITLE = "Repeat"
+
+    class Outputs(TypedDict):
+        repeated: str
+
+    def run(self, text: str, copies: Literal[1, 2]) -> Outputs:
+        return {"repeated": text * copies}
+""")
+
+    raw = """version: 1
+name: two_repairs
+stages:
+  parse:
+    outputs:
+      - {ref: $source.text, label: Original}
+      - {ref: $broken.text, label: Result}
+    validator:
+      op: phase4_ops/ops:DemoSupervisor
+      mode: always
+      allow_graph_edits: confirm
+  finish: {}
+nodes:
+  source:
+    stage: parse
+    op: phase4_ops/ops:IngestDoc
+    inputs: {raw_text: BAD}
+  broken:
+    stage: parse
+    op: phase4_ops/ops:IngestDoc
+    inputs: {raw_text: $source.text, fail_unless_clean: true}
+  downstream:
+    stage: finish
+    op: phase4_ops/ops:SummarizeText
+    inputs: {text: $broken.text}
+"""
+    path = tmp_path / "workflows/repairs.yaml"
+    path.write_text(raw, encoding="utf-8")
+    validator = stage_validator_node_id("parse")
+    turns: list[dict[str, Any]] = [
+        {
+            "status": "needs_input",
+            "questions": [
+                {
+                    "id": "copies",
+                    "question": "How many copies?",
+                    "repair_input": "phase4_ops/ops:Repeat.copies",
+                }
+            ],
+        },
+        {
+            "status": "propose_patch",
+            "graph_patch": {
+                "reason": "Repeat the original text using the selected count.",
+                "add_nodes": {
+                    "fallback": {
+                        "op": "phase4_ops/ops:Repeat",
+                        "inputs": {"text": "$source.text", "copies": 2},
+                    }
+                },
+                "rewire_inputs": {"downstream": {"text": "$fallback.repeated"}},
+                "retarget_stage_outputs": [
+                    {"stage": "parse", "from": "$broken.text", "to": "$fallback.repeated"}
+                ],
+            },
+        },
+        {
+            "status": "propose_patch",
+            "graph_patch": {
+                "reason": "Collect a separate note at the next stage.",
+                "add_nodes": {"note": {"op": "phase4_ops/ops:SummarizeText", "stage": "finish"}},
+            },
+        },
+    ]
+    monkeypatch.setenv("PLYNX_MOCK_AGENT_RESPONSES", json.dumps({validator: turns}))
+    runner = CliRunner()
+    opened = runner.invoke(cli_main, ["run", str(path), "--non-interactive"])
+    assert opened.exit_code == 2, opened.output
+    store = RunStore(tmp_path)
+    rid = store.list_runs(limit=1)[0].id
+
+    def resume(*args: str, code: int = 2) -> None:
+        result = runner.invoke(cli_main, ["resume", rid, "--non-interactive", *args])
+        assert result.exit_code == code, (result.output, result.exception)
+
+    def state() -> RunState:
+        current = store.get_run_state(rid)
+        assert current is not None
+        return current
+
+    async def read_run() -> dict[str, Any]:
+        app = create_app(tmp_path)
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client,
+        ):
+            response = await client.get(f"/api/v1/runs/{rid}")
+            response.raise_for_status()
+            return dict(response.json())
+
+    assert state().decisions[-1].stage_id == "parse"
+    resume("--answer", f"{validator}.cp_0.copies=three")
+    assert "Expected int" in state().checkpoints[-1].question
+    resume("--answer", f"{validator}.cp_1.copies=3")
+    assert "Choose one of [1, 2]" in state().checkpoints[-1].question
+    resume("--answer", f"{validator}.cp_2.copies=2")
+    assert state().nodes["downstream"].attempt == 0
+    assert "finish" not in state().stage_gates
+    live = asyncio.run(read_run())
+    assert (
+        live["checkpoints"][-1]["graph_patch"]["retarget_stage_outputs"]
+        == turns[1]["graph_patch"]["retarget_stage_outputs"]
+    )
+    prompt = (store.node_dir(rid, validator) / "workdir/turn_prompt.md").read_text(encoding="utf-8")
+    assert '"copies": "2"' in prompt and "$source.text" in prompt
+    resume("--answer", f"{validator}.cp_3=Approve Patch")
+    current = state()
+    assert current.nodes["fallback"].status == NodeStatus.SUCCESS
+    assert current.nodes["downstream"].attempt == 0
+    assert "finish" not in current.stage_gates
+    assert current.checkpoints[-1].checkpoint_id == "cp_4"
+    assert current.checkpoints[-1].graph_patch is not None
+    assert (
+        current.checkpoints[-1].graph_patch.reason == "Collect a separate note at the next stage."
+    )
+    resume("--answer", f"{validator}.cp_4=Approve Patch")
+    current = state()
+    history = [d for d in current.decisions if d.kind == "dag_changed"]
+    assert [h.occurrence_id for h in history] == [f"{validator}.cp_3", f"{validator}.cp_4"]
+    gate = current.stage_gates["finish"]
+    assert gate.status == "WAITING"
+    assert [f.ref for f in gate.fields] == ["$note.text"]
+    assert current.nodes[validator].status == NodeStatus.SUCCESS
+    assert current.workflow_snapshot is not None
+    assert current.workflow_snapshot.nodes["broken"].meta is not None
+    assert current.workflow_snapshot.nodes["broken"].meta.superseded_by == "fallback"
+    assert current.workflow_snapshot.stages["parse"].outputs[1].ref == "$fallback.repeated"
+    assert path.read_text(encoding="utf-8") == raw
+
+    run = asyncio.run(read_run())
+    assert run["workflow_snapshot"]["stages"]["parse"]["outputs"] == [
+        {"ref": "$source.text", "label": "Original"},
+        {"ref": "$fallback.repeated", "label": "Result"},
+    ]
+    outputs = {
+        (p["node_id"], p["port"]): p["value"]["value"]
+        for p in run["recorded_ports"]
+        if p["status"] == "produced"
+    }
+    assert outputs["source", "text"] == "BAD"
+    assert outputs["fallback", "repeated"] == "BADBAD"
+    replay = json.loads((store.node_dir(rid, validator) / "agent_turns.json").read_bytes())
+    assert replay["turns"][0]["user_answers"] == {"copies": "2"}
+    assert [turn["turn_index"] for turn in replay["turns"]] == [0, 1, 2]
+
+
+@pytest.mark.parametrize(
+    "failure_point", ["before_journal", "before_snapshot", "process_exit", "after_receipt"]
+)
+def test_reconcile_approved_application_on_resume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure_point: str
+) -> None:
+    _init_workspace(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    validator = stage_validator_node_id("main")
+    patch = {
+        "reason": "Use cleaned text",
+        "add_nodes": {
+            "cleaned": {"op": "phase4_ops/ops:SanitizeText", "inputs": {"text": "$source.text"}}
+        },
+        "retarget_stage_outputs": [
+            {"stage": "main", "from": "$source.text", "to": "$cleaned.text"}
+        ],
+    }
+    monkeypatch.setenv(
+        "PLYNX_MOCK_AGENT_RESPONSES", json.dumps({"status": "propose_patch", "graph_patch": patch})
+    )
+    path = tmp_path / "workflows/recover.yaml"
+    path.write_text(
+        """version: 1
+stages:
+  main:
+    outputs: [{ref: $source.text}]
+    validator: {op: 'phase4_ops/ops:DemoSupervisor', mode: on_anomaly}
+nodes:
+  source:
+    op: phase4_ops/ops:IngestDoc
+    inputs: {raw_text: 'BAD: abc', emit_warning: Clean prefix}
+""",
+        encoding="utf-8",
+    )
+    runner = CliRunner()
+    assert runner.invoke(cli_main, ["run", str(path), "--non-interactive"]).exit_code == 2
+    store = RunStore(tmp_path)
+    rid = store.list_runs(limit=1)[0].id
+
+    args = ["resume", rid, "--non-interactive", "--answer", f"{validator}.cp_0=Approve Patch"]
+    if failure_point == "process_exit":
+        # Terminate the owner between the two atomic snapshot replacements.
+        interrupted_process = """
+import os
+from plynx.cli import main
+from plynx.store import run_store
+write = run_store.atomic_write_bytes
+def interrupt(path, data):
+    write(path, data)
+    if path.name == 'workflow.snapshot.yaml':
+        os._exit(81)
+run_store.atomic_write_bytes = interrupt
+main()
+"""
+        stopped = subprocess.run(
+            [sys.executable, "-c", interrupted_process, *args],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert stopped.returncode == 81, stopped.stderr
+    else:
+        with monkeypatch.context() as fault:
+            if failure_point == "before_journal":
+                from plynx.engine import scheduler
+
+                def fail_journal(path: Path, text: str) -> None:
+                    if path.name == ".patch-application.json":
+                        raise OSError("simulated application failure")
+                    atomic_write_text(path, text)
+
+                fault.setattr(scheduler, "atomic_write_text", fail_journal)
+            elif failure_point == "after_receipt":
+                unlink = Path.unlink
+
+                def fail_cleanup(self: Path, missing_ok: bool = False) -> None:
+                    if self.name == ".patch-application.json":
+                        raise OSError("simulated interruption after commit")
+                    unlink(self, missing_ok=missing_ok)
+
+                fault.setattr(Path, "unlink", fail_cleanup)
+            else:
+
+                def interrupted(
+                    self: RunStore,
+                    run_id: str,
+                    workflow_bytes: bytes,
+                    *,
+                    superseded_nodes: Sequence[str] = (),
+                ) -> str:
+                    raise OSError("simulated application failure")
+
+                fault.setattr(RunStore, "update_workflow_snapshot", interrupted)
+            failed = runner.invoke(cli_main, args)
+            assert failed.exit_code == 1, failed.output
+    partial = store.get_run_state(rid)
+    assert partial is not None
+    assert partial.decisions[0].answer == "Approve Patch"
+    assert len([d for d in partial.decisions if d.kind == "dag_changed"]) == int(
+        failure_point == "after_receipt"
+    )
+
+    resumed = runner.invoke(cli_main, ["resume", rid, "--non-interactive"])
+    assert resumed.exit_code == 0, (resumed.output, resumed.exception)
+    final = store.get_run_state(rid)
+    assert final is not None
+    assert [(d.kind, d.outcome) for d in final.decisions] == [
+        ("checkpoint", "answered"),
+        ("dag_changed", "applied"),
+    ]
+    assert final.nodes["source"].attempt == final.nodes["cleaned"].attempt == 1
+    assert not (store.run_dir(rid) / ".patch-application.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("changes", "error"),
+    [
+        (
+            {
+                "retarget_stage_outputs": [
+                    {"stage": "first", "from": "$other.text", "to": "$source.text"}
+                ]
+            },
+            "No matching",
+        ),
+        (
+            {
+                "retarget_stage_outputs": [
+                    {"stage": "first", "from": "$source.text", "to": "$absent.text"}
+                ]
+            },
+            "missing node",
+        ),
+        (
+            {
+                "retarget_stage_outputs": [
+                    {"stage": "first", "from": "$source.text", "to": "$later.summary"}
+                ]
+            },
+            "belongs to stage",
+        ),
+        (
+            {
+                "retarget_stage_outputs": [
+                    {"stage": "first", "from": "$source.text", "to": "$artifact.file"}
+                ]
+            },
+            "port type mismatch",
+        ),
+        (
+            {
+                "retarget_stage_outputs": [
+                    {"stage": "first", "from": "$source.text", "to": "$retired.text"}
+                ]
+            },
+            "superseded producer",
+        ),
+        (
+            {
+                "retarget_stage_outputs": [
+                    {"stage": "first", "from": "$source.text", "to": "$failed.text"}
+                ]
+            },
+            "inactive producer",
+        ),
+        (
+            {"add_nodes": {"list_dir": {"op": "standard_io/files:ListDirectory"}}},
+            "Fresh file/directory uploads",
+        ),
+        (
+            {"add_nodes": {"reader": {"op": "standard_io/demo:ReadText"}}},
+            "Fresh file/directory uploads",
+        ),
+        (
+            {
+                "add_nodes": {
+                    "reader": {"op": "standard_io/demo:ReadText", "inputs": {"path": "new.txt"}}
+                }
+            },
+            "Fresh uploads",
+        ),
+        (
+            {"add_nodes": {"copy": {"op": "phase4_ops/ops:TranslateFr"}}},
+            "Missing repair input $copy.text",
+        ),
+        (
+            {
+                "add_nodes": {
+                    "reader": {
+                        "op": "standard_io/demo:ReadText",
+                        "inputs": {"path": "$artifact.file"},
+                    }
+                }
+            },
+            None,
+        ),
+        ({"add_nodes": {"copy": {"op": "phase4_ops/ops:TranslateFr", "stage": "later"}}}, None),
+    ],
+)
+def test_repair_destinations_and_active_stage_bindings(
+    tmp_path: Path, changes: dict[str, Any], error: str | None
+) -> None:
+    registry = _init_workspace(tmp_path)
+    raw = b"""version: 1
+stages:
+  first:
+    outputs: [{ref: $source.text}]
+  later: {}
+nodes:
+  source: {op: 'phase4_ops/ops:TranslateFr', stage: first, inputs: {text: Hello}}
+  retired: {op: 'phase4_ops/ops:TranslateFr', stage: first, inputs: {text: Old}, meta: {superseded_by: source}}
+  failed: {op: 'phase4_ops/ops:TranslateFr', stage: first, inputs: {text: Failed}}
+  artifact: {op: 'standard_io/demo:WriteText', stage: first, inputs: {text: Hello}}
+  later: {op: 'phase4_ops/ops:SummarizeText', stage: later}
+"""
+    result, candidate, _ = prepare_and_validate_patch(
+        raw_yaml_bytes=raw,
+        old_snapshot=parse_workflow_yaml(raw),
+        registry=registry,
+        default_stage="first",
+        injected_by=stage_validator_node_id("first"),
+        node_statuses={
+            "source": NodeStatus.SUCCESS,
+            "failed": NodeStatus.FAILED,
+            "artifact": NodeStatus.SUCCESS,
+        },
+        patch=GraphPatchPayload.from_dict({"reason": "Repair inputs and outputs", **changes}),
+    )
+    if error and "Missing repair input $copy.text" in error:
+        invalid, _, _ = prepare_and_validate_patch(
+            raw_yaml_bytes=raw,
+            old_snapshot=parse_workflow_yaml(raw),
+            registry=registry,
+            default_stage="first",
+            injected_by=stage_validator_node_id("first"),
+            run_inputs={"copy.text": None},
+            patch=GraphPatchPayload.from_dict({"reason": "Bind input", **changes}),
+        )
+        assert any(
+            "copy.text: This input cannot be null" in issue.message for issue in invalid.issues
+        )
+    if error:
+        assert not result.valid and candidate is None
+        assert any(error in issue.message for issue in result.issues), result.issues
+    else:
+        assert result.valid, result.issues
+
+
+def test_featured_leaf_retarget_to_completed_output_preserves_lineage_and_label(
+    tmp_path: Path,
+) -> None:
+    registry = _init_workspace(tmp_path)
+    raw = b"""version: 1
+stages:
+  main:
+    outputs: [{ref: $broken.summary}]
+nodes:
+  source: {op: 'phase4_ops/ops:TranslateFr', inputs: {text: Hello}}
+  broken: {op: 'phase4_ops/ops:SummarizeText', inputs: {text: $source.text}}
+  other: {op: 'phase4_ops/ops:TranslateFr', inputs: {text: Other}}
+"""
+
+    def retarget(
+        node_id: str, recorded: list[str]
+    ) -> tuple[SnapshotMutationResult, bytes | None, Workflow | None]:
+        return prepare_and_validate_patch(
+            raw_yaml_bytes=raw,
+            old_snapshot=parse_workflow_yaml(raw),
+            registry=registry,
+            default_stage="main",
+            injected_by=stage_validator_node_id("main"),
+            node_statuses={
+                "broken": NodeStatus.FAILED,
+                "source": NodeStatus.SUCCESS,
+                "other": NodeStatus.SUCCESS,
+            },
+            completed_outputs={node_id: recorded},
+            patch=GraphPatchPayload(
+                reason="Use the original text",
+                retarget_stage_outputs=[
+                    {"stage": "main", "from": "$broken.summary", "to": f"${node_id}.text"}
+                ],
+            ),
+        )
+
+    invalid, _, _ = retarget("other", ["text"])
+    assert any("Lineage violation" in issue.message for issue in invalid.issues)
+    absent, _, _ = retarget("source", [])
+    assert any("no recorded output text" in issue.message for issue in absent.issues)
+    valid, _, snapshot = retarget("source", ["text"])
+    assert valid.valid and snapshot is not None
+    assert snapshot.nodes["broken"].meta is not None
+    assert snapshot.nodes["broken"].meta.superseded_by == "source"
+    featured = snapshot.stages["main"].outputs[0]
+    assert (featured.ref, featured.label) == ("$source.text", "summary")

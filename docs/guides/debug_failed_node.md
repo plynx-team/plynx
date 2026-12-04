@@ -4,7 +4,9 @@ When a node fails, PLynx records the run state in `.plynx/plynx.db`, saves stdou
 
 ## 1. Inspect the Failure
 
-Check the run status and read the failing node's logs:
+In Stepper, **View failure logs** opens the failed operation’s **Logs** on stderr. Switch to stdout to inspect the other stream. Both retain the runner’s attempt separators. The stage’s **Inputs** show the submission. Select an operation under **Technical details → Operations** to inspect its recorded inputs, sources and outputs.
+
+In the terminal, check the run status and read the failing node's logs:
 
 ```bash
 plynx runs
@@ -14,6 +16,8 @@ plynx runs <run_id>
 cat .plynx/runs/<run_id>/logs/<node_id>.stdout.log
 cat .plynx/runs/<run_id>/logs/<node_id>.stderr.log
 ```
+
+To inspect a previous answer, fetch `GET /api/v1/runs/<run_id>` and find its occurrence in `decisions`. Compare a stage submission with the node’s `recorded_ports` to see which values reached execution. Open the affected stage’s **Activity** to review a repair. **Repair approved** records the decision. **Change applied** confirms that the run graph changed. A `never_produced` output has no result. A `cleaned_up` artifact retains its digest. A migrated request marked `partial` may lack the original form or source. [Run-state contract](../PROTOCOL.md#7-sqlite-plynxplynxdb)
 
 ## 2. Reproduce in Scratch with `plynx run-node`
 

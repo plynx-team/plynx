@@ -35,11 +35,12 @@ stages:                        # optional
         prompt: "Inspect anomalies."
 nodes:
   pick:
-    op: standard_io/demo:AskFooOrWoo
+    op: standard_io/interactive:AskChoice
     title: "Pick one"          # optional display override
     stage: ask                 # optional; default stage id "main", title "Workflow"
     inputs:
-      prompt: "foo or woo?"
+      question: "foo or woo?"
+      options_csv: "foo, woo"
   echo:
     op: standard_io/demo:Echo
     stage: print
@@ -47,9 +48,31 @@ nodes:
       text: $pick.choice
 ```
 
+For example, the following workflow exposes an optional suffix and features the resulting message.
+
+```yaml
+version: 1
+name: stage_example
+stages:
+  compose:
+    title: Compose message
+    inputs:
+      - ref: $join.b
+        label: Suffix
+    outputs:
+      - ref: $join.text
+        label: Message
+nodes:
+  join:
+    op: standard_io/text:Concat
+    stage: compose
+```
+
 Rules:
 
 - `op` is `<pack>/<module>:<Name>` (see 3). `Name` is a class name or a decorated function name.
+- `stages.<stage_id>.inputs` and `outputs` are optional, ordered lists of `{ ref: "$node.port", label?: str }`. The list determines port direction, and the label defaults to the port name. Each reference must name a declared port on a workflow node in that stage and be unique within its list. An exposed input must be absent from the node's `inputs` mapping. A port name shared by an input and an output can appear in both lists.
+- Existing version 1 YAML can omit both lists. Stage declarations are preserved in workflow documents and run snapshots. They add no DAG edges or cache key components. Existing run input collection and CLI overrides continue to apply.
 - `stages.<stage_id>.validator`: optional stage-end supervisor (`StageValidatorOp` or `AgentOp`). Scheduled as reserved node `__stage_validator__<stage_id>` depending on all regular nodes in `<stage_id>`. `mode` defaults to `on_anomaly`; `allow_graph_edits` defaults to `confirm`.
 - `nodes.<id>.allow_graph_edits`: optional `GraphEditPolicy` override (`forbidden | confirm | auto`), valid only on `AgentOp` nodes (defaults to the op class `ALLOW_GRAPH_EDITS`).
 - `nodes.<id>.meta`: optional provenance mapping `{ injected_by?: str, reason?: str, superseded_by?: str }` written into `workflow.snapshot.yaml` when an agent or outer harness splices or supersedes nodes at runtime.
@@ -58,9 +81,9 @@ Rules:
   - a **literal**: any YAML scalar, list or mapping. For `Path` and `Directory` ports a string literal is a workspace-relative path;
   - an **escaped string**: a string starting with `$$` stands for the literal string with one `$` removed.
   - Any other string starting with `$` is a validation error.
-- A port with no value and no default is a **run input**. The CLI (`--set`, `--input`) and the UI ask for it when the run starts.
+- A port with no value and no default is a **run input**. Supply it with `--set` or `--input`, or answer the input form when its stage is ready.
 - A stage listed in `stages:` keeps its order. Stage labels used only on nodes get the order of first appearance. Edges must stay in the same stage or go to a later stage.
-- No coordinates, no sizes, no UI fields. Unknown top-level or node keys are a validation error.
+- Graph coordinates live in the layout sidecar. Unknown top-level, stage, or node keys are a validation error.
 - YAML is read and written with `ruamel.yaml` so comments and key order survive UI edits.
 
 Layout sidecar `workflows/.<name>.layout.json` (UI-owned, engine ignores it, copied into the run snapshot; viewport coordinates are stored locally in the client):
@@ -131,6 +154,7 @@ def concat(a: str, b: str = " ") -> ConcatOut:
 Port type vocabulary (`type`): `str`, `int`, `float`, `bool`, `json` (`dict` or `list`), `file` (`Path`), `directory` (`Directory`).
 - `options`: list of allowed scalar literals for `Literal[...]`, or `null`.
 - `suggestions`: optional list of freeform autocomplete strings (e.g. `plynx.yaml` `agent.models` on `AgentOp` `model` ports), or `null`.
+- `required` means the Python parameter has no default. `nullable` indicates that the annotation or Python default accepts `None`.
 - `min`, `max`, `step`: numeric bounds for `Range(...)`, or `null`.
 - `media`: MIME string or `null`. A `file` port with `media` accepts a wire from a `file` output with the same `media` or `null`.
 
@@ -290,7 +314,7 @@ Before executing Turn `k`, `AgentOp` consults `agent_turns.json`. If Turn `k` is
 
 ### `stage_context.json` (engine writes inside `nodes/__stage_validator__<stage_id>/`)
 
-Before launching a Stage Validator subprocess, the engine writes `stage_context.json` containing `"schema": 1`, `run_id`, `stage_id`, `stage_title`, `mode`, `allow_graph_edits`, `max_injected_nodes`, `nodes` (per-node `op`, `status`, `cache_hit`, `attempt`, `error`, `warnings`, `outputs` with 4 KiB text previews, and 100-line `stdout_tail` / `stderr_tail`), `workflow_snapshot_yaml`, and `registered_ops` (`OpEntry` schemas). `AgentOp` summarizes this context automatically into the prompt.
+Before launching a Stage Validator subprocess, the engine writes `stage_context.json` containing `"schema": 1`, `run_id`, `stage_id`, `stage_title`, `mode`, `allow_graph_edits`, `max_injected_nodes`, `nodes` (per-node `op`, `status`, `cache_hit`, `attempt`, `error`, `warnings`, `outputs` with 2 KiB text previews, and 100-line `stdout_tail` / `stderr_tail`), `completed_output_refs` (available regular node outputs across stages), `workflow_snapshot_yaml`, and `registered_ops` (`OpEntry` schemas). `AgentOp` summarizes this context automatically into the prompt.
 
 ### `graph_patch.json` (`AgentOp` / `StageValidatorOp` writes inside `nodes/<node_id>/`)
 
@@ -307,15 +331,26 @@ Before launching a Stage Validator subprocess, the engine writes `stage_context.
   },
   "rewire_inputs": {
     "echo": { "text": "$translate_fr.text" }
-  }
+  },
+  "retarget_stage_outputs": [
+    { "stage": "ask", "from": "$pick.choice", "to": "$translate_fr.text" }
+  ]
 }
 ```
+
+The optional ordered `retarget_stage_outputs` list replaces featured output refs in place. In the example, `ask.outputs` already features `$pick.choice`. Each `from` must match one original declaration in that stage. Its `to` must resolve to an active output in the same stage and satisfy the original port's type and media compatibility rules. The declaration keeps its position and display label, including an implicit port-name label. Rewiring a consumer and retargeting a featured result are separate edits.
+
+A validator binds required inputs for injected work in the active stage before proposing the patch. It can wire an existing artifact using `$node.port`. A future stage can collect unbound values at its input gate. A validator needing a human value emits a `needs_input` turn with a batch question such as `{"id":"suffix","question":"Which suffix should appear?","repair_input":"standard_io/text:Concat.b"}`. The optional `repair_input` identifies the registered destination Op and port. The SDK checks the answer against its type, choices and numeric constraints. It repeats invalid fields with their errors and passes the accepted answers to the next turn. Use the destination JSON type in the patch literal. A fresh file or directory upload requires a stage input form. The validator reports this limitation before requesting repair approval.
 
 Use one short sentence for the repair decision and why it is needed. Add one brief source evidence line when it helps the operator decide. The web UI renders basic Markdown in confirmation, Agent Turns, and node provenance, with links and images shown as text. The confirmation card and Agent Turns offer expandable graph change details. The CLI and stored patch records retain the original reason text.
 
 When a child exits `0` with `graph_patch.json` present:
 - `GraphEditPolicy.FORBIDDEN`: the engine rejects the attempt (`FAILED`).
 - `GraphEditPolicy.CONFIRM` / `AUTO`: the engine quiesces all active worker subprocesses, validates the candidate `workflow.snapshot.yaml` against all 4 mutation guardrails (`plynx validate`, `PENDING`-only / immutable `SUCCESS` nodes, Lineage Preservation `U -> [New Subgraph] -> V`, and cumulative `max_injected_nodes`), opens a `["Approve Patch", "Reject"]` checkpoint when policy is `CONFIRM` (or when `AUTO` attempts to inject any `SideEffect.WRITE` node), writes the updated `workflow.snapshot.yaml` (leaving `workflows/<name>.yaml` untouched), archives `graph_patch.applied.json` (or `graph_patch.rejected.json`), and reloads `graphlib.TopologicalSorter`.
+
+The run owner writes the validated candidate and its original snapshot digest to `.patch-application.json` before replacing the snapshot. Resume finishes an interrupted application when the snapshot matches either version. Each applied patch commits a `dag_changed` occurrence with outcome `applied` and source `approval` or `auto`. A confirmed patch shares the approval's occurrence ID. Automatic applications use the proposing node and attempt. The receipt is unique per run, kind and occurrence. Rejected proposals and failed applications retain their decisions. Only a completed application produces a receipt. Older runs retain the history originally recorded.
+
+The node's `repair_replay.json` stores the next turn and checkpoint indices and the completed nodes its validator has handled. A subsequent repair can ask a new question and propose a separate patch. Stepper and Graph show **DAG changed** from the committed receipt.
 
 ### Child exit codes
 
@@ -363,13 +398,14 @@ cache_key = sha256("\n".join([
 
 ## 7. SQLite (`.plynx/plynx.db`)
 
-Pragmas on every connection: `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`. `PRAGMA user_version = 2`. A version 1 database (v2.0.0) is upgraded in place on open with `ALTER TABLE checkpoints ADD COLUMN questions_json TEXT`, `ALTER TABLE node_runs ADD COLUMN warnings_json TEXT`, and `PRAGMA user_version = 2`. Any other version stops with "delete `.plynx/plynx.db`".
+Pragmas on every connection: `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`. The current schema has `PRAGMA user_version = 4`. Versions 1 through 3 upgrade in place. Runs that predate review mode use `missing`. Migration preserves existing gate IDs and assigns IDs to older gates.
 
 ```sql
 CREATE TABLE runs (
   id TEXT PRIMARY KEY, workflow_path TEXT NOT NULL, workflow_sha256 TEXT NOT NULL,
   status TEXT NOT NULL, run_inputs_json TEXT NOT NULL DEFAULT '{}',
-  owner_pid INTEGER, cancel_requested INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0,
+  input_review_mode TEXT NOT NULL DEFAULT 'missing', input_sources_json TEXT NOT NULL DEFAULT '{}',
+  launch_hash TEXT, owner_pid INTEGER, cancel_requested INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0,
   created_at REAL NOT NULL, started_at REAL, finished_at REAL, error TEXT
 );
 CREATE TABLE node_runs (
@@ -381,16 +417,25 @@ CREATE TABLE node_runs (
 );
 CREATE TABLE checkpoints (
   run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, node_id TEXT NOT NULL,
-  checkpoint_id TEXT NOT NULL, question TEXT NOT NULL, options_json TEXT, allow_freeform INTEGER NOT NULL DEFAULT 0,
+  checkpoint_id TEXT NOT NULL, occurrence_id TEXT NOT NULL, question TEXT NOT NULL, options_json TEXT, allow_freeform INTEGER NOT NULL DEFAULT 0,
   questions_json TEXT,
   answer TEXT, created_at REAL NOT NULL, answered_at REAL,
   PRIMARY KEY (run_id, node_id, checkpoint_id)
 );
 CREATE TABLE stage_gates (
   run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, stage_id TEXT NOT NULL,
+  occurrence_id TEXT NOT NULL, fields_json TEXT NOT NULL DEFAULT '[]',
   kind TEXT NOT NULL DEFAULT 'approval' CHECK (kind IN ('input','approval')),
   status TEXT NOT NULL CHECK (status IN ('WAITING','APPROVED')),
   created_at REAL NOT NULL, decided_at REAL, PRIMARY KEY (run_id, stage_id, kind)
+);
+CREATE UNIQUE INDEX idx_gate_occurrence ON stage_gates (occurrence_id);
+CREATE TABLE decisions (
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+  sequence INTEGER NOT NULL, occurrence_id TEXT NOT NULL, kind TEXT NOT NULL,
+  request_json TEXT NOT NULL, outcome TEXT NOT NULL, answer_json TEXT,
+  source TEXT, input_sources_json TEXT, decided_at REAL, submission_hash TEXT,
+  PRIMARY KEY (run_id, sequence), UNIQUE (run_id, kind, occurrence_id)
 );
 CREATE TABLE cache_index (
   cache_key TEXT PRIMARY KEY, result_json TEXT NOT NULL, created_at REAL NOT NULL, last_accessed_at REAL NOT NULL
@@ -399,15 +444,24 @@ CREATE TABLE cache_index (
 
 Gate kinds:
 - `approval`: Opened when all nodes in a stage with `require_approval: true` reach `SUCCESS`. Pauses execution before any later stage begins. Approved via `POST /runs/{id}/stages/{stage_id}/approve` (or terminal prompt).
-- `input`: Opened dynamically when prior stages have finished and the stage has unbound run inputs. Pauses execution until values are supplied via `POST /runs/{id}/stages/{stage_id}/inputs` or `approve` with inputs (or terminal prompt).
+- `input`: The run persists `input_review_mode`. In `review` mode each eligible stage with editable fields waits for one submission. In `missing` mode (the API default), a stage waits only for absent required values. Both modes use supplied values and Python defaults. An empty stage form needs no gate.
+- Each open gate has an opaque `occurrence_id` scoped to its run, stage and kind. Read it from run state or the opening event and echo it to the matching endpoint. An identical retry returns the original receipt. A conflicting, mismatched or canceled request returns 409. An invalid form returns 422 with `error.fields` keyed by `node.port`. The gate stays open and no values change.
 
-An answer is written with `UPDATE checkpoints SET answer=?, answered_at=? WHERE ... AND answer IS NULL`. Zero rows changed means someone else answered first. `questions_json` is the JSON list of `CheckpointQuestion` objects (`NULL` for rows created before version 2). For a single-question checkpoint `answer` is the plain string. For a batch checkpoint `answer` is the JSON-encoded answer map.
+SQLite assigns each request a per-run sequence when it opens. The same write transaction saves the frozen form and its checkpoint or gate. Answering commits the resolution, answer and effective stage inputs together. A checkpoint keeps its SDK replay key `node_id.checkpoint_id`. Cancellation closes all open occurrences. Resume issues fresh IDs for canceled requests and preserves earlier answers. A superseded node's open checkpoint also closes.
+
+`GET /runs/{id}` returns `decisions` in request arrival order. Each entry has an occurrence ID, kind, owner, label, frozen questions or fields, creation time, decision time and outcome (`open`, `answered`, `canceled`, `superseded` or `applied`). Single answers are strings, batches are keyed by question ID, approvals are `true`, and stage input answers map port keys to effective values. `source` identifies the submitting interface when known. `input_sources` preserves provenance for each stage value. SSE request and resolution events tell clients to refresh run state. Event sequence numbers and decision sequence numbers are independent.
+
+The web UI places open requests under **Needs your attention** in their owning stage. It uses the decision sequence when the snapshot includes the request. An SSE notification may supply a newly opened request before the next snapshot. Batches submit one answer while other open requests remain independently answerable. Stepper lists resolved requests and applied changes by sequence under **Technical details → Activity**. Graph exposes the same decision records in **History**. A repair approval and a successfully applied change have separate records.
+
+Opening a workspace upgrades SQLite schema versions 1 through 3 in place to schema 4. Migrated entries have `historical_detail: "partial"`. Migration orders surviving rows by their recorded creation time and breaks ties by kind and occurrence ID. It recovers fields, answers, and ownership from the stored rows and run snapshot where available. Unknown details are null or empty. A legacy approval can be retried when its recorded decision proves the same answer. Legacy input submissions without an original payload fingerprint cannot be verified as identical.
+
+The run-state response also includes `recorded_ports`. Each entry names a node, port and direction. The run's saved inputs supply `submitted` values. Materialized inputs and results, including cache hits, supply `consumed` and `produced` protocol values. A declared output with no result is `never_produced`. A completed node missing its result manifest has `unavailable` detail. A recorded file or directory whose content is missing from CAS is `cleaned_up` and retains its recorded digest. The projection reads run manifests and CAS metadata. Environment variables and logs are excluded.
 
 ## 8. Run directory
 
 ```text
 .plynx/runs/<run_id>/
-  run_manifest.json          { schema, run_id, workflow_path, workflow_sha256, plynx_version, created_at, run_inputs }
+  run_manifest.json          { schema, run_id, workflow_path, workflow_sha256, plynx_version, created_at, run_inputs, input_review_mode, input_sources }
   workflow.snapshot.yaml     exact bytes executed (updated via ruamel.yaml on accepted dynamic graph patches)
   .workflow.baseline.yaml    immutable initial workflow snapshot at run creation (used for drift & budget checks)
   .workflow.accepted.yaml    last engine-validated snapshot (used to validate outer-agent edits on plynx resume)
@@ -431,17 +485,19 @@ Blob store: `.plynx/cache/blobs/<first 2 hex>/<sha256>`, mode read-only. Link or
 |---|---|
 | `run_status` | `run_id`, `status`, `error?` |
 | `node_status` | `run_id`, `node_id`, `status`, `cache_hit`, `attempt`, `exit_code?`, `error?`, `warnings` |
-| `node_checkpoint` | `run_id`, `node_id`, `checkpoint_id`, `question`, `options`, `allow_freeform`, `questions` (list of `CheckpointQuestion`; `question` is a one-line summary for batch checkpoints), `graph_patch?` (`{ reason, add_nodes, rewire_inputs }` for patch-confirmation checkpoints) |
-| `checkpoint_resolved` | `run_id`, `node_id`, `checkpoint_id` |
-| `stage_approval` | `run_id`, `stage_id`, `title`, `kind` (`input`/`approval`) |
-| `stage_resolved` | `run_id`, `stage_id`, `kind` (`input`/`approval`) |
+| `node_checkpoint` | `run_id`, `node_id`, `checkpoint_id`, `occurrence_id`, `question`, `options`, `allow_freeform`, `questions` (list of `CheckpointQuestion`; `question` is a one-line summary for batch checkpoints), `graph_patch?` (`{ reason, add_nodes, rewire_inputs, retarget_stage_outputs }` for patch-confirmation checkpoints) |
+| `checkpoint_resolved` | `run_id`, `node_id`, `checkpoint_id`, `occurrence_id` |
+| `stage_approval` | `run_id`, `stage_id`, `title`, `occurrence_id`, `fields`, `kind` (`input`/`approval`) |
+| `stage_resolved` | `run_id`, `stage_id`, `occurrence_id`, `kind` (`input`/`approval`) |
 | `node_log` | `run_id`, `node_id`, `stream` (`stdout`/`stderr`), `offset`, `lines` |
 
 `node_log` is not stored in `events.jsonl`. The server creates it by tailing the log files and batches at most one event per 50 ms per node.
 
 SSE (`GET /api/v1/runs/{run_id}/stream`): frames `id: <seq>`, `event: <type>`, `data: <json>`. `Last-Event-ID` resumes after that `seq`. `node_log` frames have no `id`. A client opening a page first calls `GET /runs/{id}` (full state from SQLite) and `GET .../logs/...` (history), then connects the stream.
 
-## 10. REST (JSON, loopback only, no auth; mounted at `/api/v1` and root `/`)
+## 10. REST API
+
+JSON over loopback, with no auth. Routes are mounted at `/api/v1` and root `/`.
 
 | Method and path | Purpose |
 |---|---|
@@ -452,16 +508,18 @@ SSE (`GET /api/v1/runs/{run_id}/stream`): frames `id: <seq>`, `event: <type>`, `
 | `PUT /workflows/{path}` | save `{ workflow, layout }` (YAML round-trip, layout sidecar) |
 | `POST /workflows/validate` | body `{ workflow }`, returns `{ issues: [{ severity, message, node_id?, port_name?, stage_id? }] }` |
 | `GET /workflows/{path}/inputs` | run inputs still unbound: `[{ node_id, name, type, media, required, default, stage_id, options, min, max, step, description }]` (`WorkflowInputSpec`) |
+| `GET /workflows/{path}/stage-fields` | ordered `[{ stage_id, inputs, outputs }]` (`StageFields`). Static validation errors return `422 validation_failed`. |
+| `POST /workflows/stage-fields` | body `{ workflow }`, returns the same ordered descriptors for an unsaved draft |
 | `POST /uploads` | multipart file upload. Returns `{ path }` (workspace-relative, under `.plynx/uploads/`) |
-| `POST /runs` | `{ workflow_path, inputs?: { "node.name": value }, no_cache?: bool, agent_provider?: AgentProvider, agent_model?: str, max_injected_nodes?: int }`, returns `{ run_id }` |
+| `POST /runs` | `{ workflow_path, workflow?: Workflow, layout?: WorkflowLayout, input_review_mode?: "missing" | "review", reviewed_stage?: str, occurrence_id?: str, inputs?: { "node.name": value }, no_cache?: bool, agent_provider?: AgentProvider, agent_model?: str, max_injected_nodes?: int }`, returns `{ run_id }` |
 | `GET /runs` | list runs, newest first, `?limit=50&cursor=...&workflow_path=...`, returns `{ runs: [...], next_cursor: ..., drift_alerts?: [...] }` |
 | `GET /runs/stats` | aggregated per-node execution stats & baseline drift alerts (`?workflow_path=...`), returns `{ total_runs, nodes: [...], drift_alerts: [...] }` (`RunStatsResponse`) |
-| `GET /runs/{id}` | full state: run, nodes, open checkpoints (including `graph_patch` when applicable), stage gates, run inputs (`RunState`) |
+| `GET /runs/{id}` | full state: run, nodes, open checkpoints (including `graph_patch` when applicable), stage gates, run inputs, ordered decisions and recorded ports (`RunState`) |
 | `POST /runs/{id}/cancel` | request cancel |
 | `POST /runs/{id}/resume` | take ownership and continue run, returns `{ run_id }` |
-| `POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer` | `{ answer: string }` for a single-question checkpoint, or `{ answers: { "<question_id>": string \| string[] } }` for a batch checkpoint. Send exactly one of the two. Invalid answers return `422 invalid_answer`. `RunState.checkpoints[]` carries `questions`, `answer`, and the decoded `answers` for batch checkpoints. |
-| `POST /runs/{id}/stages/{stage_id}/approve` | approve stage gate (optional body `{ inputs?: { "node.name": value } }`) |
-| `POST /runs/{id}/stages/{stage_id}/inputs` | submit deferred stage inputs (body `{ inputs: { "node.name": value } }`) and resolve its `input` gate |
+| `POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer` | `{ answer: string }` for a single-question checkpoint, or `{ answers: { "<question_id>": string \| string[] } }` for a batch checkpoint. Send exactly one answer shape and echo the checkpoint’s `occurrence_id`. Older clients can omit the ID for the first occurrence. After cancellation and resume the new ID is required. Invalid answers return `422 invalid_answer`. `RunState.checkpoints[]` carries `questions`, `answer`, and the decoded `answers` for batch checkpoints. |
+| `POST /runs/{id}/stages/{stage_id}/approve` | approve the end-of-stage gate with `{ occurrence_id }` |
+| `POST /runs/{id}/stages/{stage_id}/inputs` | submit deferred stage inputs (body `{ occurrence_id, inputs: { "node.name": value } }`) and resolve its `input` gate |
 | `GET /runs/{id}/stream` | SSE (section 9, supports `?last_event_id=N&initial_log_offset=N` or `Last-Event-ID` header) |
 | `GET /runs/{id}/nodes/{node_id}/logs/{stream}?offset=0` | `text/plain`, header `X-Next-Offset` |
 | `GET /runs/{id}/nodes/{node_id}/agent-turns` | `{ schema: 1, turns: [...] }` from `nodes/<node_id>/agent_turns.json` (empty list if none) |
@@ -471,11 +529,25 @@ SSE (`GET /api/v1/runs/{run_id}/stream`): frames `id: <seq>`, `event: <type>`, `
 Errors: HTTP status plus `{ "error": { "code": "snake_case", "message": "…" } }`.
 Server binds `127.0.0.1` (or loopback host). CORS allows only the Vite dev origins (`http://localhost:3000`, `http://127.0.0.1:3000`) in dev mode.
 
+`StageFields` carries the registry port metadata (section 3) plus `ref`, `node_id`, `label`, and `source` on each field. Authored fields have `source: "declared"`. Inputs list those fields first (including optional ones and their Python defaults), then append unlisted, unbound required inputs in node declaration and Python signature order, followed by required validator inputs. Appended inputs have `source: "required"`. Outputs contain the authored list in order. These descriptions represent the workflow definition. Values from a particular run are available from the run and node APIs.
+
+Both stage-field endpoints return structured validation failures in `error.issues` with a `stage_id` or `node_id` where available. `error.stage_fields` contains the descriptors that could be resolved. The editor uses these to show validation messages on the affected Draft cards while keeping valid fields visible.
+
+For an unattended API launch, send `workflow_path` and any supplied `inputs` to `POST /runs`. Omit `input_review_mode` to use `"missing"`. For example, `{"workflow_path":"workflows/stage_example.yaml","inputs":{"join.a":"Hello","join.b":", world","end.b":"!"}}` runs both stages of the README example without an input gate.
+
+A browser launch submits the first form with `input_review_mode: "review"`, `reviewed_stage` equal to the first stage ID, and a fresh client-generated `occurrence_id` (1–128 characters). Keep that ID when correcting errors or retrying the same form. Only first-stage editable keys are accepted in `inputs` on this request. The server validates before creating the run, records the review in the same transaction, and returns the same run ID for an identical retry or 409 for a changed request. A client can also create a review-mode run without a first-stage submission and answer the resulting gate.
+
+On later input gates, use `stage_gates[stage_id].fields` in display order. Submit edited values keyed by `node.port`. Omitting a key keeps its supplied value or Python default. An absent required value is an error. An explicit JSON `null` requires a nullable port. Empty strings, zero and false are values. File inputs accept an uploaded path or an existing path, and directories accept an existing directory path. File and directory path defaults resolve against the workspace like literal paths. The SDK scalar size limit applies at submission. Validation errors preserve the upload for correction and retry. The run exposes effective values in `run_inputs` and their origins in `input_sources` (`cli`, `api`, `stage`, or `default`). Node input manifests record materialized file and directory references.
+
+The input and approval endpoints require the occurrence ID from the open request. Resuming an ordinary wait preserves it. Resuming a canceled run opens a fresh occurrence for each pending gate. An identical retry succeeds. A conflicting or stale answer returns 409. Checkpoints retain their own answer endpoint.
+
+For the example in section 2, `compose.inputs` contains `Suffix` (`$join.b`, default `" "`) followed by `a` (`$join.a`, required). `compose.outputs` contains `Message` (`$join.text`, `str`).
+
 ## 11. CLI
 
 | Command | Behavior |
 |---|---|
-| `plynx init [target_dir]` | create `.plynx/`, `workflows/.gitkeep`, `custom_packs/.gitkeep`, `plynx.yaml`, `.gitignore` entries |
+| `plynx init [target_dir]` | create `.plynx/`, `workflows/.gitkeep`, `custom_packs/.gitkeep`, `plynx.yaml`, `.gitignore` entries, and `.agents/skills/plynx-create-workflow/SKILL.md` |
 | `plynx validate <workflow>` | static check, no code executed. Exit 0 ok, 1 issues |
 | `plynx run <workflow> [options]` | run in-process with `LocalExecutor` |
 | `plynx resume <run_id> [options]` | continue a failed, canceled, or waiting run, reusing completed node outputs |
@@ -490,7 +562,7 @@ Server binds `127.0.0.1` (or loopback host). CORS allows only the Vite dev origi
 
 `plynx resume` options: `--answers file.json` and `--answer` (same forms as `plynx run`), `--concurrency N`, `--agent-provider <provider>`, `--agent-model <model>`, `--max-injected-nodes N`, `--non-interactive`. Before resuming, `plynx resume` validates any outer-agent edits made to `.plynx/runs/<run_id>/workflow.snapshot.yaml` against `validate_snapshot_mutation`.
 
-Exit codes of `run` and `resume`: `0` success, `1` failed, `2` blocked on a checkpoint or stage gate in non-interactive mode, `130` canceled. Interactive mode prompts in the terminal: numbered options `[1-N]`, or text when `allow_freeform`. A batch checkpoint prompts for each question in order; `multi_select` answers are comma separated.
+Exit codes of `run` and `resume`: `0` success, `1` failed, `2` blocked on a checkpoint or stage gate in non-interactive mode, `130` canceled. Interactive launches review every editable stage, including optional fields. Press Enter to keep a displayed default or supplied value. Enter `:empty` for empty text, `:null` for null, or prefix a leading colon with a second colon to enter a reserved token literally. Unattended launches use missing-input mode. Resume preserves the run's review policy. Interactive checkpoints prompt in the terminal: numbered options `[1-N]`, or text when `allow_freeform`. A batch checkpoint prompts for each question in order; `multi_select` answers are comma separated.
 
 ## 12. `plynx.yaml` (optional)
 

@@ -21,8 +21,8 @@ from plynx.api_models import (
     StageApprovalEvent,
     StageGateKind,
     StageGateStatus,
+    StageInputField,
     StageResolvedEvent,
-    WorkflowInputSpec,
 )
 from plynx.cas.blob_store import BlobStore, hash_file
 from plynx.cas.materialize import materialize_inputs
@@ -521,7 +521,7 @@ def test_r14_stage_with_both_deferred_input_and_require_approval_cli_callbacks(
     async def _wrapped_inputs_cb(
         stage_id: str,
         title: str,
-        missing: list[WorkflowInputSpec],
+        missing: list[StageInputField],
     ) -> dict[str, Any] | None:
         input_calls.append((stage_id, [f"{m.node_id}.{m.name}" for m in missing]))
         return await raw_inputs_cb(stage_id, title, missing)
@@ -633,10 +633,12 @@ nodes:
                 await asyncio.sleep(0.02)
             assert got_input_gate is True
 
+            assert gate is not None
+            input_id = gate["occurrence_id"]
             # Submit deferred input via /inputs
             inp_res = await client.post(
                 f"/runs/{run_id}/stages/s1/inputs",
-                json={"inputs": {"n1.a": "start"}},
+                json={"inputs": {"n1.a": "start"}, "occurrence_id": input_id},
             )
             assert inp_res.status_code == 200, inp_res.text
 
@@ -660,7 +662,19 @@ nodes:
             assert got_approval_gate is True
 
             # Approve stage s1 via /approve
-            app_res = await client.post(f"/runs/{run_id}/stages/s1/approve")
+            assert gate is not None and gate["occurrence_id"] != input_id
+            stale = await client.post(
+                f"/runs/{run_id}/stages/s1/inputs",
+                json={"occurrence_id": input_id, "inputs": {"n1.a": "changed"}},
+            )
+            assert stale.status_code == 409
+            wrong = await client.post(
+                f"/runs/{run_id}/stages/s1/approve", json={"occurrence_id": input_id}
+            )
+            assert wrong.status_code == 409
+            app_res = await client.post(
+                f"/runs/{run_id}/stages/s1/approve", json={"occurrence_id": gate["occurrence_id"]}
+            )
             assert app_res.status_code == 200, app_res.text
 
             # 3. Wait for run to finish with SUCCESS

@@ -236,6 +236,7 @@ def materialize_inputs(
     workspace_root: Path,
     registry: OpRegistry | None = None,
     run_inputs: Mapping[str, Any] | None = None,
+    input_sources: Mapping[str, str] | None = None,
     answers: Mapping[str, CheckpointAnswer] | None = None,
     db_checkpoints: Sequence[CheckpointState] | None = None,
     workflow_agent_provider: str | AgentProvider | None = None,
@@ -251,11 +252,29 @@ def materialize_inputs(
     op_entry = registry.get(spec.op) if registry is not None else None
     port_types: dict[str, str] = {}
     resolved_inputs: dict[str, InputValue] = {}
+    implicit_nulls: set[str] = set()
     if op_entry is not None:
         for port in op_entry.inputs:
             port_types[port.name] = port.type
-            if not port.required and port.default is not None:
-                resolved_inputs[port.name] = ScalarValue(value=port.default)
+            key = f"{node_id}.{port.name}"
+            if port.required or port.name in spec.inputs:
+                continue
+            if port.default is None:
+                # Keep the implicit Python default out of the execution manifest and cache key.
+                if input_sources and input_sources.get(key) == "default":
+                    implicit_nulls.add(key)
+                continue
+            if run_inputs and key in run_inputs:
+                continue
+            resolved_inputs[port.name] = _materialize_literal_binding(
+                node_id=node_id,
+                port_name=port.name,
+                binding=port.default,
+                expected_type=port.type,
+                dst_node_dir=dst_node_dir,
+                blob_store=blob_store,
+                workspace_root=workspace_root,
+            )
 
     # 1. Resolve bindings from workflow node spec
     for port_name, binding in spec.inputs.items():
@@ -286,7 +305,7 @@ def materialize_inputs(
     if run_inputs:
         prefix = f"{node_id}."
         for key, raw_val in run_inputs.items():
-            if key.startswith(prefix):
+            if key.startswith(prefix) and not (raw_val is None and key in implicit_nulls):
                 port_name = key[len(prefix) :]
                 expected_type = _resolve_expected_port_type(port_name, port_types, op_entry)
                 resolved_inputs[port_name] = _materialize_literal_binding(

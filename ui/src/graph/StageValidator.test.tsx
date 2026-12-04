@@ -74,6 +74,7 @@ const OPS: Array<OpEntry> = [
         min: null,
         max: null,
         step: null,
+        nullable: false,
         required: true,
         default: null,
       },
@@ -106,6 +107,7 @@ const OPS: Array<OpEntry> = [
         min: null,
         max: null,
         step: null,
+        nullable: false,
         required: false,
         default: "",
       },
@@ -242,6 +244,10 @@ describe("Phase 4 Stage Validator, Patch Diff, & Drift UI (FEAT-AGT-3)", () => {
       workflow_path: "workflows/demo.yaml",
       workflow_sha256: "sha",
       status: "WAITING_FOR_USER",
+      decisions: [],
+      recorded_ports: [],
+      input_review_mode: "missing" as const,
+      input_sources: {},
       run_inputs: {},
       cancel_requested: false,
       pinned: false,
@@ -286,6 +292,7 @@ describe("Phase 4 Stage Validator, Patch Diff, & Drift UI (FEAT-AGT-3)", () => {
                 inputs: { text: "$ingest.text" },
               },
             },
+            retarget_stage_outputs: [{ stage: "s1", from: "$ingest.text", to: "$translate_fr.text" }],
             rewire_inputs: { planner: { text: "$translate_fr.text" } },
           },
           created_at: 1700000005,
@@ -332,6 +339,10 @@ describe("Phase 4 Stage Validator, Patch Diff, & Drift UI (FEAT-AGT-3)", () => {
       workflow_path: "workflows/demo.yaml",
       workflow_sha256: "sha",
       status: "WAITING_FOR_USER",
+      decisions: [],
+      recorded_ports: [],
+      input_review_mode: "missing" as const,
+      input_sources: {},
       run_inputs: {},
       cancel_requested: false,
       pinned: false,
@@ -376,6 +387,7 @@ describe("Phase 4 Stage Validator, Patch Diff, & Drift UI (FEAT-AGT-3)", () => {
                 inputs: { text: "$ingest.text" },
               },
             },
+            retarget_stage_outputs: [{ stage: "s1", from: "$ingest.text", to: "$translate_fr.text" }],
             rewire_inputs: { planner: { text: "$translate_fr.text" } },
           },
           created_at: 1700000010,
@@ -402,10 +414,12 @@ describe("Phase 4 Stage Validator, Patch Diff, & Drift UI (FEAT-AGT-3)", () => {
     expect(preview).not.toHaveAttribute("open");
     expect(screen.getByRole("button", { name: "Approve Patch" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Reject" })).toBeVisible();
-    fireEvent.click(screen.getByText("Graph changes (1 node added, 1 input rewired)"));
+    fireEvent.click(screen.getByText(/Graph changes \(1 node added, 1 input rewired/));
     expect(preview).toHaveAttribute("open");
     expect(preview).toHaveTextContent("+ translate_fr");
     expect(preview).toHaveTextContent('"stage": "s1"');
+    expect(preview).toHaveTextContent("translate_fr.text ← Output $ingest.text");
+    expect(preview).toHaveTextContent("s1 · $ingest.text → $translate_fr.text");
     expect(preview).toHaveTextContent("~ planner.text");
     expect(preview).toHaveTextContent("$translate_fr.text");
 
@@ -417,6 +431,7 @@ describe("Phase 4 Stage Validator, Patch Diff, & Drift UI (FEAT-AGT-3)", () => {
         "__stage_validator__s1",
         "cp_patch_1",
         "Approve Patch",
+        undefined,
       );
       expect(onCheckpointAnswered).toHaveBeenCalledTimes(1);
     });
@@ -445,6 +460,10 @@ describe("Phase 4 Stage Validator, Patch Diff, & Drift UI (FEAT-AGT-3)", () => {
       workflow_path: "workflows/demo.yaml",
       workflow_sha256: "sha",
       status: "SUCCESS",
+      decisions: [],
+      recorded_ports: [],
+      input_review_mode: "missing" as const,
+      input_sources: {},
       run_inputs: {},
       cancel_requested: false,
       pinned: false,

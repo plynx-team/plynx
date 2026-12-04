@@ -34,6 +34,7 @@ from plynx.workflow.models import (
     extract_validator_stage_id,
     load_workflow,
 )
+from plynx.workflow.stage_inputs import StageInputError
 from plynx.workflow.validator import validate_workflow, validate_workflow_file
 
 
@@ -305,6 +306,7 @@ def run_cmd(
         opts = SchedulerOptions(
             concurrency=concurrency,
             run_inputs=run_inputs,
+            input_review_mode="missing" if effective_non_interactive else "review",
             answers=answers,
             non_interactive=effective_non_interactive,
             no_cache=no_cache,
@@ -325,7 +327,9 @@ def run_cmd(
             stage_inputs_callback=(
                 None
                 if effective_non_interactive
-                else make_terminal_stage_inputs_callback(prompt_lock=prompt_lock)
+                else make_terminal_stage_inputs_callback(
+                    prompt_lock=prompt_lock, existing=run_inputs, workspace_root=workspace_root
+                )
             ),
             on_node_status=_print_node_status,
         )
@@ -337,7 +341,10 @@ def run_cmd(
             options=opts,
         )
 
-    final_state = asyncio.run(run_with_cancel_signals(_run_workflow))
+    try:
+        final_state = asyncio.run(run_with_cancel_signals(_run_workflow))
+    except StageInputError as exc:
+        raise click.ClickException(str(exc)) from exc
     click.echo(f"run_id: {final_state.id}")
 
     if final_state.status == RunStatus.SUCCESS:
@@ -425,6 +432,9 @@ def resume_cmd(
     def _print_node_status(node_id: str, status: NodeStatus, _attempt: int) -> None:
         click.echo(f"{node_id} {status.value}")
 
+    stored_state = store.get_run_state(resolved_id)
+    stored_inputs = stored_state.run_inputs if stored_state else {}
+
     async def _resume_workflow(cancel_event: asyncio.Event) -> Any:
         prompt_lock = asyncio.Lock()
         opts = SchedulerOptions(
@@ -449,7 +459,9 @@ def resume_cmd(
             stage_inputs_callback=(
                 None
                 if effective_non_interactive
-                else make_terminal_stage_inputs_callback(prompt_lock=prompt_lock)
+                else make_terminal_stage_inputs_callback(
+                    prompt_lock=prompt_lock, existing=stored_inputs, workspace_root=workspace_root
+                )
             ),
             on_node_status=_print_node_status,
         )

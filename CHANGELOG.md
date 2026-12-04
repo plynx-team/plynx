@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ## [Unreleased]
 
 ### Added
+
+- Ordered YAML stage inputs and outputs expose labeled fields and feature results in Stepper and Graph. The stage quickstart demonstrates first-stage launch, later input review and recorded results.
+
+- Stage validators can collect typed repair inputs and retarget featured results. Run history records each applied repair, including automatic repairs and interrupted applications completed on resume.
 - **`AgentOp`, `StageValidatorOp`, & Coding Harness Adapters (`FEAT-AGT-1b`)**:
   - `AgentTurnsManifest` (`nodes/<node_id>/agent_turns.json`) for 0-token replay across `checkpoint_batch()` restarts, exposed at `GET /runs/{id}/nodes/{node_id}/agent-turns` and rendered in the Web UI **"Agent Turns"** log drawer tab.
   - `AgentOp` (Choice A inherited `run()` and Choice B explicit `run()` + `self.agent_turn()`) and `StageValidatorOp` in `plynx-sdk`, discovered in `<1ms` by the static AST extractor (`ALLOW_EXTRA_INPUTS = True` by default).
@@ -17,7 +21,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - **Batch checkpoints**: `self.checkpoint_batch([...])` asks several questions (radio, checkbox, or freeform) in one pause. Supported by the REST answer endpoint (`answers`), SSE `node_checkpoint` (`questions`), CLI `--answers` / `--answer node.cp_n.question_id=value`, terminal prompts, and the Stepper / run inspector checkpoint card (**Submit Answers**).
 
 ### Changed
-- SQLite `PRAGMA user_version` is now `2` (adds `checkpoints.questions_json`). Version 1 workspaces are upgraded in place on open.
+- SQLite schema 4 retains ordered checkpoint, stage input and approval decisions. Versions 1 through 3 upgrade in place. Run state includes recorded inputs and artifact availability.
+- Identical launch, checkpoint and gate retries return the original result. Resuming a canceled request issues a new occurrence ID.
+- Interactive runs review declared and required inputs before each stage. Unattended CLI runs and API launches that omit `input_review_mode` use supplied values and defaults. Existing YAML works without stage port declarations. Stage input and approval requests require the open gate's `occurrence_id`.
+- Stepper and Graph share stage actions, results and read-only history. In-progress answers and uploads stay with their request while operators inspect other stages or switch views.
 - `POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer` accepts `{ "answer": str }` or `{ "answers": {...} }`.
 
 ## [2.0.0] - 2026-11-22

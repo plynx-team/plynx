@@ -27,7 +27,7 @@ const MOCK_OPS: Array<OpEntry> = [
     description: "",
     source: "",
     inputs: [
-      { name: "text", type: "str", required: true, default: null, media: null },
+      { name: "text", type: "str", nullable: false, required: true, default: null, media: null },
     ],
     outputs: [{ name: "res", type: "str", media: null }],
     allow_extra_inputs: false,
@@ -47,8 +47,8 @@ const MOCK_OPS: Array<OpEntry> = [
     description: "",
     source: "",
     inputs: [
-      { name: "a", type: "int", required: true, default: null, media: null },
-      { name: "b", type: "int", required: true, default: null, media: null },
+      { name: "a", type: "int", nullable: false, required: true, default: null, media: null },
+      { name: "b", type: "int", nullable: false, required: true, default: null, media: null },
     ],
     outputs: [{ name: "sum", type: "int", media: null }],
     allow_extra_inputs: false,
@@ -68,8 +68,8 @@ const MOCK_OPS: Array<OpEntry> = [
     description: "",
     source: "",
     inputs: [
-      { name: "first", type: "str", required: true, default: null, media: null },
-      { name: "second", type: "str", required: true, default: null, media: null },
+      { name: "first", type: "str", nullable: false, required: true, default: null, media: null },
+      { name: "second", type: "str", nullable: false, required: true, default: null, media: null },
     ],
     outputs: [{ name: "combined", type: "str", media: null }],
     allow_extra_inputs: false,

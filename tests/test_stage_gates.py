@@ -113,11 +113,22 @@ def test_stage_gate_pauses_whole_stage_and_blocks_next_stage_until_approved(
         assert mid_state.nodes["s2_indep"].status == NodeStatus.PENDING
         assert mid_state.nodes["s2_indep"].started_at is None
 
+        gate = mid_state.stage_gates["prepare"]
         # Wait briefly so approval timestamp is cleanly separated from stage 1 completion.
         await asyncio.sleep(0.03)
-        assert store.approve_stage_gate(run_id, "prepare") is True
+        assert (
+            store.approve_stage_gate(
+                run_id, "prepare", kind=gate.kind, occurrence_id=gate.occurrence_id
+            )
+            is True
+        )
         # Second approval is a no-op.
-        assert store.approve_stage_gate(run_id, "prepare") is False
+        assert (
+            store.approve_stage_gate(
+                run_id, "prepare", kind=gate.kind, occurrence_id=gate.occurrence_id
+            )
+            is True
+        )
 
         final_state = await run_task
         assert final_state.status == RunStatus.SUCCESS
@@ -197,9 +208,14 @@ def test_stage_gate_with_real_local_executor(tmp_path: Path) -> None:
                     break
             await asyncio.sleep(0.02)
 
-        assert run_id is not None
+        assert run_id is not None and gate is not None
         await asyncio.sleep(0.02)
-        assert store.approve_stage_gate(run_id, "prepare") is True
+        assert (
+            store.approve_stage_gate(
+                run_id, "prepare", kind=gate.kind, occurrence_id=gate.occurrence_id
+            )
+            is True
+        )
         final_state = await run_task
         assert final_state.status == RunStatus.SUCCESS
         return run_id
@@ -312,3 +328,51 @@ def test_failed_node_in_gated_stage_never_opens_gate_or_starts_next_stage(
     assert state.nodes["s2_dep"].status == NodeStatus.BLOCKED
     assert state.nodes["s2_indep"].status == NodeStatus.PENDING
     assert state.nodes["s2_indep"].started_at is None
+
+
+def test_canceled_review_requires_new_occurrence_after_resume(tmp_path: Path) -> None:
+    wf = Workflow.model_validate(
+        {
+            "version": 1,
+            "stages": {"main": {"inputs": [{"ref": "$n.b"}]}},
+            "nodes": {"n": {"op": "standard_io/text:Concat", "inputs": {"a": "hi"}}},
+        }
+    )
+    store = RunStore(tmp_path)
+    scheduler = Scheduler(store, FakeExecutor())
+
+    async def scenario() -> None:
+        opts = SchedulerOptions(input_review_mode="review", poll_interval=0.01)
+        task = asyncio.create_task(scheduler.run(wf, options=opts))
+        async with asyncio.timeout(10):
+            while not (runs := store.list_runs()) or runs[0].status != RunStatus.WAITING_FOR_USER:
+                await asyncio.sleep(0.01)
+        run_id = runs[0].id
+        gate = store.get_stage_gate(run_id, "main")
+        assert gate is not None
+        store.request_cancel(run_id)
+
+        def submit(occurrence: str) -> bool:
+            return store.approve_stage_gate(
+                run_id,
+                "main",
+                kind=gate.kind,
+                occurrence_id=occurrence,
+                inputs={"n.b": "!"},
+                sources={"n.b": "stage"},
+            )
+
+        assert not submit(gate.occurrence_id)
+        assert (await task).status == RunStatus.CANCELED
+        waiting = await scheduler.resume(run_id, options=SchedulerOptions(non_interactive=True))
+        assert waiting.status == RunStatus.WAITING_FOR_USER
+        assert waiting.input_review_mode == "review"
+        new_id = waiting.stage_gates["main"].occurrence_id
+        assert new_id != gate.occurrence_id
+        assert not submit(gate.occurrence_id)
+        assert submit(new_id)
+        final = await scheduler.resume(run_id, options=SchedulerOptions(non_interactive=True))
+        assert final.status == RunStatus.SUCCESS
+        assert final.nodes["n"].attempt == 1
+
+    asyncio.run(scenario())

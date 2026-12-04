@@ -159,6 +159,7 @@ def default_fake_ops() -> list[OpEntry]:
                     type="json",
                     required=False,
                     default=None,
+                    nullable=True,
                     description="Optional dictionary mapping field names to values.",
                 ),
             ],
@@ -225,6 +226,7 @@ def default_fake_ops() -> list[OpEntry]:
                     type="json",
                     required=False,
                     default=None,
+                    nullable=True,
                     description="In-memory JSON dictionary.",
                 ),
                 InputPortSpec(
@@ -233,6 +235,7 @@ def default_fake_ops() -> list[OpEntry]:
                     media="application/json",
                     required=False,
                     default=None,
+                    nullable=True,
                     description="Path to a JSON file on disk.",
                 ),
                 InputPortSpec(
@@ -425,6 +428,7 @@ def default_fake_ops() -> list[OpEntry]:
                     type="json",
                     required=False,
                     default=None,
+                    nullable=True,
                     description="Optional key-value metrics dictionary to render as a list.",
                 ),
                 InputPortSpec(

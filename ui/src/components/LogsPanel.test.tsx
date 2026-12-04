@@ -53,7 +53,13 @@ describe("LogsPanel component (Task 6.4)", () => {
     expect(coloredSpan.className).toContain("text-emerald-400");
   });
 
-  it("appends live log lines from SSE stream", async () => {
+  it("reads live log bytes once across replayed notifications", async () => {
+    const fetch = vi.mocked(client.fetchNodeLogs);
+    const history = fetch.getMockImplementation()!;
+    fetch.mockImplementation(async (run, node, offset, stream) => {
+      if (!offset) return history(run, node, offset, stream);
+      return { offset: 200, lines: offset === 120 ? ["Live stream line 1", "Live stream line 2"] : [] };
+    });
     render(<LogsPanel runId="run-100" nodeId="echo_node" />);
 
     await waitFor(() => {
@@ -75,12 +81,14 @@ describe("LogsPanel component (Task 6.4)", () => {
           },
         };
         sseCallback(event);
+        sseCallback(event);
       }
     });
 
     await waitFor(() => {
       expect(screen.getByText("Live stream line 1")).toBeDefined();
       expect(screen.getByText("Live stream line 2")).toBeDefined();
+      expect(fetch).toHaveBeenCalledWith("run-100", "echo_node", 200, "stdout");
     });
   });
 
@@ -132,7 +140,7 @@ describe("LogsPanel component (Task 6.4)", () => {
       expect(screen.getByText("Starting node attempt 1...")).toBeDefined();
     });
 
-    expect(subscribeSpy).toHaveBeenCalledWith("run-100", expect.any(Function));
+    expect(subscribeSpy).toHaveBeenCalledWith("run-100", expect.any(Function), expect.any(Function));
     // Verify no options object with logOffset was passed
     const lastCall = subscribeSpy.mock.calls[0];
     expect(lastCall[3]).toBeUndefined();
@@ -225,6 +233,7 @@ describe("LogsPanel component (Task 6.4)", () => {
   it("renders the patch reason and keeps the full patch JSON in a disclosure", async () => {
     const patch = {
       add_nodes: { translate: { op: "demo/text:Translate", stage: "ingest" } },
+      retarget_stage_outputs: [],
       rewire_inputs: { planner: { text: "$translate.text" } },
     };
     vi.spyOn(client, "fetchNodeAgentTurns").mockResolvedValue({
@@ -258,6 +267,6 @@ describe("LogsPanel component (Task 6.4)", () => {
     expect(details?.open).toBe(false);
     fireEvent.click(summary);
     expect(details?.open).toBe(true);
-    expect(details?.querySelector("pre")?.textContent).toBe(JSON.stringify(patch, null, 2));
+    expect(JSON.parse(details?.querySelector("pre")?.textContent ?? "null")).toEqual(patch);
   });
 });

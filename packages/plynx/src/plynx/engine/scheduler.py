@@ -8,13 +8,15 @@ import graphlib
 import hashlib
 import json
 import os
+import sqlite3
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from io import StringIO
 from pathlib import Path
 from typing import Any
 
+from plynx_sdk.agent import load_agent_turns
 from plynx_sdk.protocol import (
     AgentProvider,
     CheckpointAnswer,
@@ -45,6 +47,7 @@ from plynx.api_models import (
     CheckpointResolvedEvent,
     CheckpointState,
     GraphPatchModel,
+    InputReviewMode,
     NodeCheckpointData,
     NodeStatus,
     NodeStatusData,
@@ -53,10 +56,11 @@ from plynx.api_models import (
     RunStatusData,
     StageApprovalData,
     StageGateKind,
+    StageGateState,
     StageGateStatus,
+    StageInputField,
     StageResolvedData,
     StageResolvedEvent,
-    WorkflowInputSpec,
     is_batch_checkpoint,
 )
 from plynx.cas import (
@@ -76,6 +80,7 @@ from plynx.registry import OpRegistry, PackRegistry
 from plynx.store.event_log import EventLog
 from plynx.store.run_store import (
     PATCH_APPROVAL_OPTIONS,
+    PatchApplication,
     RunNotFoundError,
     RunStore,
     StoreError,
@@ -97,11 +102,13 @@ from plynx.workflow.mutation import (
     prepare_and_validate_patch,
     validate_snapshot_mutation,
 )
+from plynx.workflow.stage_inputs import launch_inputs, resolve_stage_inputs
+from plynx.workflow.validator import get_stage_fields
 
 CheckpointCallback = Callable[[str, str, CheckpointManifest], Awaitable[str | None] | str | None]
 StageApprovalCallback = Callable[[str, str], Awaitable[bool] | bool]
 StageInputsCallback = Callable[
-    [str, str, list[WorkflowInputSpec]],
+    [str, str, list[StageInputField]],
     Awaitable[dict[str, Any] | None] | dict[str, Any] | None,
 ]
 NodeStatusCallback = Callable[[str, NodeStatus, int], None]
@@ -139,6 +146,7 @@ def _read_log_tail(log_path: Path, max_lines: int = _LOG_TAIL_MAX_LINES) -> list
 class SchedulerOptions:
     """Options controlling a single workflow scheduler invocation."""
 
+    input_review_mode: InputReviewMode = "missing"
     concurrency: int | None = None
     run_inputs: dict[str, Any] = field(default_factory=dict)
     answers: dict[str, CheckpointAnswer] = field(default_factory=dict)
@@ -239,6 +247,7 @@ class _RunExecution:
             asyncio.Task[tuple[str, StageGateKind, bool]],
             tuple[str, StageGateKind],
         ] = {}
+        self.patch_application_failed = False
         self.pending_patches: dict[str, _PendingGraphPatch] = {}
         self.runnable_nodes: set[str] = set()
         self.waiting_nodes: set[str] = set()
@@ -271,6 +280,10 @@ class _RunExecution:
 
     def _rebuild_dag_topology(self, workflow: Workflow) -> None:
         self.workflow = workflow
+        self.stage_fields = {
+            stage.stage_id: stage.inputs
+            for stage in get_stage_fields(workflow, self.scheduler.registry)
+        }
         self.stage_order = list(workflow.stages.keys())
         self.stage_index = {sid: idx for idx, sid in enumerate(self.stage_order)}
         self.stage_regular_nodes = {sid: [] for sid in self.stage_order}
@@ -350,7 +363,7 @@ class _RunExecution:
             RunStatusData(run_id=self.active_run_id, status=RunStatus.RUNNING),
         )
         await self._init_nodes_state(resume=resume, existing_state=existing_state)
-        if resume and existing_state is not None:
+        if existing_state is not None:
             await self._restore_stage_gates()
 
         cancel_poller_task: asyncio.Task[None] = asyncio.create_task(self._poll_cancel_requested())
@@ -392,6 +405,11 @@ class _RunExecution:
                     self.opts.on_node_status(nid, NodeStatus.PENDING, 0)
             return
 
+        for val_id, sid in self.validator_stage_by_nid.items():
+            cursor = self.store.node_dir(self.active_run_id, val_id) / "repair_replay.json"
+            if cursor.is_file():
+                self.validator_handled_nodes[sid] = set(json.loads(cursor.read_bytes())["handled"])
+
         prior_events = await asyncio.to_thread(self.event_log.read_after, 0)
         for ev in prior_events:
             if isinstance(ev, CheckpointResolvedEvent):
@@ -402,6 +420,24 @@ class _RunExecution:
         cps_by_node: dict[str, list[CheckpointState]] = {}
         for cp_state in existing_state.checkpoints:
             cps_by_node.setdefault(cp_state.node_id, []).append(cp_state)
+
+        # An application can fail before the journal is writable. The confirmed proposal
+        # and its checkpoint still identify the work waiting to be retried.
+        waiting = {
+            nid
+            for nid, node in existing_state.nodes.items()
+            if node.status == NodeStatus.WAITING_FOR_USER
+        }
+        for nid, checkpoints in cps_by_node.items():
+            node = existing_state.nodes.get(nid)
+            if (
+                node
+                and node.error
+                and node.error.startswith("Patch application failed:")
+                and checkpoints[-1].options == PATCH_APPROVAL_OPTIONS
+                and (self.store.node_dir(self.active_run_id, nid) / "graph_patch.json").is_file()
+            ):
+                waiting.add(nid)
 
         for nid in self.node_ids:
             prev_node = existing_state.nodes.get(nid)
@@ -431,7 +467,7 @@ class _RunExecution:
                     except Exception:
                         pass
 
-            if prev_node is not None and prev_node.status == NodeStatus.WAITING_FOR_USER:
+            if prev_node is not None and nid in waiting:
                 self.node_statuses[nid] = NodeStatus.WAITING_FOR_USER
                 self.node_attempts[nid] = prev_node.attempt
                 node_cps = cps_by_node.get(nid, [])
@@ -456,13 +492,11 @@ class _RunExecution:
                     if self.workflow.stages[node_stage].validator is not None
                     else None
                 )
-                val_prev = existing_state.nodes.get(val_nid) if val_nid is not None else None
                 if (
                     prev_node.status in (NodeStatus.FAILED, NodeStatus.BLOCKED)
                     and val_nid is not None
                     and nid != val_nid
-                    and val_prev is not None
-                    and val_prev.status == NodeStatus.WAITING_FOR_USER
+                    and val_nid in waiting
                 ):
                     self.node_statuses[nid] = prev_node.status
                     self.node_attempts[nid] = prev_node.attempt
@@ -513,50 +547,46 @@ class _RunExecution:
                             run_id=self.active_run_id,
                             stage_id=sid,
                             kind=gate.kind,
+                            occurrence_id=gate.occurrence_id,
                         ),
                     )
             else:
+                await asyncio.to_thread(
+                    self.event_log.append,
+                    "stage_approval",
+                    StageApprovalData(
+                        run_id=self.active_run_id,
+                        stage_id=sid,
+                        kind=gate.kind,
+                        occurrence_id=gate.occurrence_id,
+                        title=self.workflow.stages[sid].title or sid,
+                        fields=gate.fields
+                        or (
+                            self._stage_review_fields(sid)
+                            if gate.kind == StageGateKind.INPUT
+                            else []
+                        ),
+                    ),
+                )
                 self.waiting_gates.add(gate_key)
                 if gate.kind == StageGateKind.INPUT:
                     self.opened_input_gates.add(sid)
                 else:
                     self.opened_approval_gates.add(sid)
                 if not self.opts.non_interactive:
-                    gtask = asyncio.create_task(self._wait_for_stage_gate(sid, gate.kind))
+                    gtask = asyncio.create_task(self._wait_for_stage_gate(gate))
                     self.gate_tasks[gtask] = gate_key
 
     def _active_stage_nodes(self, sid: str) -> list[str]:
         return [n for n in self.stage_nodes.get(sid, []) if n not in self.superseded_nodes]
 
-    def _get_stage_missing_inputs(self, sid: str) -> list[WorkflowInputSpec]:
-        missing: list[WorkflowInputSpec] = []
-        for nid in self._active_stage_nodes(sid):
-            node_spec = self._spec_for_node(nid)
-            op_entry = self.scheduler.registry.get(node_spec.op)
-            if op_entry is None:
-                continue
-            for port in op_entry.inputs:
-                if not port.required or port.default is not None:
-                    continue
-                if port.name in node_spec.inputs:
-                    continue
-                key_specific = f"{nid}.{port.name}"
-                if key_specific in self.opts.run_inputs:
-                    val = self.opts.run_inputs[key_specific]
-                    if val is not None and (port.type == "str" or val != ""):
-                        continue
-                missing.append(
-                    WorkflowInputSpec(
-                        node_id=nid,
-                        name=port.name,
-                        type=port.type,
-                        media=port.media,
-                        required=port.required,
-                        default=port.default,
-                        stage_id=sid,
-                    )
-                )
-        return missing
+    def _stage_review_fields(self, sid: str) -> list[StageInputField]:
+        fields = [f for f in self.stage_fields[sid] if f.node_id not in self.superseded_nodes]
+        if self.opts.input_review_mode == "review" or any(
+            f.required and f.ref[1:] not in self.opts.run_inputs for f in fields
+        ):
+            return fields
+        return []
 
     def _has_unrepaired_earlier_stage_failure(self, nid: str) -> bool:
         node_stage = self._spec_for_node(nid).stage
@@ -593,8 +623,7 @@ class _RunExecution:
         if (node_stage, StageGateKind.INPUT) in self.waiting_gates:
             return True
         return bool(
-            self._get_stage_missing_inputs(node_stage)
-            and node_stage not in self.approved_input_gates
+            self._stage_review_fields(node_stage) and node_stage not in self.approved_input_gates
         )
 
     async def _poll_cancel_requested(self) -> None:
@@ -686,6 +715,7 @@ class _RunExecution:
         cp: CheckpointManifest,
         *,
         already_passed: bool,
+        occurrence_id: str | None,
         attempt: int,
     ) -> tuple[bool, bool]:
         """Wait for a checkpoint answer. Returns ``(answered, mark_done_if_not_answered)``."""
@@ -700,6 +730,7 @@ class _RunExecution:
             self.opts,
             self.resolved_answers,
             already_passed=already_passed,
+            occurrence_id=occurrence_id,
             cancel_event=self.cancel_event,
         )
         if answer is None:
@@ -725,6 +756,7 @@ class _RunExecution:
                     run_id=self.active_run_id,
                     node_id=nid,
                     checkpoint_id=cp.checkpoint_id,
+                    occurrence_id=occurrence_id,
                 ),
             )
         self.resolved_answers[f"{nid}.{cp.checkpoint_id}"] = (
@@ -862,6 +894,12 @@ class _RunExecution:
             "allow_graph_edits": val_spec.allow_graph_edits.value,
             "max_injected_nodes": self.max_injected_nodes,
             "nodes": nodes_ctx,
+            "completed_output_refs": [
+                f"${nid}.{port}"
+                for nid, outputs in self.completed_outputs.items()
+                if nid in self.workflow.nodes and nid not in self.superseded_nodes
+                for port in outputs
+            ],
             "workflow_snapshot_yaml": snap_text,
             "registered_ops": ops_list,
         }
@@ -1121,12 +1159,13 @@ class _RunExecution:
         cp = result.checkpoint
         assert cp is not None
         question_states = [CheckpointQuestionState(**asdict(q)) for q in cp.questions]
-        await asyncio.to_thread(
+        saved = await asyncio.to_thread(
             self.store.create_checkpoint,
             self.active_run_id,
             nid,
             cp.checkpoint_id,
             cp.display_question(),
+            stage_id=self._spec_for_node(nid).stage,
             options=cp.options,
             allow_freeform=cp.allow_freeform,
             questions=question_states,
@@ -1146,7 +1185,8 @@ class _RunExecution:
                 run_id=self.active_run_id,
                 node_id=nid,
                 checkpoint_id=cp.checkpoint_id,
-                question=cp.display_question(),
+                occurrence_id=saved.occurrence_id,
+                question=saved.question,
                 options=cp.options,
                 allow_freeform=cp.allow_freeform,
                 questions=question_states,
@@ -1155,6 +1195,7 @@ class _RunExecution:
         answered, mark_done = await self._await_checkpoint_resolution(
             nid,
             cp,
+            occurrence_id=saved.occurrence_id,
             already_passed=cp.checkpoint_id in inputs_manifest.checkpoint_answers,
             attempt=attempt,
         )
@@ -1212,6 +1253,7 @@ class _RunExecution:
                 cp_manifest,
                 already_passed=False,
                 attempt=self.node_attempts[nid],
+                occurrence_id=pending_cp.occurrence_id,
             )
             if not answered:
                 return nid, mark_done
@@ -1234,8 +1276,12 @@ class _RunExecution:
         state = await asyncio.to_thread(self.store.get_run_state, self.active_run_id)
         if state is None:
             return "cp_0"
-        existing = [c for c in state.checkpoints if c.node_id == nid]
-        return f"cp_{len(existing)}"
+        indices = (
+            int(d.checkpoint_id[3:])
+            for d in state.decisions
+            if d.node_id == nid and d.checkpoint_id
+        )
+        return f"cp_{max(indices, default=-1) + 1}"
 
     async def _archive_patch_file(self, node_dir: Path, suffix: str) -> None:
         src = node_dir / "graph_patch.json"
@@ -1285,6 +1331,7 @@ class _RunExecution:
             node_statuses=self.node_statuses,
             max_injected_nodes=self.max_injected_nodes,
             baseline_node_ids=self.baseline_node_ids,
+            completed_outputs=self.completed_outputs,
             run_inputs=self.opts.run_inputs,
         )
 
@@ -1326,55 +1373,40 @@ class _RunExecution:
             )
 
         if effective_patch_policy == GraphEditPolicy.CONFIRM:
-            if pending.existing_checkpoint is not None:
-                cp_id = pending.existing_checkpoint.checkpoint_id
-                cp_manifest = CheckpointManifest(
-                    checkpoint_id=cp_id,
-                    question=pending.existing_checkpoint.question,
-                    options=list(PATCH_APPROVAL_OPTIONS),
-                    allow_freeform=False,
-                )
+            saved_cp = pending.existing_checkpoint
+            cp_id = (
+                saved_cp.checkpoint_id
+                if saved_cp
+                else await self._next_patch_checkpoint_id(patch_nid)
+            )
+            summary = f"Proposed graph patch: {pending.patch.reason}"
+            changes = pending.patch.to_dict(include_schema=False)
+            del changes["reason"]
+            cp_manifest = CheckpointManifest(
+                checkpoint_id=cp_id,
+                question=f"{summary}\n{json.dumps(changes, ensure_ascii=False, indent=2)}",
+                options=list(PATCH_APPROVAL_OPTIONS),
+                allow_freeform=False,
+            )
+            if saved_cp:
+                saved = saved_cp
             else:
-                cp_id = await self._next_patch_checkpoint_id(patch_nid)
-                add_summary = (
-                    ", ".join(
-                        f"{nid} ({spec.get('op', '')})"
-                        for nid, spec in pending.patch.add_nodes.items()
-                    )
-                    or "none"
-                )
-                rewire_summary = (
-                    ", ".join(
-                        f"{nid}.{port}"
-                        for nid, ports in pending.patch.rewire_inputs.items()
-                        for port in ports
-                    )
-                    or "none"
-                )
-                q_text = (
-                    f"Proposed graph patch: {pending.patch.reason} "
-                    f"[add: {add_summary}; rewire: {rewire_summary}]"
-                )
-                cp_manifest = CheckpointManifest(
-                    checkpoint_id=cp_id,
-                    question=q_text,
-                    options=list(PATCH_APPROVAL_OPTIONS),
-                    allow_freeform=False,
-                )
                 question_states = [
-                    CheckpointQuestionState(**asdict(q)) for q in cp_manifest.questions
+                    CheckpointQuestionState(**{**asdict(q), "question": summary})
+                    for q in cp_manifest.questions
                 ]
                 await asyncio.to_thread(
                     atomic_write_text,
                     pending.node_dir / "checkpoint.json",
                     cp_manifest.to_json(),
                 )
-                await asyncio.to_thread(
+                saved = await asyncio.to_thread(
                     self.store.create_checkpoint,
                     self.active_run_id,
                     patch_nid,
                     cp_id,
-                    cp_manifest.display_question(),
+                    summary,
+                    stage_id=self._spec_for_node(patch_nid).stage,
                     options=cp_manifest.options,
                     allow_freeform=False,
                     questions=question_states,
@@ -1399,14 +1431,13 @@ class _RunExecution:
                         run_id=self.active_run_id,
                         node_id=patch_nid,
                         checkpoint_id=cp_id,
-                        question=cp_manifest.display_question(),
+                        occurrence_id=saved.occurrence_id,
+                        question=saved.question,
                         options=cp_manifest.options,
                         allow_freeform=False,
                         questions=question_states,
-                        graph_patch=GraphPatchModel(
-                            reason=pending.patch.reason,
-                            add_nodes=dict(pending.patch.add_nodes),
-                            rewire_inputs=dict(pending.patch.rewire_inputs),
+                        graph_patch=GraphPatchModel.model_validate(
+                            pending.patch.to_dict(include_schema=False)
                         ),
                     ),
                 )
@@ -1416,6 +1447,7 @@ class _RunExecution:
                 cp_manifest,
                 already_passed=False,
                 attempt=pending.attempt,
+                occurrence_id=saved.occurrence_id,
             )
             if not answered:
                 self.runnable_nodes.discard(patch_nid)
@@ -1430,7 +1462,6 @@ class _RunExecution:
                     patch_nid,
                     "Graph patch rejected by user.",
                 )
-                await self._archive_patch_file(pending.node_dir, "rejected")
                 outs = pending.result.outputs.outputs if pending.result.outputs else {}
                 res_manifest = await asyncio.to_thread(
                     self.scheduler._ingest_and_write_result,
@@ -1475,6 +1506,7 @@ class _RunExecution:
                         started_at=pending.result.started_at,
                         finished_at=time.time(),
                     )
+                await self._archive_patch_file(pending.node_dir, "rejected")
                 self.sorter.done(patch_nid)
                 return True
 
@@ -1485,13 +1517,28 @@ class _RunExecution:
             f"Applying graph patch (added={list(pending.patch.add_nodes.keys())}, "
             f"rewired={list(pending.patch.rewire_inputs.keys())}) and reloading DAG.",
         )
-        await self._apply_patch_and_reload(
-            patch_nid=patch_nid,
-            pending=pending,
-            mutation_res=mutation_res,
-            candidate_bytes=candidate_bytes,
-            candidate_wf=candidate_wf,
-        )
+        try:
+            await self._apply_patch_and_reload(
+                patch_nid=patch_nid,
+                pending=pending,
+                mutation_res=mutation_res,
+                candidate_bytes=candidate_bytes,
+                candidate_wf=candidate_wf,
+                before_sha256=hashlib.sha256(raw_yaml_bytes).hexdigest(),
+                approval_id=saved.occurrence_id
+                if effective_patch_policy == GraphEditPolicy.CONFIRM
+                else None,
+            )
+        except (OSError, sqlite3.Error, StoreError, ValueError) as exc:
+            self.patch_application_failed = True
+            await self._emit_node_status(
+                patch_nid,
+                NodeStatus.FAILED,
+                attempt=pending.attempt,
+                error=f"Patch application failed: {exc}",
+                finished_at=time.time(),
+            )
+            self.sorter.done(patch_nid)
         return True
 
     async def _apply_patch_and_reload(
@@ -1502,8 +1549,9 @@ class _RunExecution:
         mutation_res: SnapshotMutationResult,
         candidate_bytes: bytes,
         candidate_wf: Workflow,
+        before_sha256: str,
+        approval_id: str | None,
     ) -> None:
-        await self._archive_patch_file(pending.node_dir, "applied")
         outs = pending.result.outputs.outputs if pending.result.outputs else {}
         res_manifest = await asyncio.to_thread(
             self.scheduler._ingest_and_write_result,
@@ -1515,96 +1563,85 @@ class _RunExecution:
         )
         self.completed_outputs[patch_nid] = dict(res_manifest.outputs)
         self.runnable_nodes.discard(patch_nid)
-        await self._emit_node_status(
-            patch_nid,
-            NodeStatus.SUCCESS,
-            cache_key=pending.cache_key,
+        statuses = {**self.node_statuses, patch_nid: NodeStatus.SUCCESS}
+        inactive = self.superseded_nodes.union(mutation_res.superseded_failed_node_ids)
+        reset_nodes = set(mutation_res.added_node_ids)
+        reset_nodes.update(
+            n
+            for n in mutation_res.rewired_node_ids
+            if statuses.get(n) in (NodeStatus.FAILED, NodeStatus.BLOCKED, NodeStatus.CANCELED)
+        )
+        for nid in reset_nodes:
+            statuses[nid] = NodeStatus.PENDING
+        for nid, upstream in compute_ancestors(candidate_wf).items():
+            if (
+                nid not in inactive
+                and statuses.get(nid) == NodeStatus.BLOCKED
+                and not any(
+                    statuses.get(u) in (NodeStatus.FAILED, NodeStatus.CANCELED)
+                    for u in upstream - inactive
+                )
+            ):
+                reset_nodes.add(nid)
+                statuses[nid] = NodeStatus.PENDING
+        for nid, spec in candidate_wf.nodes.items():
+            validator = stage_validator_node_id(spec.stage)
+            if (
+                nid not in inactive
+                and statuses.get(nid) == NodeStatus.PENDING
+                and statuses.get(validator) == NodeStatus.SUCCESS
+            ):
+                reset_nodes.add(validator)
+
+        stage_id = self._spec_for_node(patch_nid).stage
+        handled = {
+            n for n in self.stage_regular_nodes[stage_id] if statuses.get(n) == NodeStatus.SUCCESS
+        }
+        if patch_nid in self.validator_stage_by_nid:
+            self.validator_handled_nodes[stage_id] = handled
+        turns = await asyncio.to_thread(load_agent_turns, pending.node_dir)
+        next_cp = await self._next_patch_checkpoint_id(patch_nid)
+        application = PatchApplication(
+            node_id=patch_nid,
+            stage_id=stage_id,
             attempt=pending.attempt,
-            exit_code=0,
+            occurrence_id=approval_id or f"{patch_nid}.attempt_{pending.attempt}",
+            source="approval" if approval_id else "auto",
+            reason=pending.patch.reason,
+            before_sha256=before_sha256,
+            snapshot=candidate_bytes.decode(),
+            superseded=mutation_res.superseded_failed_node_ids,
+            added=mutation_res.added_node_ids,
+            reset_nodes=sorted(reset_nodes),
+            handled=sorted(handled),
+            next_turn=len(turns.turns),
+            next_checkpoint=int(next_cp.removeprefix("cp_")),
+            cache_key=pending.cache_key,
             warnings=res_manifest.warnings,
             started_at=pending.result.started_at,
             finished_at=time.time(),
         )
-
-        if patch_nid in self.validator_stage_by_nid:
-            val_stage = self.validator_stage_by_nid[patch_nid]
-            succeeded_in_stage = {
-                n
-                for n in self.stage_regular_nodes.get(val_stage, [])
-                if self.node_statuses.get(n) == NodeStatus.SUCCESS
-            }
-            self.validator_handled_nodes.setdefault(val_stage, set()).update(succeeded_in_stage)
-
         await asyncio.to_thread(
-            self.store.update_workflow_snapshot,
-            self.active_run_id,
-            candidate_bytes,
+            atomic_write_text,
+            self.store.run_dir(self.active_run_id) / ".patch-application.json",
+            application.model_dump_json(),
         )
-        all_exec_ids = execution_node_ids(candidate_wf)
-        await asyncio.to_thread(self.store.add_node_runs, self.active_run_id, all_exec_ids)
-
-        for sup_nid in mutation_res.superseded_failed_node_ids:
-            self.superseded_nodes.add(sup_nid)
-
-        for added_nid in mutation_res.added_node_ids:
-            self.node_attempts[added_nid] = 0
-            await self._emit_node_status(added_nid, NodeStatus.PENDING, attempt=0)
-
-        for rw_nid in mutation_res.rewired_node_ids:
-            if self.node_statuses.get(rw_nid) in (
-                NodeStatus.FAILED,
-                NodeStatus.BLOCKED,
-                NodeStatus.CANCELED,
-            ):
-                await asyncio.to_thread(self.store.reset_node_for_retry, self.active_run_id, rw_nid)
-                await self._emit_node_status(
-                    rw_nid,
-                    NodeStatus.PENDING,
-                    attempt=self.node_attempts.get(rw_nid, 0),
-                )
+        await asyncio.to_thread(self.store.reconcile_patch_application, self.active_run_id)
 
         self._rebuild_dag_topology(candidate_wf)
-        ancestors_map = compute_ancestors(candidate_wf)
-
-        # Unblock any previously BLOCKED nodes whose upstream failure was repaired or superseded
-        for nid in self.node_ids:
-            if nid in self.superseded_nodes or self.node_statuses.get(nid) != NodeStatus.BLOCKED:
-                continue
-            upstream_ids = ancestors_map.get(nid, set())
-            has_active_failure = any(
-                u not in self.superseded_nodes
-                and self.node_statuses.get(u) in (NodeStatus.FAILED, NodeStatus.CANCELED)
-                for u in upstream_ids
+        if patch_nid not in reset_nodes:
+            await self._emit_node_status(
+                patch_nid,
+                NodeStatus.SUCCESS,
+                attempt=pending.attempt,
+                cache_key=pending.cache_key,
+                exit_code=0,
+                warnings=res_manifest.warnings,
+                started_at=pending.result.started_at,
+                finished_at=application.finished_at,
             )
-            if not has_active_failure:
-                await asyncio.to_thread(self.store.reset_node_for_retry, self.active_run_id, nid)
-                await self._emit_node_status(
-                    nid,
-                    NodeStatus.PENDING,
-                    attempt=self.node_attempts.get(nid, 0),
-                )
-
-        # If a stage gained new or retried PENDING regular nodes, reset its stage validator to PENDING
-        # so it sequences after those nodes (and skips in 0ms if no new anomalies occur).
-        for val_nid, sid in self.validator_stage_by_nid.items():
-            has_pending_in_stage = any(
-                n not in self.superseded_nodes and self.node_statuses.get(n) == NodeStatus.PENDING
-                for n in self.stage_regular_nodes.get(sid, [])
-            )
-            if has_pending_in_stage and self.node_statuses.get(val_nid) == NodeStatus.SUCCESS:
-                await asyncio.to_thread(
-                    self.store.reset_node_for_retry, self.active_run_id, val_nid
-                )
-                await self._emit_node_status(
-                    val_nid,
-                    NodeStatus.PENDING,
-                    attempt=self.node_attempts.get(val_nid, 0),
-                )
-
-        for nid in self.node_ids:
-            if nid not in self.node_statuses:
-                self.node_attempts[nid] = 0
-                await self._emit_node_status(nid, NodeStatus.PENDING, attempt=0)
+        for nid in sorted(reset_nodes):
+            await self._emit_node_status(nid, NodeStatus.PENDING, attempt=self.node_attempts[nid])
 
         self.precompleted_nodes = {
             nid
@@ -1617,16 +1654,17 @@ class _RunExecution:
 
     async def _wait_for_stage_gate(
         self,
-        stage_id: str,
-        kind: StageGateKind,
+        gate: StageGateState,
     ) -> tuple[str, StageGateKind, bool]:
+        stage_id, kind = gate.stage_id, gate.kind
         title = self.workflow.stages[stage_id].title or stage_id
         if kind == StageGateKind.INPUT:
             approved = await self.scheduler._resolve_stage_inputs(
                 self.active_run_id,
                 stage_id,
                 title,
-                self._get_stage_missing_inputs(stage_id),
+                gate.occurrence_id,
+                gate.fields or self._stage_review_fields(stage_id),
                 self.opts,
                 cancel_event=self.cancel_event,
             )
@@ -1635,6 +1673,7 @@ class _RunExecution:
                 self.active_run_id,
                 stage_id,
                 title,
+                gate.occurrence_id,
                 self.opts,
                 cancel_event=self.cancel_event,
             )
@@ -1651,16 +1690,23 @@ class _RunExecution:
             await asyncio.to_thread(
                 self.event_log.append,
                 "stage_resolved",
-                StageResolvedData(run_id=self.active_run_id, stage_id=stage_id, kind=kind),
+                StageResolvedData(
+                    run_id=self.active_run_id,
+                    stage_id=stage_id,
+                    kind=kind,
+                    occurrence_id=gate.occurrence_id,
+                ),
             )
         return stage_id, kind, True
 
     async def _open_stage_gate(self, sid: str, kind: StageGateKind, title: str) -> None:
-        await asyncio.to_thread(
+        gate = await asyncio.to_thread(
             self.store.create_stage_gate,
             self.active_run_id,
             sid,
             kind=kind,
+            label=title,
+            fields=self._stage_review_fields(sid) if kind == StageGateKind.INPUT else [],
         )
         await asyncio.to_thread(
             self.event_log.append,
@@ -1670,6 +1716,8 @@ class _RunExecution:
                 stage_id=sid,
                 title=title,
                 kind=kind,
+                occurrence_id=gate.occurrence_id,
+                fields=gate.fields,
             ),
         )
         if kind == StageGateKind.INPUT:
@@ -1678,7 +1726,7 @@ class _RunExecution:
             self.opened_approval_gates.add(sid)
         self.waiting_gates.add((sid, kind))
         if not self.opts.non_interactive:
-            gtask = asyncio.create_task(self._wait_for_stage_gate(sid, kind))
+            gtask = asyncio.create_task(self._wait_for_stage_gate(gate))
             self.gate_tasks[gtask] = (sid, kind)
 
     async def _open_ready_stage_gates(self) -> bool:
@@ -1701,7 +1749,7 @@ class _RunExecution:
                 break
 
             # 1. Check if this stage requires inputs before running its nodes
-            if sid not in self.approved_input_gates and self._get_stage_missing_inputs(sid):
+            if sid not in self.approved_input_gates and self._stage_review_fields(sid):
                 if sid not in self.opened_input_gates:
                     await self._open_stage_gate(sid, StageGateKind.INPUT, stage.title or sid)
                     progressed = True
@@ -1809,7 +1857,7 @@ class _RunExecution:
         return progressed_immediately
 
     async def _run_main_loop(self) -> None:
-        while True:
+        while not self.patch_application_failed:
             if self.cancel_event.is_set():
                 if await self._drain_on_cancel():
                     break
@@ -1973,6 +2021,10 @@ class Scheduler:
     ) -> tuple[Workflow, bytes]:
         """Validate outer-agent edits to ``workflow.snapshot.yaml`` (if any) before resuming."""
         rdir = self.store.run_dir(run_id)
+        try:
+            await asyncio.to_thread(self.store.reconcile_patch_application, run_id)
+        except OSError as exc:
+            raise StoreError(f"Patch application failed: {exc}") from exc
         snapshot_path = rdir / "workflow.snapshot.yaml"
         if not snapshot_path.is_file():
             raise RunNotFoundError(f"Workflow snapshot missing for run {run_id!r}")
@@ -2070,7 +2122,12 @@ class Scheduler:
                             attempt=0,
                         ),
                     )
-                await asyncio.to_thread(self.store.update_workflow_snapshot, run_id, wf_bytes)
+                await asyncio.to_thread(
+                    self.store.update_workflow_snapshot,
+                    run_id,
+                    wf_bytes,
+                    superseded_nodes=mutation_res.superseded_failed_node_ids,
+                )
                 return new_wf, wf_bytes
 
         await asyncio.to_thread(self.store.add_node_runs, run_id, execution_node_ids(new_wf))
@@ -2134,9 +2191,15 @@ class Scheduler:
             await asyncio.to_thread(
                 self.store.update_run_inputs,
                 resolved_id,
-                merged_inputs,
+                {
+                    key: value
+                    for key, value in merged_inputs.items()
+                    if key not in existing_state.run_inputs
+                    or value != existing_state.run_inputs[key]
+                },
             )
         merged_opts = SchedulerOptions(
+            input_review_mode=existing_state.input_review_mode,
             concurrency=base_opts.concurrency,
             run_inputs=merged_inputs,
             answers=dict(base_opts.answers),
@@ -2187,22 +2250,7 @@ class Scheduler:
         if opts.max_injected_nodes is not None:
             effective_run_inputs["__max_injected_nodes__"] = opts.max_injected_nodes
         if effective_run_inputs != opts.run_inputs:
-            opts = SchedulerOptions(
-                concurrency=opts.concurrency,
-                run_inputs=effective_run_inputs,
-                answers=dict(opts.answers),
-                non_interactive=opts.non_interactive,
-                no_cache=opts.no_cache,
-                agent_provider=opts.agent_provider,
-                agent_model=opts.agent_model,
-                max_injected_nodes=opts.max_injected_nodes,
-                poll_interval=opts.poll_interval,
-                cancel_event=opts.cancel_event,
-                checkpoint_callback=opts.checkpoint_callback,
-                stage_approval_callback=opts.stage_approval_callback,
-                stage_inputs_callback=opts.stage_inputs_callback,
-                on_node_status=opts.on_node_status,
-            )
+            opts = replace(opts, run_inputs=effective_run_inputs)
         ws_concurrency = load_workspace_config(self.store.workspace_root).concurrency
         concurrency = (
             opts.concurrency or workflow.concurrency or ws_concurrency or (os.cpu_count() or 1)
@@ -2242,8 +2290,21 @@ class Scheduler:
                 active_run_id = run_id
                 await asyncio.to_thread(self.store.add_node_runs, active_run_id, node_ids)
             else:
+                values, sources = launch_inputs(
+                    get_stage_fields(workflow, self.registry),
+                    opts.run_inputs,
+                    self.store.workspace_root,
+                    "cli",
+                    None,
+                    opts.input_review_mode,
+                )
+                opts = replace(opts, run_inputs=values)
                 active_run_id = await asyncio.to_thread(
                     self.store.create_run,
+                    input_review_mode=opts.input_review_mode,
+                    input_sources={
+                        k: v for k, v in sources.items() if not k.startswith("__") or "." in k
+                    },
                     workflow_path=workflow_path,
                     workflow_bytes=raw_wf,
                     layout_bytes=layout_bytes,
@@ -2284,8 +2345,10 @@ class Scheduler:
             workspace_root=self.store.workspace_root,
             registry=self.registry,
             run_inputs=opts.run_inputs,
-            answers=resolved_answers,
+            # Let validator prompts enter decision history before consuming CLI answers.
+            answers={} if is_stage_validator_node_id(node_id) else resolved_answers,
             db_checkpoints=db_checkpoints,
+            input_sources=state.input_sources if state is not None else None,
             workflow_agent_provider=wf_prov,
             workflow_agent_model=wf_model,
             cli_agent_provider=opts.agent_provider,
@@ -2387,13 +2450,16 @@ class Scheduler:
         node_id: str,
         checkpoint_id: str,
         candidate: str,
-    ) -> str:
+        occurrence_id: str | None,
+    ) -> str | None:
         won = await asyncio.to_thread(
             self.store.answer_checkpoint,
             run_id,
             node_id,
             checkpoint_id,
             candidate,
+            occurrence_id=occurrence_id,
+            source="cli",
         )
         if won:
             return candidate
@@ -2403,9 +2469,13 @@ class Scheduler:
             node_id,
             checkpoint_id,
         )
-        if existing is not None and existing.answer is not None:
+        if (
+            existing is not None
+            and existing.occurrence_id == occurrence_id
+            and existing.answer is not None
+        ):
             return existing.answer
-        return candidate
+        return None
 
     async def _resolve_checkpoint_answer(
         self,
@@ -2415,11 +2485,25 @@ class Scheduler:
         opts: SchedulerOptions,
         resolved_answers: Mapping[str, CheckpointAnswer],
         *,
+        occurrence_id: str | None,
         already_passed: bool = False,
         cancel_event: asyncio.Event | None = None,
     ) -> str | None:
         if cancel_event is not None and cancel_event.is_set():
             return None
+
+        existing = await asyncio.to_thread(
+            self.store.get_checkpoint,
+            run_id,
+            node_id,
+            cp.checkpoint_id,
+        )
+        if (
+            existing is not None
+            and existing.occurrence_id == occurrence_id
+            and existing.answer is not None
+        ):
+            return existing.answer
 
         key = f"{node_id}.{cp.checkpoint_id}"
         if not already_passed and key in resolved_answers:
@@ -2430,16 +2514,8 @@ class Scheduler:
                     node_id,
                     cp.checkpoint_id,
                     encoded,
+                    occurrence_id,
                 )
-
-        existing = await asyncio.to_thread(
-            self.store.get_checkpoint,
-            run_id,
-            node_id,
-            cp.checkpoint_id,
-        )
-        if existing is not None and existing.answer is not None:
-            return existing.answer
 
         if opts.non_interactive:
             return None
@@ -2455,7 +2531,11 @@ class Scheduler:
                     node_id,
                     cp.checkpoint_id,
                 )
-                if row is not None and row.answer is not None:
+                if (
+                    row is not None
+                    and row.occurrence_id == occurrence_id
+                    and row.answer is not None
+                ):
                     return row.answer
 
         poll_task: asyncio.Task[str] = asyncio.create_task(_poll_db_answer())
@@ -2512,6 +2592,7 @@ class Scheduler:
                     node_id,
                     cp.checkpoint_id,
                     cb_ans,
+                    occurrence_id,
                 )
             return None
         finally:
@@ -2526,6 +2607,7 @@ class Scheduler:
         run_id: str,
         stage_id: str,
         kind: StageGateKind,
+        occurrence_id: str,
         opts: SchedulerOptions,
         cancel_event: asyncio.Event | None,
         cb_coro: Callable[[], Coroutine[Any, Any, Any]] | None,
@@ -2540,7 +2622,9 @@ class Scheduler:
             stage_id,
             kind=kind,
         )
-        if existing is not None and existing.status == StageGateStatus.APPROVED:
+        if existing is None or existing.occurrence_id != occurrence_id:
+            return False
+        if existing.status == StageGateStatus.APPROVED:
             return True
 
         if opts.non_interactive:
@@ -2557,7 +2641,9 @@ class Scheduler:
                     stage_id,
                     kind=kind,
                 )
-                if row is not None and row.status == StageGateStatus.APPROVED:
+                if row is None or row.occurrence_id != occurrence_id:
+                    return False
+                if row.status == StageGateStatus.APPROVED:
                     return True
 
         poll_task: asyncio.Task[bool] = asyncio.create_task(_poll_db_gate())
@@ -2605,7 +2691,8 @@ class Scheduler:
         run_id: str,
         stage_id: str,
         title: str,
-        missing_inputs: list[WorkflowInputSpec],
+        occurrence_id: str,
+        fields: list[StageInputField],
         opts: SchedulerOptions,
         *,
         cancel_event: asyncio.Event | None = None,
@@ -2616,35 +2703,56 @@ class Scheduler:
             callback = opts.stage_inputs_callback
 
             async def _invoke() -> dict[str, Any] | None:
-                maybe_coro = callback(stage_id, title, missing_inputs)
+                maybe_coro = callback(stage_id, title, fields)
                 if isinstance(maybe_coro, Awaitable):
                     return await maybe_coro
                 return maybe_coro
 
             async def _handle(provided: Any) -> bool:
                 if provided is not None:
-                    if provided:
-                        await asyncio.to_thread(self.store.update_run_inputs, run_id, provided)
-                    await asyncio.to_thread(
+                    values, sources = resolve_stage_inputs(
+                        fields,
+                        provided,
+                        opts.run_inputs,
+                        self.store.workspace_root,
+                        source="stage",
+                    )
+                    if await asyncio.to_thread(
                         self.store.approve_stage_gate,
                         run_id,
                         stage_id,
                         kind=StageGateKind.INPUT,
-                    )
-                    return True
+                        occurrence_id=occurrence_id,
+                        inputs=values,
+                        sources=sources,
+                        submitted=provided,
+                        source="cli",
+                    ):
+                        return True
                 latest = await asyncio.to_thread(
                     self.store.get_stage_gate,
                     run_id,
                     stage_id,
                     kind=StageGateKind.INPUT,
                 )
-                return latest is not None and latest.status == StageGateStatus.APPROVED
+                return (
+                    latest is not None
+                    and latest.occurrence_id == occurrence_id
+                    and latest.status == StageGateStatus.APPROVED
+                )
 
             cb_coro = _invoke
             on_cb_result = _handle
 
         return await self._wait_and_resolve_gate(
-            run_id, stage_id, StageGateKind.INPUT, opts, cancel_event, cb_coro, on_cb_result
+            run_id,
+            stage_id,
+            StageGateKind.INPUT,
+            occurrence_id,
+            opts,
+            cancel_event,
+            cb_coro,
+            on_cb_result,
         )
 
     async def _resolve_stage_approval(
@@ -2652,6 +2760,7 @@ class Scheduler:
         run_id: str,
         stage_id: str,
         title: str,
+        occurrence_id: str,
         opts: SchedulerOptions,
         *,
         cancel_event: asyncio.Event | None = None,
@@ -2668,13 +2777,14 @@ class Scheduler:
                 return bool(maybe_coro)
 
             async def _handle(approved: Any) -> bool:
-                if approved:
-                    await asyncio.to_thread(
-                        self.store.approve_stage_gate,
-                        run_id,
-                        stage_id,
-                        kind=StageGateKind.APPROVAL,
-                    )
+                if approved and await asyncio.to_thread(
+                    self.store.approve_stage_gate,
+                    run_id,
+                    stage_id,
+                    kind=StageGateKind.APPROVAL,
+                    occurrence_id=occurrence_id,
+                    source="cli",
+                ):
                     return True
                 latest = await asyncio.to_thread(
                     self.store.get_stage_gate,
@@ -2682,13 +2792,24 @@ class Scheduler:
                     stage_id,
                     kind=StageGateKind.APPROVAL,
                 )
-                return latest is not None and latest.status == StageGateStatus.APPROVED
+                return (
+                    latest is not None
+                    and latest.occurrence_id == occurrence_id
+                    and latest.status == StageGateStatus.APPROVED
+                )
 
             cb_coro = _invoke
             on_cb_result = _handle
 
         return await self._wait_and_resolve_gate(
-            run_id, stage_id, StageGateKind.APPROVAL, opts, cancel_event, cb_coro, on_cb_result
+            run_id,
+            stage_id,
+            StageGateKind.APPROVAL,
+            occurrence_id,
+            opts,
+            cancel_event,
+            cb_coro,
+            on_cb_result,
         )
 
     @staticmethod

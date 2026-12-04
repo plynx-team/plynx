@@ -1,0 +1,28 @@
+version: 1
+name: stage_example
+stages:
+  compose:
+    title: Compose message
+    inputs:
+      - ref: $join.b
+        label: Suffix
+    outputs:
+      - ref: $join.text
+        label: Draft message
+  finish:
+    title: Finish message
+    inputs:
+      - ref: $end.b
+        label: Ending
+    outputs:
+      - ref: $end.text
+        label: Message
+nodes:
+  join:
+    op: standard_io/text:Concat
+    stage: compose
+  end:
+    op: standard_io/text:Concat
+    stage: finish
+    inputs:
+      a: $join.text

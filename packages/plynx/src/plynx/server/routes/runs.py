@@ -29,6 +29,7 @@ from plynx.api_models import (
     CheckpointState,
     CreateRunRequest,
     CreateRunResponse,
+    InputSource,
     NodeLogData,
     NodeLogEvent,
     RunListResponse,
@@ -52,13 +53,17 @@ from plynx.server.state import (
     error_response,
 )
 from plynx.store import StoreError
+from plynx.store.decisions import fingerprint
+from plynx.store.recorded_ports import recorded_ports
+from plynx.store.run_store import StageOccurrenceConflict
 from plynx.store.telemetry import compute_run_stats, detect_baseline_drift
 from plynx.workflow.models import (
     RUNTIME_NODE_ID_PATTERN,
     execution_node_ids,
     load_workflow,
 )
-from plynx.workflow.validator import validate_workflow
+from plynx.workflow.stage_inputs import StageInputError, launch_inputs, resolve_stage_inputs
+from plynx.workflow.validator import get_stage_fields, validate_workflow
 
 SSE_POLL_INTERVAL_SECONDS: float = 0.1
 _PORT_NAME_RE: re.Pattern[str] = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -317,7 +322,34 @@ async def get_run(
     run_state = await asyncio.to_thread(state.store.get_run_state, resolved_id)
     if run_state is None:
         return error_response(404, "run_not_found", f"Run {run_id!r} not found")
+    run_state.recorded_ports = await asyncio.to_thread(
+        recorded_ports,
+        run_state,
+        state.store.run_dir(resolved_id),
+        BlobStore.from_workspace(state.workspace_root),
+    )
+    _restore_legacy_gate_fields(run_state, state)
     return run_state
+
+
+def _restore_legacy_gate_fields(run: RunState, state: ServerState) -> None:
+    """Reconstruct a migrated open input form from its run snapshot."""
+    if run.workflow_snapshot is None:
+        return
+    for gate in run.stage_gates.values():
+        if (
+            gate.kind == StageGateKind.INPUT
+            and gate.status == StageGateStatus.WAITING
+            and not gate.fields
+        ):
+            gate.fields = next(
+                (
+                    stage.inputs
+                    for stage in get_stage_fields(run.workflow_snapshot, state.registry)
+                    if stage.stage_id == gate.stage_id
+                ),
+                [],
+            )
 
 
 @router.post("/runs", response_model=CreateRunResponse, status_code=201)
@@ -326,6 +358,16 @@ async def create_run_endpoint(
     state: ServerStateDep,
 ) -> Any:
     """Start a new workflow run asynchronously and return ``{ run_id }``."""
+    launch_hash = fingerprint(body.model_dump(mode="json")) if body.occurrence_id else None
+    if launch_hash and body.occurrence_id:
+        try:
+            prior = await asyncio.to_thread(
+                state.store.launch_receipt, body.occurrence_id, launch_hash
+            )
+        except StageOccurrenceConflict as exc:
+            return error_response(409, "stage_gate_conflict", str(exc))
+        if prior:
+            return CreateRunResponse(run_id=prior)
     wf_candidate = (state.workspace_root / body.workflow_path).resolve()
     try:
         rel_wf = wf_candidate.relative_to(state.workspace_root).as_posix()
@@ -375,7 +417,22 @@ async def create_run_endpoint(
         msg = "; ".join(issue.message for issue in errors)
         return error_response(422, "validation_failed", msg)
 
-    initial_inputs = dict(body.inputs)
+    stages = get_stage_fields(wf_model, state.registry)
+    if (body.reviewed_stage is None) != (body.occurrence_id is None):
+        return error_response(
+            422, "invalid_stage_inputs", "Send reviewed_stage and occurrence_id together"
+        )
+    try:
+        initial_inputs, sources = launch_inputs(
+            stages,
+            body.inputs,
+            state.workspace_root,
+            "stage" if body.reviewed_stage is not None else "api",
+            body.reviewed_stage,
+            body.input_review_mode,
+        )
+    except StageInputError as exc:
+        return error_response(422, "invalid_stage_inputs", str(exc), fields=exc.fields)
     if body.agent_provider is not None:
         initial_inputs["__agent_provider__"] = body.agent_provider.value
     if body.agent_model is not None:
@@ -383,18 +440,37 @@ async def create_run_endpoint(
     if body.max_injected_nodes is not None:
         initial_inputs["__max_injected_nodes__"] = body.max_injected_nodes
 
-    run_id = await asyncio.to_thread(
-        state.store.create_run,
-        workflow_path=rel_wf,
-        workflow_bytes=workflow_bytes,
-        layout_bytes=layout_bytes,
-        node_ids=execution_node_ids(wf_model),
-        run_inputs=initial_inputs,
-    )
+    try:
+        run_id = await asyncio.to_thread(
+            state.store.create_run,
+            input_review_mode=body.input_review_mode,
+            reviewed_stage=stages[0] if body.reviewed_stage is not None else None,
+            occurrence_id=body.occurrence_id,
+            stage_label=wf_model.stages[body.reviewed_stage].title if body.reviewed_stage else None,
+            launch_hash=launch_hash,
+            input_sources=sources,
+            workflow_path=rel_wf,
+            workflow_bytes=workflow_bytes,
+            layout_bytes=layout_bytes,
+            node_ids=execution_node_ids(wf_model),
+            run_inputs=initial_inputs,
+        )
+    except StageOccurrenceConflict as exc:
+        if body.occurrence_id and launch_hash:
+            try:
+                prior = await asyncio.to_thread(
+                    state.store.launch_receipt, body.occurrence_id, launch_hash
+                )
+            except StageOccurrenceConflict:
+                prior = None
+            if prior:
+                return CreateRunResponse(run_id=prior)
+        return error_response(409, "stage_gate_conflict", str(exc))
 
     executor = state.executor_factory(state.workspace_root)
     scheduler = Scheduler(state.store, executor, state.registry)
     opts = SchedulerOptions(
+        input_review_mode=body.input_review_mode,
         run_inputs=initial_inputs,
         no_cache=body.no_cache,
         agent_provider=body.agent_provider,
@@ -528,17 +604,19 @@ async def answer_checkpoint_endpoint(
             "checkpoint_not_found",
             f"Checkpoint '{node_id}.{checkpoint_id}' not found in run {resolved_id!r}",
         )
-    if cp.answer is not None:
+    expected = f"{node_id}.{checkpoint_id}" if body.occurrence_id is None else body.occurrence_id
+    if expected != cp.occurrence_id:
         return error_response(
-            409,
-            "checkpoint_already_answered",
-            f"Checkpoint '{node_id}.{checkpoint_id}' has already been answered",
+            409, "checkpoint_already_answered", "This checkpoint occurrence is no longer open"
         )
-
     stored, answer_error = _encode_request_answer(cp, body)
     if answer_error is not None:
         return error_response(422, "invalid_answer", answer_error)
     assert stored is not None
+    try:
+        cp.validate_answer(stored)
+    except ValueError as exc:
+        return error_response(422, "invalid_answer", str(exc))
 
     applied = await asyncio.to_thread(
         state.store.answer_checkpoint,
@@ -546,14 +624,17 @@ async def answer_checkpoint_endpoint(
         node_id,
         checkpoint_id,
         stored,
+        occurrence_id=body.occurrence_id,
+        source="api",
     )
     if not applied:
         return error_response(
             409,
             "checkpoint_already_answered",
-            f"Checkpoint '{node_id}.{checkpoint_id}' has already been answered",
+            "The checkpoint is closed or belongs to a different occurrence",
         )
-    await state.auto_resume_if_unowned(resolved_id)
+    if cp.answer is None:
+        await state.auto_resume_if_unowned(resolved_id)
     if is_batch_checkpoint(cp.questions):
         return {"status": "ok", "checkpoint_id": checkpoint_id, "answers": json.loads(stored)}
     return {"status": "ok", "checkpoint_id": checkpoint_id, "answer": stored}
@@ -564,45 +645,9 @@ async def approve_stage_endpoint(
     run_id: str,
     stage_id: str,
     state: ServerStateDep,
-    body: StageApproveRequest | None = None,
+    body: StageApproveRequest,
 ) -> Any:
-    """Approve a stage approval gate awaiting approval."""
-    resolved_id, err = await state.resolve_run_id_or_error(run_id)
-    if err is not None:
-        return err
-    assert resolved_id is not None
-
-    gate = await asyncio.to_thread(state.store.get_stage_gate, resolved_id, stage_id)
-    if gate is None:
-        return error_response(
-            404,
-            "stage_gate_not_found",
-            f"Stage gate '{stage_id}' not found in run {resolved_id!r}",
-        )
-    if gate.status == StageGateStatus.APPROVED:
-        return error_response(
-            409,
-            "stage_gate_already_approved",
-            f"Stage gate '{stage_id}' has already been approved",
-        )
-
-    if body is not None and body.inputs:
-        await asyncio.to_thread(state.store.update_run_inputs, resolved_id, body.inputs)
-
-    applied = await asyncio.to_thread(
-        state.store.approve_stage_gate,
-        resolved_id,
-        stage_id,
-        kind=gate.kind,
-    )
-    if not applied:
-        return error_response(
-            409,
-            "stage_gate_already_approved",
-            f"Stage gate '{stage_id}' has already been approved",
-        )
-    await state.auto_resume_if_unowned(resolved_id)
-    return {"status": "ok", "stage_id": stage_id, "kind": gate.kind.value}
+    return await _submit_stage(run_id, stage_id, state, StageGateKind.APPROVAL, body)
 
 
 @router.post("/runs/{run_id}/stages/{stage_id}/inputs")
@@ -612,31 +657,75 @@ async def stage_inputs_endpoint(
     body: StageInputsRequest,
     state: ServerStateDep,
 ) -> Any:
-    """Submit inputs for a stage and approve its input gate if waiting."""
+    return await _submit_stage(run_id, stage_id, state, StageGateKind.INPUT, body)
+
+
+async def _submit_stage(
+    run_id: str,
+    stage_id: str,
+    state: ServerState,
+    kind: StageGateKind,
+    body: StageInputsRequest | StageApproveRequest,
+) -> Any:
     resolved_id, err = await state.resolve_run_id_or_error(run_id)
     if err is not None:
         return err
     assert resolved_id is not None
-
-    if body.inputs:
-        await asyncio.to_thread(state.store.update_run_inputs, resolved_id, body.inputs)
-
-    gate = await asyncio.to_thread(
-        state.store.get_stage_gate,
-        resolved_id,
-        stage_id,
-        kind=StageGateKind.INPUT,
-    )
-    if gate is not None and gate.status == StageGateStatus.WAITING:
-        await asyncio.to_thread(
-            state.store.approve_stage_gate,
+    run = await asyncio.to_thread(state.store.get_run_state, resolved_id)
+    gate = run.stage_gates.get(stage_id) if run else None
+    conflict = error_response(409, "stage_gate_conflict", "This stage request is no longer open")
+    submitted = body.inputs if isinstance(body, StageInputsRequest) else {}
+    receipt = {
+        "status": "ok",
+        "stage_id": stage_id,
+        "kind": kind,
+        "occurrence_id": body.occurrence_id,
+    }
+    if (
+        run is None
+        or gate is None
+        or gate.kind != kind
+        or gate.occurrence_id != body.occurrence_id
+        or gate.status != StageGateStatus.WAITING
+        or run.cancel_requested
+        or run.status in TERMINAL_RUN_STATUSES
+    ):
+        if await asyncio.to_thread(
+            state.store.same_stage_submission,
             resolved_id,
             stage_id,
-            kind=StageGateKind.INPUT,
-        )
+            kind,
+            body.occurrence_id,
+            submitted,
+        ):
+            return receipt
+        return conflict
 
+    values: dict[str, Any] = {}
+    sources: dict[str, InputSource] = {}
+    if isinstance(body, StageInputsRequest):
+        _restore_legacy_gate_fields(run, state)
+        try:
+            values, sources = resolve_stage_inputs(
+                gate.fields, body.inputs, run.run_inputs, state.workspace_root, source="stage"
+            )
+        except StageInputError as exc:
+            return error_response(422, "invalid_stage_inputs", str(exc), fields=exc.fields)
+    applied = await asyncio.to_thread(
+        state.store.approve_stage_gate,
+        resolved_id,
+        stage_id,
+        kind=kind,
+        occurrence_id=body.occurrence_id,
+        inputs=values,
+        sources=sources,
+        submitted=submitted,
+        source="api",
+    )
+    if not applied:
+        return conflict
     await state.auto_resume_if_unowned(resolved_id)
-    return {"status": "ok", "stage_id": stage_id, "kind": StageGateKind.INPUT.value}
+    return receipt
 
 
 @router.get("/runs/{run_id}/nodes/{node_id}/logs/{stream}")

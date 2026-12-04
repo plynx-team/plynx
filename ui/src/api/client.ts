@@ -1,6 +1,7 @@
 import type {
   AgentTurnsResponse,
   AnswerCheckpointRequest,
+  ApiErrorDetail,
   CreateRunRequest,
   CreateRunResponse,
   EventType,
@@ -15,7 +16,7 @@ import type {
   ValidateWorkflowResponse,
   Workflow,
   WorkflowDocument,
-  WorkflowInputSpec,
+  StageFields,
   WorkflowListItem,
 } from "./types.gen";
 
@@ -141,18 +142,32 @@ export async function validateWorkflowApi(
   return (await response.json()) as ValidateWorkflowResponse;
 }
 
-export async function fetchWorkflowInputs(
-  path: string,
-): Promise<Array<WorkflowInputSpec>> {
-  const response = await fetch(
-    `/api/v1/workflows/${encodeURIComponent(path)}/inputs`,
+export async function fetchStageFields(path: string, draft?: Workflow | null): Promise<StageFields[]> {
+  const response = draft
+    ? await fetch("/api/v1/workflows/stage-fields", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({workflow: draft}) })
+    : await fetch(`/api/v1/workflows/${encodeURIComponent(path)}/stage-fields`);
+  if (!response.ok) throw await stageError(response);
+  return response.json();
+}
+
+export class StageFormError extends Error {
+  constructor(
+    message: string,
+    readonly fields: Record<string, string>,
+    readonly issues: ApiErrorDetail["issues"] = undefined,
+    readonly stageFields: ApiErrorDetail["stage_fields"] = undefined,
+  ) { super(message); }
+}
+
+async function stageError(response: Response): Promise<StageFormError> {
+  const body = await response.json().catch(() => null);
+  const error: ApiErrorDetail | undefined = body?.error;
+  return new StageFormError(
+    error?.message ?? `Request failed (${response.status})`,
+    error?.fields ?? {},
+    error?.issues,
+    error?.stage_fields,
   );
-  if (!response.ok) {
-    throw new Error(
-      `Failed to fetch inputs for workflow ${path} (${response.status})`,
-    );
-  }
-  return (await response.json()) as Array<WorkflowInputSpec>;
 }
 
 export async function createRun(
@@ -164,9 +179,7 @@ export async function createRun(
     body: JSON.stringify(req),
   });
   if (!response.ok) {
-    const errorBody = await response.json().catch(() => null);
-    const msg = errorBody?.error?.message || `Failed to create run (${response.status})`;
-    throw new Error(msg);
+    throw await stageError(response);
   }
   return (await response.json()) as CreateRunResponse;
 }
@@ -195,9 +208,11 @@ export async function answerCheckpoint(
   nodeId: string,
   checkpointId: string,
   answer: string | Record<string, string | string[]>,
+  occurrenceId?: string | null,
 ): Promise<void> {
   const payload: AnswerCheckpointRequest =
     typeof answer === "string" ? { answer } : { answers: answer };
+  if (occurrenceId) payload.occurrence_id = occurrenceId;
   const response = await fetch(
     `/api/v1/runs/${encodeURIComponent(runId)}/checkpoints/${encodeURIComponent(
       nodeId,
@@ -215,51 +230,19 @@ export async function answerCheckpoint(
   }
 }
 
-export async function approveStage(
-  runId: string,
-  stageId: string,
-  inputs?: Record<string, unknown>,
-): Promise<void> {
-  const options: RequestInit = {
-    method: "POST",
-  };
-  if (inputs && Object.keys(inputs).length > 0) {
-    options.headers = { "Content-Type": "application/json" };
-    options.body = JSON.stringify({ inputs });
-  }
-  const response = await fetch(
-    `/api/v1/runs/${encodeURIComponent(runId)}/stages/${encodeURIComponent(
-      stageId,
-    )}/approve`,
-    options,
-  );
-  if (!response.ok) {
-    throw new Error(
-      `Failed to approve stage gate ${stageId} (${response.status})`,
-    );
-  }
+export function approveStage(runId: string, stageId: string, occurrenceId: string): Promise<void> {
+  return submitGate(runId, stageId, "approve", { occurrence_id: occurrenceId });
 }
 
-export async function submitStageInputs(
-  runId: string,
-  stageId: string,
-  inputs: Record<string, unknown>,
-): Promise<void> {
-  const response = await fetch(
-    `/api/v1/runs/${encodeURIComponent(runId)}/stages/${encodeURIComponent(
-      stageId,
-    )}/inputs`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ inputs }),
-    },
-  );
-  if (!response.ok) {
-    throw new Error(
-      `Failed to submit stage inputs for ${stageId} (${response.status})`,
-    );
-  }
+export function submitStageInputs(runId: string, stageId: string, occurrenceId: string, inputs: Record<string, unknown>): Promise<void> {
+  return submitGate(runId, stageId, "inputs", { occurrence_id: occurrenceId, inputs });
+}
+
+async function submitGate(runId: string, stageId: string, action: string, body: object): Promise<void> {
+  const response = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}/stages/${encodeURIComponent(stageId)}/${action}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  if (!response.ok) throw await stageError(response);
 }
 
 export async function fetchNodeLogs(
@@ -364,7 +347,15 @@ export function subscribeRunEvents(
       source.addEventListener(eventName, handleMessage as EventListener);
     }
 
+    let disconnected = false;
+    source.onopen = (event: Event) => {
+      if (disconnected) {
+        disconnected = false;
+        for (const refresh of errorListeners) refresh(event);
+      }
+    };
     source.onerror = (err: Event) => {
+      disconnected = true;
       for (const errorListener of errorListeners) {
         errorListener(err);
       }

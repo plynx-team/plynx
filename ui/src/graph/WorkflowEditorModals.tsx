@@ -15,7 +15,6 @@ export interface WorkflowEditorModalsProps {
   workflow: Workflow | null;
   layout: WorkflowLayout | null;
   ops: ReadonlyArray<OpEntry>;
-  opsMap: Record<string, OpEntry>;
   showUnsavedRunConfirm: boolean;
   onCloseUnsavedRunConfirm: () => void;
   onRunWithoutSaving: () => void;
@@ -52,7 +51,6 @@ export function WorkflowEditorModals({
   workflow,
   layout,
   ops,
-  opsMap,
   showUnsavedRunConfirm,
   onCloseUnsavedRunConfirm,
   onRunWithoutSaving,
@@ -190,7 +188,6 @@ export function WorkflowEditorModals({
               : undefined
           }
           inMemoryLayout={runWithoutSaving ? layout : undefined}
-          opsMap={opsMap}
           onClose={onCloseRunModal}
           onRunStarted={onRunStarted}
         />

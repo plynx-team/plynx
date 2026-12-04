@@ -1,4 +1,4 @@
-"""Tests verifying that quickstart README commands work verbatim (Task 7.4)."""
+"""CLI smoke coverage for the unannotated checkpoint example."""
 
 from __future__ import annotations
 
@@ -11,11 +11,11 @@ from plynx.cli import main as cli_main
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def test_readme_quickstart_commands_work_verbatim(
+def test_unannotated_checkpoint_example_via_cli(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Verify that each command listed in README.md executes cleanly."""
+    """Validate and run the unannotated example with a supplied checkpoint answer."""
     monkeypatch.chdir(tmp_path)
     runner = CliRunner()
 

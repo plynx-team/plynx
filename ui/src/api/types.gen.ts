@@ -39,10 +39,18 @@ export interface StageValidatorSpec {
   inputs?: Record<string, unknown>;
 }
 
+/** A port exposed by a stage's inputs or outputs list. */
+export interface StagePortRef {
+  ref: string;
+  label?: string | null;
+}
+
 /** A workflow execution stage. */
 export interface Stage {
   title?: string | null;
   require_approval?: boolean;
+  inputs?: Array<StagePortRef>;
+  outputs?: Array<StagePortRef>;
   validator?: StageValidatorSpec | null;
 }
 
@@ -104,10 +112,12 @@ export interface CheckpointQuestionState {
   options: Array<string>;
   multi_select: boolean;
   allow_freeform: boolean;
+  repair_input?: string | null;
 }
 
 /** State of a checkpoint prompt requested by a node. */
 export interface CheckpointState {
+  occurrence_id?: string | null;
   node_id: string;
   checkpoint_id: string;
   question: string;
@@ -125,6 +135,8 @@ export interface CheckpointState {
 export interface StageGateState {
   stage_id: string;
   kind: StageGateKind;
+  occurrence_id: string;
+  fields: Array<StageInputField>;
   status: StageGateStatus;
   created_at: number;
   decided_at?: number | null;
@@ -151,6 +163,8 @@ export interface RunState {
   workflow_path: string;
   workflow_sha256: string;
   status: RunStatus;
+  input_review_mode: "missing" | "review";
+  input_sources: Record<string, "cli" | "api" | "stage" | "default">;
   run_inputs: Record<string, unknown>;
   owner_pid?: number | null;
   cancel_requested: boolean;
@@ -161,6 +175,8 @@ export interface RunState {
   error?: string | null;
   nodes: Record<string, NodeRunState>;
   checkpoints: Array<CheckpointState>;
+  decisions: Array<DecisionOccurrence>;
+  recorded_ports: Array<RecordedPort>;
   stage_gates: Record<string, StageGateState>;
   workflow_snapshot?: Workflow | null;
   layout_snapshot?: WorkflowLayout | null;
@@ -187,6 +203,7 @@ export interface NodeStatusData {
 
 /** Payload for ``node_checkpoint`` events. */
 export interface NodeCheckpointData {
+  occurrence_id?: string | null;
   run_id: string;
   node_id: string;
   checkpoint_id: string;
@@ -199,6 +216,7 @@ export interface NodeCheckpointData {
 
 /** Payload for ``checkpoint_resolved`` events. */
 export interface CheckpointResolvedData {
+  occurrence_id?: string | null;
   run_id: string;
   node_id: string;
   checkpoint_id: string;
@@ -209,6 +227,8 @@ export interface StageApprovalData {
   run_id: string;
   stage_id: string;
   title: string;
+  occurrence_id?: string | null;
+  fields: Array<StageInputField>;
   kind: StageGateKind;
 }
 
@@ -216,6 +236,7 @@ export interface StageApprovalData {
 export interface StageResolvedData {
   run_id: string;
   stage_id: string;
+  occurrence_id?: string | null;
   kind: StageGateKind;
 }
 
@@ -294,6 +315,7 @@ export interface InputPortSpec {
   min?: number | null;
   max?: number | null;
   step?: number | null;
+  nullable: boolean;
   required: boolean;
   default: unknown;
   description?: string | null;
@@ -373,6 +395,7 @@ export interface WorkflowDocument {
 export interface ValidationIssue {
   severity: "error" | "warning";
   node_id?: string | null;
+  stage_id?: string | null;
   message: string;
 }
 
@@ -388,7 +411,6 @@ export interface ValidateWorkflowResponse {
 
 /** Unbound run input returned by ``GET /workflows/{path}/inputs``. */
 export interface WorkflowInputSpec {
-  node_id: string;
   name: string;
   type: "str" | "int" | "float" | "bool" | "json" | "file" | "directory";
   media?: string | null;
@@ -397,10 +419,51 @@ export interface WorkflowInputSpec {
   min?: number | null;
   max?: number | null;
   step?: number | null;
+  nullable: boolean;
   required: boolean;
   default: unknown;
   description?: string | null;
+  node_id: string;
   stage_id: string;
+}
+
+/** An editable stage input and its registry schema. */
+export interface StageInputField {
+  name: string;
+  type: "str" | "int" | "float" | "bool" | "json" | "file" | "directory";
+  media?: string | null;
+  options?: Array<string | number> | null;
+  suggestions?: Array<string> | null;
+  min?: number | null;
+  max?: number | null;
+  step?: number | null;
+  nullable: boolean;
+  required: boolean;
+  default: unknown;
+  description?: string | null;
+  ref: string;
+  node_id: string;
+  label: string;
+  source: "declared" | "required";
+}
+
+/** A featured stage output and its registry schema. */
+export interface StageOutputField {
+  name: string;
+  type: "str" | "int" | "float" | "bool" | "json" | "file" | "directory";
+  media?: string | null;
+  description?: string | null;
+  ref: string;
+  node_id: string;
+  label: string;
+  source: "declared";
+}
+
+/** Ordered stage fields returned by ``GET /workflows/{path}/stage-fields``. */
+export interface StageFields {
+  stage_id: string;
+  inputs: Array<StageInputField>;
+  outputs: Array<StageOutputField>;
 }
 
 /** Response body for ``POST /uploads``. */
@@ -411,6 +474,9 @@ export interface UploadResponse {
 /** Request body for ``POST /runs``. */
 export interface CreateRunRequest {
   workflow_path: string;
+  input_review_mode?: "missing" | "review";
+  reviewed_stage?: string | null;
+  occurrence_id?: string | null;
   inputs?: Record<string, unknown>;
   no_cache?: boolean;
   agent_provider?: AgentProvider | null;
@@ -465,6 +531,7 @@ export interface RunListResponse {
 
 /** Request body for ``POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer``. */
 export interface AnswerCheckpointRequest {
+  occurrence_id?: string | null;
   answer?: string | null;
   answers?: Record<string, string | Array<string>> | null;
 }
@@ -487,6 +554,7 @@ export interface GraphPatchModel {
   reason: string;
   add_nodes: Record<string, Record<string, unknown>>;
   rewire_inputs: Record<string, Record<string, unknown>>;
+  retarget_stage_outputs: Array<StageOutputRetarget>;
 }
 
 /** Single recorded coding-agent turn from ``agent_turns.json``. */
@@ -515,11 +583,12 @@ export interface AgentTurnsResponse {
 
 /** Request body for ``POST /runs/{id}/stages/{stage_id}/approve``. */
 export interface StageApproveRequest {
-  inputs?: Record<string, unknown>;
+  occurrence_id: string;
 }
 
 /** Request body for ``POST /runs/{id}/stages/{stage_id}/inputs``. */
 export interface StageInputsRequest {
+  occurrence_id: string;
   inputs?: Record<string, unknown>;
 }
 
@@ -527,6 +596,9 @@ export interface StageInputsRequest {
 export interface ApiErrorDetail {
   code: string;
   message: string;
+  fields?: Record<string, string> | null;
+  issues?: Array<ValidationIssue> | null;
+  stage_fields?: Array<StageFields> | null;
 }
 
 /** Standard REST error response body. */
@@ -534,4 +606,39 @@ export interface ApiErrorResponse {
   error: ApiErrorDetail;
 }
 
+/** Frozen request and its committed resolution in run-local arrival order. */
+export interface DecisionOccurrence {
+  sequence: number;
+  occurrence_id: string;
+  kind: "input" | "approval" | "checkpoint" | "dag_changed";
+  stage_id?: string | null;
+  node_id?: string | null;
+  checkpoint_id?: string | null;
+  label?: string | null;
+  fields: Array<StageInputField>;
+  questions: Array<CheckpointQuestionState>;
+  answer: unknown;
+  source?: string | null;
+  input_sources: Record<string, "cli" | "api" | "stage" | "default">;
+  created_at: number;
+  decided_at?: number | null;
+  outcome: "open" | "answered" | "canceled" | "superseded" | "applied";
+  historical_detail: "recorded" | "partial";
+}
+
+/** A submitted, materialized or produced port in the selected run. */
+export interface RecordedPort {
+  node_id: string;
+  port: string;
+  direction: "input" | "output";
+  status: "submitted" | "consumed" | "produced" | "never_produced" | "cleaned_up" | "unavailable";
+  value: unknown;
+}
+
 export type StageGateKind = "input" | "approval";
+
+export interface StageOutputRetarget {
+  stage: string;
+  from: string;
+  to: string;
+}

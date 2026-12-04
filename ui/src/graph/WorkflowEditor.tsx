@@ -1,3 +1,4 @@
+import { needsRunSnapshot, snapshotRefresh } from "../api/runSnapshot";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Connection } from "@xyflow/react";
 import {
@@ -41,7 +42,6 @@ import {
 } from "./layout";
 import {
   inputHandleId,
-  isStageValidatorNodeId,
   outputHandleId,
   parseHandleId,
 } from "./types";
@@ -908,42 +908,33 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
 
     let active = true;
     let unsubscribe: (() => void) | undefined;
-    let resyncPending = false;
-
-    const triggerResync = () => {
-      if (!active || resyncPending) return;
-      resyncPending = true;
-      fetchRunState(selectedRunId)
-        .then((latest) => {
-          if (!active) return;
-          setSelectedRun(latest);
-          setWorkflowRuns((prev) =>
-            prev.map((item) =>
-              item.id === latest.id
-                ? {
-                    ...item,
-                    status: latest.status,
-                    started_at: latest.started_at,
-                    finished_at: latest.finished_at,
-                    error: latest.error,
-                  }
-                : item,
-            ),
-          );
-          if (TERMINAL_RUN_STATUSES.has(latest.status)) {
-            unsubscribe?.();
-            unsubscribe = undefined;
-          }
-        })
-        .catch(() => {})
-        .finally(() => {
-          resyncPending = false;
-        });
-    };
+    let snapshot: RunState;
+    const triggerResync = snapshotRefresh(() => fetchRunState(selectedRunId), (latest) => {
+      snapshot = latest;
+      setSelectedRun(latest);
+      setWorkflowRuns((prev) =>
+        prev.map((item) =>
+          item.id === latest.id
+            ? {
+                ...item,
+                status: latest.status,
+                started_at: latest.started_at,
+                finished_at: latest.finished_at,
+                error: latest.error,
+              }
+            : item,
+        ),
+      );
+      if (TERMINAL_RUN_STATUSES.has(latest.status)) {
+        unsubscribe?.();
+        unsubscribe = undefined;
+      }
+    }, () => active);
 
     fetchRunState(selectedRunId)
       .then((initial) => {
         if (!active) return;
+        snapshot = initial;
         setSelectedRun(initial);
         setWorkflowRuns((prev) =>
           prev.map((item) =>
@@ -967,28 +958,8 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
             selectedRunId,
             (event) => {
               if (!active) return;
-              let shouldResyncSnapshot = false;
-              setSelectedRun((prev) => {
-                if (
-                  event.type === "node_status" &&
-                  !isStageValidatorNodeId(event.data.node_id) &&
-                  prev?.workflow_snapshot?.nodes &&
-                  !(event.data.node_id in prev.workflow_snapshot.nodes)
-                ) {
-                  shouldResyncSnapshot = true;
-                }
-                if (event.type === "checkpoint_resolved") {
-                  shouldResyncSnapshot = true;
-                }
-                const updated = applyRunEvent(
-                  prev ?? createInitialRunState(selectedRunId),
-                  event,
-                );
-                return updated;
-              });
-              if (shouldResyncSnapshot) {
-                triggerResync();
-              }
+              setSelectedRun(prev => applyRunEvent(prev ?? createInitialRunState(selectedRunId), event));
+              if (needsRunSnapshot(event, snapshot)) void triggerResync();
               if (event.type === "run_status") {
                 setWorkflowRuns((prev) =>
                   prev.map((item) =>
@@ -1290,8 +1261,6 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     handleDeleteStageRequest,
     handleDuplicateSelected,
   ]);
-
-  const activeRunState = isInspectingRun ? selectedRun : null;
 
   const runDiff = useMemo(
     () =>
@@ -1639,7 +1608,6 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
                 onPreviewArtifact={setPreviewTarget}
                 onApproved={handleStageApproved}
                 onCheckpointAnswered={() => void handleStageApproved()}
-                showNodeInspector={false}
                 runLayoutMode={runLayoutMode}
                 onChangeRunLayoutMode={setRunLayoutMode}
                 showLayoutToggle={false}
@@ -1687,13 +1655,13 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
                   />
                 ) : (
                   <StepperView
-                    runState={null}
+                    workflowPath={workflowPath}
                     workflowDoc={{ workflow, layout }}
-                    runDiff={null}
+                    editControls={{ onUpdateNodeSpec: handleUpdateNodeSpec, onBindReference: handleBindReference,
+                      onUnbindInput: handleUnbindInput, onAddStage: handleAddStage }}
                     selectedNodeId={selectedNodeId}
                     onSelectNode={handleSelectNode}
                     opsMap={opsMap}
-                    onApproved={handleStageApproved}
                   />
                 )}
               </div>
@@ -1701,31 +1669,23 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
           </div>
 
           {/* Right Docked PropertiesBar */}
-          <NodeInspector
-            nodeId={selectedNodeId}
-            selectedStageId={isInspectingRun ? undefined : selectedStageId}
-            onSelectStage={handleSelectStage}
-            workflow={
-              isInspectingRun && selectedRun?.workflow_snapshot
-                ? selectedRun.workflow_snapshot
-                : workflow
-            }
-            opsMap={opsMap}
-            runState={activeRunState}
-            nodeDiff={
-              selectedNodeId ? runDiff?.nodes?.[selectedNodeId] : undefined
-            }
-            readOnly={isInspectingRun}
-            onUpdateNodeSpec={handleUpdateNodeSpec}
-            onBindReference={handleBindReference}
-            onUnbindInput={handleUnbindInput}
-            onPreviewArtifact={setPreviewTarget}
-            onCheckpointAnswered={() => void handleStageApproved()}
-            onAddStage={handleAddStage}
-            onUpdateStage={handleUpdateStage}
-            onDeleteStage={handleDeleteStageRequest}
-            onReorderStages={handleReorderStages}
-          />
+          {!isInspectingRun && viewMode === "graph" && (
+            <NodeInspector
+              nodeId={selectedNodeId}
+              selectedStageId={selectedStageId}
+              onSelectStage={handleSelectStage}
+              workflow={workflow}
+              opsMap={opsMap}
+              onUpdateNodeSpec={handleUpdateNodeSpec}
+              onBindReference={handleBindReference}
+              onUnbindInput={handleUnbindInput}
+              onPreviewArtifact={setPreviewTarget}
+              onAddStage={handleAddStage}
+              onUpdateStage={handleUpdateStage}
+              onDeleteStage={handleDeleteStageRequest}
+              onReorderStages={handleReorderStages}
+            />
+          )}
         </div>
       ) : null}
 
@@ -1734,7 +1694,6 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
         workflow={workflow}
         layout={layout}
         ops={ops}
-        opsMap={opsMap}
         showUnsavedRunConfirm={showUnsavedRunConfirm}
         onCloseUnsavedRunConfirm={() => setShowUnsavedRunConfirm(false)}
         onRunWithoutSaving={() => {

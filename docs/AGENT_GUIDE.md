@@ -48,7 +48,9 @@ Exit codes for `plynx run` and `plynx resume`:
 
 Design for handoff. When the original author is absent and the input is slightly wrong, can the next operator get the right result and explain why they trust it? Try one normal input, one unexpected but recoverable input, and one where the evidence is insufficient.
 
-Give a stage supervisor the required outcome and the evidence needed to accept it. Let it diagnose the failure from the source, error, and registered op schemas. If the repair is already known when authoring the workflow, encode that behavior directly. For a repair proposal, identify the failed assumption, cite the source evidence, and explain the downstream change. Prefer a parameter correction when the same op can still fulfill its contract. Use a separate replacement node when the method changes. A registered agent op with a task-specific prompt can supply missing interpretation. Ask for clarification when the source cannot support a decision.
+Give a stage supervisor the required outcome and the evidence needed to accept it. Let it diagnose the failure from the source, error, and registered op schemas. If the repair is already known when authoring the workflow, encode that behavior directly. For a repair proposal, identify the failed assumption, cite the source evidence, and explain the downstream change. Prefer a parameter correction when the same op can still fulfill its contract. Use a separate replacement node when the method changes. A registered agent op with a task-specific prompt can supply missing interpretation. Ask for clarification when the source cannot support a decision. For missing repair values, reuse a compatible completed output or ask a validator checkpoint with `repair_input` set to the destination `<op>.<port>`. Bind the accepted value before proposing a patch. Reuse compatible completed outputs or existing artifact refs for repair files and directories. Bind file and directory repair inputs directly in the patch. Use repair checkpoints for scalar or choice values. Explain when a repair needs a fresh upload before proposing a patch. When a fallback replaces a featured result, include its stage and the old and new refs in `retarget_stage_outputs`.
+
+Label exposed ports with what the operator should supply. Feature results the operator needs to verify or hand off. Keep execution wiring under node inputs. Validate edits to declared nodes and ports before launch.
 
 Follow these heuristics when designing or refactoring PLynx workflows:
 
@@ -95,7 +97,8 @@ nodes:
 
 Rules:
 - `nodes` is a top-level mapping of node IDs (`^[a-z][a-z0-9_]*$`). Never nest `nodes:` inside `stages:`.
-- `stages` is an optional top-level mapping (`stage_id: { title?, require_approval?, validator? }`). Edges must stay in the same stage or point to a later stage.
+- `stages` is an optional top-level mapping (`stage_id: { title?, require_approval?, inputs?, outputs?, validator? }`). Edges must stay in the same stage or point to a later stage.
+- Stage `inputs` and `outputs` are ordered lists of `{ ref: "$node.port", label?: str }`. Use `inputs` for unbound same-stage inputs you want to expose, including optional ports, and `outputs` for results you want to feature. Give fields labels that describe their purpose in the workflow. A label defaults to the port name. Interactive runs review these inputs at stage start. Unattended runs use supplied values and Python defaults.
 - `stages.<stage_id>.validator` attaches a `StageValidatorOp` (such as `standard_io/agent:StageSupervisor`) materialized as reserved node `__stage_validator__<stage_id>`:
   - `mode`: `on_anomaly` (default; 0 ms skip unless a stage node calls `self.warn()` or fails), `on_failure`, or `always`.
   - `allow_graph_edits`: `confirm` (default; pauses for human `[Approve Patch / Reject]`), `auto`, or `forbidden`.
@@ -105,6 +108,8 @@ Rules:
   - Literal: YAML scalar, list, or mapping. For `file`/`directory` ports, strings are workspace-relative paths.
   - Literal starting with `$`: escape with `$$` (e.g. `$$PATH`).
 - Any required input port omitted from `inputs:` becomes an unbound run input: pass scalars with `--set node.port=value` and files/directories with `--input node.port=path`.
+
+The interactive CLI reviews exposed optional fields and unbound required fields at each stage. `--non-interactive` and API launches that omit `input_review_mode` use supplied values and defaults. API clients can request `"review"`. In Stepper or Graph properties, use **Inputs** and **Outputs** to inspect the selected run, and the stage’s **Activity** to inspect resolved decisions and applied repairs. Stepper places Activity under **Technical details**. Graph groups the decision records under **History**.
 
 ## 5. Agentic Execution, Credentials & Dynamic DAG Repair
 

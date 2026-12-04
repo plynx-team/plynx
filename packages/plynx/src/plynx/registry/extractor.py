@@ -10,7 +10,7 @@ import ast
 import inspect
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
@@ -29,6 +29,7 @@ class _ParsedAnnotation:
     """Parsed metadata from a port type annotation."""
 
     port_type: PortType
+    nullable: bool = False
     media: str | None = None
     options: list[str | int] | None = None
     min: int | float | None = None
@@ -179,7 +180,9 @@ def _parse_annotation(
     visited_aliases: set[str] | None = None,
 ) -> _ParsedAnnotation:
     """Parse a type annotation AST node into a ``_ParsedAnnotation``."""
-    unwrapped, _ = _unwrap_optional(node)
+    unwrapped, nullable = _unwrap_optional(node)
+    if nullable:
+        return replace(_parse_annotation(unwrapped, module_aliases, visited_aliases), nullable=True)
     visited = set() if visited_aliases is None else set(visited_aliases)
 
     if isinstance(unwrapped, ast.Name):
@@ -307,6 +310,7 @@ def _parse_annotation(
             return _ParsedAnnotation(
                 port_type=port_type,
                 media=media,
+                nullable=base.nullable,
                 options=base_options,
                 min=min_val,
                 max=max_val,
@@ -545,6 +549,7 @@ def _extract_inputs(
                 max=parsed.max,
                 step=parsed.step,
                 required=required,
+                nullable=parsed.nullable or (not required and default_val is None),
                 default=default_val,
                 description=desc,
             )
@@ -580,6 +585,7 @@ def _extract_inputs(
                 max=parsed.max,
                 step=parsed.step,
                 required=required,
+                nullable=parsed.nullable or (not required and default_val is None),
                 default=default_val,
                 description=desc,
             )
@@ -644,6 +650,7 @@ def _default_agent_input_ports(
             name="prompt_file",
             type="file",
             media="text/markdown",
+            nullable=True,
             required=False,
             default=None,
             description=descs.get(

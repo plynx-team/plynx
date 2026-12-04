@@ -286,6 +286,7 @@ def test_run_state_round_trip() -> None:
                     "stage_id": "ask",
                     "status": "WAITING",
                     "created_at": 103.0,
+                    "occurrence_id": "approval-1",
                 }
             },
         }

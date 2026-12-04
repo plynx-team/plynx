@@ -61,6 +61,9 @@ def test_agent_turns_manifest_and_graph_patch_roundtrip() -> None:
                 }
             ],
             "rewire_inputs": {"summarize.doc": "$translate_doc.text"},
+            "retarget_stage_outputs": [
+                {"stage": "ingest", "from": "$parse.text", "to": "$translate_doc.text"}
+            ],
         }
     )
     assert "translate_doc" in patch.add_nodes
@@ -202,7 +205,12 @@ def test_generate_turn_schema_respects_graph_edit_policy() -> None:
 
     confirm_schema = generate_turn_schema(ReviewOp, allow_graph_edits=GraphEditPolicy.CONFIRM)
     assert "propose_patch" in confirm_schema["properties"]["status"]["enum"]
-    assert "graph_patch" in confirm_schema["properties"]
+    patch_schema = confirm_schema["properties"]["graph_patch"]
+    assert "retarget_stage_outputs" not in patch_schema["required"]
+    retarget = patch_schema["properties"]["retarget_stage_outputs"]["items"]
+    assert retarget["required"] == ["stage", "from", "to"]
+    questions = confirm_schema["properties"]["questions"]["items"]["properties"]
+    assert questions["repair_input"]["type"] == "string"
 
 
 def test_automatic_file_and_scalar_output_materialization(tmp_path: Path) -> None:

@@ -6,7 +6,6 @@ import type {
 } from "../api/types.gen";
 import type { NodeDiff } from "../graph/runDiff";
 import { FeatherIcon } from "../components/FeatherIcon";
-import { formatDuration } from "../components/RunList";
 import { getCacheHint, getStatusHint } from "../graph/types";
 
 export function nodeStatusBadgeClasses(status: NodeStatus): string {
@@ -20,6 +19,7 @@ export interface NodeRowProps {
   opEntry?: OpEntry;
   nodeDiff?: NodeDiff;
   isSelected?: boolean;
+  validatorStageId?: string;
   onSelect?: (nodeId: string) => void;
 }
 
@@ -30,27 +30,31 @@ export function NodeRow({
   opEntry,
   nodeDiff,
   isSelected = false,
+  validatorStageId,
   onSelect,
 }: NodeRowProps) {
-  const isNotInRun = nodeDiff ? nodeDiff.status === "not_in_run" : !nodeState;
-  const isNewInRun = nodeDiff ? nodeDiff.status === "new_in_run" : !spec;
-  const isAddedByAgent = Boolean(spec?.meta?.injected_by);
-  const isSuperseded = Boolean(spec?.meta?.superseded_by);
+  const isNotInRun = nodeDiff?.status === "not_in_run";
+  const isNewInRun = nodeDiff?.status === "new_in_run";
+  const isAddedByAgent = nodeState && Boolean(spec?.meta?.injected_by);
+  const isSuperseded = nodeState && Boolean(spec?.meta?.superseded_by);
   const status = nodeState?.status;
-  const title = spec?.title || spec?.op || nodeId;
-  const op = spec?.op;
+  const title = spec?.title || opEntry?.title || spec?.op || nodeId;
 
+
+  const Row = onSelect ? "button" : "div";
   return (
-    <div
-      onClick={() => onSelect?.(nodeId)}
-      className={`list-row !block ${isSelected ? "selected" : ""} ${
+    <Row
+      type={onSelect ? "button" : undefined}
+      onClick={onSelect ? () => onSelect(nodeId) : undefined}
+      data-testid={validatorStageId ? `stage-validator-row-${validatorStageId}` : undefined}
+      className={`list-row !block w-full text-left ${validatorStageId && ["RUNNING", "BUILDING_ENVIRONMENT"].some(value => value === status) ? "stage-validator-running" : ""} ${isSelected ? "selected" : ""} ${
         isNotInRun ? "opacity-60" : ""
       }`}
     >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
+      <span className="flex flex-wrap items-center justify-between gap-2">
+        <span className="flex items-center gap-2">
           <FeatherIcon
-            name={isNotInRun ? "slash" : "cpu"}
+            name={validatorStageId ? "shield" : isNotInRun ? "slash" : "cpu"}
             size={13}
             style={{
               color: isNotInRun
@@ -138,23 +142,9 @@ export function NodeRow({
               </span>
             </span>
           )}
-        </div>
+        </span>
 
-        <div className="flex items-center gap-3">
-          {nodeState?.attempt && nodeState.attempt > 1 && (
-            <span
-              className="text-[11px] font-mono"
-              style={{ color: "var(--text-tertiary)" }}
-            >
-              attempt {nodeState.attempt}
-            </span>
-          )}
-          <span
-            className="text-xs font-mono"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            {formatDuration(nodeState?.started_at, nodeState?.finished_at)}
-          </span>
+        {(nodeState || isNotInRun) && <span className="flex items-center gap-3">
           {isNotInRun ? (
             <span
               className="status-badge NOT_IN_RUN cursor-help"
@@ -170,34 +160,9 @@ export function NodeRow({
               {status ?? "PENDING"}
             </span>
           )}
-        </div>
-      </div>
+        </span>}
+      </span>
 
-      {op && (
-        <div
-          className="mt-1 flex items-center justify-between text-[11px] font-mono"
-          style={{ color: "var(--text-tertiary)" }}
-        >
-          <span>op: {op}</span>
-          {nodeState?.exit_code !== undefined &&
-            nodeState?.exit_code !== null && (
-              <span>exit: {nodeState.exit_code}</span>
-            )}
-        </div>
-      )}
-
-      {nodeState?.error && (
-        <div
-          className="mt-1.5 rounded p-2 text-xs font-mono"
-          style={{
-            border: "1px solid var(--color-error)",
-            backgroundColor: "rgba(244, 67, 54, 0.15)",
-            color: "#ff8a80",
-          }}
-        >
-          {nodeState.error}
-        </div>
-      )}
-    </div>
+    </Row>
   );
 }

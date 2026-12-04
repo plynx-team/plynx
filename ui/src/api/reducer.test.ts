@@ -4,6 +4,7 @@ import {
   createInitialRunState,
   reduceRunEvents,
 } from "./reducer";
+import { snapshotRefresh } from "./runSnapshot";
 import type { RunEvent } from "./types.gen";
 
 const RECORDED_FOO_OR_WOO_EVENTS: ReadonlyArray<RunEvent> = [
@@ -184,7 +185,7 @@ describe("applyRunEvent reducer", () => {
       seq: 1,
       ts: 10,
       type: "stage_approval",
-      data: { run_id: "r1", stage_id: "ask", title: "1. Ask", kind: "input" },
+      data: { run_id: "r1", stage_id: "ask", title: "1. Ask", fields: [], kind: "input", occurrence_id: "first" },
     });
     expect(state.stage_gates.ask.status).toBe("WAITING");
     expect(state.stage_gates.ask.kind).toBe("input");
@@ -193,7 +194,7 @@ describe("applyRunEvent reducer", () => {
       seq: 2,
       ts: 20,
       type: "stage_resolved",
-      data: { run_id: "r1", stage_id: "ask", kind: "input" },
+      data: { run_id: "r1", stage_id: "ask", kind: "input", occurrence_id: "first" },
     });
     expect(state.stage_gates.ask.status).toBe("APPROVED");
     expect(state.stage_gates.ask.kind).toBe("input");
@@ -204,16 +205,20 @@ describe("applyRunEvent reducer", () => {
       seq: 3,
       ts: 30,
       type: "stage_approval",
-      data: { run_id: "r1", stage_id: "ask", title: "1. Ask", kind: "approval" },
+      data: { run_id: "r1", stage_id: "ask", title: "1. Ask", fields: [], kind: "approval", occurrence_id: "end" },
     });
     expect(state.stage_gates.ask.status).toBe("WAITING");
     expect(state.stage_gates.ask.kind).toBe("approval");
 
+    expect(applyRunEvent(state, {
+      seq: 2, ts: 20, type: "stage_resolved",
+      data: {run_id: "r1", stage_id: "ask", kind: "input", occurrence_id: "first"},
+    })).toBe(state);
     state = applyRunEvent(state, {
       seq: 4,
       ts: 40,
       type: "stage_resolved",
-      data: { run_id: "r1", stage_id: "ask", kind: "approval" },
+      data: { run_id: "r1", stage_id: "ask", kind: "approval", occurrence_id: "end" },
     });
     expect(state.stage_gates.ask.status).toBe("APPROVED");
     expect(state.stage_gates.ask.kind).toBe("approval");
@@ -253,4 +258,50 @@ describe("applyRunEvent reducer", () => {
     });
     expect(state.nodes.ingest.warnings).toEqual([]);
   });
+});
+
+it("preserves decision history and the replacement draft when old checkpoint events replay", () => {
+  const initial = createInitialRunState("r");
+  const old = {
+    sequence: 1, occurrence_id: "n.cp_0", kind: "checkpoint", questions: [], fields: [],
+    answer: null, input_sources: {}, created_at: 1, decided_at: 2,
+    outcome: "canceled", historical_detail: "recorded",
+  } as const;
+  const state: typeof initial = {
+    ...initial,
+    decisions: [{ ...old, fields: [], questions: [] }, {
+      ...old, fields: [], questions: [], sequence: 2, occurrence_id: "replacement",
+      outcome: "open", created_at: 3, decided_at: null,
+    }],
+    checkpoints: [{ occurrence_id: "replacement", checkpoint_id: "cp_0",
+      node_id: "n", question: "New prompt", questions: [], allow_freeform: true, created_at: 3 }],
+  };
+  const data = {run_id: "r", node_id: "n", checkpoint_id: "cp_0", occurrence_id: "n.cp_0"};
+  const replay = reduceRunEvents(state, [
+    {seq: 1,ts: 1,type: "node_checkpoint",data:{...data,question:"Old prompt",allow_freeform:true,questions:[]}},
+    {seq: 2,ts: 2,type: "checkpoint_resolved",data},
+  ]);
+  expect(replay.checkpoints).toEqual(state.checkpoints);
+  expect(replay.decisions).toBe(state.decisions);
+});
+
+it("reconciles overlapping notifications with the newest stored snapshot", async () => {
+  const first = createInitialRunState("r");
+  const last = { ...first, cancel_requested: true };
+  let finish!: (state: typeof first) => void;
+  const pending = new Promise<typeof first>(resolve => { finish = resolve; });
+  const published: typeof first[] = [];
+  let calls = 0;
+  const refresh = snapshotRefresh(
+    () => ++calls === 1 ? pending : Promise.resolve(last),
+    snapshot => published.push(snapshot),
+    () => true,
+  );
+  const completed = refresh();
+  void refresh();
+  void refresh();
+  finish(first);
+  await completed;
+  expect(calls).toBe(2);
+  expect(published).toEqual([last]);
 });

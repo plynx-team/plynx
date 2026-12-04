@@ -52,6 +52,7 @@ const OPS_MAP: Record<string, OpEntry> = {
         min: null,
         max: null,
         step: null,
+        nullable: false,
         required: true,
         default: null,
       },
@@ -63,6 +64,7 @@ const OPS_MAP: Record<string, OpEntry> = {
         min: null,
         max: null,
         step: null,
+        nullable: false,
         required: false,
         default: "fast",
       },
@@ -74,6 +76,7 @@ const OPS_MAP: Record<string, OpEntry> = {
         min: 1,
         max: 10,
         step: 1,
+        nullable: false,
         required: false,
         default: 3,
       },
@@ -85,6 +88,7 @@ const OPS_MAP: Record<string, OpEntry> = {
         min: null,
         max: null,
         step: null,
+        nullable: false,
         required: false,
         default: false,
       },
@@ -96,6 +100,7 @@ const OPS_MAP: Record<string, OpEntry> = {
         min: null,
         max: null,
         step: null,
+        nullable: false,
         required: false,
         default: null,
       },
@@ -143,6 +148,10 @@ const RUN_STATE: RunState = {
   workflow_path: "examples/workflows/demo.yaml",
   workflow_sha256: "deadbeef",
   status: "SUCCESS",
+  decisions: [],
+  recorded_ports: [],
+  input_review_mode: "missing" as const,
+  input_sources: {},
   run_inputs: {},
   owner_pid: null,
   cancel_requested: false,
@@ -256,6 +265,19 @@ describe("NodeInspector component (Task 6.11)", () => {
       target: { value: "producer.text" },
     });
     expect(onBind).toHaveBeenCalledWith("rich", "text", "producer", "text");
+  });
+
+  it("shows recorded values and artifact availability in a read-only run", () => {
+    render(<NodeInspector nodeId="rich" workflow={WORKFLOW} opsMap={OPS_MAP} readOnly
+      runState={{...RUN_STATE, recorded_ports: [
+        {node_id: "rich", direction: "input", port: "mode", status: "consumed", value: {kind: "scalar", value: "original"}},
+        {node_id: "rich", direction: "input", port: "old_port", status: "submitted", value: false},
+        {node_id: "rich", direction: "output", port: "report", status: "cleaned_up", value: {kind: "file", sha256: "saved-digest"}},
+      ]}} />);
+    expect(screen.getByTestId("inspector-port-mode")).toHaveTextContent('consumed · "original"');
+    expect(screen.getByTestId("inspector-port-old_port")).toHaveTextContent("submitted · false");
+    expect(screen.getByTestId("inspector-output-report")).toHaveTextContent("cleaned up ·");
+    expect(screen.queryByTestId("inspector-preview-output-report")).toBeNull();
   });
 
   it("triggers artifact preview for completed node outputs", () => {
@@ -507,6 +529,7 @@ describe("NodeInspector component (Task 6.11)", () => {
           min: null,
           max: null,
           step: null,
+          nullable: false,
           required: false,
           default: null,
         },
@@ -572,8 +595,8 @@ describe("NodeInspector component (Task 6.11)", () => {
     expect(handleUpdateNodeSpec).toHaveBeenCalled();
   });
 
-  it("renders per-node warnings and open batch checkpoints in PropertiesBar", () => {
-    const runWithWarningsAndCp: RunState = {
+  it("renders per-node warnings in PropertiesBar", () => {
+    const runWithWarnings: RunState = {
       ...RUN_STATE,
       status: "WAITING_FOR_USER",
       nodes: {
@@ -584,28 +607,7 @@ describe("NodeInspector component (Task 6.11)", () => {
           warnings: ["Detected French language (lang=fr)"],
         },
       },
-      checkpoints: [
-        {
-          node_id: "rich",
-          checkpoint_id: "cp_0",
-          question: "Target track?",
-          options: null,
-          allow_freeform: false,
-          questions: [
-            {
-              id: "role",
-              header: "Track",
-              question: "Target track?",
-              options: ["ML", "Backend"],
-              multi_select: false,
-              allow_freeform: false,
-            },
-          ],
-          answer: null,
-          created_at: 1700000000,
-          answered_at: null,
-        },
-      ],
+
     };
 
     render(
@@ -613,7 +615,7 @@ describe("NodeInspector component (Task 6.11)", () => {
         nodeId="rich"
         workflow={WORKFLOW}
         opsMap={OPS_MAP}
-        runState={runWithWarningsAndCp}
+        runState={runWithWarnings}
         readOnly={true}
       />,
     );
@@ -623,8 +625,6 @@ describe("NodeInspector component (Task 6.11)", () => {
     expect(
       screen.getByText("Detected French language (lang=fr)"),
     ).toBeInTheDocument();
-    expect(screen.getByTestId("inspector-checkpoint-cp_0")).toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "ML" })).toBeInTheDocument();
   });
 
   it("displays write (external) badge in PropertiesBar when op declares side_effects === 'write'", () => {

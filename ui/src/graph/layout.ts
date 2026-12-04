@@ -12,6 +12,7 @@ import type {
   Workflow,
   WorkflowLayout,
 } from "../api/types.gen";
+import { includeRecordedPorts } from "./recordedPorts";
 import type { WorkflowRunDiff } from "./runDiff";
 import {
   extractNodeRef,
@@ -92,6 +93,7 @@ export function resolveNodePorts(
             min: extraType?.min ?? null,
             max: extraType?.max ?? null,
             step: extraType?.step ?? null,
+            nullable: extraType?.nullable ?? false,
             required: false,
             default: null,
             description: extraType?.description ?? null,
@@ -115,6 +117,7 @@ export function resolveNodePorts(
       min: null,
       max: null,
       step: null,
+      nullable: false,
       required: false,
       default: null,
     }),
@@ -492,25 +495,6 @@ export function buildGraphElements(
     }
   }
 
-  if (runState?.run_inputs) {
-    for (const [key, val] of Object.entries(runState.run_inputs)) {
-      const dotIdx = key.indexOf(".");
-      if (dotIdx !== -1) {
-        const nid = key.slice(0, dotIdx);
-        const port = key.slice(dotIdx + 1);
-        if (nodesDef[nid] && nodesDef[nid].inputs?.[port] === undefined) {
-          nodesDef[nid] = {
-            ...nodesDef[nid],
-            inputs: {
-              ...(nodesDef[nid].inputs ?? {}),
-              [port]: val,
-            },
-          };
-        }
-      }
-    }
-  }
-
   const stagesDef: Record<string, Stage> = {
     ...(runState?.workflow_snapshot?.stages ?? {}),
     ...(workflow.stages ?? {}),
@@ -600,15 +584,21 @@ export function buildGraphElements(
 
   let emptyStageCursorX = 0;
 
-  const isSingleMainStage =
-    stageIds.length === 1 &&
-    stageIds[0] === DEFAULT_STAGE_ID &&
-    !stagesDef[DEFAULT_STAGE_ID]?.validator;
 
   for (const sid of stageIds) {
     const memberIds = nodesByStage[sid] ?? [];
     const stageSpec = stagesDef[sid];
     const validatorSpec = stageSpec?.validator ?? null;
+    const showFrame = sid !== DEFAULT_STAGE_ID || Boolean(validatorSpec) ||
+      (stageIds.length > 1 && (!runState || Boolean(
+        stageSpec?.require_approval || stageSpec?.inputs?.length || stageSpec?.outputs?.length ||
+        (stageSpec?.title && stageSpec.title !== DEFAULT_STAGE_TITLE && stageSpec.title !== DEFAULT_STAGE_ID),
+      )));
+    const reviewedFields = [
+      ...(runState?.decisions ?? []).filter(decision => decision.kind === "input" && decision.stage_id === sid)
+        .flatMap(decision => decision.fields),
+      ...(runState?.stage_gates[sid]?.fields ?? []),
+    ];
     const valNodeId = stageValidatorNodeId(sid);
     const validatorState = validatorSpec
       ? runState?.nodes?.[valNodeId]
@@ -683,9 +673,9 @@ export function buildGraphElements(
     }
 
     const groupId = stageGroupId(sid);
-    stageGroupPositions[sid] = isSingleMainStage ? { x: 0, y: 0 } : { x: groupX, y: groupY };
+    stageGroupPositions[sid] = showFrame ? { x: groupX, y: groupY } : { x: 0, y: 0 };
 
-    if (!isSingleMainStage) {
+    if (showFrame) {
       stageNodes.push({
         id: groupId,
         type: "stageGroup",
@@ -729,11 +719,30 @@ export function buildGraphElements(
       const absPos = absolutePositions[nodeId];
       const isSnapshotOnly = !workflow.nodes?.[nodeId];
 
+      const records = runState && (readOnly || isSnapshotOnly) ? runState.recorded_ports?.filter(p => p.node_id === nodeId) ?? [] : undefined;
+      if (records) includeRecordedPorts(ports, records);
+      for (const field of reviewedFields) {
+        if (field.node_id === nodeId && !ports.inputs.some(port => port.name === field.name)) {
+          ports.inputs.push(field);
+        }
+      }
+      const stageInputs = Object.fromEntries(ports.inputs.flatMap(port => {
+        const ref = `$${nodeId}.${port.name}`;
+        const declared = stageSpec?.inputs?.find(field => field.ref === ref);
+        const reviewed = reviewedFields.find(field => field.ref === ref);
+        return declared || reviewed || !runState && port.required && spec.inputs?.[port.name] === undefined
+          ? [[port.name, declared?.label ?? reviewed?.label ?? port.name]]
+          : [];
+      }));
+      const stageOutputs = Object.fromEntries(ports.outputs.flatMap(port => {
+        const declared = stageSpec?.outputs?.find(field => field.ref === `$${nodeId}.${port.name}`);
+        return declared ? [[port.name, declared.label ?? port.name]] : [];
+      }));
       childNodes.push({
         id: nodeId,
         type: "workflowNode",
-        parentId: isSingleMainStage ? undefined : groupId,
-        position: isSingleMainStage
+        parentId: showFrame ? groupId : undefined,
+        position: !showFrame
           ? {
               x: Math.round(absPos.x),
               y: Math.round(absPos.y),
@@ -749,9 +758,12 @@ export function buildGraphElements(
           spec,
           opEntry,
           nodeState,
+          records,
           nodeDiff: runDiff?.nodes?.[nodeId],
           inputs: ports.inputs,
           outputs: ports.outputs,
+          stageInputs,
+          stageOutputs,
           isSelected: selectedNodeId === nodeId,
           readOnly: readOnly || isSnapshotOnly,
           onLiteralChange: isSnapshotOnly ? undefined : onLiteralChange,

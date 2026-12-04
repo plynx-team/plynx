@@ -7,6 +7,7 @@ import type {
   NodeStatus,
   OpEntry,
   OutputPortSpec,
+  RecordedPort,
   StageGateState,
   StageValidatorSpec,
 } from "../api/types.gen";
@@ -150,9 +151,12 @@ export interface WorkflowNodeData extends Record<string, unknown> {
   spec: NodeSpec;
   opEntry?: OpEntry;
   nodeState?: NodeRunState;
+  records?: RecordedPort[];
   nodeDiff?: NodeDiff;
   inputs: ReadonlyArray<InputPortSpec>;
   outputs: ReadonlyArray<OutputPortSpec>;
+  stageInputs?: Record<string, string>;
+  stageOutputs?: Record<string, string>;
   isSelected: boolean;
   readOnly: boolean;
   onLiteralChange?: (nodeId: string, portName: string, value: unknown) => void;

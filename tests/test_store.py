@@ -321,9 +321,15 @@ def test_stage_gates_and_prefix_resolution(tmp_path: Path) -> None:
         run_id="20261116_201500_bbbbbb",
     )
 
-    store.create_stage_gate(r1, "ask")
-    assert store.approve_stage_gate(r1, "ask") is True
-    assert store.approve_stage_gate(r1, "ask") is False
+    gate = store.create_stage_gate(r1, "ask")
+    assert (
+        store.approve_stage_gate(r1, "ask", kind=gate.kind, occurrence_id=gate.occurrence_id)
+        is True
+    )
+    assert (
+        store.approve_stage_gate(r1, "ask", kind=gate.kind, occurrence_id=gate.occurrence_id)
+        is True
+    )
     state = store.get_run_state(r1)
     assert state is not None
     assert state.stage_gates["ask"].status == StageGateStatus.APPROVED
@@ -334,3 +340,109 @@ def test_stage_gates_and_prefix_resolution(tmp_path: Path) -> None:
         store.resolve_run_id("20261116_201500_")
     with pytest.raises(RunNotFoundError):
         store.resolve_run_id("nonexistent")
+
+
+def test_v2_gate_migration_preserves_wait_and_issues_stable_id(tmp_path: Path) -> None:
+    store = RunStore(tmp_path)
+    run_id = store.create_run(workflow_path="w.yaml", workflow_bytes=b"x", node_ids=[])
+    # Recreate the old stage-only primary key (before support for a second gate kind).
+    with sqlite3.connect(store.db_path) as conn:
+        conn.executescript("""
+            DROP TABLE decisions;
+            ALTER TABLE checkpoints DROP COLUMN occurrence_id;
+            ALTER TABLE runs DROP COLUMN launch_hash;
+            DROP TABLE stage_gates;
+            CREATE TABLE stage_gates (
+                run_id TEXT, stage_id TEXT, status TEXT, created_at REAL, decided_at REAL,
+                PRIMARY KEY (run_id, stage_id)
+            );
+            ALTER TABLE runs DROP COLUMN input_sources_json;
+            ALTER TABLE runs DROP COLUMN input_review_mode;
+            PRAGMA user_version = 2;
+        """)
+        conn.execute("INSERT INTO stage_gates VALUES (?, 'first', 'WAITING', 1.0, NULL)", (run_id,))
+    migrated = RunStore(tmp_path)
+    state = migrated.get_run_state(run_id)
+    assert state is not None and state.input_review_mode == "missing" and state.input_sources == {}
+    gate = state.stage_gates["first"]
+    assert gate.occurrence_id and gate.kind.value == "approval"
+    assert RunStore(tmp_path).get_stage_gate(run_id, "first") == gate
+    assert migrated.approve_stage_gate(
+        run_id, "first", kind=gate.kind, occurrence_id=gate.occurrence_id
+    )
+
+
+def test_v3_history_migration_orders_existing_requests_and_marks_gaps(tmp_path: Path) -> None:
+    from plynx.api_models import StageGateKind
+
+    store = RunStore(tmp_path)
+    rid = store.create_run(
+        workflow_path="w.yaml",
+        workflow_bytes=b"version: 1\nnodes:\n  n: {op: 'standard_io/text:Concat'}\n",
+        node_ids=["n"],
+    )
+    store.create_checkpoint(rid, "n", "cp_0", "Earlier?", created_at=1)
+    assert store.answer_checkpoint(rid, "n", "cp_0", "yes", answered_at=3)
+    gate = store.create_stage_gate(rid, "main", kind=StageGateKind.INPUT, created_at=2)
+    assert store.approve_stage_gate(rid, "main", kind=gate.kind, occurrence_id=gate.occurrence_id)
+    store.create_stage_gate(rid, "main", created_at=4)
+    with sqlite3.connect(store.db_path) as conn:
+        conn.executescript("""
+            DROP TABLE decisions;
+            ALTER TABLE checkpoints DROP COLUMN occurrence_id;
+            ALTER TABLE runs DROP COLUMN launch_hash;
+            PRAGMA user_version = 3;
+        """)
+    for _ in range(2):
+        migrated = RunStore(tmp_path).get_run_state(rid)
+        assert migrated is not None
+        history = migrated.decisions
+        assert [(d.sequence, d.kind, d.outcome) for d in history] == [
+            (1, "checkpoint", "answered"),
+            (2, "input", "answered"),
+            (3, "approval", "open"),
+        ]
+        assert all(d.historical_detail == "partial" for d in history)
+        assert (history[0].answer, history[0].stage_id, history[0].decided_at) == ("yes", "main", 3)
+        assert history[1].occurrence_id == gate.occurrence_id and history[1].answer is None
+        assert migrated.stage_gates["main"].kind == "approval"
+
+
+def test_checkpoint_draft_cannot_answer_after_cancel_resume_or_supersession(tmp_path: Path) -> None:
+    store = RunStore(tmp_path)
+    rid = store.create_run(workflow_path="w.yaml", workflow_bytes=b"x", node_ids=["n"])
+    old = store.create_checkpoint(rid, "n", "cp_0", "Pick?", options=["yes", "no"])
+    store.request_cancel(rid)
+    assert not store.answer_checkpoint(rid, "n", "cp_0", "yes", occurrence_id=old.occurrence_id)
+    reopened = store.claim_run_for_resume(rid)
+    fresh = reopened.checkpoints[0]
+    assert fresh.checkpoint_id == old.checkpoint_id and fresh.occurrence_id != old.occurrence_id
+    assert [d.outcome for d in reopened.decisions] == ["canceled", "open"]
+    assert not store.answer_checkpoint(rid, "n", "cp_0", "yes")
+    assert not store.answer_checkpoint(rid, "n", "cp_0", "yes", occurrence_id=old.occurrence_id)
+    assert not store.answer_checkpoint(
+        rid, "n", "cp_0", "invalid", occurrence_id=fresh.occurrence_id
+    )
+    store.update_workflow_snapshot(rid, b"version: 1\n", superseded_nodes=["n"])
+    assert not store.answer_checkpoint(rid, "n", "cp_0", "yes", occurrence_id=fresh.occurrence_id)
+    final = store.get_run_state(rid)
+    assert final and not final.checkpoints
+    assert [d.outcome for d in final.decisions] == ["canceled", "superseded"]
+
+
+def test_submitted_file_has_no_consumed_digest_before_execution(tmp_path: Path) -> None:
+    from plynx.cas import BlobStore
+    from plynx.store.recorded_ports import recorded_ports
+
+    store = RunStore(tmp_path)
+    rid = store.create_run(
+        workflow_path="w.yaml",
+        workflow_bytes=b"x",
+        node_ids=["n"],
+        run_inputs={"n.path": "upload.txt"},
+        input_sources={"n.path": "cli"},
+    )
+    state = store.get_run_state(rid)
+    assert state
+    [port] = recorded_ports(state, store.run_dir(rid), BlobStore.from_workspace(tmp_path))
+    assert (port.port, port.status, port.value) == ("path", "submitted", "upload.txt")

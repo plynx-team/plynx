@@ -1,10 +1,13 @@
+import "@testing-library/jest-dom/vitest";
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import { act, render, screen, fireEvent, cleanup, within } from "@testing-library/react";
+import * as client from "../api/client";
 import { StepperView } from "./StepperView";
-import type { RunState, WorkflowDocument } from "../api/types.gen";
+import type { RunState, StageFields, WorkflowDocument } from "../api/types.gen";
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 const mockWorkflowDoc: WorkflowDocument = {
@@ -40,6 +43,10 @@ const mockRunState: RunState = {
   workflow_path: "workflows/diamond.yaml",
   workflow_sha256: "hash",
   status: "RUNNING",
+  decisions: [],
+  recorded_ports: [],
+  input_review_mode: "missing" as const,
+  input_sources: {},
   run_inputs: {},
   cancel_requested: false,
   pinned: false,
@@ -74,6 +81,8 @@ const mockRunState: RunState = {
   stage_gates: {
     s2: {
       stage_id: "s2",
+      occurrence_id: "approval-id",
+      fields: [],
       kind: "approval",
       status: "WAITING",
       created_at: 1700000000,
@@ -126,6 +135,64 @@ describe("StepperView component (Task 6.3)", () => {
     expect(screen.getAllByText("SUCCESS").length).toBeGreaterThan(0);
     expect(screen.getAllByText("RUNNING").length).toBeGreaterThan(0);
     expect(screen.getAllByText("PENDING").length).toBeGreaterThan(0);
+  });
+
+  it("shows a cached result during a sibling operation and preserves a manual collapse on refresh", () => {
+    const workflow = { ...mockWorkflowDoc.workflow, nodes: {
+      ...mockWorkflowDoc.workflow.nodes,
+      branch_a: { op: "standard_io/demo:Echo", stage: "s1" },
+    } };
+    const run = { ...mockRunState, workflow_snapshot: workflow };
+    const view = render(<StepperView runState={run} />);
+    const card = screen.getByTestId("stage-card-s1");
+    expect(card).not.toHaveAttribute("open");
+    const result: RunState = { ...run, recorded_ports: [
+      { node_id: "source", direction: "output", port: "text", status: "produced", value: { kind: "scalar", value: "Cached result" } },
+    ] };
+    view.rerender(<StepperView runState={result} />);
+    expect(within(card).getByText("Cached result")).toBeVisible();
+    expect(within(card).getByText("1 running")).toBeVisible();
+    fireEvent.click(within(card).getByRole("heading", { name: "1. Ingest Stage" }));
+    expect(card).not.toHaveAttribute("open");
+    view.rerender(<StepperView runState={{ ...result, recorded_ports: [
+      { node_id: "branch_a", direction: "output", port: "text", status: "produced", value: { kind: "scalar", value: "Later result" } },
+      ...result.recorded_ports,
+    ] }} />);
+    expect(card).not.toHaveAttribute("open");
+    fireEvent.click(within(card).getByRole("heading", { name: "1. Ingest Stage" }));
+    expect(within(card).getByText("Cached result")).toBeVisible();
+    expect(within(card).getByText("Later result")).not.toBeVisible();
+  });
+
+  it("reads historical fields from the submission and uses the snapshot for legacy runs", () => {
+    const workflow = { ...mockWorkflowDoc.workflow, stages: {
+      s1: { require_approval: false, inputs: [{ ref: "$source.path", label: "Document" }, { ref: "$source.note" }] },
+    } };
+    const legacy: RunState = { ...mockRunState, workflow_snapshot: workflow,
+      run_inputs: { "source.path": ".plynx/uploads/old.txt", "source.count": 0 },
+      recorded_ports: [
+        { node_id: "source", port: "internal", direction: "input", status: "consumed", value: { kind: "scalar", value: "internal" } },
+      ],
+    };
+    const view = render(<StepperView runState={legacy} />);
+    const card = within(screen.getByTestId("stage-card-s1"));
+    fireEvent.click(card.getByRole("heading", { name: "s1" }));
+    const inputs = within(card.getByRole("region", { name: "Inputs" }));
+    expect(inputs.getByText("old.txt")).toBeVisible();
+    expect(inputs.getByText("Unavailable")).toBeVisible();
+    expect(inputs.getByText("0")).toBeVisible();
+    expect(inputs.queryByText("internal")).toBeNull();
+    view.rerender(<StepperView runState={{ ...legacy, decisions: [{
+      stage_id: "s1", sequence: 1, occurrence_id: "review", kind: "input", outcome: "answered",
+      fields: [{ ref: "$source.path", node_id: "source", name: "path", type: "file", source: "required",
+        label: "Submitted document", required: true, nullable: false, default: null }],
+      answer: { "source.path": ".plynx/uploads/reviewed.txt" }, input_sources: { "source.path": "api" },
+      questions: [], historical_detail: "recorded", created_at: 1,
+    }] }} />);
+    expect(inputs.getByText("Submitted document")).toBeVisible();
+    expect(inputs.getByText("reviewed.txt")).toBeVisible();
+    expect(inputs.queryByText("old.txt")).toBeNull();
+    expect(inputs.queryByText("count")).toBeNull();
   });
 
   it("handles node selection callback", () => {
@@ -183,27 +250,18 @@ describe("StepperView component (Task 6.3)", () => {
     expect(screen.getByText("NEW")).toBeDefined();
   });
 
-  it("dims inactive stages and progress when a checkpoint or stage approval gate is waiting", () => {
-    render(
-      <StepperView
-        runState={mockRunState}
-        workflowDoc={mockWorkflowDoc}
-      />,
-    );
-
-    // s2 is WAITING in mockRunState, s1 is not waiting
-    const s1Title = screen.getByText("1. Ingest Stage");
-    const s1Wrapper = s1Title.closest(".transition-opacity");
-    expect(s1Wrapper?.className).toContain("opacity-40");
-
-    const s2Title = screen.getByText("2. Processing Stage");
-    const s2Wrapper = s2Title.closest(".transition-opacity");
-    expect(s2Wrapper?.className).toContain("opacity-100");
-    expect(s2Wrapper?.className).not.toContain("opacity-40");
-
-    // Progress header should also be dimmed
-    const progressHeader = screen.getByText("Overall Progress").closest(".transition-opacity");
-    expect(progressHeader?.className).toContain("opacity-40");
+  it("opens the stage needing attention and keeps it open when a previous stage is expanded", () => {
+    render(<StepperView runState={mockRunState} workflowDoc={mockWorkflowDoc} />);
+    const first = screen.getByTestId("stage-card-s1");
+    const waiting = screen.getByTestId("stage-card-s2");
+    expect(first).not.toHaveAttribute("open");
+    expect(waiting).toHaveAttribute("open");
+    expect(within(waiting).getByText("Stage approval required")).toBeVisible();
+    expect(within(waiting).getByText("1 running")).toBeVisible();
+    fireEvent.click(within(first).getByText("1. Ingest Stage"));
+    expect(first).toHaveAttribute("open");
+    expect(waiting).toHaveAttribute("open");
+    expect(within(first).getByText("COMPLETED")).toBeVisible();
   });
 
   it("renders clear draft mode banner when runState is null without fabricating a fake RUNNING run state", () => {
@@ -216,13 +274,56 @@ describe("StepperView component (Task 6.3)", () => {
 
     // Shows Draft banner instead of fake "Overall Progress" or "RUNNING"
     expect(screen.getByTestId("stepper-draft-banner")).toBeDefined();
-    expect(screen.getByText("Workflow Draft (Not Running)")).toBeDefined();
+    expect(screen.getAllByText("Draft")).toHaveLength(1);
     expect(screen.queryByText("Overall Progress")).toBeNull();
     expect(screen.queryByText("RUNNING")).toBeNull();
+    expect(screen.queryByText("NOT IN RUN")).toBeNull();
+    expect(screen.queryByText(/\d completed/)).toBeNull();
+    expect(screen.getAllByText("Technical details").every(summary => !summary.closest("details")?.open)).toBe(true);
 
     // Renders defined stages in draft mode
     expect(screen.getByText("1. Ingest Stage")).toBeDefined();
     expect(screen.getByText("2. Processing Stage")).toBeDefined();
+  });
+
+  it("refreshes descriptors on edits and discards a late response for the previous draft", async () => {
+    let finishFirstRequest: (fields: StageFields[]) => void = () => {};
+    const fetchFields = vi.spyOn(client, "fetchStageFields").mockImplementationOnce(() =>
+      new Promise(resolve => { finishFirstRequest = resolve; }),
+    );
+    const fields: StageFields[] = [{
+      stage_id: "s2",
+      inputs: [
+        { ref: "$branch_a.text", node_id: "branch_a", name: "text", label: "Text", source: "declared", type: "str", nullable: false, required: false, default: "" },
+        { ref: "$branch_b.text", node_id: "branch_b", name: "text", label: "Text", source: "declared", type: "str", nullable: false, required: true, default: null },
+        { ref: "$branch_a.count", node_id: "branch_a", name: "count", label: "count", source: "declared", type: "int", nullable: false, required: false, default: 0 },
+        { ref: "$branch_a.enabled", node_id: "branch_a", name: "enabled", label: "enabled", source: "declared", type: "bool", nullable: false, required: false, default: false },
+      ],
+      outputs: [],
+    }];
+    fetchFields.mockRejectedValueOnce(new client.StageFormError("Draft is invalid", {}, [
+      { severity: "error", stage_id: "s1", message: "Invalid input declaration" },
+    ], fields));
+    const workflowPath = "workflows/diamond.yaml";
+    const { rerender } = render(<StepperView workflowPath={workflowPath} workflowDoc={mockWorkflowDoc} />);
+    const edited = { workflow: { ...mockWorkflowDoc.workflow, name: "Edited" } };
+    rerender(<StepperView workflowPath={workflowPath} workflowDoc={edited} />);
+
+    const first = within(screen.getByTestId("stage-card-s1"));
+    const second = within(screen.getByTestId("stage-card-s2"));
+    expect(await first.findByRole("alert")).toHaveTextContent("Invalid input declaration");
+    expect(second.queryByRole("alert")).toBeNull();
+    expect(second.getByText("Empty text")).toBeVisible();
+    expect(second.getByText("Unset")).toBeVisible();
+    expect(second.getByLabelText("Text (branch_a)")).toBeDisabled();
+    expect(second.getByLabelText("Text (branch_b) *")).toHaveValue("");
+    expect(second.getByLabelText("count")).toHaveValue(0);
+    expect(second.getByLabelText("enabled")).not.toBeChecked();
+    expect(fetchFields).toHaveBeenLastCalledWith(workflowPath, edited.workflow);
+
+    await act(async () => finishFirstRequest([]));
+    expect(first.getByRole("alert")).toBeVisible();
+    expect(second.getByLabelText("count")).toBeVisible();
   });
 
   it("renders warning badge on nodes with non-empty warnings", () => {

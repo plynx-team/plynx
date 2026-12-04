@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useId } from "react";
 import { answerCheckpoint } from "../api/client";
 import type {
   CheckpointQuestionState,
   CheckpointState,
 } from "../api/types.gen";
+import { useRunActionDraft, type CheckpointDraft } from "../components/runActionDrafts";
 import { FeatherIcon } from "../components/FeatherIcon";
 import { MarkdownPreviewer } from "../previewers/MarkdownPreviewer";
 
@@ -21,12 +22,7 @@ export interface CheckpointCardProps {
 
 const SINGLE_QUESTION_ID = "default";
 
-interface DraftAnswer {
-  /** Selected option(s). One item for single-select. */
-  selected: string[];
-  /** Freeform ("Other") text, or the whole answer when the question has no options. */
-  freeform: string;
-}
+const initialDraft: CheckpointDraft = { answers: {}, busy: false, error: null };
 
 /** Questions of a checkpoint; rows without ``questions`` fall back to one ``default`` question. */
 export function checkpointQuestions(
@@ -53,7 +49,7 @@ function isBatch(questions: CheckpointQuestionState[]): boolean {
 
 function resolveAnswer(
   q: CheckpointQuestionState,
-  draft: DraftAnswer | undefined,
+  draft: CheckpointDraft["answers"][string] | undefined,
 ): string | string[] | null {
   const freeform = draft?.freeform.trim() ?? "";
   const selected = draft?.selected ?? [];
@@ -65,14 +61,26 @@ function resolveAnswer(
   return selected[0] ?? null;
 }
 
+function inputSource(value: unknown): string {
+  if (typeof value === "string" && /^\$[a-z][a-z0-9_]*\.\w+$/.test(value)) return `Output ${value}`;
+  if (value && typeof value === "object" && Object.keys(value).length === 2 && "from_node" in value && "output" in value) {
+    return `Output $${value.from_node}.${value.output}`;
+  }
+  const literal = typeof value === "string" && value.startsWith("$$") ? value.slice(1) : value;
+  return `Literal ${JSON.stringify(literal)}`;
+}
+
 export function CheckpointCard({
   runId,
   checkpoint,
   onAnswered,
 }: CheckpointCardProps) {
-  const [drafts, setDrafts] = useState<Record<string, DraftAnswer>>({});
-  const [submitting, setSubmitting] = useState<boolean>(false);
-  const [error, setError] = useState<string | null>(null);
+  const formId = useId();
+  const [{ answers: drafts, busy: submitting, error }, update] = useRunActionDraft(
+    "checkpoint",
+    checkpoint.occurrence_id ?? `${checkpoint.node_id}.${checkpoint.checkpoint_id}`,
+    initialDraft,
+  );
 
   if (checkpoint.answered_at !== null && checkpoint.answered_at !== undefined) {
     return null;
@@ -85,54 +93,35 @@ export function CheckpointCard({
   const resolved = questions.map((q) => resolveAnswer(q, drafts[q.id]));
   const complete = resolved.every((value) => value !== null);
 
-  const updateDraft = (id: string, patch: Partial<DraftAnswer>) => {
-    setDrafts((prev) => ({
+  const updateDraft = (id: string, patch: Partial<CheckpointDraft["answers"][string]>) => {
+    update(prev => ({
       ...prev,
-      [id]: { ...(prev[id] ?? { selected: [], freeform: "" }), ...patch },
+      answers: {
+        ...prev.answers,
+        [id]: { ...(prev.answers[id] ?? { selected: [], freeform: "" }), ...patch },
+      },
     }));
   };
 
-  const handlePatchDecision = async (decision: "Approve Patch" | "Reject") => {
+  const submit = async (answer: string | CheckpointAnswers) => {
     if (submitting) return;
+    update(prev => ({ ...prev, busy: true, error: null }));
     try {
-      setSubmitting(true);
-      setError(null);
       await answerCheckpoint(
-        runId,
-        checkpoint.node_id,
-        checkpoint.checkpoint_id,
-        decision,
+        runId, checkpoint.node_id, checkpoint.checkpoint_id, answer, checkpoint.occurrence_id,
       );
-      onAnswered?.(checkpoint.node_id, checkpoint.checkpoint_id, decision);
+      onAnswered?.(checkpoint.node_id, checkpoint.checkpoint_id, answer);
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
-      setSubmitting(false);
+      update(prev => ({ ...prev, busy: false, error: err instanceof Error ? err.message : String(err) }));
     }
   };
 
-  const handleSubmit = async () => {
-    if (!complete || submitting) return;
-    const answers: CheckpointAnswers = {};
-    questions.forEach((q, idx) => {
-      answers[q.id] = resolved[idx] as string | string[];
-    });
-    const payload: string | CheckpointAnswers = batch
-      ? answers
-      : (answers[SINGLE_QUESTION_ID] as string);
-    try {
-      setSubmitting(true);
-      setError(null);
-      await answerCheckpoint(
-        runId,
-        checkpoint.node_id,
-        checkpoint.checkpoint_id,
-        payload,
-      );
-      onAnswered?.(checkpoint.node_id, checkpoint.checkpoint_id, payload);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : String(err));
-      setSubmitting(false);
-    }
+  const handleSubmit = () => {
+    if (!complete) return;
+    const answers = Object.fromEntries(questions.map((q, idx) => [
+      q.id, resolved[idx] as string | string[],
+    ]));
+    void submit(batch ? answers : answers[SINGLE_QUESTION_ID] as string);
   };
 
   const testId = `checkpoint-card-${checkpoint.checkpoint_id}`;
@@ -146,6 +135,7 @@ export function CheckpointCard({
         value,
       })),
     );
+    const retargets = graphPatch.retarget_stage_outputs ?? [];
     const nodeLabel = addedEntries.length === 1 ? "node" : "nodes";
     const inputLabel = rewiredInputs.length === 1 ? "input" : "inputs";
 
@@ -216,7 +206,7 @@ export function CheckpointCard({
           }}
         >
           <summary className="cursor-pointer font-semibold">
-            Graph changes ({addedEntries.length} {nodeLabel} added, {rewiredInputs.length} {inputLabel} rewired)
+            Graph changes ({addedEntries.length} {nodeLabel} added, {rewiredInputs.length} {inputLabel} rewired{retargets.length ? `, ${retargets.length} featured ${retargets.length === 1 ? "output" : "outputs"} retargeted` : ""})
           </summary>
           <div className="mt-2 space-y-2 font-mono [overflow-wrap:anywhere]">
             {addedEntries.length > 0 && (
@@ -224,17 +214,28 @@ export function CheckpointCard({
                 <div style={{ color: "var(--color-status-success)" }}>
                   + Add Nodes
                 </div>
-                {addedEntries.map(([nid, { op, ...spec }]) => (
+                {addedEntries.map(([nid, { op, inputs, ...spec }]) => (
                   <div
                     key={nid}
                     className="pl-2 py-0.5 rounded"
                     style={{ backgroundColor: "rgba(56, 193, 114, 0.1)" }}
                   >
                     <span className="font-bold">+ {nid}</span> {String(op ?? "")}
+                    {inputs && typeof inputs === "object" ? Object.entries(inputs).map(([port, value]) => (
+                      <div key={port}>{nid}.{port} ← {inputSource(value)}</div>
+                    )) : null}
                     <pre className="whitespace-pre-wrap text-[var(--text-secondary)]">
                       {JSON.stringify(spec, null, 2)}
                     </pre>
                   </div>
+                ))}
+              </div>
+            )}
+            {retargets.length > 0 && (
+              <div>
+                <strong>Featured outputs</strong>
+                {retargets.map(change => (
+                  <div key={JSON.stringify([change.stage, change.from])}>{change.stage} · {change.from} → {change.to}</div>
                 ))}
               </div>
             )}
@@ -250,7 +251,7 @@ export function CheckpointCard({
                     style={{ backgroundColor: "rgba(255, 167, 38, 0.1)" }}
                   >
                     <span className="font-bold">~ {target}</span> &larr;{" "}
-                    {typeof value === "string" ? value : JSON.stringify(value)}
+                    {inputSource(value)}
                   </div>
                 ))}
               </div>
@@ -263,7 +264,7 @@ export function CheckpointCard({
             type="button"
             data-testid={`btn-approve-patch-${checkpoint.checkpoint_id}`}
             disabled={submitting}
-            onClick={() => void handlePatchDecision("Approve Patch")}
+            onClick={() => void submit("Approve Patch")}
             className="control-button primary"
           >
             <FeatherIcon name="check" size={13} />
@@ -275,7 +276,7 @@ export function CheckpointCard({
             type="button"
             data-testid={`btn-reject-patch-${checkpoint.checkpoint_id}`}
             disabled={submitting}
-            onClick={() => void handlePatchDecision("Reject")}
+            onClick={() => void submit("Reject")}
             className="control-button danger"
           >
             <FeatherIcon name="x" size={13} />
@@ -297,7 +298,7 @@ export function CheckpointCard({
       }}
       onSubmit={(e) => {
         e.preventDefault();
-        void handleSubmit();
+        handleSubmit();
       }}
     >
       <div
@@ -340,7 +341,7 @@ export function CheckpointCard({
 
       {questions.map((q) => {
         const draft = drafts[q.id];
-        const groupName = `${checkpoint.checkpoint_id}-${q.id}`;
+        const groupName = `${formId}-${q.id}`;
         const hasOptions = q.options.length > 0;
         return (
           <fieldset

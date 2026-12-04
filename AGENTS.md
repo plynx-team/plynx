@@ -43,6 +43,7 @@ Instructions for AI coding agents working on the PLynx codebase.
 - **No test code in production packages.** Test fakes and demo fixtures live in `tests/`, never in `packages/plynx/src/`.
 - **Cross-platform.** Support Linux, macOS, and Windows. Use `pathlib`, POSIX forward slashes in manifests/outputs, no OS-specific shell commands in core or built-in packs.
 - **Types stay synced.** After changing `api_models.py` or `workflow/models.py`, run `uv run python scripts/gen_ts_types.py` and commit `ui/src/api/types.gen.ts`.
+- **Stage handoff and repairs.** Label exposed inputs, feature meaningful results, and validate changes to nodes or ports referenced by a stage. Reuse compatible completed outputs for repair inputs. Ask for and validate missing values before proposing a patch. Retarget featured outputs explicitly with `retarget_stage_outputs` when the producer changes.
 - **Concise technical English.** Write comments, docstrings, and docs in short, clear, standard engineering English. Avoid fluff and marketing language. Keep one fact in one place.
 - **Do not guess.** If a spec or product call is unclear, stop and ask the owner.
 

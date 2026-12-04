@@ -96,6 +96,7 @@ const MOCK_OPS: Array<OpEntry> = [
         min: null,
         max: null,
         step: null,
+        nullable: false,
         required: true,
         default: null,
       },
@@ -138,6 +139,10 @@ describe("RunDetail reload behavior (Task 6.13)", () => {
       workflow_path: "examples/workflows/foo_or_woo.yaml",
       workflow_sha256: "abc",
       status: "RUNNING",
+      decisions: [],
+      recorded_ports: [],
+      input_review_mode: "missing" as const,
+      input_sources: {},
       run_inputs: {},
       owner_pid: 4242,
       cancel_requested: false,
@@ -191,6 +196,10 @@ describe("RunDetail reload behavior (Task 6.13)", () => {
       expect(screen.getByTestId("graph-node-status-pick")).toHaveTextContent("RUNNING");
     });
 
+    vi.mocked(client.fetchRunState).mockResolvedValue({
+      ...runningState,
+      nodes: { ...runningState.nodes, pick: { ...runningState.nodes.pick, status: "SUCCESS" } },
+    });
     // Subsequent SSE updates still flow in after reload
     act(() => {
       sseHandler?.({
@@ -222,6 +231,10 @@ describe("RunDetail reload behavior (Task 6.13)", () => {
       workflow_path: "examples/workflows/foo_or_woo.yaml",
       workflow_sha256: "abc",
       status: "WAITING_FOR_USER",
+      decisions: [],
+      recorded_ports: [],
+      input_review_mode: "missing" as const,
+      input_sources: {},
       run_inputs: {},
       owner_pid: 4242,
       cancel_requested: false,
@@ -324,6 +337,10 @@ describe("RunDetail reload behavior (Task 6.13)", () => {
       workflow_path: "examples/workflows/foo_or_woo.yaml",
       workflow_sha256: "abc",
       status: "FAILED",
+      decisions: [],
+      recorded_ports: [],
+      input_review_mode: "missing" as const,
+      input_sources: {},
       run_inputs: {},
       owner_pid: null,
       cancel_requested: false,

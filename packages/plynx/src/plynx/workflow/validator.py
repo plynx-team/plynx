@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import graphlib
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -13,11 +14,15 @@ from plynx.api_models import (
     InputPortSpec,
     OpEntry,
     OutputPortSpec,
+    StageFields,
+    StageInputField,
+    StageOutputField,
     ValidationIssue,
     WorkflowInputSpec,
 )
 from plynx.registry import OpRegistry, PackRegistry, find_workspace_root, is_direct_builtin_pack
 from plynx.workflow.models import (
+    REF_STRING_PATTERN,
     STAGE_ID_FOR_VALIDATOR_PATTERN,
     NodeRef,
     StageValidatorSpec,
@@ -27,7 +32,7 @@ from plynx.workflow.models import (
 )
 
 
-def _literal_matches_port_spec(value: Any, port: InputPortSpec) -> tuple[bool, str | None]:
+def literal_matches_port_spec(value: Any, port: InputPortSpec) -> tuple[bool, str | None]:
     if value is None:
         if port.required:
             return False, f"required input '{port.name}' cannot be null"
@@ -75,7 +80,9 @@ def _literal_matches_port_spec(value: Any, port: InputPortSpec) -> tuple[bool, s
     return True, None
 
 
-def _ports_compatible(src: OutputPortSpec, dst: InputPortSpec) -> tuple[bool, str | None]:
+def ports_compatible(
+    src: OutputPortSpec, dst: InputPortSpec | OutputPortSpec
+) -> tuple[bool, str | None]:
     if src.type != dst.type and not (src.type == "int" and dst.type == "float"):
         return (
             False,
@@ -94,35 +101,17 @@ def _ports_compatible(src: OutputPortSpec, dst: InputPortSpec) -> tuple[bool, st
     return True, None
 
 
-def get_unbound_run_inputs(
+def _iter_unbound_required_ports(
     workflow: Workflow,
     registry: OpRegistry,
-) -> list[WorkflowInputSpec]:
-    """Return all required input ports that have no default and are not bound in ``workflow``."""
-    unbound: list[WorkflowInputSpec] = []
+) -> Iterator[tuple[str, str, InputPortSpec]]:
     for node_id, node in workflow.nodes.items():
         op_entry = registry.get(node.op)
         if op_entry is None or not op_entry.valid:
             continue
         for port in op_entry.inputs:
             if port.name not in node.inputs and port.required and port.default is None:
-                unbound.append(
-                    WorkflowInputSpec(
-                        node_id=node_id,
-                        name=port.name,
-                        type=port.type,
-                        media=port.media,
-                        options=port.options,
-                        suggestions=port.suggestions,
-                        min=port.min,
-                        max=port.max,
-                        step=port.step,
-                        required=port.required,
-                        default=port.default,
-                        description=port.description,
-                        stage_id=node.stage,
-                    )
-                )
+                yield node.stage, node_id, port
     for stage_id, stage in workflow.stages.items():
         if stage.validator is None:
             continue
@@ -132,24 +121,117 @@ def get_unbound_run_inputs(
         val_nid = stage_validator_node_id(stage_id)
         for port in val_op.inputs:
             if port.name not in stage.validator.inputs and port.required and port.default is None:
-                unbound.append(
-                    WorkflowInputSpec(
-                        node_id=val_nid,
-                        name=port.name,
-                        type=port.type,
-                        media=port.media,
-                        options=port.options,
-                        suggestions=port.suggestions,
-                        min=port.min,
-                        max=port.max,
-                        step=port.step,
-                        required=port.required,
-                        default=port.default,
-                        description=port.description,
-                        stage_id=stage_id,
+                yield stage_id, val_nid, port
+
+
+def get_unbound_run_inputs(
+    workflow: Workflow,
+    registry: OpRegistry,
+) -> list[WorkflowInputSpec]:
+    """Return all required input ports that have no default and are not bound in ``workflow``."""
+    return [
+        WorkflowInputSpec(node_id=node_id, stage_id=stage_id, **port.model_dump())
+        for stage_id, node_id, port in _iter_unbound_required_ports(workflow, registry)
+    ]
+
+
+def _resolve_stage_port(
+    workflow: Workflow,
+    registry: OpRegistry,
+    stage_id: str,
+    list_name: str,
+    ref: str,
+) -> tuple[str, InputPortSpec | OutputPortSpec]:
+    match = REF_STRING_PATTERN.fullmatch(ref)
+    if match is None:
+        raise ValueError("expected '$node.port'")
+    node_id, port_name = match.groups()
+    node = workflow.nodes.get(node_id)
+    if node is None:
+        raise ValueError(f"missing node '{node_id}'")
+    if node.stage != stage_id:
+        raise ValueError(f"node '{node_id}' belongs to stage '{node.stage}'")
+    op = registry.get(node.op)
+    if op is None or not op.valid:
+        raise ValueError(f"ports unavailable for op '{node.op}'")
+
+    is_input = list_name == "inputs"
+    ports = op.inputs if is_input else op.outputs
+    port = next((port for port in ports if port.name == port_name), None)
+    if port is None:
+        direction = "input" if is_input else "output"
+        opposite = op.outputs if is_input else op.inputs
+        if any(other.name == port_name for other in opposite):
+            raise ValueError(f"wrong direction: '{port_name}' is not an {direction} port")
+        raise ValueError(f"unknown {direction} port '{port_name}'")
+    if is_input and port_name in node.inputs:
+        binding = "wired" if isinstance(node.inputs[port_name], NodeRef) else "fixed"
+        raise ValueError(f"input is already {binding} in YAML")
+    return node_id, port
+
+
+def _resolve_stage_declarations(
+    workflow: Workflow, registry: OpRegistry, issues: list[ValidationIssue]
+) -> dict[str, StageFields]:
+    fields = {}
+    for stage_id, stage in workflow.stages.items():
+        stage_fields = StageFields(stage_id=stage_id, inputs=[], outputs=[])
+        fields[stage_id] = stage_fields
+        for list_name, declarations in (("inputs", stage.inputs), ("outputs", stage.outputs)):
+            seen: set[str] = set()
+            for declaration in declarations:
+                ref = declaration.ref
+                try:
+                    if ref in seen:
+                        raise ValueError("duplicate reference")
+                    seen.add(ref)
+                    node_id, port = _resolve_stage_port(
+                        workflow, registry, stage_id, list_name, ref
                     )
+                except ValueError as exc:
+                    issues.append(
+                        ValidationIssue(
+                            severity="error",
+                            stage_id=stage_id,
+                            message=f"Stage '{stage_id}' {list_name} {ref!r}: {exc}",
+                        )
+                    )
+                    continue
+                label = declaration.label if declaration.label is not None else port.name
+                if isinstance(port, InputPortSpec):
+                    stage_fields.inputs.append(
+                        StageInputField(
+                            ref=ref,
+                            node_id=node_id,
+                            label=label,
+                            source="declared",
+                            **port.model_dump(),
+                        )
+                    )
+                else:
+                    stage_fields.outputs.append(
+                        StageOutputField(ref=ref, node_id=node_id, label=label, **port.model_dump())
+                    )
+    return fields
+
+
+def get_stage_fields(workflow: Workflow, registry: OpRegistry) -> list[StageFields]:
+    """Describe valid authored fields and unbound required inputs."""
+    fields = _resolve_stage_declarations(workflow, registry, [])
+    declared_refs = {field.ref for stage_fields in fields.values() for field in stage_fields.inputs}
+    for stage_id, node_id, port in _iter_unbound_required_ports(workflow, registry):
+        ref = f"${node_id}.{port.name}"
+        if ref not in declared_refs:
+            fields[stage_id].inputs.append(
+                StageInputField(
+                    ref=ref,
+                    node_id=node_id,
+                    label=port.name,
+                    source="required",
+                    **port.model_dump(),
                 )
-    return unbound
+            )
+    return list(fields.values())
 
 
 def _resolve_node_ops(
@@ -340,7 +422,7 @@ def _validate_stage_validators(
                             )
                         )
                     elif dst_port is not None:
-                        compatible, mismatch_reason = _ports_compatible(src_port, dst_port)
+                        compatible, mismatch_reason = ports_compatible(src_port, dst_port)
                         if not compatible:
                             issues.append(
                                 ValidationIssue(
@@ -353,7 +435,7 @@ def _validate_stage_validators(
                                 )
                             )
             elif dst_port is not None:
-                matches, err_msg = _literal_matches_port_spec(val, dst_port)
+                matches, err_msg = literal_matches_port_spec(val, dst_port)
                 if not matches:
                     issues.append(
                         ValidationIssue(
@@ -497,7 +579,7 @@ def _validate_node_inputs(
                             )
                         )
                     elif dst_port is not None:
-                        compatible, mismatch_reason = _ports_compatible(src_port, dst_port)
+                        compatible, mismatch_reason = ports_compatible(src_port, dst_port)
                         if not compatible:
                             issues.append(
                                 ValidationIssue(
@@ -510,7 +592,7 @@ def _validate_node_inputs(
                                 )
                             )
             elif dst_port is not None:
-                matches, err_msg = _literal_matches_port_spec(val, dst_port)
+                matches, err_msg = literal_matches_port_spec(val, dst_port)
                 if not matches:
                     issues.append(
                         ValidationIssue(
@@ -605,6 +687,7 @@ def validate_workflow(
     stage_index = {stage_id: idx for idx, stage_id in enumerate(workflow.stages.keys())}
 
     node_ops = _resolve_node_ops(workflow, registry, issues)
+    _resolve_stage_declarations(workflow, registry, issues)
     validator_ops = _validate_stage_validators(
         workflow, registry, node_ops, stage_index, run_inputs, issues
     )
@@ -660,6 +743,8 @@ def validate_workflow_file(
             if len(loc_parts) >= 2 and loc_parts[0] == "nodes":
                 node_id = loc_parts[1]
             prefix = f"Node '{node_id}': " if node_id else ""
+            if len(loc_parts) >= 3 and loc_parts[0] == "stages":
+                prefix = f"Stage '{loc_parts[1]}' {'.'.join(loc_parts[2:])}: "
             issues.append(
                 ValidationIssue(
                     severity="error",

@@ -159,6 +159,15 @@ class StageValidatorSpec(BaseModel):
         return _serialize_inputs_mapping(inputs)
 
 
+class StagePortRef(BaseModel):
+    """A port exposed by a stage's inputs or outputs list."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ref: str
+    label: str | None = None
+
+
 class Stage(BaseModel):
     """A workflow execution stage."""
 
@@ -166,6 +175,8 @@ class Stage(BaseModel):
 
     title: str | None = None
     require_approval: bool = False
+    inputs: list[StagePortRef] = Field(default_factory=list)
+    outputs: list[StagePortRef] = Field(default_factory=list)
     validator: StageValidatorSpec | None = None
 
 
@@ -283,10 +294,10 @@ class Workflow(BaseModel):
                     f"Stage ID {stage_id!r} with a validator must match ^[a-zA-Z0-9][a-zA-Z0-9_-]*$"
                 )
             default_title = DEFAULT_STAGE_TITLE if stage_id == DEFAULT_STAGE_ID else stage_id
-            ordered_stages[stage_id] = Stage(
-                title=stage.title if stage.title is not None else default_title,
-                require_approval=stage.require_approval,
-                validator=stage.validator,
+            ordered_stages[stage_id] = (
+                stage
+                if stage.title is not None
+                else stage.model_copy(update={"title": default_title})
             )
         for node in self.nodes.values():
             if node.stage not in ordered_stages:
