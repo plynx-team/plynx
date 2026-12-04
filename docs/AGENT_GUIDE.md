@@ -63,6 +63,7 @@ Follow these heuristics when designing or refactoring PLynx workflows:
    - `"none"`: pure local `workdir/` op — safe to test and replay freely with `plynx run` and `plynx run-node`.
    - `"read"`: external read-only query or `AgentOp` — safe from external mutations (mock network calls in `pytest`; avoid unnecessary batch replays on paid APIs/LLMs).
    - `"write"`: mutates external state — `plynx run-node` blocks execution by default (`exit 1`), and `allow_graph_edits: auto` downgrades to `confirm`. **Never** pass `--allow-side-effects` or approve a pre-write stage gate without explicit human confirmation.
+7. **Typed Previewable Outputs Over Opaque Directories / Paths**: Declare explicit previewable output types (`ImageFile`, `MarkdownFile`, `CsvFile`, `PdfFile`, `AudioWav`, `JsonFile`, `TextFile`, `Url`) in `class Outputs(TypedDict)` instead of writing files into a folder and returning a `Directory` or raw path `str`, so operators can inspect outputs inline in Stepper and `.PropertiesBar`. Reserve `Directory` strictly for dynamic `N`-file collections.
 
 ## 4. `workflow.yaml` Schema
 
@@ -195,6 +196,7 @@ Key pack authoring rules:
 - **Static AST discovery**: `TITLE`, `CATEGORY`, `CACHEABLE`, `ALLOW_EXTRA_INPUTS`, `SIDE_EFFECTS`, `@op(...)` arguments, and port defaults must be plain literals (or `SideEffect.<MEMBER>`). Verify with `plynx ops --json` (`"valid": true`).
 - **Side-effect classification (`SIDE_EFFECTS`)**: Set `SIDE_EFFECTS = SideEffect.NONE` (default) for pure `workdir/` ops, `SideEffect.READ` (with `CACHEABLE = False` when live freshness matters) for external read-only API/DB queries, and `SideEffect.WRITE` for external mutations (which defaults `CACHEABLE = False` and rejects `CACHEABLE = True`).
 - **Class `Op` inputs**: Declare input ports as parameters of `run(self, ...)` (not class attributes) and outputs as `class Outputs(TypedDict):`.
+- **URL ports (`Url`)**: Use `Url` (`Annotated[str, Media("text/uri-list")]`, exported from `plynx_sdk`) for HTTP(S) link outputs or inputs; it registers as `type: "str"` with `media: "text/uri-list"`, connects to plain `str` ports in either direction, and renders safe clickable links in Stepper and text previews.
 - **Variadic inputs**: Set `ALLOW_EXTRA_INPUTS = True` (or `@op(..., allow_extra_inputs=True)`) and add `**extra: <Type>` to `run()`.
 - **Filesystem rules**: Inputs are read-only; write outputs only inside `workdir/` (current working directory) and return relative `Path` objects. Keep JSON/scalar outputs under 1 MiB.
 - **Checkpoints**: `self.checkpoint(question, options=[...], allow_freeform=False)` replays the node from the start of `run()` once answered. Keep work before `checkpoint()` idempotent and never catch `BaseException` around it.
