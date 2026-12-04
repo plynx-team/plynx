@@ -49,6 +49,7 @@ export function getPortIconName(
   portType: string,
   media?: string | null,
 ): FeatherIconName {
+  if (media === "text/uri-list") return "external-link";
   if (media) {
     if (media.startsWith("image/")) return "image";
     if (media === "audio/midi" || media === "audio/x-midi") return "sliders";

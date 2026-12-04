@@ -45,6 +45,7 @@ from plynx_sdk.types import (
     PdfFile,
     Range,
     TextFile,
+    Url,
 )
 
 __all__ = [
@@ -77,6 +78,7 @@ __all__ = [
     "SideEffect",
     "StageValidatorOp",
     "TextFile",
+    "Url",
     "ValidatorMode",
     "agent_context",
     "build_provider_command",

@@ -3,6 +3,7 @@ import type { RecordedPort, RunState } from "../api/types.gen";
 import { buildOutputPreviewTarget, type ArtifactPreviewTarget } from "../graph/NodeInspector";
 import { describeRecordedPort } from "../graph/recordedPorts";
 import { canPreviewArtifact, detectPreviewKind } from "../previewers/ArtifactPreviewDialog";
+import { extractSafeHttpUrl } from "../utils/url";
 import { StageTextExcerpt, excerpt } from "./StageTextExcerpt";
 import { SubmittedStageInputs, displayValue } from "./SubmittedStageInputs";
 import { stageActionId } from "./runStages";
@@ -31,6 +32,8 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
   const value = record?.value;
   const manifest = value && typeof value === "object" ? value : {};
   const kind = "kind" in manifest ? manifest.kind : undefined;
+  const scalarValue = kind === "scalar" && "value" in manifest ? manifest.value : undefined;
+  const safeHref = extractSafeHttpUrl(scalarValue);
   const media = "media" in manifest && typeof manifest.media === "string" ? manifest.media : undefined;
   const filename = "filename" in manifest && typeof manifest.filename === "string" ? manifest.filename : undefined;
   const sizeBytes = "size_bytes" in manifest && typeof manifest.size_bytes === "number" ? manifest.size_bytes : undefined;
@@ -70,7 +73,18 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
       <div className="min-w-0 space-y-2">
         {target ? <>
           {previewGuard.previewable ? <>
-            {kind === "scalar" && "value" in manifest && <p className="whitespace-pre-wrap">{excerpt(displayValue(manifest.value))}</p>}
+            {kind === "scalar" && "value" in manifest && (safeHref ? (
+              <a
+                href={safeHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid={`stage-output-link-${refName}`}
+                className="inline-flex items-center gap-1 break-all underline text-[var(--color-primary)]"
+              >
+                <span>{String(scalarValue).trim()}</span>
+                <FeatherIcon name="external-link" size={12} />
+              </a>
+            ) : <p className="whitespace-pre-wrap">{excerpt(displayValue(scalarValue))}</p>)}
             {preview === "image" && <img loading="lazy" className="stage-output-image" src={target.url} alt={label} />}
             {preview === "audio" && <audio controls preload="none" className="h-9 max-w-full" src={target.url} aria-label={label} />}
             {kind === "file" && preview !== "image" && preview !== "audio" && (textFile

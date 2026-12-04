@@ -246,6 +246,31 @@ describe("StepperView component (Task 6.3)", () => {
     expect(inputs.queryByText("count")).toBeNull();
   });
 
+  it.each([
+    ["https://example.com/pr/1", true],
+    ["javascript:alert(1)", false],
+    ["data:text/html,<b>Example</b>", false],
+  ])("renders scalar output %s with safe link handling", (value, clickable) => {
+    const run: RunState = {
+      ...mockRunState,
+      workflow_snapshot: mockWorkflowDoc.workflow,
+      recorded_ports: [
+        { node_id: "source", direction: "output", port: "text", status: "produced", value: { kind: "scalar", value } },
+      ],
+    };
+    render(<StepperView runState={run} />);
+
+    expect(screen.getByText(value)).toBeVisible();
+    const link = screen.queryByTestId("stage-output-link-source.text");
+    if (clickable) {
+      expect(link).toHaveAttribute("href", value);
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    } else {
+      expect(link).not.toBeInTheDocument();
+    }
+  });
+
   it("handles node selection callback", () => {
     const onSelect = vi.fn();
     render(

@@ -52,3 +52,4 @@ Visual, interaction, and styling invariants for `ui/`.
 
 - **List Pages (`/workflows`, `/runs`)**: Search bar, table headers, monospace run IDs/paths, and status badges.
 - The artifact preview opens as a modal with a filename and a download action. Close it with the close button or Escape to return focus to **Preview**. Binary files, `Directory` outputs, text artifacts exceeding 2 MiB, and media artifacts (`pdf`, `image`, `audio`) exceeding 50 MiB suppress inline and modal previews and expose direct download instead.
+- Scalar results that contain a single HTTP(S) URL appear as links in stage outputs. Plain-text previews link HTTP(S) URLs in the text. Links open in a new tab with `rel="noopener noreferrer"`.

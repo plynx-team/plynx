@@ -174,6 +174,18 @@ describe("Individual Previewers (Task 6.7)", () => {
     expect(iframe.src).toContain("/api/v1/blobs/doc.pdf");
   });
 
+  it("links only HTTP(S) URLs in plain-text previews", () => {
+    const url = "https://example.com/pr/1";
+    render(<TextPreviewer content={`Review ${url}\njavascript:alert(1) data:text/html,<b>Example</b>`} />);
+
+    const link = screen.getByRole("link", { name: url });
+    expect(link.getAttribute("href")).toBe(url);
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+    expect(screen.getByText("javascript:alert(1) data:text/html,<b>Example</b>")).toBeDefined();
+  });
+
   it("renders TextPreviewer with lines", () => {
     render(<TextPreviewer content={"Line 1\nLine 2"} />);
     expect(screen.getByText("Line 1")).toBeDefined();

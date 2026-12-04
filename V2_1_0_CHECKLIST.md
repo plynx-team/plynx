@@ -25,7 +25,7 @@ Self-contained task list and exact specifications to finish **PLynx `v2.1.0`** f
 - [x] **Task 1 (`BUG-UI-2`)**: Guard output previewers against binary and large files
 - [x] **Task 2 (`BUG-UI-3`)**: Fix Left Dock operation card `write` badge overflow
 - [x] **Task 3 (`FEAT-UI-5`)**: Add non-blocking Stepper focus dimming when `WAITING_FOR_USER`
-- [ ] **Task 4 (`FEAT-UI-6`)**: Add `Url` semantic port type and safe clickable HTTP(S) links
+- [x] **Task 4 (`FEAT-UI-6`)**: Add `Url` semantic port type and safe clickable HTTP(S) links
 - [ ] **Task 5 (`FEAT-UI-7` & `FEAT-UI-3`)**: Add port-type edge colors and connected-edge highlighting on node selection
 - [ ] **Task 6 (`FEAT-AGT-4` docs & release sync)**: Add typed-output heuristic to `AGENT_GUIDE.md` and update `PROTOCOL.md`, `UI_STYLE.md`, and `CHANGELOG.md`
 - [ ] **Task 7**: Pass all Python, TypeScript, UI, and wheel build checks

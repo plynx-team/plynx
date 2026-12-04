@@ -193,6 +193,9 @@ def _parse_annotation(
             visited.add(unwrapped.id)
             return _parse_annotation(alias_target, module_aliases, visited)
 
+        if unwrapped.id == "Url":
+            return _ParsedAnnotation(port_type="str", media="text/uri-list")
+
         if unwrapped.id in SEMANTIC_MEDIA_ALIASES:
             return _ParsedAnnotation(
                 port_type="file",
@@ -221,6 +224,9 @@ def _parse_annotation(
         raise ValueError(f"Unknown or unsupported port annotation: '{unwrapped.id}'")
 
     if isinstance(unwrapped, ast.Attribute):
+        if unwrapped.attr == "Url":
+            return _ParsedAnnotation(port_type="str", media="text/uri-list")
+
         if unwrapped.attr in SEMANTIC_MEDIA_ALIASES:
             return _ParsedAnnotation(
                 port_type="file",

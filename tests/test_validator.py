@@ -68,6 +68,45 @@ def test_cli_validate_error_fixtures_exit_1_and_name_node(
     assert any(issue.node_id in expected_node_ids for issue in issues)
 
 
+@pytest.mark.parametrize(
+    ("output_media", "input_media"),
+    [("text/uri-list", None), (None, "text/uri-list")],
+)
+def test_url_ports_wire_to_and_from_strings(
+    output_media: str | None, input_media: str | None
+) -> None:
+    producer = OpEntry(
+        id="test/urls:Produce",
+        pack="test",
+        module="urls",
+        name="Produce",
+        kind="class",
+        title="Produce text",
+        outputs=[OutputPortSpec(name="value", type="str", media=output_media)],
+        source="test/urls.py",
+    )
+    consumer = producer.model_copy(
+        update={
+            "id": "test/urls:Consume",
+            "name": "Consume",
+            "title": "Consume text",
+            "inputs": [InputPortSpec(name="value", type="str", media=input_media)],
+            "outputs": [],
+        }
+    )
+    workflow = Workflow.model_validate(
+        {
+            "version": 1,
+            "nodes": {
+                "producer": {"op": producer.id},
+                "consumer": {"op": consumer.id, "inputs": {"value": "$producer.value"}},
+            },
+        }
+    )
+
+    assert validate_workflow(workflow, FakeRegistry(ops=[producer, consumer])) == []
+
+
 def test_file_media_compatibility() -> None:
     """A file port with media accepts the same media or null, and rejects different media."""
     reg = FakeRegistry(
