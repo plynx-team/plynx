@@ -23,7 +23,7 @@ Visual, interaction, and styling invariants for `ui/`.
 
 - **Left Dock (250px)**: Two collapsible accordion sections:
   - *Runs & Mode* (`RunsHistoryPane`): Pinned `Working Draft` at top, followed by paginated runs of the workflow.
-  - *Operations* (`.hub-panel`): Search input, stage selector, and draggable operation cards. Collapses automatically in Run Inspection mode.
+  - *Operations* (`.hub-panel`): Search input, stage selector, and draggable operation cards. The `write` badge sits below the operation title in the center column. Collapses automatically in Run Inspection mode.
 - **Center Workspace**:
   - *Editor Mode*: Clean blueprint canvas (`var(--bg-canvas)`), neutral headers, draggable nodes.
   - *Run Inspection Mode*: Read-only snapshot overlay with inset status border, HUD banner (`Inspecting Run #<id>`), run diffs (`NOT IN RUN`, `DIFF`), and a collapsible logs drawer in Stepper and Graph. Read-only port values show the selected run’s submission or execution record, including cache hits. A missing record displays as unavailable. Cleaned-up artifacts retain their digest and have no preview action.

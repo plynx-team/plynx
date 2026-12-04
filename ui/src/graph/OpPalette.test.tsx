@@ -187,9 +187,15 @@ describe("OpPalette component (Task 6.9)", () => {
 
     render(<OpPalette ops={opsWithWrite} onAddOp={vi.fn()} />);
 
-    expect(
-      screen.getByTestId("palette-op-write-standard_io/http:HttpPostJson"),
-    ).toHaveTextContent("write");
+    const card = screen.getByTestId("palette-op-standard_io/http:HttpPostJson");
+    const title = screen.getByText("HTTP POST JSON");
+    const badge = screen.getByTestId("palette-op-write-standard_io/http:HttpPostJson");
+
+    expect(card).toHaveClass("hub-item-node");
+    expect(card.children).toHaveLength(3);
+    expect(title.parentElement).toBe(card.children[1]);
+    expect(title.nextElementSibling).toBe(badge);
+    expect(badge).toHaveTextContent("write");
     expect(
       screen.queryByTestId("palette-op-write-standard_io/demo:Echo"),
     ).not.toBeInTheDocument();
