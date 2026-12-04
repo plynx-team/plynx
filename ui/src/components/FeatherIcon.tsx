@@ -79,7 +79,8 @@ export function getPortIconName(
   }
 }
 
-export function getPortIconColor(portType: string): string {
+export function getPortIconColor(portType: string, media?: string | null): string {
+  if (media === "text/uri-list") return "#14b8a6";
   switch (portType) {
     case "str":
       return "#38c172";

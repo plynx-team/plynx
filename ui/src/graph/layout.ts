@@ -12,6 +12,7 @@ import type {
   Workflow,
   WorkflowLayout,
 } from "../api/types.gen";
+import { getPortIconColor } from "../components/FeatherIcon";
 import { includeRecordedPorts } from "./recordedPorts";
 import type { WorkflowRunDiff } from "./runDiff";
 import {
@@ -773,7 +774,8 @@ export function buildGraphElements(
     }
   }
 
-  // Build edges from NodeRef inputs
+  // Build edges from NodeRef inputs.
+  const nodePorts = new Map(childNodes.map(node => [node.id, node.data]));
   const edges: Array<Edge> = [];
   for (const [targetId, spec] of Object.entries(nodesDef)) {
     const targetState = runState?.nodes?.[targetId];
@@ -787,13 +789,35 @@ export function buildGraphElements(
         targetState?.status === "RUNNING" ||
         targetState?.status === "BUILDING_ENVIRONMENT";
 
-      let stroke = "#777777";
-      if (sourceState?.status === "SUCCESS") {
-        stroke = "#38c172";
-      } else if (sourceState?.status === "FAILED") {
-        stroke = "#f44336";
-      } else if (isRunning) {
-        stroke = "#00d8ff";
+      const srcPort = nodePorts.get(ref.from_node)?.outputs.find(port => port.name === ref.output)
+        ?? nodePorts.get(targetId)?.inputs.find(port => port.name === portName);
+      const portType = srcPort?.type ?? "str";
+      const portMedia = srcPort?.media ?? null;
+      const typeColor = getPortIconColor(portType, portMedia);
+
+      let stroke = typeColor;
+      let strokeWidth = 3;
+      let strokeOpacity = 0.75;
+      let strokeDasharray: string | undefined;
+      let animated = false;
+      if (runState) {
+        if (sourceState?.status === "FAILED") {
+          stroke = "#f44336";
+          strokeWidth = 3.5;
+          strokeOpacity = 0.9;
+        } else if (isRunning) {
+          strokeWidth = 3.5;
+          strokeOpacity = 0.95;
+          animated = true;
+        } else if (sourceState?.status === "SUCCESS") {
+          strokeOpacity = 0.85;
+        } else {
+          strokeWidth = 2.5;
+          strokeOpacity = 0.3;
+          if (sourceState?.status === "CANCELED" || sourceState?.status === "BLOCKED") {
+            strokeDasharray = "6 4";
+          }
+        }
       }
 
       edges.push({
@@ -802,12 +826,12 @@ export function buildGraphElements(
         sourceHandle: outputHandleId(ref.output),
         target: targetId,
         targetHandle: inputHandleId(portName),
-        animated: isRunning,
-        style: {
-          stroke,
-          strokeWidth: 4,
-        },
+        animated,
+        style: { stroke, strokeWidth, strokeOpacity, strokeDasharray },
         data: {
+          portType,
+          portMedia,
+          typeColor,
           fromNode: ref.from_node,
           output: ref.output,
           toNode: targetId,

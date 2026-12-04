@@ -1,7 +1,9 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { useState } from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { OpEntry, RunState, WorkflowDocument } from "../api/types.gen";
+import { RunInspector } from "../components/RunInspector";
 import { RunDetail } from "../components/RunDetail";
 import { RouterProvider } from "../router/Router";
 import { GraphView } from "./GraphView";
@@ -15,6 +17,7 @@ vi.mock("../api/client", () => ({
   cancelRun: vi.fn(),
   resumeRun: vi.fn(),
   fetchNodeLogs: vi.fn(),
+  fetchNodeAgentTurns: vi.fn(),
 }));
 
 import * as client from "../api/client";
@@ -201,6 +204,105 @@ describe("GraphView component (Task 6.8)", () => {
       "node-running-status-running",
     );
     expect(screen.getByText("foo_or_woo")).toBeInTheDocument();
+  });
+
+  it.each(["Editor", "RunInspector"] as const)("highlights connected edges on node selection in %s", async mode => {
+    const measurements: Array<() => void> = [];
+    class NodeResizeObserver {
+      constructor(private readonly callback: ResizeObserverCallback) {}
+      observe(target: Element) {
+        if (!target.classList.contains("react-flow__node")) return;
+        Object.defineProperties(target, {
+          offsetWidth: { value: 260 },
+          offsetHeight: { value: 104 },
+        });
+        measurements.push(() => this.callback([{ target } as ResizeObserverEntry], this));
+      }
+      unobserve() {}
+      disconnect() {}
+    }
+    vi.stubGlobal("ResizeObserver", NodeResizeObserver);
+    vi.mocked(client.fetchNodeLogs).mockResolvedValue({ lines: [], offset: 0 });
+    vi.mocked(client.fetchNodeAgentTurns).mockResolvedValue({ schema: 1, turns: [] });
+    vi.mocked(client.subscribeRunEvents).mockReturnValue(() => {});
+    const op = "standard_io/demo:Echo";
+    const opsMap = Object.fromEntries(MOCK_OPS.map(entry => [entry.id, entry]));
+    const workflowDoc: WorkflowDocument = {
+      workflow: {
+        version: 1,
+        nodes: {
+          a: { op, inputs: { text: "A" } },
+          b: { op, inputs: { text: "$a.text" } },
+          c: { op, inputs: { text: "$b.text" } },
+          d: { op, inputs: { text: "$a.text" } },
+        },
+      },
+    };
+    const runState: RunState = {
+      ...MOCK_RUN_STATE,
+      workflow_snapshot: workflowDoc.workflow,
+      nodes: {},
+    };
+    function GraphUnderTest() {
+      const [selectedNodeId, onSelectNode] = useState<string>();
+      const [selectedEdgeId, onSelectEdge] = useState<string>();
+      return mode === "Editor" ? (
+        <GraphView workflowDoc={workflowDoc} ops={MOCK_OPS} readOnly={false}
+          selectedNodeId={selectedNodeId} onSelectNode={onSelectNode}
+          selectedEdgeId={selectedEdgeId} onSelectEdge={onSelectEdge} />
+      ) : (
+        <RunInspector runState={runState} viewMode="graph" ops={MOCK_OPS} opsMap={opsMap}
+          selectedNodeId={selectedNodeId} onSelectNode={onSelectNode} onPreviewArtifact={vi.fn()} />
+      );
+    }
+
+    try {
+      render(<GraphUnderTest />);
+      const flushMeasurements = () => act(() => measurements.splice(0).forEach(measure => measure()));
+      const getEdge = (id: string) => screen.getByTestId(`rf__edge-${id}`);
+      const incomingId = "a.text->b.text";
+      const outgoingId = "b.text->c.text";
+      const unrelatedId = "a.text->d.text";
+      await waitFor(() => {
+        flushMeasurements();
+        expect(getEdge(incomingId)).toBeInTheDocument();
+      });
+      const path = (edge: HTMLElement) => edge.querySelector<SVGPathElement>(".react-flow__edge-path")!.style;
+
+      fireEvent.click(screen.getByTestId("graph-node-b"));
+      await waitFor(() => {
+        flushMeasurements();
+        expect(getEdge(incomingId)).toHaveClass("is-connected-edge");
+      });
+      const incoming = getEdge(incomingId);
+      const outgoing = getEdge(outgoingId);
+      const unrelated = getEdge(unrelatedId);
+      for (const edge of [incoming, outgoing]) {
+        expect(edge).toHaveClass("is-connected-edge");
+        expect(path(edge).stroke).toBe("rgb(56, 193, 114)");
+        expect(path(edge).strokeOpacity).toBe("1");
+        expect(path(edge).strokeWidth).toBe("4.5");
+      }
+      expect(unrelated).toHaveClass("is-dimmed-edge");
+      expect(path(unrelated).strokeOpacity).toBe("0.18");
+      expect(path(unrelated).strokeWidth).toBe("2");
+
+      if (mode === "Editor") {
+        fireEvent.click(unrelated);
+        await waitFor(() => {
+          flushMeasurements();
+          expect(getEdge(unrelatedId)).toHaveClass("is-selected-edge");
+        });
+        const selected = getEdge(unrelatedId);
+        expect(path(selected).stroke).toBe("rgb(38, 128, 235)");
+        expect(path(selected).strokeOpacity).toBe("1");
+        expect(path(selected).strokeWidth).toBe("5");
+        expect(getEdge(incomingId)).toHaveClass("is-dimmed-edge");
+        expect(path(getEdge(incomingId)).strokeOpacity).toBe("0.22");
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("supports expandable Markdown description, inline socket editing, and inline output preview icon on nodes", () => {

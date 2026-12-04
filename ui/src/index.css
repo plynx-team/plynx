@@ -586,17 +586,9 @@ textarea:read-only {
   stroke: none;
 }
 
-.react-flow__edge .react-flow__edge-path {
-  stroke: #777;
-  stroke-opacity: 0.7;
-  stroke-width: 4px;
-}
-
 .react-flow__edge.selected .react-flow__edge-path,
-.react-flow__edge:focus .react-flow__edge-path,
 .react-flow__edge:focus-visible .react-flow__edge-path {
-  stroke: var(--color-primary) !important;
-  stroke-opacity: 0.95;
+  filter: drop-shadow(0 0 2px var(--color-primary));
 }
 
 .react-flow__attribution {

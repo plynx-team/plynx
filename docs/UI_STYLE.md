@@ -34,6 +34,8 @@ Visual, interaction, and styling invariants for `ui/`.
 
 - **Canvas**: React Flow with `#232323` background, `#383838` grid dots, subtle dashed stage group frames (`StageGroupNode`), and bottom-left watermark.
 - **Node Cards (`.flow-node`)**: 240px wide, rounded corners (10px), status-tinted Blender-style header with status icon, rotating border glow animation when `RUNNING`, socket zone (type-colored circular handle dots), and pill widget zone for unwired inputs.
+- **Edges** use the source port's socket color, falling back to the target port when the source port is unavailable. URL ports use teal. Run inspection animates active edges, shows upstream failures in red, and uses dashed lines after canceled or blocked sources.
+- Selecting an operation emphasizes incoming and outgoing edges and dims unrelated edges. In the editor, selecting an edge takes priority and highlights it in blue. Stage and validator selections show the base edge styles.
 
 ## 6. Stepper Stage Cards
 

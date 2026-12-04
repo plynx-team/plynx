@@ -259,7 +259,7 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
               {inputs.map((port) => {
                 const rawVal = spec.inputs?.[port.name];
                 const ref = extractNodeRef(rawVal);
-                const dotColor = getPortIconColor(port.type);
+                const dotColor = getPortIconColor(port.type, port.media);
                 const stageLabel = stageInputs?.[port.name];
                 return (
                   <div key={port.name} className="flow-node-socket-row input">
@@ -330,7 +330,7 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
                         ? manifest.size_bytes
                         : undefined,
                   }).previewable;
-                const dotColor = getPortIconColor(port.type);
+                const dotColor = getPortIconColor(port.type, port.media);
                 const stageLabel = stageOutputs?.[port.name];
                 return (
                   <div key={port.name} className="flow-node-socket-row output">
@@ -432,7 +432,7 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
                         <FeatherIcon
                           name={getPortIconName(port.type, port.media)}
                           size={10}
-                          style={{ color: getPortIconColor(port.type) }}
+                          style={{ color: getPortIconColor(port.type, port.media) }}
                         />
                         <span>{port.name}</span>
                       </span>
@@ -494,7 +494,7 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
                     <FeatherIcon
                       name={getPortIconName(port.type, port.media)}
                       size={10}
-                      style={{ color: getPortIconColor(port.type) }}
+                      style={{ color: getPortIconColor(port.type, port.media) }}
                     />
                     <span>{port.name}</span>
                   </span>

@@ -1331,7 +1331,7 @@ export function NodeInspector({
                           <FeatherIcon
                             name={getPortIconName(port.type, port.media)}
                             size={12}
-                            style={{ color: getPortIconColor(port.type) }}
+                            style={{ color: getPortIconColor(port.type, port.media) }}
                           />
                           <span className="truncate font-semibold">
                             {port.name}
@@ -1571,7 +1571,7 @@ export function NodeInspector({
                         <FeatherIcon
                           name={getPortIconName(out.type, out.media)}
                           size={12}
-                          style={{ color: getPortIconColor(out.type) }}
+                          style={{ color: getPortIconColor(out.type, out.media) }}
                         />
                         <span className="truncate font-semibold">
                           {out.name}
