@@ -1,6 +1,6 @@
 # plynx-sdk
 
-Zero-dependency Python SDK for authoring [PLynx](https://pypi.org/project/plynx/) operations and Node Packs. Standard library only.
+Zero-dependency Python SDK for authoring [PLynx](https://pypi.org/project/plynx/) operations (`Op`, `@op`, `AgentOp`, `StageValidatorOp`), checkpoints (`checkpoint`, `checkpoint_batch`), side-effect metadata (`SideEffect`), and Node Packs. Standard library only.
 
 ## Installation
 
@@ -42,6 +42,7 @@ class PickOption(Op):
 ## Documentation
 
 - [Guide: Authoring a Node Pack](https://github.com/plynx-team/plynx/blob/main/docs/guides/author_pack.md)
+- [Guide: Setting Up Agentic Workflows](https://github.com/plynx-team/plynx/blob/main/docs/guides/agentic_workflows.md)
 - [PLynx Repository](https://github.com/plynx-team/plynx)
 - [Changelog](https://github.com/plynx-team/plynx/blob/main/CHANGELOG.md)
 

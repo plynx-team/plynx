@@ -1,7 +1,10 @@
-"""PLynx built-in Node Pack: basic text, data, file, interactive, and agent ops."""
+"""PLynx built-in Node Pack: text, data, file, interactive, agent, and HTTP ops."""
 
 from standard_io.agent import (
+    AgentBool,
+    AgentJson,
     AgentPrompt,
+    AgentText,
     StageSupervisor,
 )
 from standard_io.data import (
@@ -21,6 +24,10 @@ from standard_io.files import (
     ListDirectory,
     MarkdownReport,
 )
+from standard_io.http import (
+    HttpGetJson,
+    HttpPostJson,
+)
 from standard_io.interactive import (
     AskChoice,
     AskQuestions,
@@ -28,13 +35,18 @@ from standard_io.interactive import (
 from standard_io.text import Concat
 
 __all__ = [
+    "AgentBool",
+    "AgentJson",
     "AgentPrompt",
+    "AgentText",
     "AskChoice",
     "AskQuestions",
     "BundleDirectory",
     "Concat",
     "CsvSummary",
     "Echo",
+    "HttpGetJson",
+    "HttpPostJson",
     "JsonExtract",
     "JsonMerge",
     "ListDirectory",

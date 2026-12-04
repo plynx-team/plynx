@@ -1,6 +1,6 @@
 [project]
 name = "media-studio"
-version = "2.0.0"
+version = "2.1.0"
 description = "PLynx built-in Node Pack: generative audio, image processing, and media studio ops."
 requires-python = ">=3.11"
 dependencies = ["plynx-sdk", "pillow>=10.0"]
