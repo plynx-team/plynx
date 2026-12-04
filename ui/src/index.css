@@ -1348,6 +1348,27 @@ textarea:read-only {
   border: 1px solid var(--border-subtle);
 }
 
+.stage-card-dimmed {
+  opacity: 0.52;
+  transition: opacity 0.15s ease-in-out;
+}
+
+.stage-card-dimmed:hover,
+.stage-card-dimmed:focus-within {
+  opacity: 0.92;
+}
+
+.stage-card-waiting-focus {
+  border-color: var(--color-status-in-queue);
+  box-shadow: 0 0 0 1px rgba(255, 167, 38, 0.35);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-card-dimmed {
+    transition: none;
+  }
+}
+
 .stage-fields {
   container: stage-fields / inline-size;
 }

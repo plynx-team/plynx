@@ -111,6 +111,57 @@ describe("StepperView component (Task 6.3)", () => {
     expect(screen.getByText(/1 of 3 nodes completed/)).toBeDefined();
   });
 
+  it("focuses the waiting stage and keeps dimmed sibling stages interactive", () => {
+    const run: RunState = {
+      ...mockRunState,
+      status: "WAITING_FOR_USER",
+      workflow_snapshot: {
+        ...mockWorkflowDoc.workflow,
+        stages: {
+          ...mockWorkflowDoc.workflow.stages,
+          s3: { title: "3. Finish" },
+        },
+        nodes: {
+          ...mockWorkflowDoc.workflow.nodes,
+          finish: { op: "standard_io/demo:Echo", stage: "s3" },
+        },
+      },
+      nodes: {
+        ...mockRunState.nodes,
+        branch_a: { ...mockRunState.nodes.branch_a, status: "SUCCESS" },
+        branch_b: { ...mockRunState.nodes.branch_b, status: "SUCCESS" },
+      },
+    };
+    render(<StepperView runState={run} />);
+
+    const completed = screen.getByTestId("stage-card-s1");
+    const waiting = screen.getByTestId("stage-card-s2");
+    const pending = screen.getByTestId("stage-card-s3");
+    expect(waiting).toHaveAttribute("data-waiting-focus", "true");
+    expect(waiting).not.toHaveAttribute("data-dimmed");
+    expect(completed).toHaveAttribute("data-dimmed", "true");
+    expect(pending).toHaveAttribute("data-dimmed", "true");
+
+    expect(completed).not.toHaveAttribute("open");
+    fireEvent.click(within(completed).getByRole("heading", { name: "1. Ingest Stage" }));
+    expect(completed).toHaveAttribute("open");
+    fireEvent.click(within(completed).getByText("Technical details"));
+    const source = within(completed).getByRole("button", { name: /source/i });
+    expect(source).toBeVisible();
+    fireEvent.click(source);
+    expect(completed).not.toHaveAttribute("data-dimmed");
+    expect(pending).toHaveAttribute("data-dimmed", "true");
+  });
+
+  it.each(["RUNNING", "SUCCESS"] as const)("leaves all stages undimmed when the run is %s", status => {
+    render(<StepperView runState={{ ...mockRunState, status }} workflowDoc={mockWorkflowDoc} />);
+
+    for (const stage of screen.getAllByTestId(/^stage-card-/)) {
+      expect(stage).not.toHaveAttribute("data-dimmed");
+      expect(stage).not.toHaveAttribute("data-waiting-focus");
+    }
+  });
+
   it("renders parallel nodes with status badges and cache_hit badges", () => {
     render(
       <StepperView
