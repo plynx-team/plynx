@@ -56,6 +56,11 @@ class ServerState:
     active_run_tasks: dict[asyncio.Task[Any], str] = field(default_factory=dict)
 
     resume_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    shutdown_event: asyncio.Event = field(default_factory=asyncio.Event)
+
+    def request_shutdown(self) -> None:
+        """Signal long-lived streams (such as SSE) to close promptly during server shutdown."""
+        self.shutdown_event.set()
 
     def track_run_task(self, run_id: str, task: asyncio.Task[Any]) -> None:
         """Track a background run task and record crash state if it raises unexpectedly."""
@@ -115,6 +120,7 @@ class ServerState:
 
     async def shutdown_active_runs(self) -> None:
         """Request cancellation and await all active background run tasks during shutdown."""
+        self.request_shutdown()
         tasks_snapshot = list(self.active_run_tasks.items())
         if not tasks_snapshot:
             return

@@ -253,9 +253,13 @@ async def _stream_run_events_generator(
         for frame in log_frames:
             yield frame
 
-        if is_terminal or await request.is_disconnected():
+        if is_terminal or state.shutdown_event.is_set() or await request.is_disconnected():
             break
-        await asyncio.sleep(SSE_POLL_INTERVAL_SECONDS)
+        try:
+            await asyncio.wait_for(state.shutdown_event.wait(), timeout=SSE_POLL_INTERVAL_SECONDS)
+            break
+        except TimeoutError:
+            pass
 
 
 @router.get("/runs", response_model=RunListResponse)
