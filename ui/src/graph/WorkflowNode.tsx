@@ -9,6 +9,7 @@ import {
   type FeatherIconName,
 } from "../components/FeatherIcon";
 import { PortInput } from "../components/PortInput";
+import { canPreviewArtifact } from "../previewers/ArtifactPreviewDialog";
 import { MarkdownPreviewer } from "../previewers/MarkdownPreviewer";
 import {
   extractNodeRef,
@@ -258,7 +259,7 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
               {inputs.map((port) => {
                 const rawVal = spec.inputs?.[port.name];
                 const ref = extractNodeRef(rawVal);
-                const dotColor = getPortIconColor(port.type);
+                const dotColor = getPortIconColor(port.type, port.media);
                 const stageLabel = stageInputs?.[port.name];
                 return (
                   <div key={port.name} className="flow-node-socket-row input">
@@ -298,8 +299,38 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
             {/* Right Column: Output Sockets */}
             <div className="flow-node-sockets-col">
               {outputs.map((port) => {
-                const canPreview = records ? records.some(p => p.direction === "output" && p.port === port.name && p.status === "produced") : nodeState?.status === "SUCCESS";
-                const dotColor = getPortIconColor(port.type);
+                const recorded = records?.find(
+                  (p) => p.direction === "output" && p.port === port.name,
+                );
+                const isProduced = records
+                  ? recorded?.status === "produced"
+                  : nodeState?.status === "SUCCESS";
+                const manifest =
+                  recorded?.value && typeof recorded.value === "object"
+                    ? (recorded.value as Record<string, unknown>)
+                    : undefined;
+                const canPreview =
+                  isProduced &&
+                  canPreviewArtifact({
+                    outputType: port.type,
+                    kind:
+                      typeof manifest?.kind === "string"
+                        ? manifest.kind
+                        : undefined,
+                    mediaType:
+                      (typeof manifest?.media === "string"
+                        ? manifest.media
+                        : undefined) ?? port.media,
+                    filename:
+                      typeof manifest?.filename === "string"
+                        ? manifest.filename
+                        : undefined,
+                    sizeBytes:
+                      typeof manifest?.size_bytes === "number"
+                        ? manifest.size_bytes
+                        : undefined,
+                  }).previewable;
+                const dotColor = getPortIconColor(port.type, port.media);
                 const stageLabel = stageOutputs?.[port.name];
                 return (
                   <div key={port.name} className="flow-node-socket-row output">
@@ -401,7 +432,7 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
                         <FeatherIcon
                           name={getPortIconName(port.type, port.media)}
                           size={10}
-                          style={{ color: getPortIconColor(port.type) }}
+                          style={{ color: getPortIconColor(port.type, port.media) }}
                         />
                         <span>{port.name}</span>
                       </span>
@@ -463,7 +494,7 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
                     <FeatherIcon
                       name={getPortIconName(port.type, port.media)}
                       size={10}
-                      style={{ color: getPortIconColor(port.type) }}
+                      style={{ color: getPortIconColor(port.type, port.media) }}
                     />
                     <span>{port.name}</span>
                   </span>

@@ -248,20 +248,22 @@ export function OpPalette({
                               : "var(--color-error)",
                           }}
                         />
-                        <span className="hub-item-node-text">{op.title}</span>
-                        {op.side_effects === "write" && (
-                          <span
-                            data-testid={`palette-op-write-${op.id}`}
-                            title="Mutates external state (side_effects='write')"
-                            className="shrink-0 rounded px-1 py-0 text-[9px] font-mono uppercase"
-                            style={{
-                              border: "1px solid var(--color-warning)",
-                              color: "var(--color-warning)",
-                            }}
-                          >
-                            write
-                          </span>
-                        )}
+                        <span className="min-w-0 flex flex-col items-start gap-0.5">
+                          <span className="hub-item-node-text w-full">{op.title}</span>
+                          {op.side_effects === "write" && (
+                            <span
+                              data-testid={`palette-op-write-${op.id}`}
+                              title="Mutates external state (side_effects='write')"
+                              className="shrink-0 rounded px-1 py-0 text-[9px] font-mono uppercase"
+                              style={{
+                                border: "1px solid var(--color-warning)",
+                                color: "var(--color-warning)",
+                              }}
+                            >
+                              write
+                            </span>
+                          )}
+                        </span>
                         <FeatherIcon
                           name="help-circle"
                           size={12}

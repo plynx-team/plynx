@@ -114,7 +114,16 @@ function RunInspection({
   );
 
   const handlePreviewNodeOutput = (nodeId: string, output: OutputPortSpec) => {
-    onPreviewArtifact(buildOutputPreviewTarget(runState.id, nodeId, output));
+    const recorded = runState.recorded_ports?.find(
+      (p) =>
+        p.node_id === nodeId &&
+        p.direction === "output" &&
+        p.port === output.name &&
+        p.status === "produced",
+    );
+    onPreviewArtifact(
+      buildOutputPreviewTarget(runState.id, nodeId, output, recorded),
+    );
   };
 
   const handleLayoutModeChange = (mode: RunLayoutMode) => {

@@ -888,11 +888,17 @@ nodes:
                 await asyncio.sleep(0.05)
             assert state["status"] == "SUCCESS", f"Run failed: {state.get('error')}"
 
-            # 4. Blob download with media type
+            # 4. Blob download with media type (inline by default, attachment on ?download=1)
             download_resp = await client.get(f"/runs/{run_id}/nodes/writer/outputs/file")
             assert download_resp.status_code == 200
             assert "text/plain" in download_resp.headers.get("content-type", "")
+            assert download_resp.headers.get("content-disposition", "").startswith("inline")
             assert download_resp.content == file_bytes
+
+            attach_resp = await client.get(f"/runs/{run_id}/nodes/writer/outputs/file?download=1")
+            assert attach_resp.status_code == 200
+            assert attach_resp.headers.get("content-disposition", "").startswith("attachment")
+            assert attach_resp.content == file_bytes
 
             # Test 404 for unknown output
             missing_out = await client.get(f"/runs/{run_id}/nodes/writer/outputs/nonexistent")
@@ -1500,6 +1506,40 @@ def test_sse_idle_tick_does_not_reparse_workflow_snapshot(
             frames = _parse_sse_stream(resp.text)
             assert [f.event_id for f in frames] == [1, 2]
             assert get_run_state_calls == 0
+
+    asyncio.run(_test())
+
+
+def test_sse_stream_exits_promptly_on_server_shutdown(tmp_path: Path) -> None:
+    """An active SSE stream for a non-terminal run closes promptly on request_shutdown()."""
+    app = create_app(tmp_path)
+    store: RunStore = app.state.store
+    run_id = store.create_run(
+        workflow_path="workflows/shutdown_sse.yaml",
+        workflow_bytes=b"version: 1\nnodes: {}\n",
+        node_ids=[],
+    )
+    store.update_run_status(run_id, RunStatus.RUNNING)
+    event_log = store.event_log(run_id)
+    event_log.append("run_status", RunStatusData(run_id=run_id, status=RunStatus.RUNNING))
+
+    async def _test() -> None:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+
+            async def _trigger_shutdown() -> None:
+                await asyncio.sleep(0.1)
+                app.state.server.request_shutdown()
+
+            trigger = asyncio.create_task(_trigger_shutdown())
+            try:
+                resp = await client.get(f"/runs/{run_id}/stream", timeout=5.0)
+            finally:
+                await trigger
+
+            assert resp.status_code == 200
+            frames = _parse_sse_stream(resp.text)
+            assert [f.event_id for f in frames] == [1]
 
     asyncio.run(_test())
 

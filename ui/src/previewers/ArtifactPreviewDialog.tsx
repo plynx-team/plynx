@@ -7,11 +7,115 @@ import { MarkdownPreviewer } from "./MarkdownPreviewer";
 import { PdfPreviewer } from "./PdfPreviewer";
 import { TextPreviewer } from "./TextPreviewer";
 
+export const MAX_TEXT_PREVIEW_BYTES = 2 * 1024 * 1024;
+export const MAX_MEDIA_PREVIEW_BYTES = 50 * 1024 * 1024;
+
+const BINARY_MEDIA_TYPES = new Set([
+  "application/octet-stream",
+  "audio/midi",
+  "audio/x-midi",
+  "application/zip",
+  "application/gzip",
+  "application/x-tar",
+  "application/msword",
+]);
+
+const BINARY_EXTENSIONS = [
+  ".pptx",
+  ".ppt",
+  ".docx",
+  ".doc",
+  ".xlsx",
+  ".xls",
+  ".zip",
+  ".tar",
+  ".gz",
+  ".tgz",
+  ".bz2",
+  ".xz",
+  ".7z",
+  ".rar",
+  ".parquet",
+  ".feather",
+  ".arrow",
+  ".npy",
+  ".npz",
+  ".pt",
+  ".pth",
+  ".onnx",
+  ".safetensors",
+  ".pkl",
+  ".pickle",
+  ".db",
+  ".sqlite",
+  ".sqlite3",
+  ".bin",
+  ".exe",
+  ".dll",
+  ".so",
+  ".dylib",
+  ".wasm",
+  ".mid",
+  ".midi",
+  ".mp4",
+  ".mov",
+  ".avi",
+  ".mkv",
+  ".webm",
+  ".woff",
+  ".woff2",
+  ".ttf",
+  ".otf",
+];
+
+const TEXT_MEDIA_TYPES = new Set([
+  "application/xml",
+  "application/yaml",
+  "application/x-yaml",
+  "application/sql",
+]);
+
+const TEXT_EXTENSIONS = [
+  ".txt",
+  ".log",
+  ".py",
+  ".js",
+  ".ts",
+  ".tsx",
+  ".jsx",
+  ".css",
+  ".html",
+  ".htm",
+  ".xml",
+  ".yaml",
+  ".yml",
+  ".toml",
+  ".ini",
+  ".cfg",
+  ".conf",
+  ".sh",
+  ".bash",
+  ".zsh",
+  ".sql",
+];
+
+export type PreviewKind =
+  | "pdf"
+  | "image"
+  | "audio"
+  | "csv"
+  | "tsv"
+  | "json"
+  | "markdown"
+  | "text"
+  | "binary";
+
 export interface ArtifactPreviewDialogProps {
   title: string;
   url: string;
   mediaType?: string | null;
   filename?: string;
+  sizeBytes?: number;
   initialContent?: string;
   onClose: () => void;
 }
@@ -19,9 +123,9 @@ export interface ArtifactPreviewDialogProps {
 export function detectPreviewKind(
   mediaType?: string | null,
   filename?: string,
-): "pdf" | "image" | "audio" | "csv" | "tsv" | "json" | "markdown" | "text" {
-  const mt = (mediaType || "").toLowerCase();
-  const fn = (filename || "").toLowerCase();
+): PreviewKind {
+  const mt = (mediaType || "").split(";", 1)[0].trim().toLowerCase();
+  const fn = (filename || "").trim().toLowerCase();
 
   if (mt === "application/pdf" || fn.endsWith(".pdf")) return "pdf";
   if (
@@ -50,7 +154,69 @@ export function detectPreviewKind(
   if (mt === "text/tab-separated-values" || fn.endsWith(".tsv")) return "tsv";
   if (mt === "application/json" || fn.endsWith(".json")) return "json";
   if (mt === "text/markdown" || fn.endsWith(".md")) return "markdown";
-  return "text";
+
+  if (
+    BINARY_MEDIA_TYPES.has(mt) ||
+    mt.startsWith("application/vnd.") ||
+    mt.startsWith("video/") ||
+    mt.startsWith("font/") ||
+    BINARY_EXTENSIONS.some((ext) => fn.endsWith(ext))
+  ) {
+    return "binary";
+  }
+
+  if (
+    mt.startsWith("text/") ||
+    TEXT_MEDIA_TYPES.has(mt) ||
+    TEXT_EXTENSIONS.some((ext) => fn.endsWith(ext)) ||
+    (!mt && !fn)
+  ) {
+    return "text";
+  }
+
+  return "binary";
+}
+
+export function canPreviewArtifact(opts: {
+  outputType?: string;
+  kind?: string;
+  mediaType?: string | null;
+  filename?: string;
+  sizeBytes?: number | null;
+}): { previewable: boolean; reason?: string } {
+  if (opts.outputType === "directory" || opts.kind === "directory") {
+    return {
+      previewable: false,
+      reason: "Directory output cannot be previewed inline.",
+    };
+  }
+  const previewKind = detectPreviewKind(opts.mediaType, opts.filename);
+  if (previewKind === "binary") {
+    return {
+      previewable: false,
+      reason: "Binary file cannot be previewed.",
+    };
+  }
+  if (typeof opts.sizeBytes === "number") {
+    if (
+      previewKind === "pdf" ||
+      previewKind === "image" ||
+      previewKind === "audio"
+    ) {
+      if (opts.sizeBytes > MAX_MEDIA_PREVIEW_BYTES) {
+        return {
+          previewable: false,
+          reason: "File exceeds 50 MiB preview limit.",
+        };
+      }
+    } else if (opts.sizeBytes > MAX_TEXT_PREVIEW_BYTES) {
+      return {
+        previewable: false,
+        reason: "File exceeds 2 MiB preview limit.",
+      };
+    }
+  }
+  return { previewable: true };
 }
 
 export interface UnwrappedOutputPreview {
@@ -101,17 +267,26 @@ export function ArtifactPreviewDialog({
   url,
   mediaType,
   filename,
+  sizeBytes,
   initialContent,
   onClose,
 }: ArtifactPreviewDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const titleId = useId();
-  const [content, setContent] = useState<string>(initialContent || "");
-  const [loading, setLoading] = useState<boolean>(!initialContent);
-  const [error, setError] = useState<string | null>(null);
-
+  const initialGuard = canPreviewArtifact({ mediaType, filename, sizeBytes });
   const kind = detectPreviewKind(mediaType, filename);
   const isDirectUrl = kind === "pdf" || kind === "image" || kind === "audio";
+  const [content, setContent] = useState<string>(initialContent || "");
+  const [loading, setLoading] = useState<boolean>(
+    Boolean(initialGuard.previewable && !isDirectUrl && initialContent === undefined),
+  );
+  const [error, setError] = useState<string | null>(null);
+  const [unavailableReason, setUnavailableReason] = useState<string | null>(null);
+
+  const effectiveUnavailableReason = !initialGuard.previewable
+    ? (initialGuard.reason ?? "Preview is unavailable for this artifact.")
+    : unavailableReason;
+  const downloadHref = url.includes("?") ? `${url}&download=1` : `${url}?download=1`;
   const unwrapped =
     kind === "json" || kind === "text"
       ? unwrapScalarOutput(content)
@@ -127,38 +302,69 @@ export function ArtifactPreviewDialog({
   }, []);
 
   useEffect(() => {
+    const guard = canPreviewArtifact({ mediaType, filename, sizeBytes });
+    if (!guard.previewable) {
+      setUnavailableReason(guard.reason ?? "Preview is unavailable for this artifact.");
+      setLoading(false);
+      return;
+    }
+    setUnavailableReason(null);
     if (isDirectUrl || initialContent !== undefined) {
       setLoading(false);
       return;
     }
 
+    const controller = new AbortController();
     let active = true;
     setLoading(true);
     setError(null);
 
-    fetch(url)
+    fetch(url, { signal: controller.signal })
       .then((res) => {
         if (!res.ok)
           throw new Error(`Failed to load artifact (${res.status})`);
+        const rawLength = res.headers?.get?.("Content-Length");
+        const parsedLength =
+          rawLength !== null && rawLength !== undefined && rawLength !== ""
+            ? Number(rawLength)
+            : NaN;
+        if (Number.isFinite(parsedLength) && parsedLength > MAX_TEXT_PREVIEW_BYTES) {
+          controller.abort();
+          if (active) {
+            setUnavailableReason("File exceeds 2 MiB preview limit.");
+            setLoading(false);
+          }
+          return null;
+        }
+        const contentType = res.headers?.get?.("Content-Type");
+        if (detectPreviewKind(contentType || mediaType, filename) === "binary") {
+          controller.abort();
+          if (active) {
+            setUnavailableReason("Binary file cannot be previewed.");
+            setLoading(false);
+          }
+          return null;
+        }
         return res.text();
       })
       .then((text) => {
+        if (text === null) return;
         if (active) {
           setContent(text);
           setLoading(false);
         }
       })
       .catch((err: unknown) => {
-        if (active) {
-          setError(err instanceof Error ? err.message : String(err));
-          setLoading(false);
-        }
+        if (!active || controller.signal.aborted) return;
+        setError(err instanceof Error ? err.message : String(err));
+        setLoading(false);
       });
 
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [url, isDirectUrl, initialContent]);
+  }, [url, isDirectUrl, initialContent, mediaType, filename, sizeBytes]);
 
   return (
     <dialog
@@ -205,7 +411,7 @@ export function ArtifactPreviewDialog({
             {filename || title} {mediaType ? `(${mediaType})` : ""}
           </div>
           <a
-            href={url}
+            href={downloadHref}
             download={filename || title}
             className="preview-download-button"
           >
@@ -216,7 +422,22 @@ export function ArtifactPreviewDialog({
 
         {/* Dialog Content */}
         <div className="preview-content-box">
-          {error ? (
+          {effectiveUnavailableReason ? (
+            <div
+              data-testid="preview-unavailable-notice"
+              className="rounded p-4 text-center text-xs space-y-1.5"
+              style={{
+                backgroundColor: "var(--bg-panel-secondary)",
+                border: "1px solid var(--border-subtle)",
+                color: "var(--text-secondary)",
+              }}
+            >
+              <p className="font-semibold" style={{ color: "var(--text-primary)" }}>
+                {effectiveUnavailableReason}
+              </p>
+              <p>Click Download above to save and inspect this file locally.</p>
+            </div>
+          ) : error ? (
             <div
               role="alert"
               className="rounded p-3 text-xs"

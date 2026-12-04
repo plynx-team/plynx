@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - **Protocol enums**: `AgentTurnStatus`, `GraphEditPolicy`, `ValidatorMode`, and `AgentProvider` (`enum.StrEnum`) in `plynx_sdk.protocol`.
 - **`self.warn()` / `plynx_sdk.warn()`**: non-fatal per-node warnings recorded in `outputs.json` and `result.json` (`warnings`).
 - **Batch checkpoints**: `self.checkpoint_batch([...])` asks several questions (radio, checkbox, or freeform) in one pause. Supported by the REST answer endpoint (`answers`), SSE `node_checkpoint` (`questions`), CLI `--answers` / `--answer node.cp_n.question_id=value`, terminal prompts, and the Stepper / run inspector checkpoint card (**Submit Answers**).
+- **Non-blocking Stepper focus dimming**: During `WAITING_FOR_USER`, waiting stage cards show an amber focus outline while sibling stages dim yet remain interactive (undimming on hover, keyboard focus, or node selection, with reduced-motion support).
+- **Semantic `Url` port type**: `Url` (`Annotated[str, Media("text/uri-list")]`) in `plynx-sdk` and static AST discovery, registering as `str` with `media: "text/uri-list"`, teal `external-link` icon, and safe clickable `http://`/`https://` links (`target="_blank" rel="noopener noreferrer"`) in Stepper outputs and plain-text previews.
+- **Port-type graph edges & connected-edge highlighting**: Graph edges inherit their source port's socket color (with red upstream failure overrides and dashed canceled/blocked edges in Run Inspection); selecting an operation highlights incoming/outgoing edges and dims unrelated edges (with explicit edge selection taking precedence in Editor mode).
 
 ### Changed
 - SQLite schema 4 retains ordered checkpoint, stage input and approval decisions. Versions 1 through 3 upgrade in place. Run state includes recorded inputs and artifact availability.
@@ -26,6 +29,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - Interactive runs review declared and required inputs before each stage. Unattended CLI runs and API launches that omit `input_review_mode` use supplied values and defaults. Existing YAML works without stage port declarations. Stage input and approval requests require the open gate's `occurrence_id`.
 - Stepper and Graph share stage actions, results and read-only history. In-progress answers and uploads stay with their request while operators inspect other stages or switch views.
 - `POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer` accepts `{ "answer": str }` or `{ "answers": {...} }`.
+
+### Fixed
+- Guarded inline and modal output previewers against binary files, `Directory` outputs, and oversized files (>2 MiB text, >50 MiB media), and updated `GET /runs/{id}/nodes/{node_id}/outputs/{name}` to serve file blobs `inline` by default and as `attachment` when `?download=1` is set.
+- Fixed Left Dock operation card `write` badge overflow by placing the badge under the operation title inside the middle `minmax(0, 1fr)` grid column.
 
 ## [2.0.0] - 2026-11-22
 

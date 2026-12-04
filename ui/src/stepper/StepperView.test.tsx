@@ -111,6 +111,57 @@ describe("StepperView component (Task 6.3)", () => {
     expect(screen.getByText(/1 of 3 nodes completed/)).toBeDefined();
   });
 
+  it("focuses the waiting stage and keeps dimmed sibling stages interactive", () => {
+    const run: RunState = {
+      ...mockRunState,
+      status: "WAITING_FOR_USER",
+      workflow_snapshot: {
+        ...mockWorkflowDoc.workflow,
+        stages: {
+          ...mockWorkflowDoc.workflow.stages,
+          s3: { title: "3. Finish" },
+        },
+        nodes: {
+          ...mockWorkflowDoc.workflow.nodes,
+          finish: { op: "standard_io/demo:Echo", stage: "s3" },
+        },
+      },
+      nodes: {
+        ...mockRunState.nodes,
+        branch_a: { ...mockRunState.nodes.branch_a, status: "SUCCESS" },
+        branch_b: { ...mockRunState.nodes.branch_b, status: "SUCCESS" },
+      },
+    };
+    render(<StepperView runState={run} />);
+
+    const completed = screen.getByTestId("stage-card-s1");
+    const waiting = screen.getByTestId("stage-card-s2");
+    const pending = screen.getByTestId("stage-card-s3");
+    expect(waiting).toHaveAttribute("data-waiting-focus", "true");
+    expect(waiting).not.toHaveAttribute("data-dimmed");
+    expect(completed).toHaveAttribute("data-dimmed", "true");
+    expect(pending).toHaveAttribute("data-dimmed", "true");
+
+    expect(completed).not.toHaveAttribute("open");
+    fireEvent.click(within(completed).getByRole("heading", { name: "1. Ingest Stage" }));
+    expect(completed).toHaveAttribute("open");
+    fireEvent.click(within(completed).getByText("Technical details"));
+    const source = within(completed).getByRole("button", { name: /source/i });
+    expect(source).toBeVisible();
+    fireEvent.click(source);
+    expect(completed).not.toHaveAttribute("data-dimmed");
+    expect(pending).toHaveAttribute("data-dimmed", "true");
+  });
+
+  it.each(["RUNNING", "SUCCESS"] as const)("leaves all stages undimmed when the run is %s", status => {
+    render(<StepperView runState={{ ...mockRunState, status }} workflowDoc={mockWorkflowDoc} />);
+
+    for (const stage of screen.getAllByTestId(/^stage-card-/)) {
+      expect(stage).not.toHaveAttribute("data-dimmed");
+      expect(stage).not.toHaveAttribute("data-waiting-focus");
+    }
+  });
+
   it("renders parallel nodes with status badges and cache_hit badges", () => {
     render(
       <StepperView
@@ -193,6 +244,31 @@ describe("StepperView component (Task 6.3)", () => {
     expect(inputs.getByText("reviewed.txt")).toBeVisible();
     expect(inputs.queryByText("old.txt")).toBeNull();
     expect(inputs.queryByText("count")).toBeNull();
+  });
+
+  it.each([
+    ["https://example.com/pr/1", true],
+    ["javascript:alert(1)", false],
+    ["data:text/html,<b>Example</b>", false],
+  ])("renders scalar output %s with safe link handling", (value, clickable) => {
+    const run: RunState = {
+      ...mockRunState,
+      workflow_snapshot: mockWorkflowDoc.workflow,
+      recorded_ports: [
+        { node_id: "source", direction: "output", port: "text", status: "produced", value: { kind: "scalar", value } },
+      ],
+    };
+    render(<StepperView runState={run} />);
+
+    expect(screen.getByText(value)).toBeVisible();
+    const link = screen.queryByTestId("stage-output-link-source.text");
+    if (clickable) {
+      expect(link).toHaveAttribute("href", value);
+      expect(link).toHaveAttribute("target", "_blank");
+      expect(link).toHaveAttribute("rel", "noopener noreferrer");
+    } else {
+      expect(link).not.toBeInTheDocument();
+    }
   });
 
   it("handles node selection callback", () => {
@@ -407,5 +483,127 @@ describe("StepperView component (Task 6.3)", () => {
       screen.getByTestId("stepper-badge-write-notify").textContent,
     ).toContain("EXTERNAL WRITE");
     expect(screen.queryByTestId("stepper-badge-write-prep")).toBeNull();
+  });
+
+  it("hides Preview and skips fetch in Stepper stage outputs for binary, directory, and >2 MiB text files while keeping Download", () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const wfDoc: WorkflowDocument = {
+      workflow: {
+        version: 1,
+        name: "Binary Outputs Flow",
+        stages: {
+          s1: {
+            title: "1. Export",
+            require_approval: false,
+            outputs: [
+              { ref: "$exporter.deck", label: "Slides" },
+              { ref: "$exporter.archive", label: "Archive" },
+              { ref: "$exporter.blob", label: "Raw Blob" },
+              { ref: "$exporter.dir", label: "Output Dir" },
+              { ref: "$exporter.big_log", label: "Huge Log" },
+            ],
+          },
+        },
+        nodes: {
+          exporter: { op: "custom/export:ExportAll", stage: "s1" },
+        },
+      },
+    };
+    const run: RunState = {
+      ...mockRunState,
+      status: "SUCCESS",
+      stage_gates: {},
+      workflow_snapshot: wfDoc.workflow,
+      nodes: {
+        exporter: {
+          node_id: "exporter",
+          status: "SUCCESS",
+          cache_hit: false,
+          attempt: 1,
+          warnings: [],
+        },
+      },
+      recorded_ports: [
+        {
+          node_id: "exporter",
+          port: "deck",
+          direction: "output",
+          status: "produced",
+          value: { kind: "file", sha256: "1".repeat(64), filename: "slides.pptx", size_bytes: 1024 },
+        },
+        {
+          node_id: "exporter",
+          port: "archive",
+          direction: "output",
+          status: "produced",
+          value: { kind: "file", sha256: "2".repeat(64), filename: "bundle.zip", size_bytes: 2048 },
+        },
+        {
+          node_id: "exporter",
+          port: "blob",
+          direction: "output",
+          status: "produced",
+          value: {
+            kind: "file",
+            sha256: "3".repeat(64),
+            filename: "payload.dat",
+            media: "application/octet-stream",
+            size_bytes: 512,
+          },
+        },
+        {
+          node_id: "exporter",
+          port: "dir",
+          direction: "output",
+          status: "produced",
+          value: { kind: "directory", tree_sha256: "4".repeat(64), entries: [] },
+        },
+        {
+          node_id: "exporter",
+          port: "big_log",
+          direction: "output",
+          status: "produced",
+          value: {
+            kind: "file",
+            sha256: "5".repeat(64),
+            filename: "huge.log",
+            media: "text/plain",
+            size_bytes: 2 * 1024 * 1024 + 10,
+          },
+        },
+      ],
+    };
+
+    render(
+      <StepperView
+        runState={run}
+        workflowDoc={wfDoc}
+        onPreviewArtifact={vi.fn()}
+      />,
+    );
+
+    const stageEl = screen.getByTestId("stage-card-s1");
+    expect(stageEl).toHaveAttribute("open");
+    const card = within(stageEl);
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    for (const label of ["Slides", "Archive", "Raw Blob", "Output Dir", "Huge Log"]) {
+      expect(card.queryByRole("button", { name: `Preview ${label}` })).toBeNull();
+      const downloadLink = card.getByRole("link", { name: `Download ${label}` });
+      expect(downloadLink.getAttribute("href")).toMatch(/\?download=1$/);
+    }
+
+    expect(card.getByText("slides.pptx")).toBeVisible();
+    expect(card.getByText("bundle.zip")).toBeVisible();
+    expect(card.getByText("huge.log")).toBeVisible();
+    expect(
+      card.getByText("Directory output cannot be previewed inline."),
+    ).toBeVisible();
+    expect(
+      card.getByText("File exceeds 2 MiB preview limit."),
+    ).toBeVisible();
+
+    fetchSpy.mockRestore();
   });
 });

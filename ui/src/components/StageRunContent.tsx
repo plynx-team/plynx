@@ -2,7 +2,8 @@ import { useId } from "react";
 import type { RecordedPort, RunState } from "../api/types.gen";
 import { buildOutputPreviewTarget, type ArtifactPreviewTarget } from "../graph/NodeInspector";
 import { describeRecordedPort } from "../graph/recordedPorts";
-import { detectPreviewKind } from "../previewers/ArtifactPreviewDialog";
+import { canPreviewArtifact, detectPreviewKind } from "../previewers/ArtifactPreviewDialog";
+import { extractSafeHttpUrl } from "../utils/url";
 import { StageTextExcerpt, excerpt } from "./StageTextExcerpt";
 import { SubmittedStageInputs, displayValue } from "./SubmittedStageInputs";
 import { stageActionId } from "./runStages";
@@ -31,15 +32,39 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
   const value = record?.value;
   const manifest = value && typeof value === "object" ? value : {};
   const kind = "kind" in manifest ? manifest.kind : undefined;
+  const scalarValue = kind === "scalar" && "value" in manifest ? manifest.value : undefined;
+  const safeHref = extractSafeHttpUrl(scalarValue);
   const media = "media" in manifest && typeof manifest.media === "string" ? manifest.media : undefined;
   const filename = "filename" in manifest && typeof manifest.filename === "string" ? manifest.filename : undefined;
+  const sizeBytes = "size_bytes" in manifest && typeof manifest.size_bytes === "number" ? manifest.size_bytes : undefined;
   const target = record?.status === "produced" ? {
-    ...buildOutputPreviewTarget(runId, record.node_id, { name: record.port, type: kind === "file" ? "file" : "json", media }),
+    ...buildOutputPreviewTarget(
+      runId,
+      record.node_id,
+      { name: record.port, type: kind === "file" ? "file" : kind === "directory" ? "directory" : "json", media },
+      record,
+    ),
     title: label,
   } : undefined;
-  if (target && filename) target.filename = filename;
-  const preview = kind === "file" ? detectPreviewKind(media, filename) : undefined;
-  const textFile = media?.startsWith("text/") || preview === "json" || /\.(txt|md|csv|tsv|log)$/i.test(filename ?? "");
+  const previewGuard = canPreviewArtifact({
+    kind: typeof kind === "string" ? kind : undefined,
+    mediaType: media,
+    filename,
+    sizeBytes,
+  });
+  const preview = kind === "file" && previewGuard.previewable ? detectPreviewKind(media, filename) : undefined;
+  const textFile =
+    previewGuard.previewable &&
+    (media?.startsWith("text/") ||
+      preview === "csv" ||
+      preview === "tsv" ||
+      preview === "json" ||
+      preview === "markdown" ||
+      preview === "text" ||
+      /\.(txt|md|csv|tsv|log)$/i.test(filename ?? ""));
+  const downloadHref = target
+    ? (kind === "file" || !previewGuard.previewable ? `${target.url}?download=1` : target.url)
+    : undefined;
   return (
     <li className="stage-field">
       <div className="stage-field-label" title={refName}>
@@ -47,14 +72,30 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
       </div>
       <div className="min-w-0 space-y-2">
         {target ? <>
-          {kind === "scalar" && "value" in manifest && <p className="whitespace-pre-wrap">{excerpt(displayValue(manifest.value))}</p>}
-          {preview === "image" && <img loading="lazy" className="stage-output-image" src={target.url} alt={label} />}
-          {preview === "audio" && <audio controls preload="none" className="h-9 max-w-full" src={target.url} aria-label={label} />}
-          {kind === "file" && preview !== "image" && preview !== "audio" && (textFile
-            ? ("size_bytes" in manifest && manifest.size_bytes === 0 ? <p>Empty text</p> : <StageTextExcerpt key={target.url} url={target.url} filename={filename} />)
-            : <p><code>{filename ?? displayValue("path" in manifest ? manifest.path : undefined)}</code></p>)}
+          {previewGuard.previewable ? <>
+            {kind === "scalar" && "value" in manifest && (safeHref ? (
+              <a
+                href={safeHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid={`stage-output-link-${refName}`}
+                className="inline-flex items-center gap-1 break-all underline text-[var(--color-primary)]"
+              >
+                <span>{String(scalarValue).trim()}</span>
+                <FeatherIcon name="external-link" size={12} />
+              </a>
+            ) : <p className="whitespace-pre-wrap">{excerpt(displayValue(scalarValue))}</p>)}
+            {preview === "image" && <img loading="lazy" className="stage-output-image" src={target.url} alt={label} />}
+            {preview === "audio" && <audio controls preload="none" className="h-9 max-w-full" src={target.url} aria-label={label} />}
+            {kind === "file" && preview !== "image" && preview !== "audio" && (textFile
+              ? (sizeBytes === 0 ? <p>Empty text</p> : <StageTextExcerpt key={target.url} url={target.url} filename={filename} />)
+              : <p><code>{filename ?? displayValue("path" in manifest ? manifest.path : undefined)}</code></p>)}
+          </> : <>
+            {filename ? <p><code>{filename}</code></p> : previewGuard.reason && <p className="text-[var(--text-secondary)]">{previewGuard.reason}</p>}
+            {filename && previewGuard.reason && <p className="text-[11px] text-[var(--text-secondary)]">{previewGuard.reason}</p>}
+          </>}
           <div className="flex flex-wrap gap-2">
-            {onPreviewArtifact && (
+            {previewGuard.previewable && onPreviewArtifact && (
               <button className="control-button" type="button" onClick={event => {
                 event.currentTarget.focus();
                 onPreviewArtifact(target);
@@ -62,7 +103,7 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
                 <FeatherIcon name="eye" size={13} /> Preview
               </button>
             )}
-            <a className="control-button" href={target.url} download={target.filename} aria-label={`Download ${label}`}>
+            <a className="control-button" href={downloadHref} download={target.filename} aria-label={`Download ${label}`}>
               <FeatherIcon name="download" size={13} />
               {kind === "directory" ? "Download manifest" : "Download"}
             </a>

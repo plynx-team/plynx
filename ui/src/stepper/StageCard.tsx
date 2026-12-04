@@ -17,7 +17,7 @@ export function StageStatus({ stage }: { stage: RunStage }) {
 }
 
 export function StageCard({
-  stage, run, inlineInspector, initiallyOpen, hasReadyOutput, hasDraftErrors, runDiff, selectedNodeId, onSelectNode, onViewLogs, opsMap, children,
+  stage, run, inlineInspector, initiallyOpen, hasReadyOutput, hasDraftErrors, dimmed, isWaitingFocus, runDiff, selectedNodeId, onSelectNode, onViewLogs, opsMap, children,
 }: {
   stage: RunStage;
   run?: RunState | null;
@@ -25,6 +25,8 @@ export function StageCard({
   initiallyOpen: boolean;
   hasReadyOutput?: boolean;
   hasDraftErrors?: boolean;
+  dimmed?: boolean;
+  isWaitingFocus?: boolean;
   runDiff?: WorkflowRunDiff | null;
   selectedNodeId?: string;
   onSelectNode?: (nodeId: string) => void;
@@ -59,11 +61,13 @@ export function StageCard({
   return (
     <details
       data-testid={`stage-card-${stage.id}`}
+      data-dimmed={dimmed ? "true" : undefined}
+      data-waiting-focus={isWaitingFocus ? "true" : undefined}
       open={open}
       onToggle={event => {
         if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
       }}
-      className="rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)]"
+      className={`rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)]${dimmed ? " stage-card-dimmed" : ""}${isWaitingFocus ? " stage-card-waiting-focus" : ""}`}
     >
       <summary onClick={() => { manuallyToggled.current = true; }} className="cursor-pointer rounded bg-[var(--bg-header)] px-3 py-2">
         <h2 className="inline text-[length:var(--font-size-base)] font-semibold [overflow-wrap:anywhere]">{stage.title}</h2>

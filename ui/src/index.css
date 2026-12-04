@@ -586,17 +586,9 @@ textarea:read-only {
   stroke: none;
 }
 
-.react-flow__edge .react-flow__edge-path {
-  stroke: #777;
-  stroke-opacity: 0.7;
-  stroke-width: 4px;
-}
-
 .react-flow__edge.selected .react-flow__edge-path,
-.react-flow__edge:focus .react-flow__edge-path,
 .react-flow__edge:focus-visible .react-flow__edge-path {
-  stroke: var(--color-primary) !important;
-  stroke-opacity: 0.95;
+  filter: drop-shadow(0 0 2px var(--color-primary));
 }
 
 .react-flow__attribution {
@@ -1299,7 +1291,7 @@ textarea:read-only {
   border-radius: 3px;
   margin: 2px 0;
   display: grid;
-  grid-template-columns: 20px 1fr 16px;
+  grid-template-columns: 20px minmax(0, 1fr) 16px;
   align-items: center;
   text-align: left;
   color: var(--text-primary);
@@ -1346,6 +1338,27 @@ textarea:read-only {
   height: auto;
   margin-top: 8px;
   border: 1px solid var(--border-subtle);
+}
+
+.stage-card-dimmed {
+  opacity: 0.52;
+  transition: opacity 0.15s ease-in-out;
+}
+
+.stage-card-dimmed:hover,
+.stage-card-dimmed:focus-within {
+  opacity: 0.92;
+}
+
+.stage-card-waiting-focus {
+  border-color: var(--color-status-in-queue);
+  box-shadow: 0 0 0 1px rgba(255, 167, 38, 0.35);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-card-dimmed {
+    transition: none;
+  }
 }
 
 .stage-fields {

@@ -13,7 +13,7 @@ from typing import Annotated, Final
 
 @dataclass(frozen=True)
 class Media:
-    """MIME type annotation marker for ``Annotated[Path, Media("<mime>")]``."""
+    """MIME type annotation marker for file and URL ports."""
 
     mime: str
 
@@ -61,6 +61,7 @@ JsonFile = Annotated[Path, Media("application/json")]
 ImageFile = Annotated[Path, Media("image/png")]
 CsvFile = Annotated[Path, Media("text/csv")]
 TextFile = Annotated[Path, Media("text/plain")]
+Url = Annotated[str, Media("text/uri-list")]
 
 SEMANTIC_MEDIA_ALIASES: Final[dict[str, str]] = {
     "PdfFile": "application/pdf",
@@ -87,4 +88,5 @@ __all__ = [
     "PdfFile",
     "Range",
     "TextFile",
+    "Url",
 ]

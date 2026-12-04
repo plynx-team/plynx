@@ -862,7 +862,20 @@ def ui_cmd(port: int, no_browser: bool, host: str = "127.0.0.1") -> None:
     url = f"http://{host}:{port}"
     if not no_browser:
         webbrowser.open(url)
-    uvicorn.run(app, host=host, port=port, log_level="info")
+    config = uvicorn.Config(
+        app,
+        host=host,
+        port=port,
+        log_level="info",
+        timeout_graceful_shutdown=5,
+    )
+
+    class _PlynxServer(uvicorn.Server):
+        async def shutdown(self, sockets: list[Any] | None = None) -> None:
+            app.state.server.request_shutdown()
+            await super().shutdown(sockets=sockets)
+
+    _PlynxServer(config).run()
 
 
 def _find_agent_guide() -> Path | None:

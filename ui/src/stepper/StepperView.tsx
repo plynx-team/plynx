@@ -119,6 +119,7 @@ export function StepperView({
   const cached = stages.flatMap(stage => stage.nodes)
     .filter(node => !node.spec?.meta?.superseded_by && node.state?.cache_hit).length;
   const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
+  const hasWaitingStage = Boolean(runState && runState.status === "WAITING_FOR_USER" && stages.some((s) => s.status === "WAITING"));
   const initialStage = stages.find(stage => stage.status === "WAITING" || stage.status === "FAILED") ??
     stages.find(stage => stage.status === "RUNNING") ?? stages.at(-1);
 
@@ -145,6 +146,7 @@ export function StepperView({
           </ul>
         )}
         {stages.map(stage => {
+          const hasSelectedNodeInStage = Boolean(selectedNodeId && stageOfNode(workflow, selectedNodeId) === stage.id);
           const fields = currentPreview?.fields.find(field => field.stage_id === stage.id);
           const errors = currentPreview?.stageErrors.get(stage.id);
           return (
@@ -155,7 +157,9 @@ export function StepperView({
                   ? stage.definition.outputs.some(field => field.ref === `$${record.node_id}.${record.port}`)
                   : stage.nodes.some(node => node.id === record.node_id))
               )} stage={stage} run={runState}
-              inlineInspector={inline && selectedNodeId && stageOfNode(workflow, selectedNodeId) === stage.id ? inspector : undefined}
+              inlineInspector={inline && hasSelectedNodeInStage ? inspector : undefined}
+              isWaitingFocus={hasWaitingStage && stage.status === "WAITING"}
+              dimmed={hasWaitingStage && stage.status !== "WAITING" && !hasSelectedNodeInStage}
               hasDraftErrors={Boolean(errors)}
               initiallyOpen={!runState || stages.length === 1 || stage === initialStage}
               runDiff={runState ? runDiff : undefined} selectedNodeId={selectedNodeId} onSelectNode={selectOperation} onViewLogs={selectOperation} opsMap={opsMap}>

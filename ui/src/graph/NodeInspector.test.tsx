@@ -662,4 +662,139 @@ describe("NodeInspector component (Task 6.11)", () => {
       "write (external)",
     );
   });
+
+  it("hides Preview and InlineOutputPreview without calling fetch for binary, directory, and >2 MiB text outputs", () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const opsWithArtifacts: Record<string, OpEntry> = {
+      ...OPS_MAP,
+      "pack/mod:ArtifactOp": {
+        id: "pack/mod:ArtifactOp",
+        pack: "pack",
+        module: "mod",
+        name: "ArtifactOp",
+        kind: "class",
+        title: "Artifact Op",
+        category: "Demo",
+        cacheable: true,
+        side_effects: "none",
+        description: "Produces binary, archive, directory, and oversized text outputs.",
+        inputs: [],
+        outputs: [
+          { name: "deck", type: "file", media: null },
+          { name: "archive", type: "file", media: null },
+          { name: "raw_blob", type: "file", media: "application/octet-stream" },
+          { name: "bundle", type: "directory", media: null },
+          { name: "big_log", type: "file", media: "text/plain" },
+        ],
+        allow_extra_inputs: false,
+        source: "mod.py",
+        valid: true,
+        error: null,
+      },
+    };
+    const wf: Workflow = {
+      version: 1,
+      name: "artifact_guard_test",
+      nodes: {
+        art: { op: "pack/mod:ArtifactOp", stage: "main", inputs: {} },
+      },
+    };
+    const run: RunState = {
+      ...RUN_STATE,
+      nodes: {
+        art: {
+          node_id: "art",
+          status: "SUCCESS",
+          cache_hit: false,
+          attempt: 1,
+          warnings: [],
+        },
+      },
+      recorded_ports: [
+        {
+          node_id: "art",
+          direction: "output",
+          port: "deck",
+          status: "produced",
+          value: { kind: "file", sha256: "a".repeat(64), filename: "slides.pptx", size_bytes: 4096 },
+        },
+        {
+          node_id: "art",
+          direction: "output",
+          port: "archive",
+          status: "produced",
+          value: { kind: "file", sha256: "b".repeat(64), filename: "bundle.zip", size_bytes: 8192 },
+        },
+        {
+          node_id: "art",
+          direction: "output",
+          port: "raw_blob",
+          status: "produced",
+          value: {
+            kind: "file",
+            sha256: "c".repeat(64),
+            filename: "weights.dat",
+            media: "application/octet-stream",
+            size_bytes: 1024,
+          },
+        },
+        {
+          node_id: "art",
+          direction: "output",
+          port: "bundle",
+          status: "produced",
+          value: { kind: "directory", tree_sha256: "d".repeat(64), entries: [] },
+        },
+        {
+          node_id: "art",
+          direction: "output",
+          port: "big_log",
+          status: "produced",
+          value: {
+            kind: "file",
+            sha256: "e".repeat(64),
+            filename: "huge.log",
+            media: "text/plain",
+            size_bytes: 2 * 1024 * 1024 + 1,
+          },
+        },
+      ],
+    };
+
+    render(
+      <NodeInspector
+        nodeId="art"
+        workflow={wf}
+        opsMap={opsWithArtifacts}
+        runState={run}
+        readOnly={true}
+        onPreviewArtifact={vi.fn()}
+      />,
+    );
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    for (const port of ["deck", "archive", "raw_blob", "bundle", "big_log"]) {
+      expect(screen.queryByTestId(`inspector-preview-output-${port}`)).toBeNull();
+      expect(screen.queryByTestId(`inline-output-preview-art.${port}`)).toBeNull();
+      const dl = screen.getByTestId(`inspector-download-output-${port}`);
+      expect(dl).toHaveAttribute(
+        "href",
+        `/api/v1/runs/${RUN_STATE.id}/nodes/art/outputs/${port}?download=1`,
+      );
+    }
+    expect(screen.getByTestId("inspector-download-output-deck")).toHaveAttribute(
+      "download",
+      "slides.pptx",
+    );
+    expect(screen.getAllByText("Binary file cannot be previewed.")).toHaveLength(3);
+    expect(
+      screen.getByText("Directory output cannot be previewed inline."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("File exceeds 2 MiB preview limit."),
+    ).toBeInTheDocument();
+
+    fetchSpy.mockRestore();
+  });
 });

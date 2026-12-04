@@ -270,21 +270,43 @@ function GraphCanvasInner({
   }, [rfNodes.length, reactFlow]);
 
   const renderedEdges = useMemo(() => {
-    if (!selectedEdgeId) return built.edges;
-    return built.edges.map((edge) =>
-      edge.id === selectedEdgeId
-        ? {
-            ...edge,
-            selected: true,
-            style: {
-              ...edge.style,
-              stroke: "#2680eb",
-              strokeWidth: 5,
+    if (selectedEdgeId) {
+      return built.edges.map((edge) =>
+        edge.id === selectedEdgeId
+          ? {
+              ...edge,
+              selected: true,
+              zIndex: 20,
+              className: "is-selected-edge",
+              style: { ...edge.style, stroke: "#2680eb", strokeWidth: 5, strokeOpacity: 1 },
+            }
+          : {
+              ...edge,
+              className: "is-dimmed-edge",
+              style: { ...edge.style, strokeOpacity: 0.22 },
             },
-          }
-        : edge,
-    );
-  }, [built.edges, selectedEdgeId]);
+      );
+    }
+
+    if (selectedNodeId && !isStageGroupId(selectedNodeId) && !isStageValidatorNodeId(selectedNodeId)) {
+      return built.edges.map((edge) =>
+        edge.source === selectedNodeId || edge.target === selectedNodeId
+          ? {
+              ...edge,
+              zIndex: 15,
+              className: "is-connected-edge",
+              style: { ...edge.style, strokeWidth: 4.5, strokeOpacity: 1 },
+            }
+          : {
+              ...edge,
+              className: "is-dimmed-edge",
+              style: { ...edge.style, strokeWidth: 2, strokeOpacity: 0.18 },
+            },
+      );
+    }
+
+    return built.edges;
+  }, [built.edges, selectedEdgeId, selectedNodeId]);
 
   const handleNodesChange: OnNodesChange<GraphNode> = useCallback(
     (changes) => {

@@ -34,6 +34,8 @@ export function includeRecordedPorts(
   for (const record of records) {
     const value = record.value;
     const kind = value && typeof value === "object" && "kind" in value ? value.kind : null;
+    const scalarType = kind === "scalar" && value && typeof value === "object" && "value" in value
+      ? typeof value.value : undefined;
     const type = kind === "file" || kind === "directory" ? kind : "json";
     if (record.direction === "input" && !ports.inputs.some(p => p.name === record.port)) {
       ports.inputs.push({name: record.port, type, default: null, required: false, nullable: true});
@@ -42,8 +44,17 @@ export function includeRecordedPorts(
       const media = value && typeof value === "object" && "media" in value && typeof value.media === "string"
         ? value.media : null;
       const recorded: OutputPortSpec = {name: record.port, type, media};
-      if (existing < 0) ports.outputs.push(recorded);
-      else if (kind) ports.outputs[existing] = recorded;
+      if (existing < 0) {
+        ports.outputs.push(recorded);
+      } else if (kind) {
+        const declaredType = ports.outputs[existing].type;
+        // Scalar manifests omit media. Keep the declared metadata for matching values.
+        const matchesScalar =
+          (scalarType === "string" && declaredType === "str") ||
+          (scalarType === "number" && (declaredType === "int" || declaredType === "float")) ||
+          (scalarType === "boolean" && declaredType === "bool");
+        if (!matchesScalar) ports.outputs[existing] = recorded;
+      }
     }
   }
 }

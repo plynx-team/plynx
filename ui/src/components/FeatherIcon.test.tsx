@@ -24,6 +24,7 @@ describe("FeatherIcon component", () => {
 
   it("maps port types and media types to feather icon names and colors", () => {
     expect(getPortIconName("str")).toBe("type");
+    expect(getPortIconName("str", "text/uri-list")).toBe("external-link");
     expect(getPortIconName("int")).toBe("hash");
     expect(getPortIconName("file", "image/png")).toBe("image");
     expect(getPortIconName("file", "audio/midi")).toBe("sliders");

@@ -2,6 +2,9 @@ import { describe, expect, it, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
 import {
   ArtifactPreviewDialog,
+  MAX_MEDIA_PREVIEW_BYTES,
+  MAX_TEXT_PREVIEW_BYTES,
+  canPreviewArtifact,
   detectPreviewKind,
 } from "./ArtifactPreviewDialog";
 import { CsvPreviewer } from "./CsvPreviewer";
@@ -47,9 +50,83 @@ describe("detectPreviewKind", () => {
     expect(detectPreviewKind(null, "README.md")).toBe("markdown");
   });
 
-  it("falls back to text", () => {
+  it("classifies text, empty fallback, and binary MIME/extensions", () => {
     expect(detectPreviewKind("text/plain")).toBe("text");
-    expect(detectPreviewKind(null, "unknown.xyz")).toBe("text");
+    expect(detectPreviewKind("text/plain; charset=utf-8")).toBe("text");
+    expect(detectPreviewKind("application/yaml")).toBe("text");
+    expect(detectPreviewKind(null, "script.py")).toBe("text");
+    expect(detectPreviewKind(null, "notes.txt")).toBe("text");
+    expect(detectPreviewKind()).toBe("text");
+
+    expect(detectPreviewKind(null, "slides.pptx")).toBe("binary");
+    expect(detectPreviewKind(null, "archive.zip")).toBe("binary");
+    expect(detectPreviewKind(null, "track.mid")).toBe("binary");
+    expect(detectPreviewKind("application/octet-stream")).toBe("binary");
+    expect(
+      detectPreviewKind(
+        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+      ),
+    ).toBe("binary");
+    expect(detectPreviewKind("video/mp4")).toBe("binary");
+    expect(detectPreviewKind("font/woff2")).toBe("binary");
+    expect(detectPreviewKind(null, "unknown.xyz")).toBe("binary");
+  });
+});
+
+describe("canPreviewArtifact", () => {
+  it("blocks directories, binary files, and oversized text/media files", () => {
+    expect(canPreviewArtifact({ outputType: "directory" })).toEqual({
+      previewable: false,
+      reason: "Directory output cannot be previewed inline.",
+    });
+    expect(canPreviewArtifact({ kind: "directory" })).toEqual({
+      previewable: false,
+      reason: "Directory output cannot be previewed inline.",
+    });
+    expect(canPreviewArtifact({ filename: "deck.pptx" })).toEqual({
+      previewable: false,
+      reason: "Binary file cannot be previewed.",
+    });
+    expect(
+      canPreviewArtifact({ mediaType: "application/octet-stream" }),
+    ).toEqual({
+      previewable: false,
+      reason: "Binary file cannot be previewed.",
+    });
+    expect(
+      canPreviewArtifact({
+        mediaType: "text/plain",
+        filename: "huge.log",
+        sizeBytes: MAX_TEXT_PREVIEW_BYTES + 1,
+      }),
+    ).toEqual({
+      previewable: false,
+      reason: "File exceeds 2 MiB preview limit.",
+    });
+    expect(
+      canPreviewArtifact({
+        mediaType: "application/pdf",
+        filename: "book.pdf",
+        sizeBytes: MAX_MEDIA_PREVIEW_BYTES + 1,
+      }),
+    ).toEqual({
+      previewable: false,
+      reason: "File exceeds 50 MiB preview limit.",
+    });
+    expect(
+      canPreviewArtifact({
+        mediaType: "application/pdf",
+        filename: "paper.pdf",
+        sizeBytes: 5 * 1024 * 1024,
+      }),
+    ).toEqual({ previewable: true });
+    expect(
+      canPreviewArtifact({
+        mediaType: "text/plain",
+        filename: "notes.txt",
+        sizeBytes: MAX_TEXT_PREVIEW_BYTES,
+      }),
+    ).toEqual({ previewable: true });
   });
 });
 
@@ -97,6 +174,18 @@ describe("Individual Previewers (Task 6.7)", () => {
     expect(iframe.src).toContain("/api/v1/blobs/doc.pdf");
   });
 
+  it("links only HTTP(S) URLs in plain-text previews", () => {
+    const url = "https://example.com/pr/1";
+    render(<TextPreviewer content={`Review ${url}\njavascript:alert(1) data:text/html,<b>Example</b>`} />);
+
+    const link = screen.getByRole("link", { name: url });
+    expect(link.getAttribute("href")).toBe(url);
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(screen.getAllByRole("link")).toHaveLength(1);
+    expect(screen.getByText("javascript:alert(1) data:text/html,<b>Example</b>")).toBeDefined();
+  });
+
   it("renders TextPreviewer with lines", () => {
     render(<TextPreviewer content={"Line 1\nLine 2"} />);
     expect(screen.getByText("Line 1")).toBeDefined();
@@ -130,5 +219,101 @@ describe("ArtifactPreviewDialog component (Task 6.7)", () => {
     const closeBtn = screen.getByRole("button", { name: "Close dialog" });
     fireEvent.click(closeBtn);
     expect(onClose).toHaveBeenCalled();
+  });
+
+  it("shows preview-unavailable-notice without calling fetch for binary or oversized files", () => {
+    Object.defineProperties(HTMLDialogElement.prototype, {
+      showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+      close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+    });
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+
+    const { rerender } = render(
+      <ArtifactPreviewDialog
+        title="Presentation Deck"
+        url="/api/v1/runs/1/nodes/gen/outputs/deck"
+        filename="deck.pptx"
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(screen.getByTestId("preview-unavailable-notice").textContent).toContain(
+      "Binary file cannot be previewed.",
+    );
+    const downloadLink = screen.getByRole("link", { name: /Download/i });
+    expect(downloadLink.getAttribute("href")).toBe(
+      "/api/v1/runs/1/nodes/gen/outputs/deck?download=1",
+    );
+
+    rerender(
+      <ArtifactPreviewDialog
+        title="Huge Log"
+        url="/api/v1/runs/1/nodes/gen/outputs/log"
+        filename="huge.log"
+        mediaType="text/plain"
+        sizeBytes={MAX_TEXT_PREVIEW_BYTES + 100}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(screen.getByTestId("preview-unavailable-notice").textContent).toContain(
+      "File exceeds 2 MiB preview limit.",
+    );
+    fetchSpy.mockRestore();
+  });
+
+  it("aborts body text read when response headers report oversized Content-Length or binary Content-Type", async () => {
+    Object.defineProperties(HTMLDialogElement.prototype, {
+      showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+      close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+    });
+    const textSpy = vi.fn().mockResolvedValue("should never read");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce({
+      ok: true,
+      headers: new Headers({
+        "Content-Type": "text/plain",
+        "Content-Length": String(MAX_TEXT_PREVIEW_BYTES + 42),
+      }),
+      text: textSpy,
+    } as unknown as Response);
+
+    const { unmount } = render(
+      <ArtifactPreviewDialog
+        title="Streamed Log"
+        url="/api/v1/runs/1/nodes/gen/outputs/log"
+        filename="stream.log"
+        mediaType="text/plain"
+        onClose={vi.fn()}
+      />,
+    );
+
+    const notice = await screen.findByTestId("preview-unavailable-notice");
+    expect(notice.textContent).toContain("File exceeds 2 MiB preview limit.");
+    expect(textSpy).not.toHaveBeenCalled();
+    unmount();
+
+    fetchSpy.mockResolvedValueOnce({
+      ok: true,
+      headers: new Headers({
+        "Content-Type": "application/octet-stream",
+        "Content-Length": "128",
+      }),
+      text: textSpy,
+    } as unknown as Response);
+
+    render(
+      <ArtifactPreviewDialog
+        title="Opaque Blob"
+        url="/api/v1/runs/1/nodes/gen/outputs/blob"
+        onClose={vi.fn()}
+      />,
+    );
+
+    const binNotice = await screen.findByTestId("preview-unavailable-notice");
+    expect(binNotice.textContent).toContain("Binary file cannot be previewed.");
+    expect(textSpy).not.toHaveBeenCalled();
+    fetchSpy.mockRestore();
   });
 });

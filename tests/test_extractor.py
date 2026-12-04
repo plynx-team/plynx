@@ -21,6 +21,29 @@ INVALID_CUSTOM_BASE_FIXTURE = FIXTURES_DIR / "invalid_custom_base.py"
 INVALID_UNKNOWN_ANNOTATION_FIXTURE = FIXTURES_DIR / "invalid_unknown_annotation.py"
 
 
+@pytest.mark.parametrize("annotation", ["Url", "Url | None", "plynx_sdk.Url"])
+def test_extract_url_scalar_ports(annotation: str) -> None:
+    (op,) = extract_ops_from_source(
+        f"""
+import plynx_sdk
+from plynx_sdk import Url, op
+
+@op(title="Echo URL")
+def echo(value: {annotation}) -> {annotation}:
+    return value
+""",
+        pack="test_pack",
+        module="urls",
+    )
+
+    assert op.valid, op.error
+    assert op.inputs[0].type == "str"
+    assert op.inputs[0].media == "text/uri-list"
+    assert op.inputs[0].nullable == (annotation == "Url | None")
+    assert op.outputs[0].type == "str"
+    assert op.outputs[0].media == "text/uri-list"
+
+
 def test_uninstalled_fixture_fails_to_import_in_runtime() -> None:
     """The test fixture genuinely fails to import due to nonexistent dependencies."""
     with pytest.raises(ModuleNotFoundError) as exc_info:

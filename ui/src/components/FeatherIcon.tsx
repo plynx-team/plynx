@@ -49,6 +49,7 @@ export function getPortIconName(
   portType: string,
   media?: string | null,
 ): FeatherIconName {
+  if (media === "text/uri-list") return "external-link";
   if (media) {
     if (media.startsWith("image/")) return "image";
     if (media === "audio/midi" || media === "audio/x-midi") return "sliders";
@@ -78,7 +79,8 @@ export function getPortIconName(
   }
 }
 
-export function getPortIconColor(portType: string): string {
+export function getPortIconColor(portType: string, media?: string | null): string {
+  if (media === "text/uri-list") return "#14b8a6";
   switch (portType) {
     case "str":
       return "#38c172";

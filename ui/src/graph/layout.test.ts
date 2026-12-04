@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { NodeSpec, OpEntry, RunState, Workflow, WorkflowLayout } from "../api/types.gen";
+import { getPortIconColor } from "../components/FeatherIcon";
 import {
   buildGraphElements,
   computeDagrePositions,
@@ -159,6 +160,77 @@ describe("graph layout utilities (Task 6.8)", () => {
     expect(edges[0].target).toBe("echo");
     expect(edges[0].targetHandle).toBe("in:text");
     expect(edges[0].animated).toBe(true);
+  });
+
+  it.each([
+    { type: "str", media: "text/uri-list" },
+    { type: "int", media: null },
+  ] as const)("colors editor and run edges by source port $type ($media)", ({ type, media }) => {
+    const producer = SAMPLE_OPS["standard_io/demo:AskFooOrWoo"];
+    const opsMap = {
+      ...SAMPLE_OPS,
+      [producer.id]: { ...producer, outputs: [{ name: "choice", type, media }] },
+    };
+    const typeColor = getPortIconColor(type, media);
+    const runState: RunState = {
+      id: "run-1",
+      workflow_path: "workflows/sample.yaml",
+      workflow_sha256: "abc",
+      status: "RUNNING",
+      decisions: [],
+      recorded_ports: [
+        { node_id: "pick", port: "choice", direction: "output", status: "produced",
+          value: { kind: "scalar", value: type === "str" ? "https://example.com" : 1 } },
+      ],
+      input_review_mode: "missing",
+      input_sources: {},
+      run_inputs: {},
+      cancel_requested: false,
+      pinned: false,
+      created_at: 100,
+      nodes: {
+        pick: { node_id: "pick", status: "SUCCESS", cache_hit: false, attempt: 1, warnings: [] },
+        echo: { node_id: "echo", status: "PENDING", cache_hit: false, attempt: 1, warnings: [] },
+      },
+      checkpoints: [],
+      stage_gates: {},
+    };
+
+    const [editorEdge] = buildGraphElements(SAMPLE_WORKFLOW, { opsMap }).edges;
+    expect(editorEdge.data).toMatchObject({ portType: type, portMedia: media, typeColor });
+    expect(editorEdge.style).toMatchObject({ stroke: typeColor, strokeWidth: 3, strokeOpacity: 0.75 });
+
+    const [successfulEdge] = buildGraphElements(SAMPLE_WORKFLOW, { opsMap, runState }).edges;
+    expect(successfulEdge.style).toMatchObject({ stroke: typeColor, strokeWidth: 3, strokeOpacity: 0.85 });
+
+    runState.nodes.echo.status = "RUNNING";
+    const [runningEdge] = buildGraphElements(SAMPLE_WORKFLOW, { opsMap, runState }).edges;
+    expect(runningEdge.animated).toBe(true);
+    expect(runningEdge.style).toMatchObject({ stroke: typeColor, strokeWidth: 3.5, strokeOpacity: 0.95 });
+
+    runState.nodes.pick.status = "FAILED";
+    const [failedEdge] = buildGraphElements(SAMPLE_WORKFLOW, { opsMap, runState }).edges;
+    expect(failedEdge.animated).toBe(false);
+    expect(failedEdge.style).toMatchObject({ stroke: "#f44336", strokeWidth: 3.5, strokeOpacity: 0.9 });
+
+    runState.nodes.echo.status = "PENDING";
+    runState.nodes.pick.status = "BLOCKED";
+    const [blockedEdge] = buildGraphElements(SAMPLE_WORKFLOW, { opsMap, runState }).edges;
+    expect(blockedEdge.style).toMatchObject({
+      stroke: typeColor, strokeWidth: 2.5, strokeOpacity: 0.3, strokeDasharray: "6 4",
+    });
+  });
+
+  it("uses the target port color when the source output port is unavailable", () => {
+    const producer = SAMPLE_OPS["standard_io/demo:AskFooOrWoo"];
+    const consumer = SAMPLE_OPS["standard_io/demo:Echo"];
+    const opsMap = {
+      [producer.id]: { ...producer, outputs: [] },
+      [consumer.id]: { ...consumer, inputs: [{ ...consumer.inputs[0], media: "text/uri-list" }] },
+    };
+
+    const [edge] = buildGraphElements(SAMPLE_WORKFLOW, { opsMap }).edges;
+    expect(edge.style?.stroke).toBe(getPortIconColor("str", "text/uri-list"));
   });
 
   it("honors saved sidecar layout positions when provided", () => {
