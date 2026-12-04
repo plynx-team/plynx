@@ -322,8 +322,12 @@ nodes:
                 if p["node_id"] == "read" and p["direction"] == "input" and p["port"] == "path"
             )
             assert artifact["status"] == "consumed"
+            from plynx.cas.blob_store import make_writable
+
             digest = artifact["value"]["sha256"]
-            (tmp_path / ".plynx" / "cache" / "blobs" / digest[:2] / digest).unlink()
+            blob_path = tmp_path / ".plynx" / "cache" / "blobs" / digest[:2] / digest
+            make_writable(blob_path)
+            blob_path.unlink()
             (tmp_path / inputs["read.path"]).unlink()
             retry = await client.post(endpoint, json={**occurrence, "inputs": inputs})
             assert retry.json() == replies[0].json() and retry.status_code == 200

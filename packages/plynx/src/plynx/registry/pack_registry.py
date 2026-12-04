@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import tomllib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -219,6 +220,7 @@ class PackRegistry:
         self._ops: dict[str, OpEntry] = {}
         self._reparsed_files: list[str] = []
         self._discovered_packs: dict[str, Path] = {}
+        self._refresh_lock = threading.Lock()
         self.refresh()
 
     @property
@@ -242,126 +244,133 @@ class PackRegistry:
 
     def list_ops(self) -> list[OpEntry]:
         """Return all registered ``OpEntry`` items in deterministic sorted order."""
-        return [self._ops[key] for key in sorted(self._ops.keys())]
+        ops = self._ops
+        return [ops[key] for key in sorted(ops.keys())]
 
     def refresh(self, force: bool = False) -> None:
         """Scan packs, consult ``registry_cache.json``, and parse modified files."""
-        self._reparsed_files.clear()
-        self._ops.clear()
+        with self._refresh_lock:
+            new_reparsed: list[str] = []
+            new_ops: dict[str, OpEntry] = {}
 
-        cache_data: dict[str, Any] = {}
-        if not force and self.cache_path.is_file():
-            try:
-                loaded = json.loads(self.cache_path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict) and loaded.get("schema") == CACHE_SCHEMA_VERSION:
-                    cache_data = loaded
-            except Exception:
-                cache_data = {}
-
-        raw_files = cache_data.get("files", {})
-        cached_files: dict[str, Any] = raw_files if isinstance(raw_files, dict) else {}
-        cache_dirty = force or not cache_data
-
-        self._discovered_packs = discover_packs(
-            self.workspace_root,
-            custom_pack_dirs=self.pack_dirs,
-        )
-
-        scanned_source_paths: set[str] = set()
-
-        for pack_name, pack_dir in self._discovered_packs.items():
-            src_dir = _find_pack_source_dir(pack_dir, pack_name)
-            for py_path in sorted(src_dir.rglob("*.py")):
-                if py_path.name.startswith((".", "#")) or "__pycache__" in py_path.parts:
-                    continue
-
-                rel_to_src = py_path.relative_to(src_dir)
-                module_parts = list(rel_to_src.with_suffix("").parts)
-                if module_parts == ["__init__"]:
-                    module_name = ""
-                elif module_parts and module_parts[-1] == "__init__":
-                    module_parts.pop()
-                    module_name = ".".join(module_parts)
-                else:
-                    module_name = ".".join(module_parts)
-
+            cache_data: dict[str, Any] = {}
+            if not force and self.cache_path.is_file():
                 try:
-                    rel_source = str(py_path.resolve().relative_to(self.workspace_root)).replace(
-                        "\\", "/"
-                    )
-                except ValueError:
-                    rel_source = str(py_path.resolve()).replace("\\", "/")
+                    loaded = json.loads(self.cache_path.read_text(encoding="utf-8"))
+                    if isinstance(loaded, dict) and loaded.get("schema") == CACHE_SCHEMA_VERSION:
+                        cache_data = loaded
+                except Exception:
+                    cache_data = {}
 
-                scanned_source_paths.add(rel_source)
-                current_mtime = py_path.stat().st_mtime
+            raw_files = cache_data.get("files", {})
+            cached_files: dict[str, Any] = raw_files if isinstance(raw_files, dict) else {}
+            cache_dirty = force or not cache_data
 
-                cached_entry = cached_files.get(rel_source)
-                use_cache = False
-                if (
-                    not force
-                    and cached_entry is not None
-                    and isinstance(cached_entry, dict)
-                    and "mtime" in cached_entry
-                    and abs(cached_entry["mtime"] - current_mtime) < 1e-3
-                ):
+            discovered_packs = discover_packs(
+                self.workspace_root,
+                custom_pack_dirs=self.pack_dirs,
+            )
+
+            scanned_source_paths: set[str] = set()
+
+            for pack_name, pack_dir in discovered_packs.items():
+                src_dir = _find_pack_source_dir(pack_dir, pack_name)
+                for py_path in sorted(src_dir.rglob("*.py")):
+                    if py_path.name.startswith((".", "#")) or "__pycache__" in py_path.parts:
+                        continue
+
+                    rel_to_src = py_path.relative_to(src_dir)
+                    module_parts = list(rel_to_src.with_suffix("").parts)
+                    if module_parts == ["__init__"]:
+                        module_name = ""
+                    elif module_parts and module_parts[-1] == "__init__":
+                        module_parts.pop()
+                        module_name = ".".join(module_parts)
+                    else:
+                        module_name = ".".join(module_parts)
+
                     try:
-                        ops = [
-                            OpEntry.model_validate(op_data)
-                            for op_data in cached_entry.get("ops", [])
-                        ]
-                        use_cache = True
-                    except Exception:
-                        use_cache = False
+                        rel_source = str(
+                            py_path.resolve().relative_to(self.workspace_root)
+                        ).replace("\\", "/")
+                    except ValueError:
+                        rel_source = str(py_path.resolve()).replace("\\", "/")
 
-                if use_cache:
-                    for op in ops:
-                        self._ops[op.id] = op
-                else:
-                    self._reparsed_files.append(rel_source)
-                    ops = extract_ops_from_file(
-                        py_path,
-                        pack=pack_name,
-                        module=module_name,
-                        source_path=rel_source,
-                        workspace_root=self.workspace_root,
-                    )
-                    for op in ops:
-                        self._ops[op.id] = op
-                    cached_files[rel_source] = {
-                        "mtime": current_mtime,
-                        "ops": [op.model_dump() for op in ops],
-                    }
+                    scanned_source_paths.add(rel_source)
+                    current_mtime = py_path.stat().st_mtime
+
+                    cached_entry = cached_files.get(rel_source)
+                    use_cache = False
+                    if (
+                        not force
+                        and cached_entry is not None
+                        and isinstance(cached_entry, dict)
+                        and "mtime" in cached_entry
+                        and abs(cached_entry["mtime"] - current_mtime) < 1e-3
+                    ):
+                        try:
+                            ops = [
+                                OpEntry.model_validate(op_data)
+                                for op_data in cached_entry.get("ops", [])
+                            ]
+                            use_cache = True
+                        except Exception:
+                            use_cache = False
+
+                    if use_cache:
+                        for op in ops:
+                            new_ops[op.id] = op
+                    else:
+                        new_reparsed.append(rel_source)
+                        ops = extract_ops_from_file(
+                            py_path,
+                            pack=pack_name,
+                            module=module_name,
+                            source_path=rel_source,
+                            workspace_root=self.workspace_root,
+                        )
+                        for op in ops:
+                            new_ops[op.id] = op
+                        cached_files[rel_source] = {
+                            "mtime": current_mtime,
+                            "ops": [op.model_dump() for op in ops],
+                        }
+                        cache_dirty = True
+
+            # Prune dead files from cache
+            for cached_rel in list(cached_files.keys()):
+                if cached_rel not in scanned_source_paths and (
+                    not (self.workspace_root / cached_rel).is_file()
+                    and not Path(cached_rel).is_file()
+                ):
+                    del cached_files[cached_rel]
                     cache_dirty = True
 
-        # Prune dead files from cache
-        for cached_rel in list(cached_files.keys()):
-            if cached_rel not in scanned_source_paths and (
-                not (self.workspace_root / cached_rel).is_file() and not Path(cached_rel).is_file()
-            ):
-                del cached_files[cached_rel]
-                cache_dirty = True
+            # Attach workspace agent.models suggestions (if configured in plynx.yaml) to AgentOp model ports
+            ws_cfg = load_workspace_config(self.workspace_root)
+            if ws_cfg.agent_models:
+                model_suggestions = list(ws_cfg.agent_models)
+                for op_id, op_entry in list(new_ops.items()):
+                    if op_entry.agent_role is None:
+                        continue
+                    updated_inputs = [
+                        port.model_copy(update={"suggestions": model_suggestions})
+                        if port.name == "model" and port.type == "str"
+                        else port
+                        for port in op_entry.inputs
+                    ]
+                    new_ops[op_id] = op_entry.model_copy(update={"inputs": updated_inputs})
 
-        # Attach workspace agent.models suggestions (if configured in plynx.yaml) to AgentOp model ports
-        ws_cfg = load_workspace_config(self.workspace_root)
-        if ws_cfg.agent_models:
-            model_suggestions = list(ws_cfg.agent_models)
-            for op_id, op_entry in list(self._ops.items()):
-                if op_entry.agent_role is None:
-                    continue
-                updated_inputs = [
-                    port.model_copy(update={"suggestions": model_suggestions})
-                    if port.name == "model" and port.type == "str"
-                    else port
-                    for port in op_entry.inputs
-                ]
-                self._ops[op_id] = op_entry.model_copy(update={"inputs": updated_inputs})
+            if cache_dirty:
+                manifest = {
+                    "schema": CACHE_SCHEMA_VERSION,
+                    "files": cached_files,
+                }
+                atomic_write_text(self.cache_path, json.dumps(manifest, indent=2) + "\n")
 
-        if cache_dirty:
-            manifest = {
-                "schema": CACHE_SCHEMA_VERSION,
-                "files": cached_files,
-            }
-            atomic_write_text(self.cache_path, json.dumps(manifest, indent=2) + "\n")
+            self._discovered_packs = discovered_packs
+            self._ops = new_ops
+            self._reparsed_files = new_reparsed
 
 
 __all__ = [
