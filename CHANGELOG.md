@@ -4,35 +4,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
-## [Unreleased]
+## [2.1.0] - 2026-12-04
 
 ### Added
-
-- Ordered YAML stage inputs and outputs expose labeled fields and feature results in Stepper and Graph. The stage quickstart demonstrates first-stage launch, later input review and recorded results.
-
-- Stage validators can collect typed repair inputs and retarget featured results. Run history records each applied repair, including automatic repairs and interrupted applications completed on resume.
-- **`AgentOp`, `StageValidatorOp`, & Coding Harness Adapters (`FEAT-AGT-1b`)**:
-  - `AgentTurnsManifest` (`nodes/<node_id>/agent_turns.json`) for 0-token replay across `checkpoint_batch()` restarts, exposed at `GET /runs/{id}/nodes/{node_id}/agent-turns` and rendered in the Web UI **"Agent Turns"** log drawer tab.
-  - `AgentOp` (Choice A inherited `run()` and Choice B explicit `run()` + `self.agent_turn()`) and `StageValidatorOp` in `plynx-sdk`, discovered in `<1ms` by the static AST extractor (`ALLOW_EXTRA_INPUTS = True` by default).
-  - Auto-generated JSON Schema envelope (`workdir/turn_schema.json`), universal `workdir/turn_output.json` file-out contract with stdout fallback, and automatic file output materialization (`MarkdownFile`, `JsonFile`, `TextFile`, `CsvFile`, `Path`).
-  - Modular non-interactive CLI adapters (`claude`, `cursor-agent`, `codex`, `gemini`, `opencode`, `goose`, `aider`, `custom`, and offline `mock`) with `stdin=DEVNULL`, explicit `--resume <session_id>`, `agent_concurrency` semaphore, and 4-level `provider`/`model` resolution (`plynx.yaml` -> `workflow.yaml` -> CLI `--agent-provider`/`--agent-model` -> node input port / `--set`) plus `<datalist>` model suggestions.
-- **Protocol enums**: `AgentTurnStatus`, `GraphEditPolicy`, `ValidatorMode`, and `AgentProvider` (`enum.StrEnum`) in `plynx_sdk.protocol`.
-- **`self.warn()` / `plynx_sdk.warn()`**: non-fatal per-node warnings recorded in `outputs.json` and `result.json` (`warnings`).
-- **Batch checkpoints**: `self.checkpoint_batch([...])` asks several questions (radio, checkbox, or freeform) in one pause. Supported by the REST answer endpoint (`answers`), SSE `node_checkpoint` (`questions`), CLI `--answers` / `--answer node.cp_n.question_id=value`, terminal prompts, and the Stepper / run inspector checkpoint card (**Submit Answers**).
-- **Non-blocking Stepper focus dimming**: During `WAITING_FOR_USER`, waiting stage cards show an amber focus outline while sibling stages dim yet remain interactive (undimming on hover, keyboard focus, or node selection, with reduced-motion support).
-- **Semantic `Url` port type**: `Url` (`Annotated[str, Media("text/uri-list")]`) in `plynx-sdk` and static AST discovery, registering as `str` with `media: "text/uri-list"`, teal `external-link` icon, and safe clickable `http://`/`https://` links (`target="_blank" rel="noopener noreferrer"`) in Stepper outputs and plain-text previews.
-- **Port-type graph edges & connected-edge highlighting**: Graph edges inherit their source port's socket color (with red upstream failure overrides and dashed canceled/blocked edges in Run Inspection); selecting an operation highlights incoming/outgoing edges and dims unrelated edges (with explicit edge selection taking precedence in Editor mode).
+- **Agent operations (`AgentOp`) & CLI coding harness adapters**: Author coding-agent nodes via `AgentOp` (`run()` or `self.agent_turn()` / `self.run_agent()`) with automatic JSON Schema generation, file output materialization (`MarkdownFile`, `JsonFile`, `TextFile`, `CsvFile`, `Path`), `agent_turns.json` zero-token replay across checkpoint restarts (`GET /runs/{id}/nodes/{node_id}/agent-turns` and Web UI **Agent Turns** tab), `agent_concurrency` limits, provider/model precedence (`plynx.yaml` -> `workflow.yaml` -> `--agent-provider`/`--agent-model` -> node port), and non-interactive adapters for `claude`, `cursor-agent`, `codex`, `gemini` (with `agy` fallback), `opencode`, `goose`, `aider`, `custom`, and offline `mock`.
+- **Stage validators & bounded dynamic graph patching**: Attach `StageValidatorOp` validators to `stages.<id>.validator` (`mode: on_failure | on_anomaly | always`, `allow_graph_edits: forbidden | confirm | auto`, `max_injected_nodes` / `--max-injected-nodes`) to inspect stage outcomes, collect typed repair inputs, propose validated round-trip snapshot patches (`graph_patch.json`), and retarget featured results (`retarget_stage_outputs`). Includes `ADDED BY AGENT` provenance badges, recorded repair history, and interactive patch approval/rejection in Stepper and Graph.
+- **Side-effect classification & guardrails**: Added `SideEffect` (`NONE`, `READ`, `WRITE`) metadata on `Op` / `@op`. `plynx validate` warns on unguarded `WRITE` ops without a preceding `require_approval: true` gate, `plynx run-node` blocks `WRITE` ops unless `--allow-side-effects` is passed, `allow_graph_edits: auto` downgrades to `confirm` for `WRITE` splices, and the Web UI displays `write` badges across palette, nodes, and inspector.
+- **Stage-first inputs & featured outputs**: Ordered YAML `stages.<id>.inputs` and `outputs` declarations expose labeled fields and feature results in Stepper and Graph, backed by `GET /workflows/{path}/stage-fields` and `POST /workflows/stage-fields`.
+- **Built-in `standard_io` expansion (13 to 21 ops)**: Added `AgentPrompt`, `AgentText`, `AgentJson`, `AgentBool`, and `StageSupervisor` (`Core / Agents`), `HttpGetJson` and `HttpPostJson` (`Core / Network`), and `AskQuestions` (`Core / Interactive`).
+- **Batch checkpoints & non-fatal warnings**: `self.checkpoint_batch([...])` supports multi-question radio, checkbox, and freeform prompts across REST (`answers`), SSE (`questions`), CLI (`--answers` / `--answer node.cp_n.question_id=value`), terminal prompts, and Web UI checkpoint cards. `self.warn()` / `plynx_sdk.warn()` records non-fatal per-node warnings in `outputs.json` and `result.json`.
+- **Baseline drift detection & execution telemetry**: Added `GET /runs/stats`, `drift_alerts` in `GET /runs`, `plynx runs --stats`, and Web UI drift banners.
+- **Semantic `Url` port type**: Added `Url` (`Annotated[str, Media("text/uri-list")]`) with static AST discovery, teal link icon, and safe clickable `http://`/`https://` links in Stepper outputs and plain-text previews.
+- **Web UI ergonomics**: Added non-blocking Stepper focus dimming for stages awaiting user input, port-type colored graph edges with connected-edge highlighting, and `<datalist>` model suggestions from `plynx.yaml`.
+- **Bundled authoring skill, guide, & showcase workflows**: `plynx init` now installs `.agents/skills/plynx-create-workflow/SKILL.md`. Added [Guide: Setting Up Agentic Workflows](docs/guides/agentic_workflows.md), `examples/custom_packs/language_tools`, and `stage_example.yaml`, `adaptive_doc_review.yaml`, and `maintenance_handoff.yaml` workflows.
+- **Protocol enums**: Added `AgentTurnStatus`, `GraphEditPolicy`, `ValidatorMode`, `AgentProvider`, and `SideEffect` (`enum.StrEnum`) in `plynx_sdk.protocol`.
 
 ### Changed
-- SQLite schema 4 retains ordered checkpoint, stage input and approval decisions. Versions 1 through 3 upgrade in place. Run state includes recorded inputs and artifact availability.
-- Identical launch, checkpoint and gate retries return the original result. Resuming a canceled request issues a new occurrence ID.
-- Interactive runs review declared and required inputs before each stage. Unattended CLI runs and API launches that omit `input_review_mode` use supplied values and defaults. Existing YAML works without stage port declarations. Stage input and approval requests require the open gate's `occurrence_id`.
-- Stepper and Graph share stage actions, results and read-only history. In-progress answers and uploads stay with their request while operators inspect other stages or switch views.
-- `POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer` accepts `{ "answer": str }` or `{ "answers": {...} }`.
+- **SQLite schema v4 & decision history**: Upgrades schemas v1–v3 in place; retains ordered checkpoint, stage input, approval, and repair decisions plus recorded ports and artifact availability in `RunState`.
+- **Idempotent retries & occurrence-scoped gates**: Retrying identical launch, checkpoint, or gate submissions returns the original result; resuming a canceled request issues a new `occurrence_id`, and stage input/approval endpoints require the active `occurrence_id`.
+- **Interactive stage input review**: Interactive CLI and browser runs review declared and required inputs before each stage, while unattended CLI runs and API launches omitting `input_review_mode` use supplied values and defaults. Existing YAML workflows remain compatible without stage port declarations.
+- **Unified Stepper & Graph stage experience**: Stepper and Graph share stage actions, featured results, and read-only history while preserving in-progress drafts and uploads across stage or view switches.
+- **Checkpoint answer & output serving APIs**: `POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer` accepts `{ "answer": str }` or `{ "answers": {...} }`; `GET /runs/{id}/nodes/{node_id}/outputs/{name}` serves files `inline` by default and as `attachment` when `?download=1` is set.
 
 ### Fixed
-- Guarded inline and modal output previewers against binary files, `Directory` outputs, and oversized files (>2 MiB text, >50 MiB media), and updated `GET /runs/{id}/nodes/{node_id}/outputs/{name}` to serve file blobs `inline` by default and as `attachment` when `?download=1` is set.
-- Fixed Left Dock operation card `write` badge overflow by placing the badge under the operation title inside the middle `minmax(0, 1fr)` grid column.
+- Guarded inline and modal output previewers against binary files, `Directory` outputs, and oversized files (>2 MiB text, >50 MiB media).
+- Fixed list column collapse on `/workflows` and `/runs`.
+- Fixed Left Dock operation card `write` badge overflow.
 
 ## [2.0.0] - 2026-11-22
 

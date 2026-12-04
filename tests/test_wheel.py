@@ -102,8 +102,8 @@ def test_declarative_uv_build_bundles_static_and_standard_io_without_staging(
     assert "plynx/builtin_packs/standard_io/src/standard_io/interactive.py" in names
     assert "plynx/builtin_packs/standard_io/src/standard_io/text.py" in names
     assert not any(n.endswith("uv.lock") for n in names), "Wheel must not bundle uv.lock files"
-    assert "Requires-Dist: plynx-sdk<3.0.0,>=2.0.0" in metadata_text or (
-        "Requires-Dist: plynx-sdk>=2.0.0,<3.0.0" in metadata_text
+    assert "Requires-Dist: plynx-sdk<3.0.0,>=2.1.0" in metadata_text or (
+        "Requires-Dist: plynx-sdk>=2.1.0,<3.0.0" in metadata_text
     ), metadata_text
 
 

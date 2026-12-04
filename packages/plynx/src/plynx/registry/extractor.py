@@ -719,7 +719,7 @@ def _extract_class_op(
             or _get_name_or_attr(class_node.bases[0]) not in _SUPPORTED_OP_BASES
         ):
             raise ValueError(
-                "Inheritance from a custom base class is not supported in v2.0.0 "
+                "Inheritance from a custom base class is not supported "
                 "(must inherit directly from Op, AgentOp, or StageValidatorOp)"
             )
 

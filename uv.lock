@@ -225,7 +225,7 @@ sdist = { url = "https://files.pythonhosted.org/packages/0e/72/a3add0e4eec4eb9e2
 
 [[package]]
 name = "language-tools"
-version = "2.0.0"
+version = "2.1.0"
 source = { editable = "examples/custom_packs/language_tools" }
 dependencies = [
     { name = "langdetect" },
@@ -356,7 +356,7 @@ wheels = [
 
 [[package]]
 name = "media-studio"
-version = "2.0.0"
+version = "2.1.0"
 source = { editable = "examples/custom_packs/media_studio" }
 dependencies = [
     { name = "pillow" },
@@ -670,7 +670,7 @@ wheels = [
 
 [[package]]
 name = "pedalboard-studio"
-version = "2.0.0"
+version = "2.1.0"
 source = { editable = "examples/custom_packs/pedalboard_studio" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -792,7 +792,7 @@ wheels = [
 
 [[package]]
 name = "plynx"
-version = "2.0.0"
+version = "2.1.0"
 source = { editable = "packages/plynx" }
 dependencies = [
     { name = "click" },
@@ -817,12 +817,12 @@ requires-dist = [
 
 [[package]]
 name = "plynx-sdk"
-version = "2.0.0"
+version = "2.1.0"
 source = { editable = "packages/plynx-sdk" }
 
 [[package]]
 name = "plynx-workspace"
-version = "2.0.0"
+version = "2.1.0"
 source = { virtual = "." }
 
 [package.dev-dependencies]
@@ -859,7 +859,7 @@ dev = [
 
 [[package]]
 name = "podcast-studio"
-version = "2.0.0"
+version = "2.1.0"
 source = { editable = "examples/custom_packs/podcast_studio" }
 dependencies = [
     { name = "plynx-sdk" },
@@ -1247,7 +1247,7 @@ wheels = [
 
 [[package]]
 name = "standard-io"
-version = "2.0.0"
+version = "2.1.0"
 source = { editable = "builtin_packs/standard_io" }
 dependencies = [
     { name = "plynx-sdk" },

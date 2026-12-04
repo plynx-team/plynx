@@ -1,3 +1,4 @@
+import packageJson from "../../package.json";
 import { Link, useRouter } from "../router/Router";
 import { FeatherIcon } from "./FeatherIcon";
 
@@ -46,7 +47,7 @@ export function Navbar() {
           className="font-mono text-[11px]"
           style={{ color: "var(--text-tertiary)" }}
         >
-          v2.0.0
+          v{packageJson.version}
         </span>
       </div>
     </header>
