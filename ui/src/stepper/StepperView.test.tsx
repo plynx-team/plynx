@@ -408,4 +408,126 @@ describe("StepperView component (Task 6.3)", () => {
     ).toContain("EXTERNAL WRITE");
     expect(screen.queryByTestId("stepper-badge-write-prep")).toBeNull();
   });
+
+  it("hides Preview and skips fetch in Stepper stage outputs for binary, directory, and >2 MiB text files while keeping Download", () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch");
+    const wfDoc: WorkflowDocument = {
+      workflow: {
+        version: 1,
+        name: "Binary Outputs Flow",
+        stages: {
+          s1: {
+            title: "1. Export",
+            require_approval: false,
+            outputs: [
+              { ref: "$exporter.deck", label: "Slides" },
+              { ref: "$exporter.archive", label: "Archive" },
+              { ref: "$exporter.blob", label: "Raw Blob" },
+              { ref: "$exporter.dir", label: "Output Dir" },
+              { ref: "$exporter.big_log", label: "Huge Log" },
+            ],
+          },
+        },
+        nodes: {
+          exporter: { op: "custom/export:ExportAll", stage: "s1" },
+        },
+      },
+    };
+    const run: RunState = {
+      ...mockRunState,
+      status: "SUCCESS",
+      stage_gates: {},
+      workflow_snapshot: wfDoc.workflow,
+      nodes: {
+        exporter: {
+          node_id: "exporter",
+          status: "SUCCESS",
+          cache_hit: false,
+          attempt: 1,
+          warnings: [],
+        },
+      },
+      recorded_ports: [
+        {
+          node_id: "exporter",
+          port: "deck",
+          direction: "output",
+          status: "produced",
+          value: { kind: "file", sha256: "1".repeat(64), filename: "slides.pptx", size_bytes: 1024 },
+        },
+        {
+          node_id: "exporter",
+          port: "archive",
+          direction: "output",
+          status: "produced",
+          value: { kind: "file", sha256: "2".repeat(64), filename: "bundle.zip", size_bytes: 2048 },
+        },
+        {
+          node_id: "exporter",
+          port: "blob",
+          direction: "output",
+          status: "produced",
+          value: {
+            kind: "file",
+            sha256: "3".repeat(64),
+            filename: "payload.dat",
+            media: "application/octet-stream",
+            size_bytes: 512,
+          },
+        },
+        {
+          node_id: "exporter",
+          port: "dir",
+          direction: "output",
+          status: "produced",
+          value: { kind: "directory", tree_sha256: "4".repeat(64), entries: [] },
+        },
+        {
+          node_id: "exporter",
+          port: "big_log",
+          direction: "output",
+          status: "produced",
+          value: {
+            kind: "file",
+            sha256: "5".repeat(64),
+            filename: "huge.log",
+            media: "text/plain",
+            size_bytes: 2 * 1024 * 1024 + 10,
+          },
+        },
+      ],
+    };
+
+    render(
+      <StepperView
+        runState={run}
+        workflowDoc={wfDoc}
+        onPreviewArtifact={vi.fn()}
+      />,
+    );
+
+    const stageEl = screen.getByTestId("stage-card-s1");
+    expect(stageEl).toHaveAttribute("open");
+    const card = within(stageEl);
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    for (const label of ["Slides", "Archive", "Raw Blob", "Output Dir", "Huge Log"]) {
+      expect(card.queryByRole("button", { name: `Preview ${label}` })).toBeNull();
+      const downloadLink = card.getByRole("link", { name: `Download ${label}` });
+      expect(downloadLink.getAttribute("href")).toMatch(/\?download=1$/);
+    }
+
+    expect(card.getByText("slides.pptx")).toBeVisible();
+    expect(card.getByText("bundle.zip")).toBeVisible();
+    expect(card.getByText("huge.log")).toBeVisible();
+    expect(
+      card.getByText("Directory output cannot be previewed inline."),
+    ).toBeVisible();
+    expect(
+      card.getByText("File exceeds 2 MiB preview limit."),
+    ).toBeVisible();
+
+    fetchSpy.mockRestore();
+  });
 });

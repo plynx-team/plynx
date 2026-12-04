@@ -888,11 +888,17 @@ nodes:
                 await asyncio.sleep(0.05)
             assert state["status"] == "SUCCESS", f"Run failed: {state.get('error')}"
 
-            # 4. Blob download with media type
+            # 4. Blob download with media type (inline by default, attachment on ?download=1)
             download_resp = await client.get(f"/runs/{run_id}/nodes/writer/outputs/file")
             assert download_resp.status_code == 200
             assert "text/plain" in download_resp.headers.get("content-type", "")
+            assert download_resp.headers.get("content-disposition", "").startswith("inline")
             assert download_resp.content == file_bytes
+
+            attach_resp = await client.get(f"/runs/{run_id}/nodes/writer/outputs/file?download=1")
+            assert attach_resp.status_code == 200
+            assert attach_resp.headers.get("content-disposition", "").startswith("attachment")
+            assert attach_resp.content == file_bytes
 
             # Test 404 for unknown output
             missing_out = await client.get(f"/runs/{run_id}/nodes/writer/outputs/nonexistent")

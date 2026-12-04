@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - Stepper and Graph share stage actions, results and read-only history. In-progress answers and uploads stay with their request while operators inspect other stages or switch views.
 - `POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer` accepts `{ "answer": str }` or `{ "answers": {...} }`.
 
+### Fixed
+- Guarded inline and modal output previewers against binary files, `Directory` outputs, and oversized files (>2 MiB text, >50 MiB media), and updated `GET /runs/{id}/nodes/{node_id}/outputs/{name}` to serve file blobs `inline` by default and as `attachment` when `?download=1` is set.
+
 ## [2.0.0] - 2026-11-22
 
 Complete ground-up rewrite as a local-first, code-first workflow engine. Legacy PLynx v1 (`v1.12.1`) is preserved on the `legacy/v1` branch.

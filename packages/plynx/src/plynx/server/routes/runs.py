@@ -799,6 +799,7 @@ async def get_node_output(
     node_id: str,
     name: str,
     state: ServerStateDep,
+    download: bool = Query(default=False),
 ) -> Any:
     """Download or fetch an output artifact from a node."""
     if not RUNTIME_NODE_ID_PATTERN.match(node_id):
@@ -863,7 +864,12 @@ async def get_node_output(
             )
         media_type = output_val.media or "application/octet-stream"
         filename = output_val.filename or f"{name}.bin"
-        return FileResponse(blob_path, media_type=media_type, filename=filename)
+        return FileResponse(
+            blob_path,
+            media_type=media_type,
+            filename=filename,
+            content_disposition_type="attachment" if download else "inline",
+        )
 
     return JSONResponse(content=output_val.to_dict())
 

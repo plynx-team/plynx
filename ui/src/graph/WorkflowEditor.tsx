@@ -985,8 +985,15 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
   const handlePreviewNodeOutput = useCallback(
     (nodeId: string, output: OutputPortSpec) => {
       if (!selectedRun) return;
+      const recorded = selectedRun.recorded_ports?.find(
+        (p) =>
+          p.node_id === nodeId &&
+          p.direction === "output" &&
+          p.port === output.name &&
+          p.status === "produced",
+      );
       setPreviewTarget(
-        buildOutputPreviewTarget(selectedRun.id, nodeId, output),
+        buildOutputPreviewTarget(selectedRun.id, nodeId, output, recorded),
       );
     },
     [selectedRun],

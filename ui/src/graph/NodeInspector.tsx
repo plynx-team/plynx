@@ -4,6 +4,7 @@ import type {
   NodeSpec,
   OpEntry,
   OutputPortSpec,
+  RecordedPort,
   RunState,
   StageValidatorSpec,
   Workflow,
@@ -14,6 +15,8 @@ import {
   getPortIconName,
 } from "../components/FeatherIcon";
 import {
+  MAX_TEXT_PREVIEW_BYTES,
+  canPreviewArtifact,
   detectPreviewKind,
   unwrapScalarOutput,
 } from "../previewers/ArtifactPreviewDialog";
@@ -47,6 +50,8 @@ export interface ArtifactPreviewTarget {
   url: string;
   filename?: string;
   mediaType?: string;
+  sizeBytes?: number;
+  outputKind?: string;
 }
 
 export type OperationTab = "Inputs" | "Outputs";
@@ -102,24 +107,43 @@ export function buildOutputPreviewTarget(
   runId: string,
   nodeId: string,
   output: OutputPortSpec,
+  recorded?: RecordedPort,
 ): ArtifactPreviewTarget {
   const url = `/api/v1/runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(
     nodeId,
   )}/outputs/${encodeURIComponent(output.name)}`;
-  if (output.type === "file") {
-    return {
-      title: `${nodeId}.${output.name}`,
-      url,
-      mediaType: output.media ?? undefined,
-      filename: `${nodeId}-${output.name}`,
-    };
-  }
-  return {
-    title: `${nodeId}.${output.name}`,
-    url,
-    mediaType: "application/json",
-    filename: `${nodeId}-${output.name}.json`,
-  };
+  const manifest =
+    recorded?.value && typeof recorded.value === "object"
+      ? (recorded.value as Record<string, unknown>)
+      : undefined;
+  const outputKind =
+    typeof manifest?.kind === "string" ? manifest.kind : undefined;
+  const manifestMedia =
+    typeof manifest?.media === "string" ? manifest.media : undefined;
+  const manifestFilename =
+    typeof manifest?.filename === "string" ? manifest.filename : undefined;
+  const sizeBytes =
+    typeof manifest?.size_bytes === "number"
+      ? manifest.size_bytes
+      : undefined;
+
+  const target: ArtifactPreviewTarget =
+    output.type === "file" || outputKind === "file"
+      ? {
+          title: `${nodeId}.${output.name}`,
+          url,
+          mediaType: manifestMedia ?? output.media ?? undefined,
+          filename: manifestFilename ?? `${nodeId}-${output.name}`,
+        }
+      : {
+          title: `${nodeId}.${output.name}`,
+          url,
+          mediaType: manifestMedia ?? "application/json",
+          filename: manifestFilename ?? `${nodeId}-${output.name}.json`,
+        };
+  if (sizeBytes !== undefined) target.sizeBytes = sizeBytes;
+  if (outputKind !== undefined) target.outputKind = outputKind;
+  return target;
 }
 
 function InlineOutputPreview({ target }: { target: ArtifactPreviewTarget }) {
@@ -140,32 +164,56 @@ function InlineOutputPreview({ target }: { target: ArtifactPreviewTarget }) {
       return;
     }
 
+    const controller = new AbortController();
     let active = true;
     setLoading(true);
     setError(null);
 
-    fetch(target.url)
+    fetch(target.url, { signal: controller.signal })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const rawLength = res.headers?.get?.("Content-Length");
+        const parsedLength =
+          rawLength !== null && rawLength !== undefined && rawLength !== ""
+            ? Number(rawLength)
+            : NaN;
+        if (Number.isFinite(parsedLength) && parsedLength > MAX_TEXT_PREVIEW_BYTES) {
+          controller.abort();
+          if (active) {
+            setError("File exceeds 2 MiB preview limit.");
+            setLoading(false);
+          }
+          return null;
+        }
+        const contentType = res.headers?.get?.("Content-Type");
+        if (detectPreviewKind(contentType || target.mediaType, target.filename) === "binary") {
+          controller.abort();
+          if (active) {
+            setError("Binary file cannot be previewed.");
+            setLoading(false);
+          }
+          return null;
+        }
         return res.text();
       })
       .then((text) => {
+        if (text === null) return;
         if (active) {
           setContent(text);
           setLoading(false);
         }
       })
       .catch((err: unknown) => {
-        if (active) {
-          setError(err instanceof Error ? err.message : String(err));
-          setLoading(false);
-        }
+        if (!active || controller.signal.aborted) return;
+        setError(err instanceof Error ? err.message : String(err));
+        setLoading(false);
       });
 
     return () => {
       active = false;
+      controller.abort();
     };
-  }, [target.url, isDirectUrl]);
+  }, [target.url, target.mediaType, target.filename, isDirectUrl]);
 
   if (loading) {
     return (
@@ -1485,11 +1533,27 @@ export function NodeInspector({
             ) : (
               ports.outputs.map((out) => {
                 const recorded = records?.find(p => p.direction === "output" && p.port === out.name);
-                const canPreview = records ? recorded?.status === "produced" : Boolean(runState) && nodeRunState?.status === "SUCCESS";
+                const recordedMeta =
+                  recorded ??
+                  runState?.recorded_ports?.find(
+                    (p) =>
+                      p.node_id === nodeId &&
+                      p.direction === "output" &&
+                      p.port === out.name &&
+                      p.status === "produced",
+                  );
+                const isProduced = records ? recorded?.status === "produced" : Boolean(runState) && nodeRunState?.status === "SUCCESS";
                 const target =
-                  canPreview && runState
-                    ? buildOutputPreviewTarget(runState.id, nodeId, out)
+                  isProduced && runState
+                    ? buildOutputPreviewTarget(runState.id, nodeId, out, recordedMeta)
                     : null;
+                const previewGuard = canPreviewArtifact({
+                  outputType: out.type,
+                  kind: target?.outputKind,
+                  mediaType: target?.mediaType,
+                  filename: target?.filename,
+                  sizeBytes: target?.sizeBytes,
+                });
 
                 return (
                   <div
@@ -1525,18 +1589,30 @@ export function NodeInspector({
 
                       <div className="OutputValueCell">
                         {target ? (
-                          <button
-                            type="button"
-                            data-testid={`inspector-preview-output-${out.name}`}
-                            className="OutputItemPreview"
-                            onClick={event => {
-                              event.currentTarget.focus();
-                              onPreviewArtifact?.(target);
-                            }}
-                          >
-                            <FeatherIcon name="maximize-2" size={11} />
-                            <span>Preview</span>
-                          </button>
+                          previewGuard.previewable ? (
+                            <button
+                              type="button"
+                              data-testid={`inspector-preview-output-${out.name}`}
+                              className="OutputItemPreview"
+                              onClick={event => {
+                                event.currentTarget.focus();
+                                onPreviewArtifact?.(target);
+                              }}
+                            >
+                              <FeatherIcon name="maximize-2" size={11} />
+                              <span>Preview</span>
+                            </button>
+                          ) : (
+                            <a
+                              data-testid={`inspector-download-output-${out.name}`}
+                              href={`${target.url}?download=1`}
+                              download={target.filename}
+                              className="OutputItemPreview"
+                            >
+                              <FeatherIcon name="download" size={11} />
+                              <span>Download</span>
+                            </a>
+                          )
                         ) : (
                           <span
                             className="text-[11px]"
@@ -1550,7 +1626,19 @@ export function NodeInspector({
                       </div>
                     </div>
 
-                    {target && <InlineOutputPreview target={target} />}
+                    {target &&
+                      (previewGuard.previewable ? (
+                        <InlineOutputPreview target={target} />
+                      ) : (
+                        previewGuard.reason && (
+                          <p
+                            className="mt-1 text-[11px]"
+                            style={{ color: "var(--text-tertiary)" }}
+                          >
+                            {previewGuard.reason}
+                          </p>
+                        )
+                      ))}
                   </div>
                 );
               })

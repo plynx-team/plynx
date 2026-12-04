@@ -429,4 +429,107 @@ describe("GraphView component (Task 6.8)", () => {
       "ask",
     );
   });
+
+  it("hides WorkflowNode output preview eye button for binary, directory, and oversized outputs", () => {
+    const opsWithMixedOutputs = [
+      ...MOCK_OPS,
+      {
+        id: "demo/export:MixedOut",
+        pack: "demo",
+        module: "export",
+        name: "MixedOut",
+        kind: "class" as const,
+        title: "Mixed Outputs",
+        category: "Demo",
+        cacheable: true,
+        side_effects: "none" as const,
+        description: "",
+        inputs: [],
+        outputs: [
+          { name: "ok_text", type: "file" as const, media: "text/plain" },
+          { name: "deck", type: "file" as const, media: null },
+          { name: "dir_out", type: "directory" as const, media: null },
+          { name: "big_log", type: "file" as const, media: "text/plain" },
+        ],
+        allow_extra_inputs: false,
+        source: "export.py",
+        valid: true,
+        error: null,
+      },
+    ];
+    const wfDoc = {
+      workflow: {
+        version: 1 as const,
+        name: "mixed_eye_test",
+        nodes: {
+          exporter: { op: "demo/export:MixedOut", stage: "main", inputs: {} },
+        },
+      },
+    };
+    const runState = {
+      ...MOCK_RUN_STATE,
+      status: "SUCCESS" as const,
+      workflow_snapshot: wfDoc.workflow,
+      nodes: {
+        exporter: {
+          node_id: "exporter",
+          status: "SUCCESS" as const,
+          cache_hit: false,
+          attempt: 1,
+          warnings: [],
+        },
+      },
+      recorded_ports: [
+        {
+          node_id: "exporter",
+          port: "ok_text",
+          direction: "output" as const,
+          status: "produced" as const,
+          value: { kind: "file", sha256: "1".repeat(64), filename: "notes.txt", media: "text/plain", size_bytes: 64 },
+        },
+        {
+          node_id: "exporter",
+          port: "deck",
+          direction: "output" as const,
+          status: "produced" as const,
+          value: { kind: "file", sha256: "2".repeat(64), filename: "slides.pptx", size_bytes: 4096 },
+        },
+        {
+          node_id: "exporter",
+          port: "dir_out",
+          direction: "output" as const,
+          status: "produced" as const,
+          value: { kind: "directory", tree_sha256: "3".repeat(64), entries: [] },
+        },
+        {
+          node_id: "exporter",
+          port: "big_log",
+          direction: "output" as const,
+          status: "produced" as const,
+          value: {
+            kind: "file",
+            sha256: "4".repeat(64),
+            filename: "huge.log",
+            media: "text/plain",
+            size_bytes: 2 * 1024 * 1024 + 1,
+          },
+        },
+      ],
+    };
+
+    render(
+      <GraphView
+        workflowDoc={wfDoc}
+        runState={runState}
+        ops={opsWithMixedOutputs}
+        onPreviewOutput={vi.fn()}
+        readOnly={true}
+      />,
+    );
+
+    expect(screen.getByTestId("node-output-preview-exporter-ok_text")).toBeInTheDocument();
+    expect(screen.queryByTestId("node-output-preview-exporter-deck")).toBeNull();
+    expect(screen.queryByTestId("node-output-preview-exporter-dir_out")).toBeNull();
+    expect(screen.queryByTestId("node-output-preview-exporter-big_log")).toBeNull();
+  });
 });
