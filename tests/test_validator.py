@@ -728,3 +728,137 @@ def test_validator_side_effects_write_checks() -> None:
         i.severity == "warning" and i.node_id == "send" and "'draft_msg'" in i.message
         for i in stale_issues
     )
+
+
+def test_path_like_str_output_warning_and_exclusions() -> None:
+    """Custom ops with raw str path-like output names emit non-blocking warnings; Url and standard_io do not."""
+    reg = FakeRegistry(
+        ops=[
+            OpEntry(
+                id="custom_pack/io:ExportBad",
+                pack="custom_pack",
+                module="io",
+                name="ExportBad",
+                kind="class",
+                title="Export Bad",
+                inputs=[],
+                outputs=[
+                    OutputPortSpec(name="output_path", type="str", media=None),
+                    OutputPortSpec(name="report_filepath", type="str", media=None),
+                    OutputPortSpec(name="bundle_dir", type="str", media=None),
+                    OutputPortSpec(name="link_path", type="str", media="text/uri-list"),
+                    OutputPortSpec(name="typed_file", type="file", media="text/plain"),
+                    OutputPortSpec(name="summary", type="str", media=None),
+                ],
+                source="custom_pack/io.py",
+            ),
+            OpEntry(
+                id="standard_io/demo:BuiltinPathStr",
+                pack="standard_io",
+                module="demo",
+                name="BuiltinPathStr",
+                kind="class",
+                title="Builtin Path Str",
+                inputs=[],
+                outputs=[OutputPortSpec(name="output_path", type="str", media=None)],
+                source="builtin_packs/standard_io/src/standard_io/demo.py",
+            ),
+        ]
+    )
+
+    wf = Workflow.model_validate(
+        {
+            "version": 1,
+            "nodes": {
+                "bad": {"op": "custom_pack/io:ExportBad"},
+                "builtin": {"op": "standard_io/demo:BuiltinPathStr"},
+            },
+        }
+    )
+
+    issues = validate_workflow(wf, reg)
+    assert not any(i.severity == "error" for i in issues)
+    warning_msgs = [i.message for i in issues if i.severity == "warning"]
+    assert len(warning_msgs) == 3
+    assert all(i.node_id == "bad" for i in issues if i.severity == "warning")
+    assert any("'output_path'" in m for m in warning_msgs)
+    assert any("'report_filepath'" in m for m in warning_msgs)
+    assert any("'bundle_dir'" in m for m in warning_msgs)
+    assert not any("link_path" in m or "BuiltinPathStr" in m for m in warning_msgs)
+
+
+@pytest.mark.parametrize(
+    "raw_desc",
+    [
+        "",
+        "Add your description here",
+        "Add your description here.",
+        "TODO",
+        "Line one\\nLine two",
+        "x" * 141,
+    ],
+)
+def test_custom_pack_description_hygiene_warnings(tmp_path: Path, raw_desc: str) -> None:
+    """Custom packs with missing, placeholder, multiline, or >140-char descriptions emit warnings."""
+    pack_dir = tmp_path / "hygiene_pack"
+    pack_dir.mkdir(parents=True)
+    (pack_dir / "uv.lock").write_text("", encoding="utf-8")
+    toml_body = '[project]\nname = "hygiene_pack"\nversion = "0.1.0"\n'
+    if raw_desc:
+        if "\\n" in raw_desc:
+            toml_body += 'description = """Line one\nLine two"""\n'
+        else:
+            toml_body += f'description = "{raw_desc}"\n'
+    (pack_dir / "pyproject.toml").write_text(toml_body, encoding="utf-8")
+
+    reg = FakeRegistry(
+        ops=[
+            OpEntry(
+                id="hygiene_pack/op:Work",
+                pack="hygiene_pack",
+                module="op",
+                name="Work",
+                kind="class",
+                title="Work",
+                inputs=[],
+                outputs=[],
+                source="hygiene_pack/op.py",
+            )
+        ],
+        discovered_packs={"hygiene_pack": pack_dir},
+    )
+    wf = Workflow.model_validate({"version": 1, "nodes": {"w": {"op": "hygiene_pack/op:Work"}}})
+    issues = validate_workflow(wf, reg)
+    assert not any(i.severity == "error" for i in issues)
+    assert len(issues) == 1
+    assert issues[0].severity == "warning"
+    assert "Pack 'hygiene_pack'" in issues[0].message
+
+
+def test_builtin_and_example_custom_packs_emit_zero_hygiene_or_port_warnings() -> None:
+    """All shipped builtin_packs/ and examples/custom_packs/ pass pack & port hygiene with 0 warnings."""
+    from plynx.registry import PackRegistry
+
+    reg = PackRegistry(ROOT, pack_dirs=[ROOT / "examples" / "custom_packs"])
+    sample_nodes: dict[str, dict[str, str]] = {}
+    seen_packs: set[str] = set()
+    for op in sorted(reg.list_ops(), key=lambda o: o.id):
+        if op.pack in seen_packs or op.side_effects.value == "write":
+            continue
+        seen_packs.add(op.pack)
+        nid = f"node_{op.pack}"
+        sample_nodes[nid] = {"op": op.id}
+
+    assert seen_packs >= {
+        "standard_io",
+        "language_tools",
+        "media_studio",
+        "pedalboard_studio",
+        "podcast_studio",
+    }
+    wf = Workflow.model_validate({"version": 1, "nodes": sample_nodes})
+    issues = validate_workflow(wf, reg)
+    hygiene_or_port_warnings = [
+        i for i in issues if "pyproject.toml" in i.message or "raw 'str' path" in i.message
+    ]
+    assert hygiene_or_port_warnings == []

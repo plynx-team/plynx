@@ -65,7 +65,8 @@ Validate, run, and inspect:
 plynx validate workflows/hello.yaml
 plynx run --answer pick.cp_0=Hello workflows/hello.yaml
 plynx runs
-plynx ops
+plynx ops --packs
+plynx agent-guide --section workflow
 plynx ui
 ```
 

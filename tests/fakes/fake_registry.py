@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from plynx.api_models import InputPortSpec, OpEntry, OutputPortSpec
+from plynx.registry import PackSummary, read_raw_pack_description
 
 
 def default_fake_ops() -> list[OpEntry]:
@@ -560,6 +561,13 @@ class FakeRegistry:
     def list_ops(self) -> list[OpEntry]:
         """Return all registered ``OpEntry`` items sorted by ``id``."""
         return [self._ops[key] for key in sorted(self._ops.keys())]
+
+    def list_packs(self) -> list[PackSummary]:
+        """Return summaries of packs present in ``discovered_packs`` or registered ops."""
+        descriptions = {
+            name: read_raw_pack_description(path) for name, path in self.discovered_packs.items()
+        }
+        return PackSummary.from_registry(self._ops.values(), descriptions)
 
 
 __all__ = [

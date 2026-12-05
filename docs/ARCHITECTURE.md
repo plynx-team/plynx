@@ -32,13 +32,15 @@ packages/
   plynx/                  engine, CLI, server
     pyproject.toml
     src/plynx/
-      cli/                click commands: run, validate, resume, run-node, runs, ops, clean, ui, init
+      cli/                click commands: run, validate, resume, run-node, runs, ops, clean, ui, init, agent-guide; update_check.py
+      skills/             bundled thin agent shims (plynx-create-workflow, plynx-run-workflow)
       workflow/           workflow.yaml models (pydantic), loader, writer, validator, snapshot mutation guardrails (mutation.py)
       registry/           static AST extraction, registry cache, workspace discovery
       engine/             scheduler, executor, runner, procgroup
       store/              SQLite access, run directories, event log, baseline drift & stats telemetry (telemetry.py)
       cas/                blob store, hashing, cache key, GC
       server/             FastAPI app, routes (ops, runs, workflows), state, REST, SSE
+      _files.py           stdlib-only atomic file writes shared by the store and notifier
       config.py           plynx.yaml workspace config loader
       api_models.py       pydantic models for REST/SSE (source of TypeScript types)
       static/             built UI (generated, gitignored)
@@ -68,13 +70,15 @@ plynx.yaml                optional config
 workflows/**/*.yaml       workflows
 workflows/.<name>.layout.json   Graph coordinates (sidecar, UI-owned)
 custom_packs/                   user packs (searched after the packs shipped inside the plynx wheel)
+.agents/skills/                 workspace skills refreshed by plynx init (plynx-create-workflow, plynx-run-workflow; mirrored to .claude/skills/ when .claude/ or CLAUDE.md exists)
 .env                      secrets (gitignored)
 .plynx/                   runtime state (gitignored)
   plynx.db                SQLite
   runs/<run_id>/          run directories
   cache/blobs/ab/ab12...  content-addressed blobs
   envs/<pack>-<hash>/     uv virtual environments
-  registry_cache.json
+  registry_cache.json       AST cache scoped to the installed PLynx version
+  update_check.json       24h-cached PyPI release check
 ```
 
 ## Stack
@@ -164,6 +168,7 @@ One process owns a run at a time (`RUNS.owner_pid`). Other processes (browser, s
 - **Stage declarations.** Workflow YAML owns ordered input and output declarations and their labels. Registry metadata supplies port types and defaults. Declarations are presentation metadata outside the graph and cache key. The run snapshot preserves the declarations used for inspection.
 - **Stage input review:** The registry-backed stage descriptor drives the launch form, terminal prompt and waiting gate. SQLite stores the run review mode, effective input sources and gate occurrence ID. A conditional transaction accepts the values and resolves the matching open gate before dispatch.
 - **Decision history.** SQLite orders occurrences across parallel nodes and both gate kinds. The store commits each answer with its resolution. Graph and Stepper use SSE to refresh the selected run. They share stage content for actions, recorded ports, activity and history. The run inspector keeps form drafts in memory by request occurrence across stage and view changes. The store upgrades older v2 databases in place and reconstructs partial history from surviving checkpoint and gate rows. Recorded inputs and results come from execution manifests, including cache hits.
+- **CLI resume decisions.** The CLI captures the open occurrence. After acquiring ownership and validating the snapshot, the scheduler resolves the matching gate or patch checkpoint. Partial input submissions and their sources are stored in SQLite and the run manifest.
 - **Stage gates:** `require_approval: true` pauses the run after all nodes of the stage reach `SUCCESS`, before any node of a later stage starts.
 - **Stage validators & bounded dynamic snapshot reload:** `stages.<id>.validator` schedules a reserved stage-end node `__stage_validator__<id>`. On 100% CAS cache hit (no warnings) or when `ValidatorMode` (`on_anomaly`, `on_failure`) is not triggered, the validator skips in 0ms without spawning a subprocess. When triggered (including intercepting a stage `FAILED` node before downstream stages block), the engine writes `stage_context.json` and runs the validator. Proposed `graph_patch.json` splices—as well as outer-agent edits to `.plynx/runs/<run_id>/workflow.snapshot.yaml` before `plynx resume`—are validated after worker quiescence against 4 guardrails (`plynx validate`, `PENDING`-only / immutable `SUCCESS` nodes, Lineage Preservation `U -> [New Subgraph] -> V`, and cumulative `max_injected_nodes`), written only to `workflow.snapshot.yaml` (never modifying `workflows/<name>.yaml` or layout sidecars), and dynamically reloaded into `TopologicalSorter`.
 - **Patch recovery.** A run-local journal holds the validated snapshot until SQLite commits the applied-change receipt and node states. Resume reconciles the journal before dispatch. A validator starts its next repair at fresh turn and checkpoint indices.

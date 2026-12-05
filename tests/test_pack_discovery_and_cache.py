@@ -231,3 +231,48 @@ def test_refresh_keeps_ops_visible_during_concurrent_reads(
         worker.join(timeout=5.0)
     assert not worker.is_alive()
     assert reg.get("test_pack/op_a:OpA") is not None
+
+
+def test_pack_descriptions_list_packs_and_version_cache_refresh(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PackRegistry parses [project].description, exposes list_packs(), and invalidates cache on version bump."""
+    import json
+
+    import plynx
+    import plynx.registry.pack_registry as pack_registry_mod
+
+    pack_dir = tmp_path / "custom_packs" / "test_pack"
+    _create_mock_pack(pack_dir, "test_pack", ops={"op_a": OP_A_CODE, "op_b": OP_B_CODE})
+    (pack_dir / "pyproject.toml").write_text(
+        '[project]\nname = "test_pack"\nversion = "0.1.0"\n'
+        'description = "  Synthetic pack with OpA and OpB.  "\n',
+        encoding="utf-8",
+    )
+
+    reg = PackRegistry(workspace_root=tmp_path)
+    assert reg.pack_descriptions["test_pack"] == "Synthetic pack with OpA and OpB."
+
+    by_pack = {p.pack: p for p in reg.list_packs()}
+    assert "standard_io" in by_pack
+    assert "test_pack" in by_pack
+    tp = by_pack["test_pack"]
+    assert tp.op_count == 2
+    assert tp.ops == ["OpA", "OpB"]
+    assert tp.categories == ["Uncategorized"]
+    assert tp.description == "Synthetic pack with OpA and OpB."
+
+    cache_file = tmp_path / ".plynx" / "registry_cache.json"
+    cached_json = json.loads(cache_file.read_text(encoding="utf-8"))
+    assert cached_json["plynx_version"] == plynx.__version__
+
+    # Second refresh without version change -> 0 files reparsed
+    reg.refresh()
+    assert reg.reparsed_count == 0
+
+    # Simulate plynx upgrade -> cache invalidates and reparses automatically
+    monkeypatch.setattr(pack_registry_mod, "__version__", "99.0.0")
+    reg.refresh()
+    assert reg.reparsed_count >= 2
+    updated_json = json.loads(cache_file.read_text(encoding="utf-8"))
+    assert updated_json["plynx_version"] == "99.0.0"

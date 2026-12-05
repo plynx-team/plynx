@@ -94,6 +94,7 @@ def test_declarative_uv_build_bundles_static_and_standard_io_without_staging(
     assert any(n.startswith("plynx/static/assets/") for n in names)
     assert "plynx/AGENT_GUIDE.md" in names
     assert "plynx/skills/plynx-create-workflow/SKILL.md" in names
+    assert "plynx/skills/plynx-run-workflow/SKILL.md" in names
     assert "plynx/builtin_packs/standard_io/pyproject.toml" in names
     assert "plynx/builtin_packs/standard_io/src/standard_io/__init__.py" in names
     assert "plynx/builtin_packs/standard_io/src/standard_io/agent.py" in names
@@ -110,6 +111,9 @@ def test_declarative_uv_build_bundles_static_and_standard_io_without_staging(
 def test_build_script_creates_wheels_with_static_and_builtin_packs(tmp_path: Path) -> None:
     """scripts/build.py builds plynx-sdk and plynx wheels containing static/ and standard_io."""
     out_dir = tmp_path / "dist"
+    out_dir.mkdir()
+    old_wheel = out_dir / "plynx-2.0.0-py3-none-any.whl"
+    old_wheel.write_bytes(b"previous release")
     cmd = [
         sys.executable,
         str(BUILD_SCRIPT),
@@ -121,7 +125,8 @@ def test_build_script_creates_wheels_with_static_and_builtin_packs(tmp_path: Pat
     assert res.returncode == 0, f"stdout={res.stdout}\nstderr={res.stderr}"
 
     sdk_wheels = list(out_dir.glob("plynx_sdk-*.whl"))
-    plynx_wheels = list(out_dir.glob("plynx-*.whl"))
+    assert old_wheel.read_bytes() == b"previous release"
+    plynx_wheels = [w for w in out_dir.glob("plynx-*.whl") if w != old_wheel]
     assert len(sdk_wheels) == 1, f"Expected 1 sdk wheel, found {sdk_wheels}"
     assert len(plynx_wheels) == 1, f"Expected 1 plynx wheel, found {plynx_wheels}"
 
@@ -132,6 +137,7 @@ def test_build_script_creates_wheels_with_static_and_builtin_packs(tmp_path: Pat
     assert any(n.startswith("plynx/static/assets/") for n in names)
     assert "plynx/AGENT_GUIDE.md" in names
     assert "plynx/skills/plynx-create-workflow/SKILL.md" in names
+    assert "plynx/skills/plynx-run-workflow/SKILL.md" in names
     assert "plynx/builtin_packs/standard_io/pyproject.toml" in names
     assert "plynx/builtin_packs/standard_io/src/standard_io/__init__.py" in names
     assert "plynx/builtin_packs/standard_io/src/standard_io/agent.py" in names
@@ -207,11 +213,12 @@ def test_installed_wheel_validates_and_runs_standard_io_workflow_isolated(
         check=False,
     )
     assert init_res.returncode == 0, f"stdout={init_res.stdout}\nstderr={init_res.stderr}"
-    skill = Path("skills") / "plynx-create-workflow" / "SKILL.md"
-    source_skill = ROOT / "packages" / "plynx" / "src" / "plynx" / skill
-    assert (workspace / ".agents" / skill).read_text(encoding="utf-8") == source_skill.read_text(
-        encoding="utf-8"
-    )
+    for skill_name in ("plynx-create-workflow", "plynx-run-workflow"):
+        skill = Path("skills") / skill_name / "SKILL.md"
+        source_skill = ROOT / "packages" / "plynx" / "src" / "plynx" / skill
+        assert (workspace / ".agents" / skill).read_text(encoding="utf-8") == (
+            source_skill.read_text(encoding="utf-8")
+        )
 
     guide_res = subprocess.run(
         [str(venv_plynx), "agent-guide"],
@@ -224,6 +231,21 @@ def test_installed_wheel_validates_and_runs_standard_io_workflow_isolated(
     )
     assert guide_res.returncode == 0, guide_res.stderr
     assert guide_res.stdout == (ROOT / "docs" / "AGENT_GUIDE.md").read_text(encoding="utf-8")
+
+    for section in ("workflow", "pack", "run"):
+        scoped = subprocess.run(
+            [str(venv_plynx), "agent-guide", "--section", section],
+            cwd=workspace,
+            env={**clean_env, "PYTHONIOENCODING": "utf-8"},
+            capture_output=True,
+            encoding="utf-8",
+            check=True,
+        )
+        assert [line for line in scoped.stdout.splitlines() if line.startswith("## ")] == [
+            f"## {section.title()}"
+        ]
+        assert "<!--" not in scoped.stdout and "-->" not in scoped.stdout
+        assert scoped.stderr == ""
 
     workflow_file = workspace / "workflows" / "wheel_smoke.yaml"
     workflow_file.write_text(

@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
+## [Unreleased]
+
+### Added
+- **2-skill split (`plynx-create-workflow` & `plynx-run-workflow`) and Claude Code mirroring**: `plynx init` now installs and refreshes both bundled thin shims in `.agents/skills/` (leaving custom user skills untouched) and mirrors them to `.claude/skills/` when `.claude/` or `CLAUDE.md` is present.
+- **Section-scoped `plynx agent-guide`**: Added `--section <workflow|pack|run>` and updated `AGENT_GUIDE.md` with direct CAS output rules, `[project].description` hygiene, non-interactive `resume` gate workflows, and `[DRIFT]` graduation guidance.
+- **Progressive operation discovery (`plynx ops`)**: Added `--packs`, `--pack <name>`, and positional `[OP_IDS...]` (matching `<pack>/<module>:<Name>` or unique bare `<Name>`), plus 1-line docstring summaries in plain table output.
+- **Non-interactive `plynx resume` flags**: Added `--set`, `--input`, `--approve-stage`, `--approve-patch`, and `--reject-patch` to supply deferred stage inputs and resolve stage approval or validator patch gates without interactive prompts.
+- **Static `plynx validate` lint warnings**: Added non-blocking warnings for raw `str` path-like output ports on custom ops and missing, placeholder, multi-line, or overly long `[project].description` metadata in custom packs.
+- **Offline-safe cached PyPI update notifier**: Added `.plynx/update_check.json` (24h TTL, detached 1.5s PyPI refresh, `NO_UPDATE_NOTIFIER` / `CI` opt-out) with strictly scoped notices on `plynx agent-guide` (`stdout`) and interactive TTY human commands (`stderr`).
+
+### Changed
+- `plynx runs --json` emits a run list with drift alerts, including in an empty workspace.
+- Resume validates input overrides, records partial values and their sources, and checks ownership and the workflow snapshot before accepting an approval.
+- **Compact `stage_context.json` & versioned registry cache**: `stage_context.json` now includes pack summaries (`packs`) and compact `registered_ops` schemas; `.plynx/registry_cache.json` records `plynx_version` (schema v7) so cached AST metadata refreshes automatically on upgrades.
+
 ## [2.1.0] - 2026-12-04
 
 ### Added

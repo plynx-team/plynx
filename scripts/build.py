@@ -8,6 +8,7 @@ import subprocess
 import sys
 import zipfile
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent.parent
 UI_DIR = ROOT / "ui"
@@ -37,11 +38,8 @@ def build_ui(skip_ui: bool = False) -> None:
     subprocess.run([npm_path, "run", "build"], cwd=UI_DIR, check=True)
 
 
-def build_wheels(out_dir: Path | None = None) -> list[Path]:
+def build_wheels(out_dir: Path) -> None:
     """Run ``uv build`` for ``plynx-sdk`` and ``plynx``."""
-    target_out = out_dir or DIST_DIR
-    target_out.mkdir(parents=True, exist_ok=True)
-
     uv_path = shutil.which("uv")
     if uv_path is None:
         raise RuntimeError("uv is required to build distributions but was not found in PATH")
@@ -54,11 +52,9 @@ def build_wheels(out_dir: Path | None = None) -> list[Path]:
             "--package",
             pkg,
             "--out-dir",
-            str(target_out),
+            str(out_dir),
         ]
         subprocess.run(cmd, cwd=ROOT, check=True)
-
-    return list(target_out.glob("*.whl"))
 
 
 def verify_wheel_contents(plynx_wheel: Path) -> None:
@@ -68,7 +64,9 @@ def verify_wheel_contents(plynx_wheel: Path) -> None:
 
     required_entries = [
         "plynx/static/index.html",
+        "plynx/AGENT_GUIDE.md",
         "plynx/skills/plynx-create-workflow/SKILL.md",
+        "plynx/skills/plynx-run-workflow/SKILL.md",
         "plynx/builtin_packs/standard_io/pyproject.toml",
         "plynx/builtin_packs/standard_io/src/standard_io/__init__.py",
         "plynx/builtin_packs/standard_io/src/standard_io/agent.py",
@@ -105,11 +103,14 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     build_ui(skip_ui=args.skip_ui)
-    wheels = build_wheels(out_dir=args.out_dir)
-    plynx_whl = next((w for w in wheels if w.name.startswith("plynx-2")), None)
-    if plynx_whl is None:
-        raise RuntimeError("plynx wheel was not generated")
-    verify_wheel_contents(plynx_whl)
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=args.out_dir) as staging:
+        built = Path(staging).resolve()
+        build_wheels(built)
+        (plynx_wheel,) = built.glob("plynx-*.whl")
+        verify_wheel_contents(plynx_wheel)
+        for artifact in (*built.glob("*.whl"), *built.glob("*.tar.gz")):
+            artifact.replace(args.out_dir / artifact.name)
     print("Build completed successfully.")
     return 0
 

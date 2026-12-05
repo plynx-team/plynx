@@ -20,7 +20,14 @@ from plynx.api_models import (
     ValidationIssue,
     WorkflowInputSpec,
 )
-from plynx.registry import OpRegistry, PackRegistry, find_workspace_root, is_direct_builtin_pack
+from plynx.registry import (
+    OpRegistry,
+    PackRegistry,
+    check_pack_description_hygiene,
+    find_workspace_root,
+    is_direct_builtin_pack,
+    read_raw_pack_description,
+)
 from plynx.workflow.models import (
     REF_STRING_PATTERN,
     STAGE_ID_FOR_VALIDATOR_PATTERN,
@@ -447,6 +454,47 @@ def _validate_stage_validators(
     return validator_ops
 
 
+_PATH_LIKE_STR_OUTPUT_NAMES = frozenset(
+    {
+        "path",
+        "filepath",
+        "file_path",
+        "output_path",
+        "out_path",
+        "dir_path",
+    }
+)
+_PATH_LIKE_STR_OUTPUT_SUFFIXES = ("_path", "_filepath", "_dir")
+
+
+def _check_path_like_str_outputs(
+    node_ops: dict[str, OpEntry],
+    issues: list[ValidationIssue],
+) -> None:
+    for node_id, op_entry in node_ops.items():
+        if op_entry.pack == "standard_io":
+            continue
+        for out_port in op_entry.outputs:
+            if out_port.type != "str" or out_port.media is not None:
+                continue
+            lower_name = out_port.name.lower()
+            if lower_name in _PATH_LIKE_STR_OUTPUT_NAMES or lower_name.endswith(
+                _PATH_LIKE_STR_OUTPUT_SUFFIXES
+            ):
+                issues.append(
+                    ValidationIssue(
+                        severity="warning",
+                        node_id=node_id,
+                        message=(
+                            f"Node '{node_id}': output port '{out_port.name}' on '{op_entry.id}' "
+                            "is a raw 'str' path; use a typed CAS output annotation "
+                            "(TextFile, MarkdownFile, JsonFile, CsvFile, ImageFile, Path, or "
+                            "Directory) so PLynx caches and previews the artifact"
+                        ),
+                    )
+                )
+
+
 def _check_pack_lockfiles(
     node_ops: dict[str, OpEntry],
     registry: OpRegistry,
@@ -460,11 +508,9 @@ def _check_pack_lockfiles(
             continue
         checked_packs.add(pack_name)
         pack_dir = discovered_packs.get(pack_name)
-        if (
-            pack_dir is not None
-            and not is_direct_builtin_pack(pack_dir)
-            and not (pack_dir / "uv.lock").is_file()
-        ):
+        if pack_dir is None or is_direct_builtin_pack(pack_dir):
+            continue
+        if not (pack_dir / "uv.lock").is_file():
             issues.append(
                 ValidationIssue(
                     severity="warning",
@@ -472,6 +518,18 @@ def _check_pack_lockfiles(
                     message=f"Pack '{pack_name}' is missing 'uv.lock' (reproducibility hazard)",
                 )
             )
+        if (pack_dir / "pyproject.toml").is_file():
+            desc_warning = check_pack_description_hygiene(
+                pack_name, read_raw_pack_description(pack_dir)
+            )
+            if desc_warning is not None:
+                issues.append(
+                    ValidationIssue(
+                        severity="warning",
+                        node_id=None,
+                        message=desc_warning,
+                    )
+                )
 
 
 def _check_unbound_inputs(
@@ -695,6 +753,7 @@ def validate_workflow(
     for idx, v_op in enumerate(validator_ops):
         all_ops_for_locks[f"__val__{idx}"] = v_op
     _check_pack_lockfiles(all_ops_for_locks, registry, issues)
+    _check_path_like_str_outputs(node_ops, issues)
     _check_unbound_inputs(workflow, node_ops, run_inputs, issues)
 
     dep_graph: dict[str, set[str]] = {node_id: set() for node_id in workflow.nodes}

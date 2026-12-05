@@ -104,15 +104,24 @@ def test_agent_guide_cli_and_blank_repo_workflow_loop(
     monkeypatch.chdir(tmp_path)
     runner = CliRunner()
 
-    # 1. Print agent guide from CLI
+    # 1. Print agent guide from CLI (full + section-scoped)
     guide_res = runner.invoke(cli_main, ["agent-guide"])
     assert guide_res.exit_code == 0, guide_res.output
     expected_guide = (ROOT / "docs" / "AGENT_GUIDE.md").read_text(encoding="utf-8")
     assert guide_res.output == expected_guide
-    assert "Workflow Design & Granularity Heuristics" in guide_res.output
-    assert "Reuse Before Authoring" in guide_res.output
-    assert "Goldilocks Granularity" in guide_res.output
-    assert "Cache-Boundary Splitting" in guide_res.output
+    assert "<!--" not in guide_res.stdout
+    assert not (tmp_path / ".plynx").exists()
+    for section, expected in (
+        ("workflow", "retarget_stage_outputs"),
+        ("pack", "[project].description"),
+        ("run", "--approve-stage"),
+    ):
+        scoped = runner.invoke(cli_main, ["agent-guide", "--section", section])
+        assert scoped.exit_code == 0, scoped.output
+        assert re.findall(r"^## (.+)$", scoped.stdout, re.MULTILINE) == [section.title()]
+        assert expected in scoped.stdout
+        assert "<!--" not in scoped.stdout and "-->" not in scoped.stdout
+        assert scoped.stdout.count("```") % 2 == 0
 
     # 2. Initialize blank workspace
     init_res = runner.invoke(cli_main, ["init"])
@@ -125,8 +134,14 @@ def test_agent_guide_cli_and_blank_repo_workflow_loop(
     assert skill_path.is_file()
     skill_text = skill_path.read_text(encoding="utf-8")
     assert "name: plynx-create-workflow" in skill_text
-    assert "plynx agent-guide" in skill_text
-    assert "plynx ops --json" in skill_text
+    assert "plynx agent-guide --section workflow" in skill_text
+    assert "plynx ops --packs" in skill_text
+
+    run_skill_path = tmp_path / ".agents" / "skills" / "plynx-run-workflow" / "SKILL.md"
+    assert run_skill_path.is_file()
+    run_skill_text = run_skill_path.read_text(encoding="utf-8")
+    assert "name: plynx-run-workflow" in run_skill_text
+    assert "plynx agent-guide --section run" in run_skill_text
 
     # 3. Inspect ops --json
     ops_res = runner.invoke(cli_main, ["ops", "--json"])

@@ -653,7 +653,17 @@ def test_warning_anomaly_confirm_approve_and_reject_flows(
     assert "Detected French language (lang=fr)" in stage_ctx["nodes"]["ingest"]["warnings"]
     assert stage_ctx["nodes"]["ingest"]["outputs"]["text"]["value"] == "Bonjour tout le monde"
     assert any("ingesting: Bonjour" in ln for ln in stage_ctx["nodes"]["ingest"]["stdout_tail"])
-    assert any(op["id"] == "phase4_ops/ops:TranslateFr" for op in stage_ctx["registered_ops"])
+    assert any(p["pack"] == "phase4_ops" for p in stage_ctx["packs"])
+    tr_op = next(
+        op for op in stage_ctx["registered_ops"] if op["id"] == "phase4_ops/ops:TranslateFr"
+    )
+    assert "summary" in tr_op
+    assert "description" not in tr_op
+    assert set(tr_op["outputs"][0].keys()) == {"name", "type", "media"}
+    sup_op = next(
+        op for op in stage_ctx["registered_ops"] if op["id"] == "phase4_ops/ops:DemoSupervisor"
+    )
+    assert sup_op["agent_role"] == "validator"
 
     # Verify checkpoint carries options=["Approve Patch", "Reject"] and structured graph_patch
     open_cps = [

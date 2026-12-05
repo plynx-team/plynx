@@ -47,10 +47,13 @@ from plynx.api_models import (
     CheckpointResolvedEvent,
     CheckpointState,
     GraphPatchModel,
+    InputPortSpec,
     InputReviewMode,
+    InputSource,
     NodeCheckpointData,
     NodeStatus,
     NodeStatusData,
+    OpEntry,
     RunState,
     RunStatus,
     RunStatusData,
@@ -76,7 +79,7 @@ from plynx.cas import (
 )
 from plynx.config import load_workspace_config, resolve_max_injected_nodes
 from plynx.engine.executor import ExecutionRequest, Executor, NodeResult
-from plynx.registry import OpRegistry, PackRegistry
+from plynx.registry import OpRegistry, PackRegistry, summarize_op_description
 from plynx.store.event_log import EventLog
 from plynx.store.run_store import (
     PATCH_APPROVAL_OPTIONS,
@@ -102,7 +105,7 @@ from plynx.workflow.mutation import (
     prepare_and_validate_patch,
     validate_snapshot_mutation,
 )
-from plynx.workflow.stage_inputs import launch_inputs, resolve_stage_inputs
+from plynx.workflow.stage_inputs import StageInputError, launch_inputs, resolve_stage_inputs
 from plynx.workflow.validator import get_stage_fields
 
 CheckpointCallback = Callable[[str, str, CheckpointManifest], Awaitable[str | None] | str | None]
@@ -140,6 +143,42 @@ def _read_log_tail(log_path: Path, max_lines: int = _LOG_TAIL_MAX_LINES) -> list
         return []
     lines = text.splitlines()
     return lines[-max_lines:]
+
+
+def _compact_stage_context_input_port(port: InputPortSpec) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "name": port.name,
+        "type": port.type,
+        "media": port.media,
+        "required": port.required,
+    }
+    if port.nullable:
+        data["nullable"] = True
+    if port.options is not None:
+        data["options"] = list(port.options)
+    if port.min is not None:
+        data["min"] = port.min
+    if port.max is not None:
+        data["max"] = port.max
+    if port.step is not None:
+        data["step"] = port.step
+    return data
+
+
+def _compact_stage_context_op(op: OpEntry) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "id": op.id,
+        "pack": op.pack,
+        "category": op.category,
+        "side_effects": op.side_effects.value,
+        "allow_extra_inputs": op.allow_extra_inputs,
+        "inputs": [_compact_stage_context_input_port(p) for p in op.inputs],
+        "outputs": [{"name": p.name, "type": p.type, "media": p.media} for p in op.outputs],
+        "summary": summarize_op_description(op.description),
+    }
+    if op.agent_role is not None:
+        entry["agent_role"] = op.agent_role
+    return entry
 
 
 @dataclass
@@ -882,8 +921,12 @@ class _RunExecution:
                 "stderr_tail": _read_log_tail(logs_dir / f"{s_nid}.stderr.log"),
             }
 
+        packs_list = [
+            {"pack": p.pack, "op_count": p.op_count, "description": p.description}
+            for p in self.scheduler.registry.list_packs()
+        ]
         ops_list = [
-            op.model_dump(mode="json") for op in self.scheduler.registry.list_ops() if op.valid
+            _compact_stage_context_op(op) for op in self.scheduler.registry.list_ops() if op.valid
         ]
         ctx_payload = {
             "schema": 1,
@@ -901,6 +944,7 @@ class _RunExecution:
                 for port in outputs
             ],
             "workflow_snapshot_yaml": snap_text,
+            "packs": packs_list,
             "registered_ops": ops_list,
         }
         atomic_write_text(
@@ -2133,11 +2177,102 @@ class Scheduler:
         await asyncio.to_thread(self.store.add_node_runs, run_id, execution_node_ids(new_wf))
         return new_wf, wf_bytes
 
+    def _resolve_resume_decisions(
+        self,
+        workflow: Workflow,
+        state: RunState,
+        supplied: dict[str, Any],
+        gates: Sequence[StageGateState],
+        patch_answers: Sequence[tuple[CheckpointState, str]],
+    ) -> dict[str, Any]:
+        """Resolve observed gates and return overrides that still need persisting."""
+        fields_by_stage = {s.stage_id: s.inputs for s in get_stage_fields(workflow, self.registry)}
+        remaining = dict(supplied)
+        submissions = []
+        partials = []
+        for gate in gates:
+            current = state.stage_gates.get(gate.stage_id)
+            if (
+                not current
+                or current.occurrence_id != gate.occurrence_id
+                or current.status != StageGateStatus.WAITING
+            ):
+                raise StoreError(f"Stage {gate.stage_id!r} gate is already closed")
+            fields = gate.fields or fields_by_stage.get(gate.stage_id, [])
+            values: dict[str, Any] = {}
+            sources: dict[str, InputSource] = {}
+            submitted = {}
+            if gate.kind == StageGateKind.INPUT:
+                submitted = {
+                    f.ref[1:]: supplied[f.ref[1:]] for f in fields if f.ref[1:] in supplied
+                }
+                if not submitted:
+                    continue
+                values, sources = resolve_stage_inputs(
+                    fields,
+                    submitted,
+                    state.run_inputs,
+                    self.store.workspace_root,
+                    source="cli",
+                    allow_missing=True,
+                )
+                for key in submitted:
+                    remaining.pop(key)
+                if any(f.required and f.ref[1:] not in values for f in fields):
+                    partials.append((gate, submitted))
+                    continue
+            submissions.append((gate, values, sources, submitted))
+
+        open_patches = {
+            cp.occurrence_id
+            for cp in state.checkpoints
+            if cp.answer is None and cp.graph_patch is not None
+        }
+        for cp, _ in patch_answers:
+            if cp.occurrence_id not in open_patches:
+                raise StoreError(
+                    f"Patch checkpoint {cp.node_id}.{cp.checkpoint_id} is already closed"
+                )
+
+        for gate, submitted in partials:
+            self.store.update_run_inputs(
+                state.id, submitted, sources={k: "cli" for k in submitted}, waiting_gate=gate
+            )
+        for gate, values, sources, submitted in submissions:
+            if not self.store.approve_stage_gate(
+                state.id,
+                gate.stage_id,
+                kind=gate.kind,
+                occurrence_id=gate.occurrence_id,
+                inputs=values,
+                sources=sources,
+                submitted=submitted,
+                source="cli",
+                allow_retry=False,
+            ):
+                raise StoreError(f"Stage {gate.stage_id!r} gate is already closed")
+        for cp, answer in patch_answers:
+            if not self.store.answer_checkpoint(
+                state.id,
+                cp.node_id,
+                cp.checkpoint_id,
+                answer,
+                occurrence_id=cp.occurrence_id,
+                source="cli",
+                allow_retry=False,
+            ):
+                raise StoreError(
+                    f"Patch checkpoint {cp.node_id}.{cp.checkpoint_id} is already closed"
+                )
+        return remaining
+
     async def resume(
         self,
         run_id: str,
         *,
         options: SchedulerOptions | None = None,
+        gates: Sequence[StageGateState] = (),
+        patch_answers: Sequence[tuple[CheckpointState, str]] = (),
     ) -> RunState:
         """Resume an existing failed, canceled, or waiting run, taking ownership."""
         await asyncio.to_thread(self.store.reconcile_dead_owners)
@@ -2157,16 +2292,29 @@ class Scheduler:
                 existing_state,
                 max_injected_nodes=base_opts.max_injected_nodes,
             )
-        except StoreError:
-            await asyncio.to_thread(
-                self.store.release_ownership,
-                resolved_id,
-                expected_pid=os.getpid(),
-            )
+            if gates or patch_answers:
+                remaining = await asyncio.to_thread(
+                    self._resolve_resume_decisions,
+                    workflow,
+                    existing_state,
+                    base_opts.run_inputs,
+                    gates,
+                    patch_answers,
+                )
+                base_opts = replace(base_opts, run_inputs=remaining)
+                refreshed = await asyncio.to_thread(self.store.get_run_state, resolved_id)
+                assert refreshed is not None
+                existing_state = refreshed
+        except (StoreError, StageInputError):
             await asyncio.to_thread(
                 self.store.update_run_status,
                 resolved_id,
                 prev_status,
+                finished_at=pre_claim.finished_at if pre_claim else None,
+                error=pre_claim.error if pre_claim else None,
+            )
+            await asyncio.to_thread(
+                self.store.release_ownership, resolved_id, expected_pid=os.getpid()
             )
             raise
 
@@ -2183,37 +2331,20 @@ class Scheduler:
             merged_inputs["__agent_model__"] = base_opts.agent_model
         if base_opts.max_injected_nodes is not None:
             merged_inputs["__max_injected_nodes__"] = base_opts.max_injected_nodes
-        if (
-            base_opts.agent_provider is not None
-            or base_opts.agent_model is not None
-            or base_opts.max_injected_nodes is not None
-        ):
-            await asyncio.to_thread(
-                self.store.update_run_inputs,
-                resolved_id,
-                {
-                    key: value
-                    for key, value in merged_inputs.items()
-                    if key not in existing_state.run_inputs
-                    or value != existing_state.run_inputs[key]
-                },
+        origins: dict[str, InputSource] = {key: "cli" for key in base_opts.run_inputs if "." in key}
+        changed_inputs = {
+            key: value
+            for key, value in merged_inputs.items()
+            if key in base_opts.run_inputs
+            or key not in existing_state.run_inputs
+            or value != existing_state.run_inputs[key]
+        }
+        if changed_inputs:
+            merged_inputs = await asyncio.to_thread(
+                self.store.update_run_inputs, resolved_id, changed_inputs, sources=origins
             )
-        merged_opts = SchedulerOptions(
-            input_review_mode=existing_state.input_review_mode,
-            concurrency=base_opts.concurrency,
-            run_inputs=merged_inputs,
-            answers=dict(base_opts.answers),
-            non_interactive=base_opts.non_interactive,
-            no_cache=base_opts.no_cache,
-            agent_provider=base_opts.agent_provider,
-            agent_model=base_opts.agent_model,
-            max_injected_nodes=base_opts.max_injected_nodes,
-            poll_interval=base_opts.poll_interval,
-            cancel_event=base_opts.cancel_event,
-            checkpoint_callback=base_opts.checkpoint_callback,
-            stage_approval_callback=base_opts.stage_approval_callback,
-            stage_inputs_callback=base_opts.stage_inputs_callback,
-            on_node_status=base_opts.on_node_status,
+        merged_opts = replace(
+            base_opts, input_review_mode=existing_state.input_review_mode, run_inputs=merged_inputs
         )
         return await self.run(
             workflow,

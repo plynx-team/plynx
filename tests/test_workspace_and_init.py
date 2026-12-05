@@ -169,6 +169,8 @@ def test_r03_plynx_init_sets_up_working_workspace(
     assert (repo / "custom_packs" / ".gitkeep").is_file()
     assert (repo / "plynx.yaml").is_file()
     assert (repo / ".agents" / "skills" / "plynx-create-workflow" / "SKILL.md").is_file()
+    assert (repo / ".agents" / "skills" / "plynx-run-workflow" / "SKILL.md").is_file()
+    assert not (repo / ".claude").exists()
 
     gi_text = (repo / ".gitignore").read_text(encoding="utf-8")
     assert ".plynx/" in gi_text
@@ -219,3 +221,81 @@ cache:
     assert cfg_custom.concurrency == 8
     assert cfg_custom.env_passthrough == ["API_KEY", "AWS_*"]
     assert cfg_custom.cache_max_size == 5 * (1024**3)
+
+
+def test_plynx_init_refreshes_bundled_skills_preserves_user_skills_and_mirrors_claude(
+    tmp_path: Path,
+) -> None:
+    """plynx init overwrites stale plynx-* skills, keeps custom skills, and conditionally mirrors .claude/skills/."""
+    root_skills = (
+        Path(__file__).resolve().parent.parent / "packages" / "plynx" / "src" / "plynx" / "skills"
+    )
+    expected_create = (root_skills / "plynx-create-workflow" / "SKILL.md").read_text(
+        encoding="utf-8"
+    )
+    expected_run = (root_skills / "plynx-run-workflow" / "SKILL.md").read_text(encoding="utf-8")
+
+    runner = CliRunner()
+
+    # 1. Clean repo without .claude/ or CLAUDE.md: overwrites stale plynx-* skill, leaves user-custom untouched, no .claude/
+    ws_clean = tmp_path / "clean_ws"
+    stale_create = ws_clean / ".agents" / "skills" / "plynx-create-workflow" / "SKILL.md"
+    stale_create.parent.mkdir(parents=True)
+    stale_create.write_text("stale content", encoding="utf-8")
+    user_custom = ws_clean / ".agents" / "skills" / "user-custom" / "SKILL.md"
+    user_custom.parent.mkdir(parents=True)
+    user_custom.write_text("my custom domain skill", encoding="utf-8")
+
+    res_clean = runner.invoke(cli_main, ["init", str(ws_clean)])
+    assert res_clean.exit_code == 0, res_clean.output
+    assert stale_create.read_text(encoding="utf-8") == expected_create
+    assert (ws_clean / ".agents" / "skills" / "plynx-run-workflow" / "SKILL.md").read_text(
+        encoding="utf-8"
+    ) == expected_run
+    assert user_custom.read_text(encoding="utf-8") == "my custom domain skill"
+    assert not (ws_clean / ".claude").exists()
+
+    # 2. Repo with CLAUDE.md -> mirrors both skills into .claude/skills/
+    ws_claude_md = tmp_path / "claude_md_ws"
+    ws_claude_md.mkdir()
+    (ws_claude_md / "CLAUDE.md").write_text("# Claude instructions\n", encoding="utf-8")
+    res_md = runner.invoke(cli_main, ["init", str(ws_claude_md)])
+    assert res_md.exit_code == 0, res_md.output
+    assert (ws_claude_md / ".claude" / "skills" / "plynx-create-workflow" / "SKILL.md").read_text(
+        encoding="utf-8"
+    ) == expected_create
+    assert (ws_claude_md / ".claude" / "skills" / "plynx-run-workflow" / "SKILL.md").read_text(
+        encoding="utf-8"
+    ) == expected_run
+
+    # 3. Repo with .claude/ directory -> overwrites stale .claude/skills/plynx-* too
+    ws_claude_dir = tmp_path / "claude_dir_ws"
+    stale_claude_run = ws_claude_dir / ".claude" / "skills" / "plynx-run-workflow" / "SKILL.md"
+    stale_claude_run.parent.mkdir(parents=True)
+    stale_claude_run.write_text("old claude run skill", encoding="utf-8")
+    res_dir = runner.invoke(cli_main, ["init", str(ws_claude_dir)])
+    assert res_dir.exit_code == 0, res_dir.output
+    assert stale_claude_run.read_text(encoding="utf-8") == expected_run
+    assert (ws_claude_dir / ".claude" / "skills" / "plynx-create-workflow" / "SKILL.md").read_text(
+        encoding="utf-8"
+    ) == expected_create
+
+
+@pytest.mark.parametrize("link_file", [True, False])
+def test_init_preserves_user_skill_behind_link(tmp_path: Path, link_file: bool) -> None:
+    skills = tmp_path / ".agents" / "skills"
+    user = skills / "private" / "SKILL.md"
+    user.parent.mkdir(parents=True)
+    user.write_text("user content")
+    bundle = skills / "plynx-create-workflow"
+    try:
+        if link_file:
+            bundle.mkdir()
+            (bundle / "SKILL.md").symlink_to(user)
+        else:
+            bundle.symlink_to(user.parent, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"Cannot create symlink on this host: {exc}")
+    result = CliRunner().invoke(cli_main, ["init", str(tmp_path)])
+    assert result.exit_code == (0 if link_file else 1), result.output
+    assert user.read_text() == "user content"
