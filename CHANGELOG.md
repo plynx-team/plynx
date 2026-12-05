@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - **Offline-safe cached PyPI update notifier**: Added `.plynx/update_check.json` (24h TTL, detached 1.5s PyPI refresh, `NO_UPDATE_NOTIFIER` / `CI` opt-out) with strictly scoped notices on `plynx agent-guide` (`stdout`) and interactive TTY human commands (`stderr`).
 
 ### Changed
+- `plynx runs --json` emits a run list with drift alerts, including in an empty workspace.
+- Resume validates input overrides, records partial values and their sources, and checks ownership and the workflow snapshot before accepting an approval.
 - **Compact `stage_context.json` & versioned registry cache**: `stage_context.json` now includes pack summaries (`packs`) and compact `registered_ops` schemas; `.plynx/registry_cache.json` records `plynx_version` (schema v7) so cached AST metadata refreshes automatically on upgrades.
 
 ## [2.1.0] - 2026-12-04

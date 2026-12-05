@@ -10,7 +10,7 @@ import json
 import re
 import threading
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -43,6 +43,24 @@ class PackSummary:
     categories: list[str]
     description: str
 
+    @staticmethod
+    def from_registry(ops: Iterable[OpEntry], descriptions: Mapping[str, str]) -> list[PackSummary]:
+        grouped: dict[str, list[OpEntry]] = {name: [] for name in descriptions}
+        for op in ops:
+            pack_ops = grouped.setdefault(op.pack, [])
+            if op.valid:
+                pack_ops.append(op)
+        return [
+            PackSummary(
+                pack=name,
+                op_count=len(entries),
+                ops=sorted(op.name for op in entries),
+                categories=sorted({op.category for op in entries if op.category}),
+                description=descriptions.get(name, "").strip(),
+            )
+            for name, entries in sorted(grouped.items())
+        ]
+
 
 def read_raw_pack_description(pack_dir: Path) -> str:
     """Read raw ``[project].description`` from ``<pack_dir>/pyproject.toml``, or ``""``."""
@@ -51,7 +69,7 @@ def read_raw_pack_description(pack_dir: Path) -> str:
         return ""
     try:
         parsed = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, ValueError):
         return ""
     project = parsed.get("project")
     if not isinstance(project, Mapping):
@@ -181,7 +199,7 @@ def is_direct_builtin_pack(pack_dir: Path) -> bool:
 
     try:
         parsed = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
+    except (OSError, ValueError):
         return False
 
     project = parsed.get("project")
@@ -304,7 +322,6 @@ class PackRegistry:
         self._ops: dict[str, OpEntry] = {}
         self._reparsed_files: list[str] = []
         self._discovered_packs: dict[str, Path] = {}
-        self._pack_descriptions: dict[str, str] = {}
         self._raw_pack_descriptions: dict[str, str] = {}
         self._refresh_lock = threading.Lock()
         self.refresh()
@@ -327,7 +344,7 @@ class PackRegistry:
     @property
     def pack_descriptions(self) -> Mapping[str, str]:
         """Return mapping from pack name to stripped ``[project].description``."""
-        return dict(self._pack_descriptions)
+        return {name: desc.strip() for name, desc in self._raw_pack_descriptions.items()}
 
     @property
     def raw_pack_descriptions(self) -> Mapping[str, str]:
@@ -345,24 +362,7 @@ class PackRegistry:
 
     def list_packs(self) -> list[PackSummary]:
         """Return summaries of all discovered packs in deterministic sorted order."""
-        ops = self.list_ops()
-        packs = self._discovered_packs
-        descs = self._pack_descriptions
-        summaries: list[PackSummary] = []
-        for pack_name in sorted(packs.keys()):
-            pack_ops = [op for op in ops if op.pack == pack_name and op.valid]
-            op_names = [op.name for op in sorted(pack_ops, key=lambda o: (o.name, o.id))]
-            categories = sorted({op.category for op in pack_ops if op.category})
-            summaries.append(
-                PackSummary(
-                    pack=pack_name,
-                    op_count=len(pack_ops),
-                    ops=op_names,
-                    categories=categories,
-                    description=descs.get(pack_name, ""),
-                )
-            )
-        return summaries
+        return PackSummary.from_registry(self._ops.values(), self._raw_pack_descriptions)
 
     def refresh(self, force: bool = False) -> None:
         """Scan packs, consult ``registry_cache.json``, and parse modified files."""
@@ -392,14 +392,12 @@ class PackRegistry:
                 custom_pack_dirs=self.pack_dirs,
             )
 
-            new_pack_descs: dict[str, str] = {}
             new_raw_pack_descs: dict[str, str] = {}
             scanned_source_paths: set[str] = set()
 
             for pack_name, pack_dir in discovered_packs.items():
                 raw_desc = read_raw_pack_description(pack_dir)
                 new_raw_pack_descs[pack_name] = raw_desc
-                new_pack_descs[pack_name] = raw_desc.strip()
                 src_dir = _find_pack_source_dir(pack_dir, pack_name)
                 for py_path in sorted(src_dir.rglob("*.py")):
                     if py_path.name.startswith((".", "#")) or "__pycache__" in py_path.parts:
@@ -496,7 +494,6 @@ class PackRegistry:
                 atomic_write_text(self.cache_path, json.dumps(manifest, indent=2) + "\n")
 
             self._discovered_packs = discovered_packs
-            self._pack_descriptions = new_pack_descs
             self._raw_pack_descriptions = new_raw_pack_descs
             self._ops = new_ops
             self._reparsed_files = new_reparsed

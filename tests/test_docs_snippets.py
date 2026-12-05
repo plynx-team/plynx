@@ -109,29 +109,19 @@ def test_agent_guide_cli_and_blank_repo_workflow_loop(
     assert guide_res.exit_code == 0, guide_res.output
     expected_guide = (ROOT / "docs" / "AGENT_GUIDE.md").read_text(encoding="utf-8")
     assert guide_res.output == expected_guide
-    assert "Workflow Design & Granularity Heuristics" in guide_res.output
-    assert "Reuse Before Authoring" in guide_res.output
-    assert "Goldilocks Granularity" in guide_res.output
-    assert "Cache-Boundary Splitting" in guide_res.output
-
-    wf_sec = runner.invoke(cli_main, ["agent-guide", "--section", "workflow"])
-    assert wf_sec.exit_code == 0
-    assert "Workflow Design & Granularity Heuristics" in wf_sec.output
-    assert "Expose CAS Outputs Directly" in wf_sec.output
-    assert "Adding & Maintaining a Custom Node Pack" not in wf_sec.output
-    assert "Operator Execution Loop" not in wf_sec.output
-
-    pack_sec = runner.invoke(cli_main, ["agent-guide", "--section", "pack"])
-    assert pack_sec.exit_code == 0
-    assert "Adding & Maintaining a Custom Node Pack" in pack_sec.output
-    assert "[project].description" in pack_sec.output
-    assert "Operator Execution Loop" not in pack_sec.output
-
-    run_sec = runner.invoke(cli_main, ["agent-guide", "--section", "run"])
-    assert run_sec.exit_code == 0
-    assert "Operator Execution Loop" in run_sec.output
-    assert "--approve-stage" in run_sec.output
-    assert "Adding & Maintaining a Custom Node Pack" not in run_sec.output
+    assert "<!--" not in guide_res.stdout
+    assert not (tmp_path / ".plynx").exists()
+    for section, expected in (
+        ("workflow", "retarget_stage_outputs"),
+        ("pack", "[project].description"),
+        ("run", "--approve-stage"),
+    ):
+        scoped = runner.invoke(cli_main, ["agent-guide", "--section", section])
+        assert scoped.exit_code == 0, scoped.output
+        assert re.findall(r"^## (.+)$", scoped.stdout, re.MULTILINE) == [section.title()]
+        assert expected in scoped.stdout
+        assert "<!--" not in scoped.stdout and "-->" not in scoped.stdout
+        assert scoped.stdout.count("```") % 2 == 0
 
     # 2. Initialize blank workspace
     init_res = runner.invoke(cli_main, ["init"])

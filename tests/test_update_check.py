@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import http.client
+import io
 import json
+import os
 import subprocess
 import sys
 import time
@@ -15,6 +18,7 @@ from click.testing import CliRunner
 from plynx.cli import main as cli_main
 from plynx.cli.update_check import (
     UPDATE_CHECK_TTL_SECONDS,
+    _spawn_detached_refresh,
     check_for_update,
     is_newer_version,
     refresh_update_cache,
@@ -106,8 +110,14 @@ def test_ttl_caching_and_immediate_suppression_after_upgrade(tmp_path: Path) -> 
         mock_spawn.assert_called_once_with(cache_path)
 
 
+@pytest.mark.parametrize(
+    "failure", [urllib.error.URLError("offline"), http.client.IncompleteRead(b"")]
+)
 def test_offline_worker_exits_zero_preserves_prior_version_and_updates_timestamp(
     tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Offline/timeout failures exit 0 silently, keep prior latest_version, and bump checked_at."""
     plynx_dir = tmp_path / ".plynx"
@@ -118,44 +128,77 @@ def test_offline_worker_exits_zero_preserves_prior_version_and_updates_timestamp
         encoding="utf-8",
     )
 
-    # 1. Direct unit check with simulated URLError / TimeoutError
-    with mock.patch(
-        "urllib.request.urlopen",
-        side_effect=urllib.error.URLError("offline network unreachable"),
-    ):
+    for key in ("NO_UPDATE_NOTIFIER", "CI", "PYTEST_CURRENT_TEST"):
+        monkeypatch.delenv(key, raising=False)
+    with mock.patch("urllib.request.urlopen", side_effect=failure):
         refresh_update_cache(cache_path, now=5000.0)
+    assert capsys.readouterr() == ("", "")
+    assert json.loads(cache_path.read_text()) == {"latest_version": "2.3.1", "checked_at": 5000.0}
 
-    updated = json.loads(cache_path.read_text(encoding="utf-8"))
-    assert updated["latest_version"] == "2.3.1"
-    assert updated["checked_at"] == 5000.0
 
-    # 2. Subprocess module invocation against an unreachable loopback port emits zero output and exits 0
-    cache_path.write_text(
-        json.dumps({"checked_at": 1000.0, "latest_version": "2.3.1"}),
-        encoding="utf-8",
+@pytest.mark.parametrize(("installed", "latest"), [("2.1", "2.1"), ("2.2rc1", "2.2rc2")])
+def test_worker_release_channel(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, installed: str, latest: str
+) -> None:
+    cache = tmp_path / "update_check.json"
+    cache.write_text(json.dumps({"checked_at": 1, "latest_version": "2.1"}))
+    for key in ("NO_UPDATE_NOTIFIER", "CI", "PYTEST_CURRENT_TEST"):
+        monkeypatch.delenv(key, raising=False)
+    with (
+        mock.patch(
+            "urllib.request.urlopen", return_value=io.BytesIO(b'{"info":{"version":"2.2rc2"}}')
+        ),
+        mock.patch("plynx.cli.update_check._installed_plynx_version", return_value=installed),
+    ):
+        refresh_update_cache(cache, now=100)
+    assert json.loads(cache.read_text()) == {"latest_version": latest, "checked_at": 100}
+
+
+@pytest.mark.parametrize(
+    ("key", "value"), [("PYTEST_CURRENT_TEST", ""), ("CI", "yes"), ("NO_UPDATE_NOTIFIER", "")]
+)
+def test_worker_and_reader_respect_opt_out(tmp_path: Path, key: str, value: str) -> None:
+    cache = tmp_path / ".plynx" / "update_check.json"
+    cache.parent.mkdir()
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if k not in ("PYTEST_CURRENT_TEST", "CI", "NO_UPDATE_NOTIFIER")
+    }
+    env[key] = value
+    with (
+        mock.patch.dict(os.environ, env, clear=True),
+        mock.patch("urllib.request.urlopen") as fetch,
+        mock.patch("subprocess.Popen") as spawn,
+    ):
+        refresh_update_cache(cache)
+        assert check_for_update(tmp_path) is None
+        fetch.assert_not_called()
+        spawn.assert_not_called()
+    result = subprocess.run(
+        [sys.executable, "-m", "plynx.cli.update_check", str(cache)], env=env, capture_output=True
     )
-    before = time.time()
-    proc = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            (
-                "from pathlib import Path; "
-                "from plynx.cli.update_check import refresh_update_cache; "
-                f"refresh_update_cache(Path({str(cache_path)!r}), "
-                "pypi_url='http://127.0.0.1:9/pypi/plynx/json', timeout=0.2)"
-            ),
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
+    assert (result.returncode, result.stdout, result.stderr) == (0, b"", b"")
+    assert not cache.exists()
+
+
+@pytest.mark.parametrize("platform", ["nt", "posix"])
+def test_detached_launch(tmp_path: Path, platform: str) -> None:
+    cache = tmp_path / "update_check.json"
+    with (
+        mock.patch("plynx.cli.update_check.os.name", platform),
+        mock.patch("subprocess.Popen", side_effect=OSError) as spawn,
+    ):
+        _spawn_detached_refresh(cache)
+    flags = {"creationflags": 0x08000008} if platform == "nt" else {"start_new_session": True}
+    spawn.assert_called_once_with(
+        [sys.executable, "-m", "plynx.cli.update_check", str(cache)],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        close_fds=True,
+        **flags,
     )
-    assert proc.returncode == 0
-    assert proc.stdout == ""
-    assert proc.stderr == ""
-    sub_updated = json.loads(cache_path.read_text(encoding="utf-8"))
-    assert sub_updated["latest_version"] == "2.3.1"
-    assert sub_updated["checked_at"] >= before - 1.0
 
 
 def test_env_suppression_agent_guide_banner_and_zero_output_on_ops_json(
@@ -202,13 +245,12 @@ def test_env_suppression_agent_guide_banner_and_zero_output_on_ops_json(
 
     runner = CliRunner()
     with mock.patch(
-        "plynx.cli.check_for_update",
+        "plynx.cli.update_check.check_for_update",
         side_effect=lambda ws: check_for_update(
             ws,
             env={},
             installed_version="2.1.0",
             allow_in_pytest=True,
-            spawn_refresh=False,
         ),
     ):
         # 2. plynx agent-guide prepends Markdown blockquote on stdout regardless of TTY
@@ -228,3 +270,29 @@ def test_env_suppression_agent_guide_banner_and_zero_output_on_ops_json(
         assert isinstance(parsed_ops, list)
         assert "9.9.0" not in ops_res.stdout
         assert ops_res.stderr == ""
+
+
+def test_human_notice_streams(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("CI", raising=False)
+    (tmp_path / ".plynx").mkdir()
+    runner = CliRunner()
+    with mock.patch(
+        "plynx.cli.update_check.check_for_update", return_value=("1.0", "2.0")
+    ) as check:
+        with mock.patch("click.testing._NamedTextIOWrapper.isatty", return_value=True):
+            result = runner.invoke(cli_main, ["runs"])
+            assert result.exit_code == 0, result.output
+            assert "v2.0" in result.stderr and "v2.0" not in result.stdout
+            for args in (
+                ["runs", "--json"],
+                ["runs", "--stats", "--json"],
+                ["ops", "--packs", "--json"],
+            ):
+                result = runner.invoke(cli_main, args)
+                assert result.exit_code == 0, result.output
+                assert json.loads(result.stdout) is not None
+                assert not result.stderr
+        result = runner.invoke(cli_main, ["runs"])
+        assert result.stderr == ""
+        check.assert_called_once()

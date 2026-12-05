@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from pathlib import Path
 
 from plynx.api_models import InputPortSpec, OpEntry, OutputPortSpec
@@ -545,22 +545,10 @@ class FakeRegistry:
         ops: Iterable[OpEntry] | None = None,
         *,
         discovered_packs: dict[str, Path] | None = None,
-        pack_descriptions: Mapping[str, str] | None = None,
     ) -> None:
         initial = default_fake_ops() if ops is None else list(ops)
         self._ops: dict[str, OpEntry] = {entry.id: entry for entry in initial}
         self.discovered_packs: dict[str, Path] = dict(discovered_packs or {})
-        self._pack_descriptions: dict[str, str] = {}
-        for pack_name, pack_dir in self.discovered_packs.items():
-            self._pack_descriptions[pack_name] = read_raw_pack_description(pack_dir).strip()
-        if pack_descriptions is not None:
-            for pack_name, desc in pack_descriptions.items():
-                self._pack_descriptions[pack_name] = desc.strip()
-
-    @property
-    def pack_descriptions(self) -> Mapping[str, str]:
-        """Return mapping from pack name to stripped ``[project].description``."""
-        return dict(self._pack_descriptions)
 
     def register(self, entry: OpEntry) -> None:
         """Add or replace an ``OpEntry`` in this registry."""
@@ -576,27 +564,10 @@ class FakeRegistry:
 
     def list_packs(self) -> list[PackSummary]:
         """Return summaries of packs present in ``discovered_packs`` or registered ops."""
-        ops = self.list_ops()
-        pack_names = sorted(
-            set(self.discovered_packs.keys())
-            | set(self._pack_descriptions.keys())
-            | {op.pack for op in ops}
-        )
-        summaries: list[PackSummary] = []
-        for pack_name in pack_names:
-            pack_ops = [op for op in ops if op.pack == pack_name and op.valid]
-            op_names = [op.name for op in sorted(pack_ops, key=lambda o: (o.name, o.id))]
-            categories = sorted({op.category for op in pack_ops if op.category})
-            summaries.append(
-                PackSummary(
-                    pack=pack_name,
-                    op_count=len(pack_ops),
-                    ops=op_names,
-                    categories=categories,
-                    description=self._pack_descriptions.get(pack_name, ""),
-                )
-            )
-        return summaries
+        descriptions = {
+            name: read_raw_pack_description(path) for name, path in self.discovered_packs.items()
+        }
+        return PackSummary.from_registry(self._ops.values(), descriptions)
 
 
 __all__ = [

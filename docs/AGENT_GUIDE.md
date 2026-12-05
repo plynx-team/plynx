@@ -1,57 +1,38 @@
 # PLynx User Agent Reference
 
-Self-contained reference for AI coding agents working in a PLynx workspace. Print the full guide with `plynx agent-guide`, or load one section with `plynx agent-guide --section <workflow|pack|run>`.
+## Workflow
 
-## 1. Quick Authoring Loop
+### Authoring loop
 
 ```bash
-# 1. Initialize or refresh workspace skills (.plynx/, workflows/, custom_packs/, plynx.yaml, .agents/skills/)
 plynx init
-
-# 2. Discover packs and operation schemas progressively (avoid dumping every pack at once)
 plynx ops --packs
 plynx ops --pack standard_io
 plynx ops standard_io/text:Concat --json
-
-# 3. Statically validate workflow schema, ports, gates, and pack hygiene (exit 0 = ok, 1 = errors)
 plynx validate workflows/my_flow.yaml
-
-# 4. Execute non-interactively and inspect run telemetry
 plynx run --non-interactive workflows/my_flow.yaml
-plynx runs
-plynx runs --stats
 ```
 
-## 2. CLI Commands & Exit Codes
+`init` refreshes the bundled skills. Use `ops --packs` for an inventory, `--pack` to browse a pack, and one or more operation IDs with `--json` for full port schemas. A bare name must be unique within the selected packs. Read `plynx agent-guide --section pack` before editing a pack.
 
-| Command | Purpose |
-| :--- | :--- |
-| `plynx init [dir]` | Initialize workspace and refresh bundled `plynx-*` skills in `.agents/skills/` (and `.claude/skills/` when `.claude/` or `CLAUDE.md` exists). |
-| `plynx ops [OP_IDS...] [--packs] [--pack P] [--json]` | Progressive discovery: `--packs` lists packs and op counts; `--pack P` scopes to pack `P`; `[OP_IDS...]` filters by `<pack>/<module>:<Name>` or unique `<Name>`; `--json` dumps full schemas. |
-| `plynx validate <workflow.yaml>` | Statically validate schema, DAG cycles, op IDs, port types/media, stage validators, approval gates, `uv.lock`, path-like `str` outputs, and pack descriptions. |
-| `plynx run <workflow.yaml> [opts]` | Execute a workflow. Options: `--set node.port=val`, `--input node.port=path`, `--answer node.cp_n=val`, `--answers file.json`, `--concurrency N`, `--agent-provider <p>`, `--agent-model <m>`, `--max-injected-nodes N`, `--non-interactive`, `--no-cache`. |
-| `plynx resume <run_id> [opts]` | Continue a failed, canceled, or waiting run, reusing completed outputs and validating `workflow.snapshot.yaml` edits. Options: `--set`, `--input`, `--answer`, `--answers`, `--approve-stage <stage>`, `--approve-patch <stage>`, `--reject-patch <stage>`, `--concurrency`, `--agent-provider`, `--agent-model`, `--max-injected-nodes N`, `--non-interactive`. |
-| `plynx run-node <node_dir> [--op <op>] [--allow-side-effects]` | Re-run one node attempt in an isolated scratch copy without touching SQLite. Blocks `side_effects: "write"` ops unless `--allow-side-effects` is passed after user confirmation. |
-| `plynx runs [run_id] [--limit N] [--workflow PATH] [--stats] [--json]` | List runs (with `[DRIFT]` alerts), inspect one run by ID or unique prefix, or report per-node stats and dynamic injections (`--stats`). |
-| `plynx clean [--days 14] [--dry-run]` | Delete old unpinned runs and unreferenced cache blobs. |
-| `plynx ui [--port 8080] [--host 127.0.0.1] [--no-browser]` | Start local web UI and REST/SSE API. |
-| `plynx agent-guide [--section workflow\|pack\|run]` | Print full or section-scoped agent reference to stdout. |
+| Command | When to use it |
+| --- | --- |
+| `validate <workflow>` | Check YAML, wiring and pack metadata. Warnings allow execution. |
+| `run <workflow>` | Start a new run. Use `--set node.port=value` for scalars and `--input node.port=path` for files or directories. |
+| `runs <id> --json` | Inspect the snapshot, decisions and recorded ports. |
+| `resume <id>` | Continue with completed outputs. See `plynx agent-guide --section run` for gate decisions. |
+| `run-node <node_dir>` | Replay a node in a scratch directory. |
+| `runs --stats` | Inspect cache hits, durations and recurring repairs. |
+| `ui` / `clean --dry-run` | Open the inspector / preview garbage collection. |
 
-Exit codes for `plynx run` and `plynx resume`: `0` (`SUCCESS`), `1` (`FAILED` or CLI/validation error), `2` (`WAITING_FOR_USER` on a checkpoint, missing input, patch confirmation, or stage approval gate in `--non-interactive` mode), `130` (`CANCELED`).
+### Workflow design
 
-## 3. Workflow Design & Granularity Heuristics
+- Reuse registered operations. Give each node one inspectable result. Separate expensive computation from formatting so edits can reuse cached results.
+- Label operator inputs and feature useful outputs. For a typed file, put `$node.port` directly in the stage outputs. Add a workspace export only when the user requests a local copy.
+- Put external writes in a later stage. Set `require_approval: true` on the preceding review stage. Its gate opens **after** its nodes finish.
+- Test a normal input, a recoverable anomaly and a case that needs human input. Give the stage validator an outcome and the evidence it should check.
 
-Design for handoff: test one normal input, one unexpected recoverable input, and one case requiring human clarification. Label exposed `stages.<id>.inputs` for the operator and feature key results in `stages.<id>.outputs`. Give a stage supervisor the required outcome and acceptance evidence; reuse compatible completed outputs for repair inputs, ask a validator checkpoint with `repair_input: "<op>.<port>"` for missing scalar/choice values before proposing a patch, explain if a fresh file upload is needed, and retarget replaced featured results via `retarget_stage_outputs`.
-
-1. **Reuse Before Authoring (`plynx ops --packs` first)**: Inspect built-in `standard_io` ops (including `AgentPrompt`, `AgentText`, `AgentJson`, `AgentBool`, `StageSupervisor`) and existing `custom_packs/` ops progressively (`plynx ops --packs` -> `plynx ops --pack <pack>` -> `plynx ops <op_id> --json`) before writing Python code.
-2. **Detached, Honest Operations (Op-First, Never Overfit)**: Design and unit-test generic ops on **>=2 synthetic input shapes** *before* wiring `workflows/<name>.yaml`. Pass variable schemas/keys/prompts via typed input ports (raise `ValueError` listing available keys when missing); never hardcode workflow-specific strings/headers, invent untyped YAML expression DSLs, or over-abstract fixed vendor API schemas. Keep `TITLE` and docstrings 100% accurate for arbitrary inputs.
-3. **Goldilocks Granularity (Typically 3–8 Nodes Across 2–4 Stages)**: Avoid 1-node monoliths (defeats Stepper visibility and intermediate caching) and 25 tiny micro-nodes (UI clutter and subprocess overhead). One node = one coherent step.
-4. **Cache-Boundary Splitting**: Separate slow or non-deterministic steps (`AgentOp`, network I/O, parsing, rendering) from fast deterministic formatting so downstream tweaks hit `plynx-cache-1` in 0 ms.
-5. **Declare `SIDE_EFFECTS` & Isolate External Writes Behind Approval Gates**: Separate preview/fetch steps (`SideEffect.NONE` or `SideEffect.READ`) from external mutations (`SideEffect.WRITE`, `CACHEABLE = False`). Place `WRITE` ops in a final stage preceded by a `require_approval: true` stage gate (`plynx validate` warns if unguarded).
-6. **Safe Debugging by `side_effects`**: Inspect historical `.plynx/runs/<run_id>/nodes/<node_id>/{inputs.json,result.json}` and `logs/` read-only, run `plynx validate`, and check `side_effects` (`"none"` = replay freely; `"read"` = watch API/LLM cost; `"write"` = **never** pass `--allow-side-effects` or approve a pre-write gate without explicit human confirmation).
-7. **Expose CAS Outputs Directly (No Unrequested Local Disk Exports)**: Declare explicit previewable output types (`MarkdownFile`, `JsonFile`, `CsvFile`, `TextFile`, `ImageFile`, `PdfFile`, `AudioWav`, `Url`; reserve `Directory` for dynamic `N`-file collections) and feature `$<node>.<port>` directly in `stages.<stage_id>.outputs:`. Do **not** write custom ops that export/copy artifacts to workspace paths, return raw `str` file paths, or chain redundant file-copy nodes unless the user explicitly asks to export files to a local disk path.
-
-## 4. `workflow.yaml` Schema
+### Workflow YAML
 
 ```yaml
 version: 1
@@ -88,58 +69,46 @@ nodes:
       b: " world"
 ```
 
-Rules:
-- Top-level `nodes` maps node IDs (`^[a-z][a-z0-9_]*$`); never nest `nodes:` inside `stages:`.
-- Optional top-level `stages` (`stage_id: { title?, require_approval?, inputs?, outputs?, validator? }`); edges stay in the same stage or point forward.
-- Stage `inputs` and `outputs` are ordered `{ ref: "$node.port", label?: str }` lists. Exposed `inputs` must be unbound on the node.
-- `stages.<stage_id>.validator` schedules `__stage_validator__<stage_id>` (`mode`: `on_anomaly` | `on_failure` | `always`; `allow_graph_edits`: `confirm` | `auto` | `forbidden`).
-- `op` is `<pack>/<module>:<Name>`. `inputs` values: `$<node>.<out>` wire, YAML literal (workspace-relative string for `file`/`directory`), or `$$`-escaped string. Omitted required inputs become run inputs (`--set` / `--input`).
+- Declare `nodes` at the top level. Node IDs match `^[a-z][a-z0-9_]*$`. Edges stay within a stage or point to a later one.
+- Use `<pack>/<module>:<Name>` for `op`. Bind inputs to YAML literals or `$node.output`. Use `$$` for a literal leading dollar. Relative file and directory paths resolve from the workspace. Omitted required ports become run inputs.
+- Stage `inputs` and `outputs` are ordered lists of `{ref: "$node.port", label?: str}`. Each port belongs to that stage. Leave exposed inputs unbound on the node.
 
-## 5. Agentic Execution, Credentials & `[DRIFT]` Graduation
+### Agents and repairs
 
-- **Built-in Agent Ops (`standard_io/agent`)**: `AgentPrompt` (`-> MarkdownFile`), `AgentText` (`-> str`), `AgentJson` (`-> dict, JsonFile`), `AgentBool` (`-> bool, str`), and `StageSupervisor` (`StageValidatorOp` reading `stage_context.json` with compact `registered_ops` and `packs`). Turn envelopes support `"warnings": [...]` and `"status": "failed"` with `"error": "..."`.
-- **Provider & Model Precedence**: `plynx.yaml` / `PLYNX_AGENT_PROVIDER` & `PLYNX_AGENT_MODEL` -> `workflow.yaml` `agent:` -> CLI `--agent-provider` / `--agent-model` -> node input `provider` / `model` (`--set`).
-- **Credentials**: Coding-agent CLIs (`claude`, `cursor-agent`, `codex`, `gemini`, `opencode`, `goose`, `aider`) use host CLI login sessions or keys in gitignored `.env` (`env_passthrough` in `plynx.yaml`). Never write secrets to workflows, snapshots, outputs, or logs.
-- **Dynamic DAG Reload**: Graph patches and paused edits to `.plynx/runs/<run_id>/workflow.snapshot.yaml` before `plynx resume <run_id>` must pass `validate_snapshot_mutation` (`plynx validate`, immutable `SUCCESS`/`RUNNING` nodes, lineage `U -> [New Subgraph] -> V`, and `max_injected_nodes`).
-- **`[DRIFT]` Graduation**: Baseline `workflows/<name>.yaml` is never mutated automatically. When the user asks to resolve a `[DRIFT]` alert from `plynx runs` / `plynx runs --stats`, compare `.plynx/runs/<run_id>/workflow.snapshot.yaml` against `workflows/<name>.yaml`, fold the proven adapter node and wiring into the baseline workflow, and run `plynx validate`.
+`standard_io/agent` includes `AgentPrompt` (Markdown file), `AgentText` (string), `AgentJson` (object and JSON file), `AgentBool` (decision and reason), and `StageSupervisor`. Provider and model settings apply in increasing precedence from workspace/environment, workflow `agent`, CLI flags, explicit node inputs, then `--set`. Use host credentials or a gitignored `.env` for keys.
 
-## 6. Debugging Failed Nodes
+A stage validator runs as `__stage_validator__<stage_id>`. Select `on_anomaly`, `on_failure` or `always`, and a graph-edit policy of `confirm`, `auto` or `forbidden`. `stage_context.json` lists available outputs and compact operation schemas. Bind compatible completed outputs first. For a missing scalar or choice, ask a checkpoint with `repair_input: "<op_id>.<port>"` and validate the answer before proposing the patch. Explain when a fresh upload is required. Use `retarget_stage_outputs` when replacing a featured producer.
 
-1. Inspect the run and stderr log: `plynx runs <run_id>` and `.plynx/runs/<run_id>/logs/<node_id>.stderr.log`.
-2. Reproduce `"none"` (or `"read"`) ops in a scratch copy without touching SQLite (`"write"` ops require user-confirmed `--allow-side-effects`):
-   ```bash
-   plynx run-node .plynx/runs/<run_id>/nodes/<node_id>
-   ```
-3. Fix the Python op, re-run `plynx run-node` until exit `0`, then resume without re-running completed upstream nodes: `plynx resume <run_id> --non-interactive`.
+Patches and edits to a paused run's `workflow.snapshot.yaml` must preserve completed nodes and upstream-to-downstream lineage, pass workflow validation and fit `max_injected_nodes`. If the user wants to promote a `[DRIFT]` repair, compare `.plynx/runs/<run_id>/workflow.snapshot.yaml` with the baseline workflow, copy the proven nodes and wiring, then run `plynx validate` on the baseline.
 
-## 7. Adding & Maintaining a Custom Node Pack
+### Debugging failed nodes
 
-Create `custom_packs/<pack_name>/` with `pyproject.toml`, `uv.lock` (`cd custom_packs/<pack_name> && uv lock`), `src/<pack_name>/<module>.py`, and unit tests. Packs depend on `plynx-sdk` (never `plynx`).
+Inspect `plynx runs <run_id>` and `.plynx/runs/<run_id>/logs/<node_id>.stderr.log`. The node directory contains its `inputs.json` and `result.json`. After fixing the op, test it with `plynx run-node .plynx/runs/<run_id>/nodes/<node_id>`, then `plynx resume <run_id> --non-interactive`. Replaying a `read` op can incur API costs. Obtain explicit user confirmation before passing `--allow-side-effects` for a `write` op.
+
+## Pack
+
+Create `custom_packs/<pack_name>/pyproject.toml` and `src/<pack_name>/<module>.py` inside the pack. Depend on `plynx-sdk`. Add or update `[project].description` whenever creating a pack or adding, renaming or removing an operation. Use one accurate sentence of at most 120 characters.
 
 ```toml
 [project]
 name = "text-tools"
 version = "0.1.0"
-description = "Text wrapping and directory file-counting operations."
+description = "Repeat text and count files in a directory."
 requires-python = ">=3.11"
 dependencies = ["plynx-sdk"]
 ```
 
 ```python
-"""Custom text op example."""
-
 from pathlib import Path
 from typing import Annotated, Literal, TypedDict
 
-from plynx_sdk import Directory, Media, Op, Range, SideEffect, TextFile, op
-
-CsvReport = Annotated[Path, Media("text/csv")]
+from plynx_sdk import Directory, Op, Range, SideEffect, TextFile, op
 
 
-class WrapText(Op):
-    """Wrap text with upper/plain styling and write a UTF-8 text artifact."""
+class RepeatText(Op):
+    """Repeat plain or uppercase text and write it as UTF-8."""
 
-    TITLE = "Wrap Text"
+    TITLE = "Repeat Text"
     CATEGORY = "Custom"
     CACHEABLE = True
     SIDE_EFFECTS = SideEffect.NONE
@@ -155,7 +124,7 @@ class WrapText(Op):
         repeat: Annotated[int, Range(1, 10, step=1)] = 1,
     ) -> Outputs:
         body = (text.upper() if style == "upper" else text) * repeat
-        out = Path("wrapped.txt")
+        out = Path("repeated.txt")
         out.write_text(body, encoding="utf-8")
         return {"text": body, "out_file": out}
 
@@ -166,32 +135,26 @@ def count_files(folder: Directory) -> int:
     return sum(1 for p in folder.rglob("*") if p.is_file())
 ```
 
-Key pack authoring rules:
-- **Maintain Concise, Accurate Pack `[project].description`**: Every Node Pack's `pyproject.toml` must define `[project] description = "..."` as **one accurate single-line sentence (`<= 120` chars)** summarizing the concrete operations in that pack (never generic filler like `"Add your description here"` or `"TODO"`). Whenever creating a pack **or adding, renaming, or removing operations** in an existing pack, update `[project].description` in the same edit.
-- **Lockfile & >=2-Shape Unit Tests**: Run `uv lock` inside `custom_packs/<pack_name>/` and unit-test every generic op with `pytest` on **>=2 distinct synthetic input shapes** before wiring `workflows/<name>.yaml`.
-- **Static AST Discovery**: `TITLE`, `CATEGORY`, `CACHEABLE`, `ALLOW_EXTRA_INPUTS`, `SIDE_EFFECTS`, `@op(...)` arguments, and port defaults must be plain literals (or `SideEffect.<MEMBER>`). Verify with `plynx ops --pack <pack_name> --json` (`"valid": true`).
-- **Side-Effect Classification (`SIDE_EFFECTS`)**: `SideEffect.NONE` (pure `workdir/`), `SideEffect.READ` (external read-only API/LLM; set `CACHEABLE = False` if live freshness is required), `SideEffect.WRITE` (external mutation; defaults `CACHEABLE = False` and forbids `CACHEABLE = True`).
-- **Ports & Filesystem**: Declare class `Op` inputs on `run(self, ...)` and outputs on `class Outputs(TypedDict):` using typed CAS files (`MarkdownFile`, `JsonFile`, `CsvFile`, `TextFile`, `ImageFile`, `PdfFile`, `AudioWav`) or `Url` (`Annotated[str, Media("text/uri-list")]`), never raw `str` file paths. For variadic inputs, set `ALLOW_EXTRA_INPUTS = True` with `**extra: <Type>`. Inputs are read-only; write outputs only inside `workdir/` as relative `Path` objects; keep scalars/JSON under 1 MiB.
-- **Checkpoints**: `self.checkpoint(question, options=[...], allow_freeform=False)` and `self.checkpoint_batch([...])` (returns `{id: str | list[str]}`; `default` is reserved) replay `run()` from the top once answered—keep pre-checkpoint work idempotent and never catch `BaseException` around them.
-- **Warnings vs. Failures**: Call `self.warn("...")` only when the op still produces valid output (`exit 0`, triggers `on_anomaly` validators). When an op cannot fulfill its contract (missing tool, corrupt input), raise an exception (`exit 1` `FAILED`) instead of returning fake fallback data.
-- **Agent Operations (`AgentOp` / `StageValidatorOp`)**: Omit `run()` (Choice A: inherits `prompt_file`, `prompt`, `provider`, `model`, `**extra` and materializes `Outputs`) or define `run(...)` calling `self.run_agent(...)` / `self.agent_turn(...)` (Choice B; turns replay in 0 tokens from `agent_turns.json`).
-- **Caching**: `plynx-cache-1` hashes op entrypoint, op source bytes, pack `uv.lock`, input hashes, scalar params, and checkpoint answers (not shared helper modules or env vars—use `plynx run --no-cache` after editing shared helpers).
+- Pass variable keys, schemas and prompts through typed ports. Keep titles and docstrings accurate for arbitrary valid inputs. Run `uv lock` in the pack and test each new op with `pytest` on at least two distinct input shapes before wiring it into a workflow.
+- Discovery reads the Python AST. Use literal metadata, decorator arguments and port defaults, or `SideEffect` enum members for side effects. Check `valid` and `error` with `plynx ops --pack <pack_name> --json`.
+- Use `SideEffect.NONE` for local computation, `READ` for external queries and `WRITE` for external mutations. `WRITE` implies `CACHEABLE = False`. Disable caching on a `READ` op that needs fresh data.
+- Class inputs are `run` parameters. Declare outputs with `Outputs(TypedDict)`. For variadic inputs use `ALLOW_EXTRA_INPUTS = True` and typed `**extra`. Use typed file outputs such as `MarkdownFile`, `JsonFile`, `CsvFile` or `TextFile`, `Directory` for a directory, and `Url` for a link. Read inputs without modifying them. Write output files inside the current `workdir/` and return their paths. The scalar/JSON limit is 1 MiB.
+- `self.checkpoint(...)` asks one question. `self.checkpoint_batch([...])` returns a map from question IDs to answers. The ID `default` is reserved for single questions. Answering replays `run()` from the top. Keep earlier steps idempotent and let checkpoint interrupts propagate.
+- Use `self.warn(...)` when downstream can consume the output. Raise when the operation cannot produce its promised result. Stage validators can inspect the warning or failure log.
+- `AgentOp` can inherit `run()` and materialize its declared outputs, or implement `run()` with `self.run_agent(...)` or `self.agent_turn(...)`. Recorded turns replay from `agent_turns.json`.
+- Execution cache keys include the op entrypoint and source, lockfile, inputs, scalar parameters and checkpoint answers. Use `plynx run --no-cache` when shared helpers or environment variables change.
 
-## 8. Operator Execution Loop (Running & Resuming Workflows)
+## Run
 
-1. **Locate & Inspect Minimally**: Find workflow files via `plynx.yaml` (`workflows:` directories, default `workflows/`). Read the target `workflows/<name>.yaml` and inspect **only** its referenced operations with `plynx ops <op_id>... --json` to check unbound required inputs, types, and `side_effects`—do not dump all packs with `plynx ops --json`.
-2. **Launch Non-Interactively**: Supply known scalars with `--set node.port=value` and files/directories with `--input node.port=path`:
-   ```bash
-   plynx run --non-interactive --set join.a=Hello --input read_doc.path=notes.txt workflows/my_flow.yaml
-   ```
-   Interpret exit codes: `0` = `SUCCESS`, `1` = `FAILED`, `2` = `WAITING_FOR_USER`, `130` = `CANCELED`.
-3. **Inspect Open Gates & Checkpoints (`exit 2`)**: Run `plynx runs <run_id> --json` and inspect:
-   - `checkpoints` (`answer == null`): single-question (`--answer node.cp_n=val`), batch (`--answer node.cp_n.qid=val` or `--answers file.json`), or validator graph-patch confirmation (`options: ["Approve Patch", "Reject"]` with `graph_patch` details).
-   - `stage_gates` (`status == "WAITING"`): `kind: "input"` (missing `fields` on a stage) or `kind: "approval"` (`require_approval: true` stage gate).
-4. **Confirm With the User & Resume**:
-   - Ask the user for any missing checkpoint answers or stage input values, then resume:
-     ```bash
-     plynx resume <run_id> --non-interactive --set node.port=val --input node.file=path.txt --answer node.cp_0=choice
-     ```
-   - **Mandatory Human Confirmation for Approvals & Side Effects**: Present the stage outputs (for `kind: "approval"`) or `graph_patch` reason/nodes (for validator patches) to the human user first. **Never** pass `--approve-stage <stage_id>`, `--approve-patch <stage_id>`, or `--allow-side-effects` without explicit user confirmation (`--reject-patch <stage_id>` rejects an unwanted patch).
-5. **Surface `[DRIFT]` Alerts Without Silent Edits**: Check `plynx runs` (or `plynx runs --stats`). If `[DRIFT]` is printed, report it to the user and ask whether they want to promote the recurring repair into baseline `workflows/<name>.yaml`; never mutate baseline YAML automatically during a run task.
+1. Locate the target YAML in the `workflows:` directories in `plynx.yaml` (default `workflows/`). Read it and inspect only its referenced ops with `plynx ops <op_id> ... --json`. Check required inputs, port types and `side_effects`.
+2. Start with `plynx run --non-interactive workflows/<name>.yaml`. Supply known values with `--set node.port=value` or `--input node.port=path`. Run and resume exit `0` on success, `1` on failure, `2` when waiting for input or approval, and `130` on cancellation.
+3. On exit `2`, inspect `plynx runs <run_id> --json`. Use the open entries in `checkpoints` (`answer` is null) and `stage_gates` (status `WAITING`) to choose flags for `plynx resume <run_id> --non-interactive`.
+
+| Open request | Response |
+| --- | --- |
+| Checkpoint | Ask the user. Use `--answer node.cp_0=value`. For a batch, use `--answer node.cp_0.question_id=value` or `--answers file.json`. |
+| Input gate | Read `fields` and the stored `run_inputs`. Supply missing values with `--set` or `--input`. |
+| Approval gate | Show the stage outputs and what will run next. Obtain explicit user confirmation before `--approve-stage <stage_id>`. |
+| Validator patch | Show the `graph_patch` reason, nodes and wiring. Obtain explicit user confirmation before `--approve-patch <stage_id>`. Use `--reject-patch <stage_id>` to decline it. |
+
+Repeat inspection on each pause. Obtain explicit confirmation before replaying external writes with `run-node --allow-side-effects`. Report `[DRIFT]` alerts from `plynx runs` or `plynx runs --stats` and ask whether to promote the repair before editing the baseline YAML.

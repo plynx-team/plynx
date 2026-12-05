@@ -279,3 +279,23 @@ def test_plynx_init_refreshes_bundled_skills_preserves_user_skills_and_mirrors_c
     assert (ws_claude_dir / ".claude" / "skills" / "plynx-create-workflow" / "SKILL.md").read_text(
         encoding="utf-8"
     ) == expected_create
+
+
+@pytest.mark.parametrize("link_file", [True, False])
+def test_init_preserves_user_skill_behind_link(tmp_path: Path, link_file: bool) -> None:
+    skills = tmp_path / ".agents" / "skills"
+    user = skills / "private" / "SKILL.md"
+    user.parent.mkdir(parents=True)
+    user.write_text("user content")
+    bundle = skills / "plynx-create-workflow"
+    try:
+        if link_file:
+            bundle.mkdir()
+            (bundle / "SKILL.md").symlink_to(user)
+        else:
+            bundle.symlink_to(user.parent, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"Cannot create symlink on this host: {exc}")
+    result = CliRunner().invoke(cli_main, ["init", str(tmp_path)])
+    assert result.exit_code == (0 if link_file else 1), result.output
+    assert user.read_text() == "user content"

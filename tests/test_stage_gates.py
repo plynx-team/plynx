@@ -9,6 +9,7 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
 from plynx.api_models import (
     NodeStatus,
     NodeStatusEvent,
@@ -23,7 +24,7 @@ from plynx.engine import (
     Scheduler,
     SchedulerOptions,
 )
-from plynx.store import RunStore
+from plynx.store import RunStore, StoreError
 from plynx.workflow.models import Workflow
 
 from tests.fakes import FakeExecutor, FakeNodeScript
@@ -371,8 +372,15 @@ def test_canceled_review_requires_new_occurrence_after_resume(tmp_path: Path) ->
         assert new_id != gate.occurrence_id
         assert not submit(gate.occurrence_id)
         assert submit(new_id)
+        with pytest.raises(StoreError, match="already closed"):
+            store.update_run_inputs(run_id, {"n.b": "stale"}, waiting_gate=gate)
+        with pytest.raises(StoreError, match="already closed"):
+            store.update_run_inputs(
+                run_id, {"n.b": "late"}, waiting_gate=waiting.stage_gates["main"]
+            )
         final = await scheduler.resume(run_id, options=SchedulerOptions(non_interactive=True))
         assert final.status == RunStatus.SUCCESS
+        assert final.run_inputs["n.b"] == "!"
         assert final.nodes["n"].attempt == 1
 
     asyncio.run(scenario())

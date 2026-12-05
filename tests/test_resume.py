@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -352,6 +353,9 @@ nodes:
     stage: s1
     inputs:
       text: "ready:"
+  tag:
+    op: standard_io/demo:Echo
+    stage: s2
   read_doc:
     op: standard_io/demo:ReadText
     stage: s2
@@ -378,6 +382,22 @@ nodes:
     # Resuming without supplying required inputs stays WAITING_FOR_USER (exit 2)
     still_paused = runner.invoke(cli_main, ["resume", run_id, "--non-interactive"])
     assert still_paused.exit_code == 2
+
+    gate_id = mid_state.stage_gates["s2"].occurrence_id
+    for key in ("unknown.text", "tag.typo"):
+        invalid = runner.invoke(
+            cli_main, ["resume", run_id, "--non-interactive", "--set", f"{key}=oops"]
+        )
+        assert invalid.exit_code == 1 and key in invalid.stderr
+    partial = runner.invoke(
+        cli_main, ["resume", run_id, "--non-interactive", "--set", "tag.text=007"]
+    )
+    assert partial.exit_code == 2, partial.output
+    pending = store.get_run_state(run_id)
+    assert pending and pending.run_inputs["tag.text"] == "007"
+    assert pending.input_sources["tag.text"] == "cli"
+    assert pending.stage_gates["s2"].occurrence_id == gate_id
+    assert pending.stage_gates["s2"].status == StageGateStatus.WAITING
 
     # Resuming with nonexistent file path fails validation (exit 1)
     bad_file = runner.invoke(
@@ -408,6 +428,12 @@ nodes:
     assert final_state.stage_gates["s2"].status == StageGateStatus.APPROVED
     assert final_state.run_inputs["read_doc.path"] == "doc.txt"
     assert final_state.run_inputs["join.b"] == "_suffix"
+    assert final_state.input_sources["join.b"] == "cli"
+    decision = next(d for d in final_state.decisions if d.occurrence_id == gate_id)
+    assert decision.outcome == "answered" and decision.source == "cli"
+    manifest = json.loads((store.run_dir(run_id) / "run_manifest.json").read_text())
+    assert manifest["run_inputs"] == final_state.run_inputs
+    assert manifest["input_sources"] == final_state.input_sources
     join_res = ResultManifest.from_json(
         (store.node_dir(run_id, "join") / "result.json").read_text(encoding="utf-8")
     )
@@ -512,6 +538,25 @@ nodes:
     assert "no waiting stage approval gate" in bad_stage.stderr
     assert not marker_file.exists()
 
+    gate = store.get_stage_gate(run_id, "review")
+    assert gate is not None
+    flags = ["resume", run_id, "--non-interactive", "--approve-stage", "review"]
+    # The owner can observe a gate resolution immediately, even when another CLI cannot resume.
+    store.claim_run_for_resume(run_id, owner_pid=os.getpid())
+    busy = _run_cli(tmp_path, *flags)
+    assert busy.returncode == 1 and "owned by live process" in busy.stderr
+    assert store.get_stage_gate(run_id, "review") == gate
+    store.update_run_status(run_id, RunStatus.WAITING_FOR_USER)
+    store.release_ownership(run_id, expected_pid=os.getpid())
+
+    snapshot = store.run_dir(run_id) / "workflow.snapshot.yaml"
+    original = snapshot.read_bytes()
+    snapshot.write_bytes(original.replace(b"approved_message", b"modified_message"))
+    invalid = runner.invoke(cli_main, flags)
+    assert invalid.exit_code == 1 and "mutation" in invalid.stderr
+    assert store.get_stage_gate(run_id, "review") == gate
+    snapshot.write_bytes(original)
+
     # Approving the waiting stage gate runs the write op and exits 0
     approved = runner.invoke(
         cli_main, ["resume", run_id, "--non-interactive", "--approve-stage", "review"]
@@ -522,6 +567,9 @@ nodes:
     assert final_state is not None
     assert final_state.status == RunStatus.SUCCESS
     assert final_state.stage_gates["review"].status == StageGateStatus.APPROVED
+    assert final_state.stage_gates["review"].occurrence_id == gate.occurrence_id
+    closed = runner.invoke(cli_main, flags)
+    assert closed.exit_code == 1 and "no waiting stage approval gate" in closed.stderr
 
 
 def test_resume_non_interactive_approve_and_reject_patch_flags(
@@ -660,6 +708,22 @@ nodes:
     assert missing_patch.exit_code == 1
     assert "no open graph patch confirmation checkpoint" in missing_patch.stderr
 
+    state = store.get_run_state(run_id_1)
+    assert state is not None
+    cp = next(cp for cp in state.checkpoints if cp.graph_patch is not None)
+    contradictory = runner.invoke(
+        cli_main,
+        [
+            "resume",
+            run_id_1,
+            "--non-interactive",
+            "--approve-patch",
+            "s1",
+            "--answer",
+            f"{cp.node_id}.{cp.checkpoint_id}=Reject",
+        ],
+    )
+    assert contradictory.exit_code == 1 and "Conflicting answers" in contradictory.stderr
     approved = runner.invoke(
         cli_main, ["resume", run_id_1, "--non-interactive", "--approve-patch", "s1"]
     )
@@ -671,6 +735,11 @@ nodes:
         (store.node_dir(run_id_1, "finish") / "result.json").read_text(encoding="utf-8")
     )
     assert finish_1.outputs["text"] == ScalarValue(value="raw_normalized")
+
+    closed = runner.invoke(
+        cli_main, ["resume", run_id_1, "--non-interactive", "--reject-patch", "s1"]
+    )
+    assert closed.exit_code == 1 and "no open graph patch" in closed.stderr
 
     # Run 2: pause -> --reject-patch s1
     r2 = runner.invoke(cli_main, ["run", "--non-interactive", "--no-cache", str(wf_file)])

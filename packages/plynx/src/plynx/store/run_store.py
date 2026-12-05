@@ -7,7 +7,6 @@ import json
 import os
 import secrets
 import sqlite3
-import tempfile
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -18,6 +17,8 @@ from typing import Any, Final
 from pydantic import BaseModel
 
 from plynx import __version__
+from plynx._files import atomic_write_bytes as atomic_write_bytes
+from plynx._files import atomic_write_text as atomic_write_text
 from plynx.api_models import (
     CheckpointQuestionState,
     CheckpointState,
@@ -227,28 +228,6 @@ def generate_run_id(now: float | None = None) -> str:
     ts = time.time() if now is None else now
     dt = datetime.fromtimestamp(ts, tz=UTC)
     return f"{dt.strftime('%Y%m%d_%H%M%S')}_{secrets.token_hex(3)}"
-
-
-def atomic_write_bytes(target: Path, data: bytes) -> None:
-    """Atomically write ``data`` to ``target`` via a temporary file and ``os.replace``."""
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp_path, target)
-    except BaseException:
-        tmp_path.unlink(missing_ok=True)
-        raise
-
-
-def atomic_write_text(target: Path, text: str) -> None:
-    """Atomically write UTF-8 ``text`` (with ``\\n`` newlines and no BOM) to ``target``."""
-    normalized = text.replace("\r\n", "\n")
-    atomic_write_bytes(target, normalized.encode("utf-8"))
 
 
 class RunStore:
@@ -960,6 +939,7 @@ class RunStore:
         answered_at: float | None = None,
         occurrence_id: str | None = None,
         source: str | None = None,
+        allow_retry: bool = True,
     ) -> bool:
         """Accept the first valid answer or an identical retry of that occurrence."""
         now = time.time() if answered_at is None else answered_at
@@ -983,7 +963,9 @@ class RunStore:
             except ValueError:
                 return False
             if cp.answer is not None:
-                return decoded == (cp.answers if cp.answers is not None else cp.answer)
+                return allow_retry and decoded == (
+                    cp.answers if cp.answers is not None else cp.answer
+                )
             if row["cancel_requested"] or row["status"] not in ("RUNNING", "WAITING_FOR_USER"):
                 return False
             conn.execute(
@@ -1068,11 +1050,24 @@ class RunStore:
         self,
         run_id: str,
         new_inputs: Mapping[str, Any],
+        *,
+        sources: Mapping[str, InputSource] | None = None,
+        waiting_gate: StageGateState | None = None,
     ) -> dict[str, Any]:
         """Merge ``new_inputs`` into the run's ``run_inputs_json`` and update the manifest."""
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            values = self._merge_run_inputs(conn, run_id, new_inputs, {})
+            if (
+                waiting_gate is not None
+                and not conn.execute(
+                    """SELECT 1 FROM stage_gates g JOIN runs r ON r.id=g.run_id
+                WHERE g.run_id=? AND g.occurrence_id=? AND g.status='WAITING'
+                AND r.cancel_requested=0 AND r.status IN ('RUNNING','WAITING_FOR_USER')""",
+                    (run_id, waiting_gate.occurrence_id),
+                ).fetchone()
+            ):
+                raise StoreError(f"Stage {waiting_gate.stage_id!r} gate is already closed")
+            values = self._merge_run_inputs(conn, run_id, new_inputs, sources or {})
             conn.commit()
             return values
 
@@ -1116,6 +1111,7 @@ class RunStore:
         sources: Mapping[str, InputSource] | None = None,
         submitted: Mapping[str, Any] | None = None,
         source: str | None = None,
+        allow_retry: bool = True,
     ) -> bool:
         """Commit one answer and its effective values before the scheduler can dispatch."""
         with self._connect() as conn:
@@ -1133,7 +1129,7 @@ class RunStore:
                 (now, run_id, stage_id, kind.value, occurrence_id, run_id),
             )
             if cursor.rowcount != 1:
-                return self._same_stage_submission(
+                return allow_retry and self._same_stage_submission(
                     conn, run_id, stage_id, kind, occurrence_id, payload
                 )
             merged_sources = dict(sources or {})

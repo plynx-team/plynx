@@ -146,6 +146,8 @@ uv run ruff check && uv run ruff format --check && uv run mypy && uv run pytest
 uv run python scripts/build.py
 ```
 
+The build verifies the new wheel before placing the distributions in `dist/`. Older releases can coexist there.
+
 ## License
 
 Apache-2.0

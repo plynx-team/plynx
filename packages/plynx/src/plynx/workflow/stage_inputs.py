@@ -9,7 +9,13 @@ from typing import Any
 
 from plynx_sdk.protocol import ProtocolError, ScalarValue
 
-from plynx.api_models import InputReviewMode, InputSource, StageFields, StageInputField
+from plynx.api_models import (
+    InputPortSpec,
+    InputReviewMode,
+    InputSource,
+    StageFields,
+    StageInputField,
+)
 from plynx.workflow.validator import literal_matches_port_spec
 
 
@@ -19,7 +25,7 @@ class StageInputError(ValueError):
         super().__init__(", ".join(f"{key}: {message}" for key, message in fields.items()))
 
 
-def field_error(field: StageInputField, value: Any, root: Path) -> str | None:
+def field_error(field: InputPortSpec, value: Any, root: Path) -> str | None:
     if value is None:
         return None if field.nullable else "This input cannot be null"
     valid, message = literal_matches_port_spec(value, field)

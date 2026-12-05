@@ -3,20 +3,20 @@
 from __future__ import annotations
 
 import contextlib
+import http.client
 import json
 import os
 import re
 import subprocess
 import sys
 import time
-import urllib.error
 import urllib.request
 from collections.abc import Mapping
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from typing import Any, Final
 
-from plynx.store.run_store import atomic_write_text
+from plynx._files import atomic_write_text
 
 UPDATE_CHECK_TTL_SECONDS: Final[float] = 86400.0
 PYPI_JSON_URL: Final[str] = "https://pypi.org/pypi/plynx/json"
@@ -25,7 +25,7 @@ PYPI_TIMEOUT_SECONDS: Final[float] = 1.5
 _VERSION_RE = re.compile(
     r"^v?(?P<release>\d+(?:\.\d+)*)"
     r"(?:[._-]?(?P<pre_tag>a|alpha|b|beta|rc|c|pre|preview|dev)(?P<pre_num>\d*))?"
-    r"(?:[._-]?post(?P<post_num>\d+))?$",
+    r"(?:[._-]?post(?P<post_num>\d+))?(?:\+[a-z0-9]+(?:[._-][a-z0-9]+)*)?$",
     re.IGNORECASE,
 )
 
@@ -46,10 +46,10 @@ ParsedVersion = tuple[tuple[int, ...], int, int, int]
 
 def parse_version_tuple(raw: str) -> tuple[ParsedVersion, bool] | None:
     """Parse ``raw`` into ``((release_nums, pre_rank, pre_num, post_num), is_prerelease)``."""
-    cleaned = raw.strip().split("+", 1)[0]
-    if not cleaned:
+    cleaned = raw.strip()
+    if len(cleaned) > 128:
         return None
-    match = _VERSION_RE.match(cleaned)
+    match = _VERSION_RE.fullmatch(cleaned)
     if match is None:
         return None
 
@@ -60,7 +60,7 @@ def parse_version_tuple(raw: str) -> tuple[ParsedVersion, bool] | None:
     pre_tag = match.group("pre_tag")
     pre_num_raw = match.group("pre_num")
     post_num_raw = match.group("post_num")
-    post_num = int(post_num_raw) if post_num_raw else 0
+    post_num = int(post_num_raw) if post_num_raw else -1
 
     if pre_tag is not None:
         rank = _PRE_STAGE_RANK[pre_tag.lower()]
@@ -97,8 +97,7 @@ def _is_suppressed_by_env(
     *,
     allow_in_pytest: bool = False,
 ) -> bool:
-    no_notifier = env.get("NO_UPDATE_NOTIFIER", "").strip().lower()
-    if no_notifier and no_notifier not in ("0", "false", "no"):
+    if "NO_UPDATE_NOTIFIER" in env:
         return True
     if env.get("CI", "").strip().lower() in ("1", "true", "yes"):
         return True
@@ -127,6 +126,18 @@ def _spawn_detached_refresh(cache_path: Path) -> None:
         )
 
 
+def _read_cache(path: Path) -> tuple[float, str]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(payload, dict):
+            latest = payload.get("latest_version", "")
+            checked = payload.get("checked_at", 0)
+            return float(checked), latest.strip() if isinstance(latest, str) else ""
+    except (OSError, TypeError, ValueError, OverflowError):
+        pass
+    return 0.0, ""
+
+
 def check_for_update(
     workspace_root: Path,
     *,
@@ -134,7 +145,6 @@ def check_for_update(
     installed_version: str | None = None,
     now: float | None = None,
     allow_in_pytest: bool = False,
-    spawn_refresh: bool = True,
 ) -> tuple[str, str] | None:
     """Return ``(installed_version, latest_version)`` if a newer release is cached, else ``None``."""
     effective_env = os.environ if env is None else env
@@ -147,30 +157,15 @@ def check_for_update(
 
     cache_path = plynx_dir / "update_check.json"
     current_time = time.time() if now is None else now
-    checked_at = 0.0
-    latest_version = ""
+    checked_at, latest_version = _read_cache(cache_path)
 
-    if cache_path.is_file():
-        try:
-            payload = json.loads(cache_path.read_text(encoding="utf-8"))
-            if isinstance(payload, Mapping):
-                raw_ts = payload.get("checked_at")
-                if isinstance(raw_ts, (int, float)) and not isinstance(raw_ts, bool):
-                    checked_at = float(raw_ts)
-                raw_ver = payload.get("latest_version")
-                if isinstance(raw_ver, str):
-                    latest_version = raw_ver.strip()
-        except (OSError, ValueError):
-            checked_at = 0.0
-            latest_version = ""
-
-    if spawn_refresh and (
-        checked_at <= 0.0 or (current_time - checked_at) >= UPDATE_CHECK_TTL_SECONDS
-    ):
+    if checked_at <= 0 or not 0 <= current_time - checked_at < UPDATE_CHECK_TTL_SECONDS:
         _spawn_detached_refresh(cache_path)
 
+    if not latest_version:
+        return None
     installed = (installed_version or _installed_plynx_version()).strip()
-    if latest_version and is_newer_version(installed, latest_version):
+    if is_newer_version(installed, latest_version):
         return installed, latest_version
     return None
 
@@ -178,63 +173,36 @@ def check_for_update(
 def refresh_update_cache(
     cache_path: Path,
     *,
-    pypi_url: str = PYPI_JSON_URL,
-    timeout: float = PYPI_TIMEOUT_SECONDS,
     now: float | None = None,
 ) -> None:
-    """Fetch latest stable PyPI version and atomically update ``cache_path``."""
-    if not cache_path.parent.is_dir():
+    """Cache the latest applicable PyPI version and the time of the attempt."""
+    if _is_suppressed_by_env(os.environ) or not cache_path.parent.is_dir():
         return
-
-    prior_latest = ""
-    if cache_path.is_file():
-        with contextlib.suppress(OSError, ValueError):
-            existing = json.loads(cache_path.read_text(encoding="utf-8"))
-            if isinstance(existing, Mapping) and isinstance(existing.get("latest_version"), str):
-                prior_latest = existing["latest_version"].strip()
-
-    latest_version = prior_latest
+    _, latest_version = _read_cache(cache_path)
     try:
         req = urllib.request.Request(
-            pypi_url,
+            PYPI_JSON_URL,
             headers={"Accept": "application/json", "User-Agent": "plynx-update-check"},
         )
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=PYPI_TIMEOUT_SECONDS) as resp:
             data = json.loads(resp.read().decode("utf-8"))
         info = data["info"]
         candidate = str(info["version"]).strip()
         parsed = parse_version_tuple(candidate)
-        if parsed is not None and not parsed[1]:
+        installed = parse_version_tuple(_installed_plynx_version())
+        if parsed is not None and (not parsed[1] or (installed and installed[1])):
             latest_version = candidate
-        elif isinstance(data.get("releases"), Mapping):
-            stable_candidates: list[tuple[ParsedVersion, str]] = []
-            for rel_ver, files in data["releases"].items():
-                if not isinstance(rel_ver, str) or not isinstance(files, list) or not files:
-                    continue
-                if all(isinstance(f, Mapping) and f.get("yanked") for f in files):
-                    continue
-                rel_parsed = parse_version_tuple(rel_ver)
-                if rel_parsed is not None and not rel_parsed[1]:
-                    stable_candidates.append((rel_parsed[0], rel_ver.strip()))
-            if stable_candidates:
-                stable_candidates.sort(key=lambda item: item[0])
-                latest_version = stable_candidates[-1][1]
-    except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, TypeError):
-        latest_version = prior_latest
+    except (http.client.HTTPException, OSError, ValueError, KeyError, TypeError):
+        pass
 
     ts = time.time() if now is None else now
     with contextlib.suppress(OSError):
         atomic_write_text(
             cache_path,
             json.dumps({"checked_at": ts, "latest_version": latest_version}, indent=2) + "\n",
+            create_parent=False,
         )
 
 
-def _main(argv: list[str]) -> int:
-    if len(argv) >= 2:
-        refresh_update_cache(Path(argv[1]))
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(_main(sys.argv))
+if __name__ == "__main__" and len(sys.argv) == 2:
+    refresh_update_cache(Path(sys.argv[1]))

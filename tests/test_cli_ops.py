@@ -149,7 +149,6 @@ class Echo(Op):
         for col in ("PACK", "OPS", "CATEGORIES", "DESCRIPTION"):
             assert col in packs_res.stdout.splitlines()[0]
         assert "standard_io" in packs_res.stdout
-        assert "+16 more" in packs_res.stdout
         assert "demo_pack" in packs_res.stdout
         assert "2 (CustomUniqueOp, Echo)" in packs_res.stdout
         assert "warning: Pack 'demo_pack'" in packs_res.stderr
@@ -159,10 +158,29 @@ class Echo(Op):
         assert packs_json_res.exit_code == 0
         packs_data = json.loads(packs_json_res.stdout)
         by_pack = {p["pack"]: p for p in packs_data}
+        assert f"+{by_pack['standard_io']['op_count'] - 5} more" in packs_res.stdout
         assert by_pack["demo_pack"]["op_count"] == 2
         assert by_pack["demo_pack"]["ops"] == ["CustomUniqueOp", "Echo"]
         assert by_pack["demo_pack"]["categories"] == ["Demo / Tools"]
         assert "warning: Pack 'demo_pack'" in packs_json_res.stderr
+
+        scoped = runner.invoke(cli_main, ["ops", "--packs", "--pack", "demo_pack", "--json"])
+        assert [p["pack"] for p in json.loads(scoped.stdout)] == ["demo_pack"]
+        union = runner.invoke(
+            cli_main,
+            [
+                "ops",
+                "--pack",
+                "demo_pack",
+                "--pack",
+                "standard_io",
+                "CustomUniqueOp",
+                "Concat",
+                "Concat",
+                "--json",
+            ],
+        )
+        assert [p["name"] for p in json.loads(union.stdout)] == ["CustomUniqueOp", "Concat"]
 
         # 3. --pack filter and 1-line truncated summary in plain table vs full docstring in --json
         pack_table = runner.invoke(cli_main, ["ops", "--pack", "demo_pack"])
@@ -170,7 +188,8 @@ class Echo(Op):
         assert "CustomUniqueOp" in pack_table.stdout
         assert "Concat" not in pack_table.stdout
         assert "Args:" not in pack_table.stdout
-        assert "..." in pack_table.stdout
+        assert (" ".join(long_line.split())[:97] + "...") in pack_table.stdout
+        assert len(pack_table.stdout.splitlines()) == 4
 
         # 4. Positional OP_IDS: full ID and unique bare Name
         targeted = runner.invoke(
@@ -201,5 +220,7 @@ class Echo(Op):
         unknown = runner.invoke(cli_main, ["ops", "NoSuchOperation"])
         assert unknown.exit_code == 1
         assert "unknown operation 'NoSuchOperation'" in unknown.stderr
+        incompatible = runner.invoke(cli_main, ["ops", "--packs", "NoSuchOperation"])
+        assert incompatible.exit_code == 1 and "--packs" in incompatible.stderr
     finally:
         mp.undo()
