@@ -94,6 +94,7 @@ def test_declarative_uv_build_bundles_static_and_standard_io_without_staging(
     assert any(n.startswith("plynx/static/assets/") for n in names)
     assert "plynx/AGENT_GUIDE.md" in names
     assert "plynx/skills/plynx-create-workflow/SKILL.md" in names
+    assert "plynx/skills/plynx-run-workflow/SKILL.md" in names
     assert "plynx/builtin_packs/standard_io/pyproject.toml" in names
     assert "plynx/builtin_packs/standard_io/src/standard_io/__init__.py" in names
     assert "plynx/builtin_packs/standard_io/src/standard_io/agent.py" in names
@@ -132,6 +133,7 @@ def test_build_script_creates_wheels_with_static_and_builtin_packs(tmp_path: Pat
     assert any(n.startswith("plynx/static/assets/") for n in names)
     assert "plynx/AGENT_GUIDE.md" in names
     assert "plynx/skills/plynx-create-workflow/SKILL.md" in names
+    assert "plynx/skills/plynx-run-workflow/SKILL.md" in names
     assert "plynx/builtin_packs/standard_io/pyproject.toml" in names
     assert "plynx/builtin_packs/standard_io/src/standard_io/__init__.py" in names
     assert "plynx/builtin_packs/standard_io/src/standard_io/agent.py" in names
@@ -207,11 +209,12 @@ def test_installed_wheel_validates_and_runs_standard_io_workflow_isolated(
         check=False,
     )
     assert init_res.returncode == 0, f"stdout={init_res.stdout}\nstderr={init_res.stderr}"
-    skill = Path("skills") / "plynx-create-workflow" / "SKILL.md"
-    source_skill = ROOT / "packages" / "plynx" / "src" / "plynx" / skill
-    assert (workspace / ".agents" / skill).read_text(encoding="utf-8") == source_skill.read_text(
-        encoding="utf-8"
-    )
+    for skill_name in ("plynx-create-workflow", "plynx-run-workflow"):
+        skill = Path("skills") / skill_name / "SKILL.md"
+        source_skill = ROOT / "packages" / "plynx" / "src" / "plynx" / skill
+        assert (workspace / ".agents" / skill).read_text(encoding="utf-8") == (
+            source_skill.read_text(encoding="utf-8")
+        )
 
     guide_res = subprocess.run(
         [str(venv_plynx), "agent-guide"],

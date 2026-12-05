@@ -697,7 +697,8 @@ def _build_full_turn_prompt(
     if stage_ctx_path.is_file():
         ctx_lines = [
             f"Inspect `{stage_ctx_path}` for full stage outputs, warnings, log tails, "
-            "`workflow.snapshot.yaml`, and registered `plynx ops` schemas."
+            "`workflow.snapshot.yaml`, `packs`, and compact `registered_ops` schemas "
+            "(run `plynx ops <op_id> --json` if full `options`/`min`/`max`/`default` metadata is needed)."
         ]
         try:
             ctx_data = json.loads(stage_ctx_path.read_text(encoding="utf-8"))

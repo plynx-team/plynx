@@ -95,3 +95,111 @@ def test_cli_ops_no_ops_found(tmp_path: Path, monkeypatch: object) -> None:
         result = runner.invoke(cli_main, ["ops"])
         assert result.exit_code == 0
         assert "No operations found." in result.output
+
+
+def test_cli_ops_packs_and_progressive_filters(tmp_path: Path, monkeypatch: object) -> None:
+    """plynx ops supports --packs, --pack, positional OP_IDS, 1-line summaries, and hygiene warnings."""
+    import pytest
+
+    mp = pytest.MonkeyPatch()
+    try:
+        (tmp_path / ".plynx").mkdir()
+        mp.chdir(tmp_path)
+        pack_dir = tmp_path / "custom_packs" / "demo_pack"
+        src_dir = pack_dir / "src" / "demo_pack"
+        src_dir.mkdir(parents=True)
+        (src_dir / "__init__.py").write_text("", encoding="utf-8")
+        long_line = "Summary sentence for progressive op discovery " * 3
+        (src_dir / "tools.py").write_text(
+            f'''from plynx_sdk import Op
+
+class CustomUniqueOp(Op):
+    """{long_line}
+
+    Args:
+        value: Arbitrary input text.
+    """
+    TITLE = "Custom Unique"
+    CATEGORY = "Demo / Tools"
+
+    def run(self, value: str) -> str:
+        return value
+
+class Echo(Op):
+    """Collides with standard_io Echo name."""
+    TITLE = "Demo Echo"
+    CATEGORY = "Demo / Tools"
+
+    def run(self, text: str) -> str:
+        return text
+''',
+            encoding="utf-8",
+        )
+        (pack_dir / "pyproject.toml").write_text(
+            '[project]\nname = "demo_pack"\nversion = "0.1.0"\n'
+            'description = "Add your description here"\n',
+            encoding="utf-8",
+        )
+
+        runner = CliRunner()
+
+        # 1. --packs table + stderr placeholder hygiene warning
+        packs_res = runner.invoke(cli_main, ["ops", "--packs"])
+        assert packs_res.exit_code == 0, packs_res.output
+        for col in ("PACK", "OPS", "CATEGORIES", "DESCRIPTION"):
+            assert col in packs_res.stdout.splitlines()[0]
+        assert "standard_io" in packs_res.stdout
+        assert "+16 more" in packs_res.stdout
+        assert "demo_pack" in packs_res.stdout
+        assert "2 (CustomUniqueOp, Echo)" in packs_res.stdout
+        assert "warning: Pack 'demo_pack'" in packs_res.stderr
+
+        # 2. --packs --json emits clean JSON on stdout
+        packs_json_res = runner.invoke(cli_main, ["ops", "--packs", "--json"])
+        assert packs_json_res.exit_code == 0
+        packs_data = json.loads(packs_json_res.stdout)
+        by_pack = {p["pack"]: p for p in packs_data}
+        assert by_pack["demo_pack"]["op_count"] == 2
+        assert by_pack["demo_pack"]["ops"] == ["CustomUniqueOp", "Echo"]
+        assert by_pack["demo_pack"]["categories"] == ["Demo / Tools"]
+        assert "warning: Pack 'demo_pack'" in packs_json_res.stderr
+
+        # 3. --pack filter and 1-line truncated summary in plain table vs full docstring in --json
+        pack_table = runner.invoke(cli_main, ["ops", "--pack", "demo_pack"])
+        assert pack_table.exit_code == 0
+        assert "CustomUniqueOp" in pack_table.stdout
+        assert "Concat" not in pack_table.stdout
+        assert "Args:" not in pack_table.stdout
+        assert "..." in pack_table.stdout
+
+        # 4. Positional OP_IDS: full ID and unique bare Name
+        targeted = runner.invoke(
+            cli_main,
+            ["ops", "standard_io/text:Concat", "CustomUniqueOp", "--json"],
+        )
+        assert targeted.exit_code == 0, targeted.output
+        targeted_data = json.loads(targeted.stdout)
+        assert [e["id"] for e in targeted_data] == [
+            "standard_io/text:Concat",
+            "demo_pack/tools:CustomUniqueOp",
+        ]
+        assert "Args:\n    value: Arbitrary input text." in targeted_data[1]["description"]
+
+        # 5. Ambiguous bare name exits 1 with candidates on stderr
+        ambig = runner.invoke(cli_main, ["ops", "Echo"])
+        assert ambig.exit_code == 1
+        assert "ambiguous operation name 'Echo'" in ambig.stderr
+        assert "demo_pack/tools:Echo" in ambig.stderr
+        assert "standard_io/demo:Echo" in ambig.stderr
+
+        # Scoping with --pack resolves ambiguity
+        scoped_echo = runner.invoke(cli_main, ["ops", "--pack", "demo_pack", "Echo", "--json"])
+        assert scoped_echo.exit_code == 0
+        assert [e["id"] for e in json.loads(scoped_echo.stdout)] == ["demo_pack/tools:Echo"]
+
+        # 6. Unknown op exits 1
+        unknown = runner.invoke(cli_main, ["ops", "NoSuchOperation"])
+        assert unknown.exit_code == 1
+        assert "unknown operation 'NoSuchOperation'" in unknown.stderr
+    finally:
+        mp.undo()

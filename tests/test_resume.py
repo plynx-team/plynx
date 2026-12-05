@@ -322,3 +322,370 @@ def test_claim_run_rejects_live_other_owner_and_succeeded_run(tmp_path: Path) ->
     )
     with pytest.raises(StoreError):
         store.claim_run_for_resume(done_id)
+
+
+def test_resume_non_interactive_stage_input_gate_with_set_and_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """plynx resume --non-interactive resolves a waiting INPUT gate via --set and --input."""
+    from click.testing import CliRunner
+    from plynx.cli import main as cli_main
+
+    (tmp_path / ".plynx").mkdir()
+    monkeypatch.chdir(tmp_path)
+
+    sample_file = tmp_path / "doc.txt"
+    sample_file.write_text("file_payload", encoding="utf-8")
+
+    wf_path = tmp_path / "stage_inputs.yaml"
+    wf_path.write_text(
+        """version: 1
+name: stage_inputs
+stages:
+  s1:
+    title: "1. Prep"
+  s2:
+    title: "2. Consume"
+nodes:
+  prep:
+    op: standard_io/demo:Echo
+    stage: s1
+    inputs:
+      text: "ready:"
+  read_doc:
+    op: standard_io/demo:ReadText
+    stage: s2
+  join:
+    op: standard_io/text:Concat
+    stage: s2
+    inputs:
+      a: $read_doc.text
+""",
+        encoding="utf-8",
+    )
+
+    runner = CliRunner()
+    paused = runner.invoke(cli_main, ["run", "--non-interactive", str(wf_path)])
+    assert paused.exit_code == 2, paused.output
+
+    store = RunStore(tmp_path)
+    run_id = store.list_runs()[0].id
+    mid_state = store.get_run_state(run_id)
+    assert mid_state is not None
+    assert mid_state.status == RunStatus.WAITING_FOR_USER
+    assert mid_state.stage_gates["s2"].status == StageGateStatus.WAITING
+
+    # Resuming without supplying required inputs stays WAITING_FOR_USER (exit 2)
+    still_paused = runner.invoke(cli_main, ["resume", run_id, "--non-interactive"])
+    assert still_paused.exit_code == 2
+
+    # Resuming with nonexistent file path fails validation (exit 1)
+    bad_file = runner.invoke(
+        cli_main,
+        ["resume", run_id, "--non-interactive", "--input", "read_doc.path=missing.txt"],
+    )
+    assert bad_file.exit_code == 1
+    assert "missing.txt" in bad_file.stderr or "Expected an existing file path" in bad_file.stderr
+
+    # Supplying --input and --set approves the INPUT gate and completes the run (exit 0)
+    resumed = runner.invoke(
+        cli_main,
+        [
+            "resume",
+            run_id,
+            "--non-interactive",
+            "--input",
+            "read_doc.path=doc.txt",
+            "--set",
+            "join.b=_suffix",
+        ],
+    )
+    assert resumed.exit_code == 0, resumed.output
+
+    final_state = store.get_run_state(run_id)
+    assert final_state is not None
+    assert final_state.status == RunStatus.SUCCESS
+    assert final_state.stage_gates["s2"].status == StageGateStatus.APPROVED
+    assert final_state.run_inputs["read_doc.path"] == "doc.txt"
+    assert final_state.run_inputs["join.b"] == "_suffix"
+    join_res = ResultManifest.from_json(
+        (store.node_dir(run_id, "join") / "result.json").read_text(encoding="utf-8")
+    )
+    assert join_res.outputs["text"] == ScalarValue(value="file_payload_suffix")
+
+
+def test_resume_non_interactive_approve_stage_before_write_op(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """plynx resume --non-interactive --approve-stage unblocks a pre-write stage gate."""
+    from click.testing import CliRunner
+    from plynx.cli import main as cli_main
+
+    (tmp_path / ".plynx").mkdir()
+    monkeypatch.chdir(tmp_path)
+
+    marker_file = tmp_path / "external_write.log"
+    pack_dir = tmp_path / "custom_packs" / "write_pack"
+    src_dir = pack_dir / "src" / "write_pack"
+    src_dir.mkdir(parents=True)
+    sdk_posix = SDK_PATH.resolve().as_posix()
+    (pack_dir / "pyproject.toml").write_text(
+        f"""[project]
+name = "write-pack"
+version = "0.1.0"
+description = "Synthetic pack with a SideEffect.WRITE operation for resume tests."
+requires-python = ">=3.11"
+dependencies = ["plynx-sdk"]
+
+[tool.uv.sources]
+plynx-sdk = {{ path = "{sdk_posix}", editable = true }}
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/write_pack"]
+""",
+        encoding="utf-8",
+    )
+    (src_dir / "__init__.py").write_text("", encoding="utf-8")
+    (src_dir / "ops.py").write_text(
+        f"""from pathlib import Path
+from typing import TypedDict
+from plynx_sdk import Op, SideEffect
+
+class PublishPayload(Op):
+    \"\"\"Record an external write payload.\"\"\"
+    TITLE = "Publish Payload"
+    SIDE_EFFECTS = SideEffect.WRITE
+    CACHEABLE = False
+
+    class Outputs(TypedDict):
+        ack: str
+
+    def run(self, body: str) -> Outputs:
+        Path("{marker_file.as_posix()}").write_text(body, encoding="utf-8")
+        return {{"ack": "sent:" + body}}
+""",
+        encoding="utf-8",
+    )
+
+    wf_path = tmp_path / "write_flow.yaml"
+    wf_path.write_text(
+        """version: 1
+name: write_flow
+stages:
+  review:
+    title: "1. Review"
+    require_approval: true
+  deliver:
+    title: "2. Deliver"
+nodes:
+  draft:
+    op: standard_io/demo:Echo
+    stage: review
+    inputs:
+      text: "approved_message"
+  publish:
+    op: write_pack/ops:PublishPayload
+    stage: deliver
+    inputs:
+      body: $draft.text
+""",
+        encoding="utf-8",
+    )
+
+    runner = CliRunner()
+    paused = runner.invoke(cli_main, ["run", "--non-interactive", str(wf_path)])
+    assert paused.exit_code == 2, paused.output
+    assert not marker_file.exists()
+
+    store = RunStore(tmp_path)
+    run_id = store.list_runs()[0].id
+
+    # Approving a stage with no open gate errors with exit 1
+    bad_stage = runner.invoke(
+        cli_main, ["resume", run_id, "--non-interactive", "--approve-stage", "deliver"]
+    )
+    assert bad_stage.exit_code == 1
+    assert "no waiting stage approval gate" in bad_stage.stderr
+    assert not marker_file.exists()
+
+    # Approving the waiting stage gate runs the write op and exits 0
+    approved = runner.invoke(
+        cli_main, ["resume", run_id, "--non-interactive", "--approve-stage", "review"]
+    )
+    assert approved.exit_code == 0, approved.output
+    assert marker_file.read_text(encoding="utf-8") == "approved_message"
+    final_state = store.get_run_state(run_id)
+    assert final_state is not None
+    assert final_state.status == RunStatus.SUCCESS
+    assert final_state.stage_gates["review"].status == StageGateStatus.APPROVED
+
+
+def test_resume_non_interactive_approve_and_reject_patch_flags(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """plynx resume --non-interactive --approve-patch and --reject-patch resolve validator patches."""
+    import json
+
+    from click.testing import CliRunner
+    from plynx.cli import main as cli_main
+    from plynx.workflow.models import stage_validator_node_id
+
+    (tmp_path / ".plynx").mkdir()
+    (tmp_path / "workflows").mkdir()
+    monkeypatch.chdir(tmp_path)
+
+    pack_dir = tmp_path / "custom_packs" / "patch_pack"
+    src_dir = pack_dir / "src" / "patch_pack"
+    src_dir.mkdir(parents=True)
+    sdk_posix = SDK_PATH.resolve().as_posix()
+    (pack_dir / "pyproject.toml").write_text(
+        f"""[project]
+name = "patch-pack"
+version = "0.1.0"
+description = "Synthetic pack for resume --approve-patch and --reject-patch tests."
+requires-python = ">=3.11"
+dependencies = ["plynx-sdk"]
+
+[tool.uv.sources]
+plynx-sdk = {{ path = "{sdk_posix}", editable = true }}
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/patch_pack"]
+""",
+        encoding="utf-8",
+    )
+    (src_dir / "__init__.py").write_text("", encoding="utf-8")
+    (src_dir / "ops.py").write_text(
+        """from typing import TypedDict
+from plynx_sdk import Op
+
+class WarnIngest(Op):
+    \"\"\"Emit a warning with input text.\"\"\"
+    TITLE = "Warn Ingest"
+
+    class Outputs(TypedDict):
+        text: str
+
+    def run(self, text: str) -> Outputs:
+        self.warn("Needs normalization")
+        return {"text": text}
+""",
+        encoding="utf-8",
+    )
+
+    val_nid = stage_validator_node_id("s1")
+    mock_file = tmp_path / "mock_sup.json"
+    mock_file.write_text(
+        json.dumps(
+            {
+                val_nid: {
+                    "status": "propose_patch",
+                    "session_id": "sess_patch",
+                    "graph_patch": {
+                        "reason": "**Normalize text** before finishing.",
+                        "add_nodes": {
+                            "norm": {
+                                "op": "standard_io/text:Concat",
+                                "stage": "s1",
+                                "inputs": {"a": "$ingest.text", "b": "_normalized"},
+                            }
+                        },
+                        "rewire_inputs": {"finish": {"text": "$norm.text"}},
+                    },
+                    "outputs": {"summary": "Proposed normalization splice."},
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PLYNX_MOCK_AGENT_RESPONSES", str(mock_file))
+
+    wf_file = tmp_path / "workflows" / "patch_flow.yaml"
+    wf_file.write_text(
+        """version: 1
+name: patch_flow
+stages:
+  s1:
+    title: "1. Ingest"
+    validator:
+      op: standard_io/agent:StageSupervisor
+      mode: on_anomaly
+      allow_graph_edits: confirm
+      inputs:
+        provider: mock
+  s2:
+    title: "2. Finish"
+nodes:
+  ingest:
+    op: patch_pack/ops:WarnIngest
+    stage: s1
+    inputs:
+      text: "raw"
+  finish:
+    op: standard_io/demo:Echo
+    stage: s2
+    inputs:
+      text: $ingest.text
+""",
+        encoding="utf-8",
+    )
+
+    runner = CliRunner()
+    store = RunStore(tmp_path)
+
+    # Run 1: pause -> conflict check -> --approve-patch s1
+    r1 = runner.invoke(cli_main, ["run", "--non-interactive", "--no-cache", str(wf_file)])
+    assert r1.exit_code == 2, r1.output
+    run_id_1 = store.list_runs(limit=1)[0].id
+
+    conflict = runner.invoke(
+        cli_main,
+        ["resume", run_id_1, "--non-interactive", "--approve-patch", "s1", "--reject-patch", "s1"],
+    )
+    assert conflict.exit_code == 1
+    assert "cannot be passed to both" in conflict.stderr
+
+    missing_patch = runner.invoke(
+        cli_main,
+        ["resume", run_id_1, "--non-interactive", "--approve-patch", "s2"],
+    )
+    assert missing_patch.exit_code == 1
+    assert "no open graph patch confirmation checkpoint" in missing_patch.stderr
+
+    approved = runner.invoke(
+        cli_main, ["resume", run_id_1, "--non-interactive", "--approve-patch", "s1"]
+    )
+    assert approved.exit_code == 0, approved.output
+    st1 = store.get_run_state(run_id_1)
+    assert st1 is not None and st1.status == RunStatus.SUCCESS
+    assert "norm" in st1.nodes and st1.nodes["norm"].status == NodeStatus.SUCCESS
+    finish_1 = ResultManifest.from_json(
+        (store.node_dir(run_id_1, "finish") / "result.json").read_text(encoding="utf-8")
+    )
+    assert finish_1.outputs["text"] == ScalarValue(value="raw_normalized")
+
+    # Run 2: pause -> --reject-patch s1
+    r2 = runner.invoke(cli_main, ["run", "--non-interactive", "--no-cache", str(wf_file)])
+    assert r2.exit_code == 2, r2.output
+    run_id_2 = next(r.id for r in store.list_runs(limit=2) if r.id != run_id_1)
+
+    rejected = runner.invoke(
+        cli_main, ["resume", run_id_2, "--non-interactive", "--reject-patch", "s1"]
+    )
+    assert rejected.exit_code == 0, rejected.output
+    st2 = store.get_run_state(run_id_2)
+    assert st2 is not None and st2.status == RunStatus.SUCCESS
+    assert "norm" not in st2.nodes
+    assert (store.node_dir(run_id_2, val_nid) / "graph_patch.rejected.json").is_file()
+    finish_2 = ResultManifest.from_json(
+        (store.node_dir(run_id_2, "finish") / "result.json").read_text(encoding="utf-8")
+    )
+    assert finish_2.outputs["text"] == ScalarValue(value="raw")

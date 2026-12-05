@@ -32,7 +32,8 @@ packages/
   plynx/                  engine, CLI, server
     pyproject.toml
     src/plynx/
-      cli/                click commands: run, validate, resume, run-node, runs, ops, clean, ui, init
+      cli/                click commands: run, validate, resume, run-node, runs, ops, clean, ui, init, agent-guide; update_check.py
+      skills/             bundled thin agent shims (plynx-create-workflow, plynx-run-workflow)
       workflow/           workflow.yaml models (pydantic), loader, writer, validator, snapshot mutation guardrails (mutation.py)
       registry/           static AST extraction, registry cache, workspace discovery
       engine/             scheduler, executor, runner, procgroup
@@ -68,6 +69,7 @@ plynx.yaml                optional config
 workflows/**/*.yaml       workflows
 workflows/.<name>.layout.json   Graph coordinates (sidecar, UI-owned)
 custom_packs/                   user packs (searched after the packs shipped inside the plynx wheel)
+.agents/skills/                 workspace skills refreshed by plynx init (plynx-create-workflow, plynx-run-workflow; mirrored to .claude/skills/ when .claude/ or CLAUDE.md exists)
 .env                      secrets (gitignored)
 .plynx/                   runtime state (gitignored)
   plynx.db                SQLite
@@ -75,6 +77,7 @@ custom_packs/                   user packs (searched after the packs shipped ins
   cache/blobs/ab/ab12...  content-addressed blobs
   envs/<pack>-<hash>/     uv virtual environments
   registry_cache.json
+  update_check.json       24h-cached PyPI release check
 ```
 
 ## Stack

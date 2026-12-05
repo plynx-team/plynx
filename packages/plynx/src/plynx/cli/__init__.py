@@ -15,7 +15,7 @@ import uvicorn
 from plynx_sdk.protocol import AgentProvider, SideEffect
 from pydantic import ValidationError
 
-from plynx.api_models import NodeStatus, RunStatus
+from plynx.api_models import NodeStatus, RunStatus, StageGateKind, StageGateStatus
 from plynx.cli.interaction import (
     is_non_interactive,
     load_cli_answers,
@@ -25,17 +25,26 @@ from plynx.cli.interaction import (
     parse_key_value_pair,
     run_with_cancel_signals,
 )
+from plynx.cli.update_check import check_for_update
 from plynx.engine import LocalExecutor, Scheduler, SchedulerOptions, create_executor
-from plynx.registry import OpRegistry, PackRegistry, find_workspace_root
+from plynx.registry import (
+    OpRegistry,
+    PackRegistry,
+    check_pack_description_hygiene,
+    find_workspace_root,
+    summarize_op_description,
+)
 from plynx.store import AmbiguousRunIdError, RunNotFoundError, RunStore, StoreError
+from plynx.store.run_store import PATCH_APPROVAL_OPTIONS
 from plynx.store.telemetry import compute_run_stats, detect_baseline_drift
 from plynx.workflow.models import (
     Workflow,
     extract_validator_stage_id,
     load_workflow,
+    stage_validator_node_id,
 )
-from plynx.workflow.stage_inputs import StageInputError
-from plynx.workflow.validator import validate_workflow, validate_workflow_file
+from plynx.workflow.stage_inputs import StageInputError, resolve_stage_inputs
+from plynx.workflow.validator import get_stage_fields, validate_workflow, validate_workflow_file
 
 
 def _parse_scalar_value(raw: str) -> Any:
@@ -97,6 +106,24 @@ def _resolve_run_id_or_exit(store: RunStore, prefix: str) -> str:
         sys.exit(1)
 
 
+def _maybe_print_interactive_update_notice(
+    workspace_root: Path,
+    *,
+    non_interactive: bool = False,
+    as_json: bool = False,
+) -> None:
+    if as_json or is_non_interactive(non_interactive) or not sys.stderr.isatty():
+        return
+    update_info = check_for_update(workspace_root)
+    if update_info is not None:
+        installed_ver, latest_ver = update_info
+        click.echo(
+            f"Note: PLynx v{latest_ver} is available (installed: v{installed_ver}). "
+            "Upgrade with: uv tool upgrade plynx",
+            err=True,
+        )
+
+
 @click.group()
 def main() -> None:
     """PLynx v2 local-first workflow engine."""
@@ -131,20 +158,32 @@ def init_cmd(target_dir: Path | None) -> None:
             encoding="utf-8",
         )
 
-    bundled_skill = (
-        Path(__file__).resolve().parent.parent / "skills" / "plynx-create-workflow" / "SKILL.md"
-    )
-    if bundled_skill.is_file():
-        target_skill = dest / ".agents" / "skills" / "plynx-create-workflow" / "SKILL.md"
-        if not target_skill.is_file():
-            target_skill.parent.mkdir(parents=True, exist_ok=True)
-            target_skill.write_text(bundled_skill.read_text(encoding="utf-8"), encoding="utf-8")
-
     git_root: Path | None = None
     for candidate in [dest, *dest.parents]:
         if (candidate / ".git").exists():
             git_root = candidate
             break
+
+    mirror_claude = (dest / ".claude").is_dir() or (dest / "CLAUDE.md").is_file()
+    if git_root is not None and git_root == dest:
+        mirror_claude = (
+            mirror_claude or (git_root / ".claude").is_dir() or (git_root / "CLAUDE.md").is_file()
+        )
+
+    bundled_skills_dir = Path(__file__).resolve().parent.parent / "skills"
+    if bundled_skills_dir.is_dir():
+        for skill_file in sorted(bundled_skills_dir.glob("plynx-*/SKILL.md")):
+            if not skill_file.is_file():
+                continue
+            skill_name = skill_file.parent.name
+            skill_content = skill_file.read_text(encoding="utf-8")
+            target_skill = dest / ".agents" / "skills" / skill_name / "SKILL.md"
+            target_skill.parent.mkdir(parents=True, exist_ok=True)
+            target_skill.write_text(skill_content, encoding="utf-8")
+            if mirror_claude:
+                claude_skill = dest / ".claude" / "skills" / skill_name / "SKILL.md"
+                claude_skill.parent.mkdir(parents=True, exist_ok=True)
+                claude_skill.write_text(skill_content, encoding="utf-8")
 
     if git_root is not None:
         target_gi = (
@@ -161,6 +200,7 @@ def init_cmd(target_dir: Path | None) -> None:
             target_gi.write_text(f"{entry}\n", encoding="utf-8")
 
     click.echo(f"Initialized PLynx workspace in {dest}")
+    _maybe_print_interactive_update_notice(dest)
 
 
 @main.command("validate")
@@ -346,6 +386,7 @@ def run_cmd(
     except StageInputError as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"run_id: {final_state.id}")
+    _maybe_print_interactive_update_notice(workspace_root, non_interactive=non_interactive)
 
     if final_state.status == RunStatus.SUCCESS:
         sys.exit(0)
@@ -358,6 +399,8 @@ def run_cmd(
 
 @main.command("resume")
 @click.argument("run_id")
+@click.option("set_pairs", "--set", multiple=True, help="Set scalar input (node.port=value).")
+@click.option("input_pairs", "--input", multiple=True, help="Set file/dir input (node.port=path).")
 @click.option(
     "answers_file",
     "--answers",
@@ -376,6 +419,24 @@ def run_cmd(
         "Set checkpoint answer (node.cp_n=value, or node.cp_n.question_id=value for "
         "batch checkpoints; repeat for multi-select)."
     ),
+)
+@click.option(
+    "approve_stages",
+    "--approve-stage",
+    multiple=True,
+    help="Approve a waiting stage approval gate (<stage_id>).",
+)
+@click.option(
+    "approve_patches",
+    "--approve-patch",
+    multiple=True,
+    help="Approve a waiting stage validator graph patch (<stage_id>).",
+)
+@click.option(
+    "reject_patches",
+    "--reject-patch",
+    multiple=True,
+    help="Reject a waiting stage validator graph patch (<stage_id>).",
 )
 @click.option("--concurrency", type=int, default=None, help="Maximum concurrent nodes.")
 @click.option(
@@ -404,8 +465,13 @@ def run_cmd(
 )
 def resume_cmd(
     run_id: str,
+    set_pairs: tuple[str, ...],
+    input_pairs: tuple[str, ...],
     answers_file: Path | None,
     answer_pairs: tuple[str, ...],
+    approve_stages: tuple[str, ...],
+    approve_patches: tuple[str, ...],
+    reject_patches: tuple[str, ...],
     concurrency: int | None,
     agent_provider: str | None,
     agent_model: str | None,
@@ -413,6 +479,15 @@ def resume_cmd(
     non_interactive: bool,
 ) -> None:
     """Continue a failed, canceled, or waiting run, reusing completed node outputs."""
+    overlap_patches = set(approve_patches) & set(reject_patches)
+    if overlap_patches:
+        for sid in sorted(overlap_patches):
+            click.echo(
+                f"error: stage {sid!r} cannot be passed to both --approve-patch and --reject-patch",
+                err=True,
+            )
+        sys.exit(1)
+
     try:
         answers = load_cli_answers(answers_file, answer_pairs)
     except click.ClickException as exc:
@@ -433,12 +508,151 @@ def resume_cmd(
         click.echo(f"{node_id} {status.value}")
 
     stored_state = store.get_run_state(resolved_id)
-    stored_inputs = stored_state.run_inputs if stored_state else {}
+    if stored_state is None:
+        click.echo(f"error: run {resolved_id!r} not found", err=True)
+        sys.exit(1)
+
+    snapshot_path = store.run_dir(resolved_id) / "workflow.snapshot.yaml"
+    try:
+        wf_model = load_workflow(snapshot_path)
+    except (ValidationError, ValueError, OSError) as exc:
+        click.echo(f"error: failed to read workflow snapshot: {exc}", err=True)
+        sys.exit(1)
+
+    stored_inputs = dict(stored_state.run_inputs)
+    cli_inputs: dict[str, Any] = {}
+    for pair in set_pairs:
+        key, raw_val = parse_key_value_pair(pair, flag="--set")
+        port_type = _lookup_port_type(wf_model, registry, key)
+        if port_type == "str":
+            cli_inputs[key] = raw_val
+        else:
+            cli_inputs[key] = _parse_scalar_value(raw_val)
+    for pair in input_pairs:
+        key, path_val = parse_key_value_pair(pair, flag="--input")
+        cli_inputs[key] = path_val
+
+    stage_fields_by_id = {sf.stage_id: sf.inputs for sf in get_stage_fields(wf_model, registry)}
+    if cli_inputs:
+        for sid, s_fields in stage_fields_by_id.items():
+            stage_sub = {
+                f.ref[1:]: cli_inputs[f.ref[1:]] for f in s_fields if f.ref[1:] in cli_inputs
+            }
+            if stage_sub:
+                try:
+                    resolve_stage_inputs(
+                        s_fields,
+                        stage_sub,
+                        stored_inputs,
+                        workspace_root,
+                        source="cli",
+                        allow_missing=True,
+                    )
+                except StageInputError as exc:
+                    click.echo(f"error: stage {sid!r} inputs: {exc}", err=True)
+                    sys.exit(1)
+
+    # Validate --approve-patch and --reject-patch before mutating SQLite gates
+    patch_actions: list[tuple[str, str, str]] = [
+        *((sid, "Approve Patch", "--approve-patch") for sid in approve_patches),
+        *((sid, "Reject", "--reject-patch") for sid in reject_patches),
+    ]
+    expected_patch_opts = list(PATCH_APPROVAL_OPTIONS)
+    for sid, decision_val, flag_name in patch_actions:
+        val_nid = stage_validator_node_id(sid)
+        open_patch_cps = [
+            cp
+            for cp in stored_state.checkpoints
+            if cp.node_id == val_nid and cp.answer is None and cp.options == expected_patch_opts
+        ]
+        if not open_patch_cps:
+            click.echo(
+                f"error: {flag_name}: no open graph patch confirmation checkpoint for stage {sid!r}",
+                err=True,
+            )
+            sys.exit(1)
+        target_cp = open_patch_cps[-1]
+        answers[f"{val_nid}.{target_cp.checkpoint_id}"] = decision_val
+
+    # Validate all --approve-stage targets before applying approvals
+    gates_to_approve: list[tuple[str, str]] = []
+    for sid in approve_stages:
+        gate = store.get_stage_gate(resolved_id, sid, kind=StageGateKind.APPROVAL)
+        if gate is None or gate.status != StageGateStatus.WAITING:
+            click.echo(
+                f"error: --approve-stage: no waiting stage approval gate for stage {sid!r}",
+                err=True,
+            )
+            sys.exit(1)
+        gates_to_approve.append((sid, gate.occurrence_id))
+
+    merged_inputs = dict(stored_inputs)
+    merged_inputs.update(cli_inputs)
+
+    if cli_inputs:
+        for gate in store.list_stage_gates(resolved_id):
+            if gate.kind != StageGateKind.INPUT or gate.status != StageGateStatus.WAITING:
+                continue
+            fields = gate.fields or stage_fields_by_id.get(gate.stage_id, [])
+            editable_keys = {f.ref[1:] for f in fields}
+            submitted_for_stage = {k: v for k, v in cli_inputs.items() if k in editable_keys}
+            all_required_present = all(
+                (not f.required or f.ref[1:] in submitted_for_stage or f.ref[1:] in stored_inputs)
+                for f in fields
+            )
+            if not all_required_present:
+                continue
+            if not submitted_for_stage and stored_state.input_review_mode != "missing":
+                continue
+            try:
+                values, sources = resolve_stage_inputs(
+                    fields,
+                    submitted_for_stage,
+                    stored_inputs,
+                    workspace_root,
+                    source="cli",
+                    allow_missing=False,
+                )
+            except StageInputError as exc:
+                click.echo(f"error: {exc}", err=True)
+                sys.exit(1)
+            if not store.approve_stage_gate(
+                resolved_id,
+                gate.stage_id,
+                kind=StageGateKind.INPUT,
+                occurrence_id=gate.occurrence_id,
+                inputs=values,
+                sources=sources,
+                submitted=submitted_for_stage,
+                source="cli",
+            ):
+                click.echo(
+                    f"error: failed to approve stage input gate for stage {gate.stage_id!r}",
+                    err=True,
+                )
+                sys.exit(1)
+            stored_inputs.update(values)
+            merged_inputs.update(values)
+
+    for sid, occ_id in gates_to_approve:
+        if not store.approve_stage_gate(
+            resolved_id,
+            sid,
+            kind=StageGateKind.APPROVAL,
+            occurrence_id=occ_id,
+            source="cli",
+        ):
+            click.echo(
+                f"error: --approve-stage: could not approve stage gate for stage {sid!r}",
+                err=True,
+            )
+            sys.exit(1)
 
     async def _resume_workflow(cancel_event: asyncio.Event) -> Any:
         prompt_lock = asyncio.Lock()
         opts = SchedulerOptions(
             concurrency=concurrency,
+            run_inputs=merged_inputs,
             answers=answers,
             non_interactive=effective_non_interactive,
             no_cache=True,
@@ -460,7 +674,7 @@ def resume_cmd(
                 None
                 if effective_non_interactive
                 else make_terminal_stage_inputs_callback(
-                    prompt_lock=prompt_lock, existing=stored_inputs, workspace_root=workspace_root
+                    prompt_lock=prompt_lock, existing=merged_inputs, workspace_root=workspace_root
                 )
             ),
             on_node_status=_print_node_status,
@@ -472,6 +686,8 @@ def resume_cmd(
     except StoreError as exc:
         click.echo(f"error: {exc}", err=True)
         sys.exit(1)
+
+    _maybe_print_interactive_update_notice(workspace_root, non_interactive=non_interactive)
 
     if final_state.status == RunStatus.SUCCESS:
         sys.exit(0)
@@ -617,6 +833,7 @@ def runs_cmd(
     workspace_root = find_workspace_root()
     store = RunStore(workspace_root)
     store.reconcile_dead_owners()
+    _maybe_print_interactive_update_notice(workspace_root, as_json=as_json)
 
     norm_wf_filter: str | None = None
     if workflow_filter:
@@ -755,19 +972,140 @@ def runs_cmd(
         click.echo("  ".join(cell.ljust(widths[i]) for i, cell in enumerate(row)))
 
 
+def _format_pack_ops_cell(op_count: int, op_names: list[str]) -> str:
+    if op_count == 0:
+        return "0"
+    shown = op_names[:5]
+    remaining = op_count - len(shown)
+    if remaining > 0:
+        return f"{op_count} ({', '.join(shown)}, +{remaining} more)"
+    return f"{op_count} ({', '.join(shown)})"
+
+
 @main.command("ops")
+@click.argument("op_ids", nargs=-1)
+@click.option(
+    "--packs",
+    "list_packs_only",
+    is_flag=True,
+    default=False,
+    help="List discovered Node Packs, op counts, and descriptions.",
+)
+@click.option(
+    "--pack",
+    "pack_filters",
+    multiple=True,
+    help="Filter operations to specific pack name(s).",
+)
 @click.option(
     "--json",
     "as_json",
     is_flag=True,
     default=False,
-    help="Dump full OpEntry schemas as JSON.",
+    help="Dump full OpEntry schemas (or pack summaries with --packs) as JSON.",
 )
-def ops_cmd(as_json: bool) -> None:
-    """List registered operations."""
+def ops_cmd(
+    op_ids: tuple[str, ...],
+    list_packs_only: bool,
+    pack_filters: tuple[str, ...],
+    as_json: bool,
+) -> None:
+    """List registered operations or discovered Node Packs."""
     workspace_root = find_workspace_root()
     registry = PackRegistry(workspace_root)
+    pack_filter_set = set(pack_filters)
+
+    if list_packs_only:
+        packs = registry.list_packs()
+        if pack_filter_set:
+            packs = [p for p in packs if p.pack in pack_filter_set]
+
+        raw_descs = getattr(registry, "raw_pack_descriptions", {})
+        discovered = getattr(registry, "discovered_packs", {})
+        for p_summary in packs:
+            if p_summary.pack == "standard_io":
+                continue
+            p_dir = discovered.get(p_summary.pack)
+            if p_dir is not None and (p_dir / "pyproject.toml").is_file():
+                warn_msg = check_pack_description_hygiene(
+                    p_summary.pack,
+                    raw_descs.get(p_summary.pack, p_summary.description),
+                )
+                if warn_msg is not None:
+                    click.echo(f"warning: {warn_msg}", err=True)
+
+        if as_json:
+            pack_data = [
+                {
+                    "pack": p.pack,
+                    "op_count": p.op_count,
+                    "ops": p.ops,
+                    "categories": p.categories,
+                    "description": p.description,
+                }
+                for p in packs
+            ]
+            click.echo(json.dumps(pack_data, indent=2))
+            return
+
+        if not packs:
+            click.echo("No packs found.")
+            return
+
+        pack_headers = ("PACK", "OPS", "CATEGORIES", "DESCRIPTION")
+        pack_rows: list[tuple[str, str, str, str]] = [
+            (
+                p.pack,
+                _format_pack_ops_cell(p.op_count, p.ops),
+                ", ".join(p.categories) or "-",
+                p.description or "-",
+            )
+            for p in packs
+        ]
+        pack_widths = [len(h) for h in pack_headers]
+        for p_row in pack_rows:
+            for idx, cell in enumerate(p_row):
+                pack_widths[idx] = max(pack_widths[idx], len(cell))
+
+        click.echo("  ".join(h.ljust(pack_widths[i]) for i, h in enumerate(pack_headers)))
+        click.echo("  ".join("-" * pack_widths[i] for i in range(len(pack_headers))))
+        for p_row in pack_rows:
+            click.echo("  ".join(cell.ljust(pack_widths[i]) for i, cell in enumerate(p_row)))
+        return
+
     ops = registry.list_ops()
+    if pack_filter_set:
+        ops = [op for op in ops if op.pack in pack_filter_set]
+
+    if op_ids:
+        by_id = {op.id: op for op in ops}
+        selected: list[Any] = []
+        seen_ids: set[str] = set()
+        for query in op_ids:
+            exact = by_id.get(query)
+            if exact is not None:
+                if exact.id not in seen_ids:
+                    seen_ids.add(exact.id)
+                    selected.append(exact)
+                continue
+            if "/" not in query and ":" not in query:
+                matches = [op for op in ops if op.name == query]
+                if len(matches) == 1:
+                    matched = matches[0]
+                    if matched.id not in seen_ids:
+                        seen_ids.add(matched.id)
+                        selected.append(matched)
+                    continue
+                if len(matches) > 1:
+                    candidates = ", ".join(m.id for m in matches)
+                    click.echo(
+                        f"error: ambiguous operation name {query!r}; matches: {candidates}",
+                        err=True,
+                    )
+                    sys.exit(1)
+            click.echo(f"error: unknown operation {query!r}", err=True)
+            sys.exit(1)
+        ops = selected
 
     if as_json:
         data = [op.model_dump(mode="json") for op in ops]
@@ -791,7 +1129,7 @@ def ops_cmd(as_json: bool) -> None:
                 op.side_effects.value,
                 inputs_str,
                 outputs_str,
-                op.description or "-",
+                summarize_op_description(op.description) or "-",
             )
         )
 
@@ -858,6 +1196,7 @@ def ui_cmd(port: int, no_browser: bool, host: str = "127.0.0.1") -> None:
         raise click.BadParameter(str(exc), param_hint="--host") from exc
 
     workspace_root = find_workspace_root()
+    _maybe_print_interactive_update_notice(workspace_root)
     app = create_app(workspace_root, host=host)
     url = f"http://{host}:{port}"
     if not no_browser:
@@ -890,11 +1229,58 @@ def _find_agent_guide() -> Path | None:
     return None
 
 
+_AGENT_GUIDE_SECTION_MAP: dict[str, tuple[str, ...]] = {
+    "workflow": ("1", "2", "3", "4", "5", "6"),
+    "pack": ("7",),
+    "run": ("8",),
+}
+
+
+def _slice_agent_guide(full_text: str, section: str | None) -> str:
+    if section is None:
+        return full_text
+    header_lines: list[str] = []
+    blocks: dict[str, list[str]] = {}
+    current_num: str | None = None
+    in_fence = False
+    for line in full_text.splitlines():
+        if line.startswith("```"):
+            in_fence = not in_fence
+        if not in_fence and line.startswith("## "):
+            num_prefix = line[3:].split(".", 1)[0].strip()
+            current_num = num_prefix
+            blocks[current_num] = [line]
+            continue
+        if current_num is None:
+            header_lines.append(line)
+        else:
+            blocks[current_num].append(line)
+
+    wanted = _AGENT_GUIDE_SECTION_MAP[section]
+    selected = ["\n".join(blocks[k]).strip() for k in wanted if k in blocks]
+    header = "\n".join(header_lines).strip()
+    return "\n\n".join([header, *selected]).rstrip() + "\n"
+
+
 @main.command("agent-guide")
-def agent_guide_cmd() -> None:
+@click.option(
+    "--section",
+    type=click.Choice(("workflow", "pack", "run")),
+    default=None,
+    help="Print only a specific section of the agent reference.",
+)
+def agent_guide_cmd(section: str | None) -> None:
     """Print the self-contained PLynx reference guide for AI coding agents."""
     guide_path = _find_agent_guide()
     if guide_path is None:
         click.echo("error: AGENT_GUIDE.md not found in installation", err=True)
         sys.exit(1)
-    click.echo(guide_path.read_text(encoding="utf-8"), nl=False)
+    update_info = check_for_update(find_workspace_root())
+    if update_info is not None:
+        installed_ver, latest_ver = update_info
+        click.echo(
+            f"> **Note:** PLynx v{latest_ver} is available (installed: v{installed_ver}). "
+            "Let the user know they can upgrade (`uv tool upgrade plynx` or `pip install -U plynx`); "
+            "do NOT upgrade automatically without asking.\n"
+        )
+    click.echo(_slice_agent_guide(guide_path.read_text(encoding="utf-8"), section), nl=False)

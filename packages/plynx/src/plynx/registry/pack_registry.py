@@ -11,15 +11,99 @@ import re
 import threading
 import tomllib
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from plynx import __version__
 from plynx.api_models import OpEntry
 from plynx.config import load_workspace_config
 from plynx.registry.extractor import extract_ops_from_file
 from plynx.store.run_store import atomic_write_text
 
-CACHE_SCHEMA_VERSION = 6
+CACHE_SCHEMA_VERSION = 7
+
+_PLACEHOLDER_PACK_DESCRIPTIONS = frozenset(
+    {
+        "add your description here",
+        "add your description here.",
+        "todo",
+        "todo.",
+    }
+)
+
+
+@dataclass(frozen=True)
+class PackSummary:
+    """Summary metadata for a discovered Node Pack."""
+
+    pack: str
+    op_count: int
+    ops: list[str]
+    categories: list[str]
+    description: str
+
+
+def read_raw_pack_description(pack_dir: Path) -> str:
+    """Read raw ``[project].description`` from ``<pack_dir>/pyproject.toml``, or ``""``."""
+    pyproject_path = pack_dir / "pyproject.toml"
+    if not pyproject_path.is_file():
+        return ""
+    try:
+        parsed = tomllib.loads(pyproject_path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return ""
+    project = parsed.get("project")
+    if not isinstance(project, Mapping):
+        return ""
+    desc = project.get("description")
+    return desc if isinstance(desc, str) else ""
+
+
+def check_pack_description_hygiene(pack_name: str, raw_description: str) -> str | None:
+    """Return a lint warning message if ``raw_description`` violates pack metadata hygiene."""
+    stripped = raw_description.strip()
+    if not stripped:
+        return (
+            f"Pack '{pack_name}' has an empty or missing [project].description in pyproject.toml "
+            "(add a concise <= 120 char single-line summary)"
+        )
+    if "\n" in raw_description or "\r" in raw_description:
+        return (
+            f"Pack '{pack_name}' [project].description in pyproject.toml contains newlines "
+            "(must be a single line <= 120 chars)"
+        )
+    if len(stripped) > 140:
+        return (
+            f"Pack '{pack_name}' [project].description in pyproject.toml is {len(stripped)} chars "
+            "(exceeds 140 chars; keep <= 120 chars)"
+        )
+    if stripped.lower() in _PLACEHOLDER_PACK_DESCRIPTIONS:
+        return (
+            f"Pack '{pack_name}' has a placeholder [project].description ({stripped!r}) in "
+            "pyproject.toml (replace with a concise <= 120 char summary)"
+        )
+    return None
+
+
+def summarize_op_description(description: str, *, max_len: int = 100) -> str:
+    """Collapse the first paragraph of ``description`` to a 1-line summary."""
+    stripped = description.strip()
+    if not stripped:
+        return ""
+    first_para = stripped.split("\n\n", 1)[0]
+    lines: list[str] = []
+    for raw_line in first_para.splitlines():
+        clean = raw_line.strip()
+        if not clean:
+            break
+        if lines and clean in ("Args:", "Arguments:", "Parameters:", "Returns:", "Raises:"):
+            break
+        lines.append(clean)
+    summary = " ".join(" ".join(lines).split())
+    if len(summary) > max_len:
+        return summary[: max_len - 3] + "..."
+    return summary
 
 
 def find_workspace_root(start: Path | None = None) -> Path:
@@ -220,6 +304,8 @@ class PackRegistry:
         self._ops: dict[str, OpEntry] = {}
         self._reparsed_files: list[str] = []
         self._discovered_packs: dict[str, Path] = {}
+        self._pack_descriptions: dict[str, str] = {}
+        self._raw_pack_descriptions: dict[str, str] = {}
         self._refresh_lock = threading.Lock()
         self.refresh()
 
@@ -238,6 +324,16 @@ class PackRegistry:
         """Return the mapping of discovered pack names to their root directories."""
         return dict(self._discovered_packs)
 
+    @property
+    def pack_descriptions(self) -> Mapping[str, str]:
+        """Return mapping from pack name to stripped ``[project].description``."""
+        return dict(self._pack_descriptions)
+
+    @property
+    def raw_pack_descriptions(self) -> Mapping[str, str]:
+        """Return mapping from pack name to unstripped ``[project].description``."""
+        return dict(self._raw_pack_descriptions)
+
     def get(self, op_id: str) -> OpEntry | None:
         """Return the ``OpEntry`` for ``op_id`` (``<pack>/<module>:<Name>``), or ``None``."""
         return self._ops.get(op_id)
@@ -246,6 +342,27 @@ class PackRegistry:
         """Return all registered ``OpEntry`` items in deterministic sorted order."""
         ops = self._ops
         return [ops[key] for key in sorted(ops.keys())]
+
+    def list_packs(self) -> list[PackSummary]:
+        """Return summaries of all discovered packs in deterministic sorted order."""
+        ops = self.list_ops()
+        packs = self._discovered_packs
+        descs = self._pack_descriptions
+        summaries: list[PackSummary] = []
+        for pack_name in sorted(packs.keys()):
+            pack_ops = [op for op in ops if op.pack == pack_name and op.valid]
+            op_names = [op.name for op in sorted(pack_ops, key=lambda o: (o.name, o.id))]
+            categories = sorted({op.category for op in pack_ops if op.category})
+            summaries.append(
+                PackSummary(
+                    pack=pack_name,
+                    op_count=len(pack_ops),
+                    ops=op_names,
+                    categories=categories,
+                    description=descs.get(pack_name, ""),
+                )
+            )
+        return summaries
 
     def refresh(self, force: bool = False) -> None:
         """Scan packs, consult ``registry_cache.json``, and parse modified files."""
@@ -257,7 +374,11 @@ class PackRegistry:
             if not force and self.cache_path.is_file():
                 try:
                     loaded = json.loads(self.cache_path.read_text(encoding="utf-8"))
-                    if isinstance(loaded, dict) and loaded.get("schema") == CACHE_SCHEMA_VERSION:
+                    if (
+                        isinstance(loaded, dict)
+                        and loaded.get("schema") == CACHE_SCHEMA_VERSION
+                        and loaded.get("plynx_version") == __version__
+                    ):
                         cache_data = loaded
                 except Exception:
                     cache_data = {}
@@ -271,9 +392,14 @@ class PackRegistry:
                 custom_pack_dirs=self.pack_dirs,
             )
 
+            new_pack_descs: dict[str, str] = {}
+            new_raw_pack_descs: dict[str, str] = {}
             scanned_source_paths: set[str] = set()
 
             for pack_name, pack_dir in discovered_packs.items():
+                raw_desc = read_raw_pack_description(pack_dir)
+                new_raw_pack_descs[pack_name] = raw_desc
+                new_pack_descs[pack_name] = raw_desc.strip()
                 src_dir = _find_pack_source_dir(pack_dir, pack_name)
                 for py_path in sorted(src_dir.rglob("*.py")):
                     if py_path.name.startswith((".", "#")) or "__pycache__" in py_path.parts:
@@ -364,19 +490,26 @@ class PackRegistry:
             if cache_dirty:
                 manifest = {
                     "schema": CACHE_SCHEMA_VERSION,
+                    "plynx_version": __version__,
                     "files": cached_files,
                 }
                 atomic_write_text(self.cache_path, json.dumps(manifest, indent=2) + "\n")
 
             self._discovered_packs = discovered_packs
+            self._pack_descriptions = new_pack_descs
+            self._raw_pack_descriptions = new_raw_pack_descs
             self._ops = new_ops
             self._reparsed_files = new_reparsed
 
 
 __all__ = [
     "PackRegistry",
+    "PackSummary",
+    "check_pack_description_hygiene",
     "discover_builtin_packs_dirs",
     "discover_packs",
     "find_workspace_root",
     "is_direct_builtin_pack",
+    "read_raw_pack_description",
+    "summarize_op_description",
 ]

@@ -47,10 +47,12 @@ from plynx.api_models import (
     CheckpointResolvedEvent,
     CheckpointState,
     GraphPatchModel,
+    InputPortSpec,
     InputReviewMode,
     NodeCheckpointData,
     NodeStatus,
     NodeStatusData,
+    OpEntry,
     RunState,
     RunStatus,
     RunStatusData,
@@ -76,7 +78,7 @@ from plynx.cas import (
 )
 from plynx.config import load_workspace_config, resolve_max_injected_nodes
 from plynx.engine.executor import ExecutionRequest, Executor, NodeResult
-from plynx.registry import OpRegistry, PackRegistry
+from plynx.registry import OpRegistry, PackRegistry, summarize_op_description
 from plynx.store.event_log import EventLog
 from plynx.store.run_store import (
     PATCH_APPROVAL_OPTIONS,
@@ -140,6 +142,42 @@ def _read_log_tail(log_path: Path, max_lines: int = _LOG_TAIL_MAX_LINES) -> list
         return []
     lines = text.splitlines()
     return lines[-max_lines:]
+
+
+def _compact_stage_context_input_port(port: InputPortSpec) -> dict[str, Any]:
+    data: dict[str, Any] = {
+        "name": port.name,
+        "type": port.type,
+        "media": port.media,
+        "required": port.required,
+    }
+    if port.nullable:
+        data["nullable"] = True
+    if port.options is not None:
+        data["options"] = list(port.options)
+    if port.min is not None:
+        data["min"] = port.min
+    if port.max is not None:
+        data["max"] = port.max
+    if port.step is not None:
+        data["step"] = port.step
+    return data
+
+
+def _compact_stage_context_op(op: OpEntry) -> dict[str, Any]:
+    entry: dict[str, Any] = {
+        "id": op.id,
+        "pack": op.pack,
+        "category": op.category,
+        "side_effects": op.side_effects.value,
+        "allow_extra_inputs": op.allow_extra_inputs,
+        "inputs": [_compact_stage_context_input_port(p) for p in op.inputs],
+        "outputs": [{"name": p.name, "type": p.type, "media": p.media} for p in op.outputs],
+        "summary": summarize_op_description(op.description),
+    }
+    if op.agent_role is not None:
+        entry["agent_role"] = op.agent_role
+    return entry
 
 
 @dataclass
@@ -882,8 +920,12 @@ class _RunExecution:
                 "stderr_tail": _read_log_tail(logs_dir / f"{s_nid}.stderr.log"),
             }
 
+        packs_list = [
+            {"pack": p.pack, "op_count": p.op_count, "description": p.description}
+            for p in self.scheduler.registry.list_packs()
+        ]
         ops_list = [
-            op.model_dump(mode="json") for op in self.scheduler.registry.list_ops() if op.valid
+            _compact_stage_context_op(op) for op in self.scheduler.registry.list_ops() if op.valid
         ]
         ctx_payload = {
             "schema": 1,
@@ -901,6 +943,7 @@ class _RunExecution:
                 for port in outputs
             ],
             "workflow_snapshot_yaml": snap_text,
+            "packs": packs_list,
             "registered_ops": ops_list,
         }
         atomic_write_text(
@@ -2183,20 +2226,16 @@ class Scheduler:
             merged_inputs["__agent_model__"] = base_opts.agent_model
         if base_opts.max_injected_nodes is not None:
             merged_inputs["__max_injected_nodes__"] = base_opts.max_injected_nodes
-        if (
-            base_opts.agent_provider is not None
-            or base_opts.agent_model is not None
-            or base_opts.max_injected_nodes is not None
-        ):
+        changed_inputs = {
+            key: value
+            for key, value in merged_inputs.items()
+            if key not in existing_state.run_inputs or value != existing_state.run_inputs[key]
+        }
+        if changed_inputs:
             await asyncio.to_thread(
                 self.store.update_run_inputs,
                 resolved_id,
-                {
-                    key: value
-                    for key, value in merged_inputs.items()
-                    if key not in existing_state.run_inputs
-                    or value != existing_state.run_inputs[key]
-                },
+                changed_inputs,
             )
         merged_opts = SchedulerOptions(
             input_review_mode=existing_state.input_review_mode,

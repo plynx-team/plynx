@@ -88,7 +88,7 @@ The `plynx` wheel ships with **21 stdlib-only operations** in `standard_io`:
 - **`Core / Agents`**: `AgentPrompt`, `AgentText`, `AgentJson`, `AgentBool`, `StageSupervisor`
 - **`Core / Network`**: `HttpGetJson`, `HttpPostJson`
 
-Run `plynx ops` (or `plynx ops --json`) in any workspace to list all built-in and custom operations with their full port schemas.
+Run `plynx ops --packs`, `plynx ops --pack <pack>`, or `plynx ops <op_id> --json` in any workspace to discover built-in and custom operations progressively.
 
 ## Examples (Repository Only)
 
@@ -111,10 +111,13 @@ Stage validators can ask for a missing repair value, reuse a completed artifact 
 
 ## AI Coding Agents
 
-`plynx init` installs the workflow authoring skill at `.agents/skills/plynx-create-workflow/SKILL.md`, and PLynx ships a self-contained reference for AI coding agents. From any workspace, print it with:
+`plynx init` installs and refreshes two bundled skills under `.agents/skills/` (`plynx-create-workflow` for authoring/debugging workflows and Node Packs, and `plynx-run-workflow` for running, answering checkpoints/gates, and resuming workflows), mirroring them into `.claude/skills/` when `.claude/` or `CLAUDE.md` is present. From any workspace, print the full or section-scoped agent reference with:
 
 ```bash
 plynx agent-guide
+plynx agent-guide --section workflow
+plynx agent-guide --section pack
+plynx agent-guide --section run
 ```
 
 ## Documentation

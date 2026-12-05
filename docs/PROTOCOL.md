@@ -159,7 +159,7 @@ Port type vocabulary (`type`): `str`, `int`, `float`, `bool`, `json` (`dict` or 
 - `min`, `max`, `step`: numeric bounds for `Range(...)`, or `null`.
 - `media`: MIME string or `null`. A `file` port with `media` accepts a wire from a `file` output with the same `media` or `null`.
 
-Registry entry (served by `GET /api/v1/ops`, cached in `.plynx/registry_cache.json` keyed by `source` and its mtime):
+Registry entry (served by `GET /api/v1/ops`, cached in `.plynx/registry_cache.json` keyed by `schema`, `plynx_version`, `source`, and mtime):
 
 ```json
 {
@@ -185,7 +185,7 @@ Registry entry (served by `GET /api/v1/ops`, cached in `.plynx/registry_cache.js
 
 ## 4. Node Pack layout
 
-A pack is a directory containing `pyproject.toml` and (for isolated third-party packs) `uv.lock`. Its directory name equals its top-level import package (`standard_io`). Source is at `src/<pack>/` or `<pack>/`. `<pack>/<module>:<Name>` imports `<pack>.<module>` and reads `<Name>`. Dependencies: `plynx-sdk` and the pack's own libraries. Never `plynx`. Stdlib-only built-in packs (`standard_io`) have no third-party dependencies, ship without `uv.lock`, and run directly using the active Python interpreter.
+A pack is a directory containing `pyproject.toml` and (for isolated third-party packs) `uv.lock`. Its directory name equals its top-level import package (`standard_io`). Source is at `src/<pack>/` or `<pack>/`. `<pack>/<module>:<Name>` imports `<pack>.<module>` and reads `<Name>`. Dependencies: `plynx-sdk` and the pack's own libraries. Never `plynx`. Stdlib-only built-in packs (`standard_io`) have no third-party dependencies, ship without `uv.lock`, and run directly using the active Python interpreter. Custom packs should set `[project].description` in `pyproject.toml` to a concise single-line summary (`<= 120` chars); `plynx validate` and `plynx ops --packs` emit non-blocking warnings for missing, placeholder, multi-line, or `> 140`-char pack descriptions, and `plynx validate` also warns when custom ops declare raw `str` path-like output ports (`path`, `*_path`, `*_filepath`, `*_dir`).
 
 ## 5. IPC between engine and child
 
@@ -315,7 +315,7 @@ Before executing Turn `k`, `AgentOp` consults `agent_turns.json`. If Turn `k` is
 
 ### `stage_context.json` (engine writes inside `nodes/__stage_validator__<stage_id>/`)
 
-Before launching a Stage Validator subprocess, the engine writes `stage_context.json` containing `"schema": 1`, `run_id`, `stage_id`, `stage_title`, `mode`, `allow_graph_edits`, `max_injected_nodes`, `nodes` (per-node `op`, `status`, `cache_hit`, `attempt`, `error`, `warnings`, `outputs` with 2 KiB text previews, and 100-line `stdout_tail` / `stderr_tail`), `completed_output_refs` (available regular node outputs across stages), `workflow_snapshot_yaml`, and `registered_ops` (`OpEntry` schemas). `AgentOp` summarizes this context automatically into the prompt.
+Before launching a Stage Validator subprocess, the engine writes `stage_context.json` containing `"schema": 1`, `run_id`, `stage_id`, `stage_title`, `mode`, `allow_graph_edits`, `max_injected_nodes`, `nodes` (per-node `op`, `status`, `cache_hit`, `attempt`, `error`, `warnings`, `outputs` with 2 KiB text previews, and 100-line `stdout_tail` / `stderr_tail`), `completed_output_refs` (available regular node outputs across stages), `workflow_snapshot_yaml`, `packs` (`[{ pack, op_count, description }]`), and compact `registered_ops` (`[{ id, pack, category, side_effects, allow_extra_inputs, inputs, outputs, summary, agent_role? }]`, with sparse non-null `nullable`/`options`/`min`/`max`/`step` preserved on inputs). `AgentOp` summarizes this context automatically into the prompt and directs agents to `plynx ops <op_id> --json` when full port metadata is needed.
 
 ### `graph_patch.json` (`AgentOp` / `StageValidatorOp` writes inside `nodes/<node_id>/`)
 
@@ -548,20 +548,22 @@ For the example in section 2, `compose.inputs` contains `Suffix` (`$join.b`, def
 
 | Command | Behavior |
 |---|---|
-| `plynx init [target_dir]` | create `.plynx/`, `workflows/.gitkeep`, `custom_packs/.gitkeep`, `plynx.yaml`, `.gitignore` entries, and `.agents/skills/plynx-create-workflow/SKILL.md` |
-| `plynx validate <workflow>` | static check, no code executed. Exit 0 ok, 1 issues |
+| `plynx init [target_dir]` | create `.plynx/`, `workflows/.gitkeep`, `custom_packs/.gitkeep`, `plynx.yaml`, `.gitignore` entries, always write/refresh bundled `plynx-*` skills (`plynx-create-workflow`, `plynx-run-workflow`) under `.agents/skills/`, and mirror them into `.claude/skills/` only when `.claude/` or `CLAUDE.md` exists |
+| `plynx validate <workflow>` | static check, no code executed. Exit 0 ok (including non-blocking `warning` issues), 1 on `error` issues |
 | `plynx run <workflow> [options]` | run in-process with `LocalExecutor` |
 | `plynx resume <run_id> [options]` | continue a failed, canceled, or waiting run, reusing completed node outputs |
 | `plynx run-node <node_dir> [--op <op>] [--allow-side-effects]` | re-run one node attempt from `node_dir` in a scratch copy without touching SQLite (reads op from snapshot if omitted; blocks `side_effects='write'` ops unless `--allow-side-effects` is set) |
 | `plynx runs [run_id] [--limit N] [--workflow PATH] [--stats] [--json]` | list recent runs (with `[DRIFT]` alerts), inspect one run by full ID or unique prefix, or compute per-node execution & drift stats (`--stats`) |
-| `plynx ops [--json]` | list registered operations (table or full JSON schemas) |
+| `plynx ops [OP_IDS...] [--packs] [--pack P] [--json]` | progressively discover packs (`--packs`) or registered operations filtered by `--pack` and/or `<pack>/<module>:<Name>` (or unique bare `<Name>`); table uses 1-line docstring summaries while `--json` emits full schemas |
 | `plynx clean [--days 14] [--dry-run]` | mark-and-sweep garbage collection of old unpinned runs and unreferenced blobs |
 | `plynx ui [--port 8080] [--host 127.0.0.1] [--no-browser]` | start the server on loopback host and open the UI |
-| `plynx agent-guide` | print the self-contained User Agent Reference (`AGENT_GUIDE.md`) to stdout |
+| `plynx agent-guide [--section workflow\|pack\|run]` | print the full User Agent Reference (`AGENT_GUIDE.md`) or a scoped section (`workflow`, `pack`, `run`) to stdout |
 
 `plynx run` options: `--set node.port=value` (repeatable, scalar), `--input node.port=path` (repeatable, file or directory), `--answers file.json` (`{ "node.cp_n": "value" }`, or `{ "node.cp_n": { "question_id": "value" | ["v1", "v2"] } }` for batch checkpoints), `--answer node.cp_n=value` (repeatable; `--answer node.cp_n.question_id=value` for a batch question, repeat it to build a `multi_select` list), `--concurrency N`, `--agent-provider <provider>`, `--agent-model <model>`, `--max-injected-nodes N`, `--non-interactive` (also when `CI=true`), `--no-cache`.
 
-`plynx resume` options: `--answers file.json` and `--answer` (same forms as `plynx run`), `--concurrency N`, `--agent-provider <provider>`, `--agent-model <model>`, `--max-injected-nodes N`, `--non-interactive`. Before resuming, `plynx resume` validates any outer-agent edits made to `.plynx/runs/<run_id>/workflow.snapshot.yaml` against `validate_snapshot_mutation`.
+`plynx resume` options: `--set node.port=value` and `--input node.port=path` (persisted into `run_inputs` and resolving any waiting `input` stage gate whose fields are satisfied), `--answers file.json` and `--answer` (same forms as `plynx run`), `--approve-stage <stage_id>` (repeatable, approves a waiting `approval` stage gate), `--approve-patch <stage_id>` / `--reject-patch <stage_id>` (repeatable, answers an open validator `["Approve Patch", "Reject"]` checkpoint on `__stage_validator__<stage_id>`), `--concurrency N`, `--agent-provider <provider>`, `--agent-model <model>`, `--max-injected-nodes N`, `--non-interactive`. Before resuming, `plynx resume` validates any outer-agent edits made to `.plynx/runs/<run_id>/workflow.snapshot.yaml` against `validate_snapshot_mutation`.
+
+Update check (`.plynx/update_check.json`): When `<workspace_root>/.plynx/` already exists and neither `NO_UPDATE_NOTIFIER` nor `CI` (`1`/`true`/`yes`) is set, CLI commands read `{ "checked_at": float, "latest_version": str }` and spawn a detached background refresh (`python -m plynx.cli.update_check <path>`, 24h TTL, 1.5s PyPI timeout, offline-safe) when missing or stale. Notices appear only on `plynx agent-guide` (`stdout` blockquote) and interactive TTY `init`/`run`/`resume`/`runs`/`ui` (`stderr`), never on `validate`, `ops`, `run-node`, `clean`, `--json`, or `--non-interactive`.
 
 Exit codes of `run` and `resume`: `0` success, `1` failed, `2` blocked on a checkpoint or stage gate in non-interactive mode, `130` canceled. Interactive launches review every editable stage, including optional fields. Press Enter to keep a displayed default or supplied value. Enter `:empty` for empty text, `:null` for null, or prefix a leading colon with a second colon to enter a reserved token literally. Unattended launches use missing-input mode. Resume preserves the run's review policy. Interactive checkpoints prompt in the terminal: numbered options `[1-N]`, or text when `allow_freeform`. A batch checkpoint prompts for each question in order; `multi_select` answers are comma separated.
 
