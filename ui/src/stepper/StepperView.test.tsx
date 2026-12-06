@@ -193,16 +193,18 @@ describe("StepperView component (Task 6.3)", () => {
       ...mockWorkflowDoc.workflow.nodes,
       branch_a: { op: "standard_io/demo:Echo", stage: "s1" },
     } };
-    const run = { ...mockRunState, workflow_snapshot: workflow };
+    // s1 is the active RUNNING frontier stage (s2 has not entered its gate yet)
+    const run: RunState = { ...mockRunState, stage_gates: {}, workflow_snapshot: workflow };
     const view = render(<StepperView runState={run} />);
     const card = screen.getByTestId("stage-card-s1");
-    expect(card).not.toHaveAttribute("open");
+    expect(card).toHaveAttribute("open");
     const result: RunState = { ...run, recorded_ports: [
       { node_id: "source", direction: "output", port: "text", status: "produced", value: { kind: "scalar", value: "Cached result" } },
     ] };
     view.rerender(<StepperView runState={result} />);
     expect(within(card).getByText("Cached result")).toBeVisible();
     expect(within(card).getByText("1 running")).toBeVisible();
+    expect(within(card).getByText("1 output")).toBeVisible();
     fireEvent.click(within(card).getByRole("heading", { name: "1. Ingest Stage" }));
     expect(card).not.toHaveAttribute("open");
     view.rerender(<StepperView runState={{ ...result, recorded_ports: [
@@ -253,6 +255,11 @@ describe("StepperView component (Task 6.3)", () => {
   ])("renders scalar output %s with safe link handling", (value, clickable) => {
     const run: RunState = {
       ...mockRunState,
+      stage_gates: {},
+      nodes: {
+        ...mockRunState.nodes,
+        branch_a: { ...mockRunState.nodes.branch_a, status: "PENDING" },
+      },
       workflow_snapshot: mockWorkflowDoc.workflow,
       recorded_ports: [
         { node_id: "source", direction: "output", port: "text", status: "produced", value: { kind: "scalar", value } },
@@ -261,6 +268,7 @@ describe("StepperView component (Task 6.3)", () => {
     render(<StepperView runState={run} />);
 
     expect(screen.getByText(value)).toBeVisible();
+    expect(screen.queryByTestId("stage-output-box-source.text")).toBeNull();
     const link = screen.queryByTestId("stage-output-link-source.text");
     if (clickable) {
       expect(link).toHaveAttribute("href", value);
@@ -389,10 +397,18 @@ describe("StepperView component (Task 6.3)", () => {
     const second = within(screen.getByTestId("stage-card-s2"));
     expect(await first.findByRole("alert")).toHaveTextContent("Invalid input declaration");
     expect(second.queryByRole("alert")).toBeNull();
-    expect(second.getByText("Empty text")).toBeVisible();
     expect(second.getByText("Unset")).toBeVisible();
-    expect(second.getByLabelText("Text (branch_a)")).toBeDisabled();
     expect(second.getByLabelText("Text (branch_b) *")).toHaveValue("");
+
+    // 3 optional defaults are collapsed under Optional inputs (3) until expanded
+    const optionalDetails = second.getByTestId("stage-optional-inputs");
+    expect(optionalDetails).not.toHaveAttribute("open");
+    expect(second.getByText("Optional inputs (3)")).toBeVisible();
+    fireEvent.click(second.getByText("Optional inputs (3)"));
+    expect(optionalDetails).toHaveAttribute("open");
+
+    expect(second.getByText("Empty text")).toBeVisible();
+    expect(second.getByLabelText("Text (branch_a)")).toBeDisabled();
     expect(second.getByLabelText("count")).toHaveValue(0);
     expect(second.getByLabelText("enabled")).not.toBeChecked();
     expect(fetchFields).toHaveBeenLastCalledWith(workflowPath, edited.workflow);
@@ -605,5 +621,165 @@ describe("StepperView component (Task 6.3)", () => {
     ).toBeVisible();
 
     fetchSpy.mockRestore();
+  });
+
+  it("auto-opens only the frontier stage during run progression, shows output count badges on collapsed stages, and respects manuallyToggled (P2.1)", () => {
+    const wf: WorkflowDocument = {
+      workflow: {
+        version: 1,
+        name: "Three Stage Flow",
+        stages: {
+          s1: {
+            title: "1. Ingest",
+            outputs: [
+              { ref: "$n1.a", label: "Doc A" },
+              { ref: "$n1.b", label: "Doc B" },
+            ],
+          },
+          s2: { title: "2. Analyze", require_approval: true },
+          s3: { title: "3. Publish" },
+        },
+        nodes: {
+          n1: { op: "standard_io/demo:Echo", stage: "s1" },
+          n2: { op: "standard_io/demo:Echo", stage: "s2" },
+          n3: { op: "standard_io/demo:Echo", stage: "s3" },
+        },
+      },
+    };
+
+    // Draft mode keeps all stages open
+    const { unmount } = render(<StepperView runState={null} workflowDoc={wf} />);
+    expect(screen.getByTestId("stage-card-s1")).toHaveAttribute("open");
+    expect(screen.getByTestId("stage-card-s2")).toHaveAttribute("open");
+    expect(screen.getByTestId("stage-card-s3")).toHaveAttribute("open");
+    unmount();
+
+    // Step 1: s1 is RUNNING -> s1 open, s2 & s3 closed
+    const baseRun: RunState = {
+      ...mockRunState,
+      status: "RUNNING",
+      stage_gates: {},
+      workflow_snapshot: wf.workflow,
+      nodes: {
+        n1: { node_id: "n1", status: "RUNNING", cache_hit: false, attempt: 1, warnings: [] },
+        n2: { node_id: "n2", status: "PENDING", cache_hit: false, attempt: 1, warnings: [] },
+        n3: { node_id: "n3", status: "PENDING", cache_hit: false, attempt: 1, warnings: [] },
+      },
+      recorded_ports: [],
+    };
+    const { rerender } = render(<StepperView runState={baseRun} workflowDoc={wf} />);
+    const s1 = screen.getByTestId("stage-card-s1");
+    const s2 = screen.getByTestId("stage-card-s2");
+    const s3 = screen.getByTestId("stage-card-s3");
+    expect(s1).toHaveAttribute("open");
+    expect(s2).not.toHaveAttribute("open");
+    expect(s3).not.toHaveAttribute("open");
+
+    // Step 2: s1 completes with 2 featured outputs, s2 enters RUNNING -> s1 auto-collapses with "2 outputs", s2 auto-opens
+    const s2Running: RunState = {
+      ...baseRun,
+      nodes: {
+        ...baseRun.nodes,
+        n1: { ...baseRun.nodes.n1, status: "SUCCESS" },
+        n2: { ...baseRun.nodes.n2, status: "RUNNING" },
+      },
+      recorded_ports: [
+        { node_id: "n1", port: "a", direction: "output", status: "produced", value: { kind: "scalar", value: "alpha" } },
+        { node_id: "n1", port: "b", direction: "output", status: "produced", value: { kind: "scalar", value: "beta" } },
+      ],
+    };
+    rerender(<StepperView runState={s2Running} workflowDoc={wf} />);
+    expect(s1).not.toHaveAttribute("open");
+    expect(within(s1).getByText("2 outputs")).toBeVisible();
+    expect(s2).toHaveAttribute("open");
+    expect(s3).not.toHaveAttribute("open");
+
+    // Step 3: User manually expands s1 (manuallyToggled = true); when s2 completes and s3 runs, s1 stays open!
+    fireEvent.click(within(s1).getByRole("heading", { name: "1. Ingest" }));
+    expect(s1).toHaveAttribute("open");
+
+    const s3Finished: RunState = {
+      ...s2Running,
+      status: "SUCCESS",
+      nodes: {
+        n1: { ...baseRun.nodes.n1, status: "SUCCESS" },
+        n2: { ...baseRun.nodes.n2, status: "SUCCESS" },
+        n3: { ...baseRun.nodes.n3, status: "SUCCESS" },
+      },
+    };
+    rerender(<StepperView runState={s3Finished} workflowDoc={wf} />);
+    expect(s1).toHaveAttribute("open"); // manuallyToggled preserved!
+    expect(s2).not.toHaveAttribute("open"); // auto-collapsed when s3 became frontier
+    expect(s3).toHaveAttribute("open"); // final completed stage is frontier
+  });
+
+  it("renders inline short scalars, recessed multi-line output boxes, compact 22px Preview/Download actions, and clamped/muted SubmittedStageInputs (P2.2, P2.3)", () => {
+    const onPreview = vi.fn();
+    const longInput = Array.from({ length: 10 }, (_, i) => `input line ${i + 1}: ${"x".repeat(20)}`).join("\n");
+    const wf: WorkflowDocument = {
+      workflow: {
+        version: 1,
+        name: "Boxed Outputs Flow",
+        stages: {
+          s1: {
+            title: "1. Results",
+            inputs: [
+              { ref: "$n1.mode", label: "Mode" },
+              { ref: "$n1.prompt", label: "Prompt" },
+            ],
+            outputs: [
+              { ref: "$n1.count", label: "Row Count" },
+              { ref: "$n1.report", label: "Summary Text" },
+            ],
+          },
+        },
+        nodes: {
+          n1: { op: "standard_io/demo:Echo", stage: "s1" },
+        },
+      },
+    };
+    const run: RunState = {
+      ...mockRunState,
+      status: "SUCCESS",
+      stage_gates: {},
+      workflow_snapshot: wf.workflow,
+      run_inputs: { "n1.mode": "fast", "n1.prompt": longInput },
+      input_sources: { "n1.mode": "default", "n1.prompt": "stage" },
+      nodes: {
+        n1: { node_id: "n1", status: "SUCCESS", cache_hit: false, attempt: 1, warnings: [] },
+      },
+      recorded_ports: [
+        { node_id: "n1", port: "count", direction: "output", status: "produced", value: { kind: "scalar", value: 42 } },
+        { node_id: "n1", port: "report", direction: "output", status: "produced", value: { kind: "scalar", value: "Line 1\nLine 2\nLine 3" } },
+      ],
+    };
+
+    render(<StepperView runState={run} workflowDoc={wf} onPreviewArtifact={onPreview} />);
+    const card = within(screen.getByTestId("stage-card-s1"));
+
+    // SubmittedStageInputs: default source muted + default pill, multi-line input clamped in box
+    const inputsRegion = within(card.getByRole("region", { name: "Inputs" }));
+    const modeDd = inputsRegion.getByText("fast").closest("dd")!;
+    expect(modeDd.className).toContain("text-[var(--text-secondary)]");
+    expect(modeDd).toHaveTextContent("fast · default");
+    expect(inputsRegion.getByTestId("submitted-input-box-n1.prompt").className).toContain("max-h-16");
+
+    // Short numeric scalar renders inline in monospace without recessed box
+    const scalarSpan = card.getByText("42");
+    expect(scalarSpan.className).toContain("font-mono");
+    expect(card.queryByTestId("stage-output-box-n1.count")).toBeNull();
+
+    // Multi-line scalar wraps in recessed output box
+    const reportBox = card.getByTestId("stage-output-box-n1.report");
+    expect(reportBox.className).toContain("max-h-24");
+    expect(reportBox).toHaveTextContent(/Line 1/);
+
+    // Compact 22px Preview & Download buttons preserve aria-labels and focus on click
+    const previewBtn = card.getByRole("button", { name: "Preview Summary Text" });
+    const downloadLink = card.getByRole("link", { name: "Download Summary Text" });
+    expect(previewBtn.className).toContain("h-[22px]");
+    expect(downloadLink.className).toContain("h-[22px]");
+    fireEvent.click(previewBtn);
+    expect(onPreview).toHaveBeenCalledTimes(1);
   });
 });

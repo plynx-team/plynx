@@ -31,11 +31,11 @@ Self-contained implementation plan for **PLynx** on branch `feat/ui-qol-improvem
 - [x] **P1.5**: Drag-resizable & 1-click Maximizable/Restorable modal frame (`ArtifactPreviewDialog` & `RunInputsForm` modal)
 
 ### Phase 2 — Stepper/Stage Density, Boxed Outputs & Sidebar Preview Caps (`FEAT-UI-9`, `FEAT-UI-12` Part A)
-- [ ] **P2.1**: Frontier-only Stage auto-open in Run mode (`StageCard` + `StepperView`) with `manuallyToggled` preservation & collapsed output-count badge
-- [ ] **P2.2**: Distinct `.stage-field` Label vs. Value visual hierarchy, tighter vertical spacing, and `22rem` `@container` breakpoint
-- [ ] **P2.3**: Recessed output value boxes for multi-line/file artifacts, inline single-line scalars, and compact `22px` header/inline `Preview` & `Download` actions
-- [ ] **P2.4**: Compact single-row drag-target file input (`PortInput`) & collapsible `Optional inputs (N)` / muted default receipts in Stage forms (`StageInputForm`, `SubmittedStageInputs`)
-- [ ] **P2.5**: Bounded inline output preview cutoff (`400` chars / `8` lines, HTTP `Range` fetch) + `"Preview full output"` action in `NodeInspector` (`FEAT-UI-9`)
+- [x] **P2.1**: Frontier-only Stage auto-open in Run mode (`StageCard` + `StepperView`) with `manuallyToggled` preservation & collapsed output-count badge
+- [x] **P2.2**: Distinct `.stage-field` Label vs. Value visual hierarchy, tighter vertical spacing, and `22rem` `@container` breakpoint
+- [x] **P2.3**: Recessed output value boxes for multi-line/file artifacts, inline single-line scalars, and compact `22px` header/inline `Preview` & `Download` actions
+- [x] **P2.4**: Compact single-row drag-target file input (`PortInput`) & collapsible `Optional inputs (N)` / muted default receipts in Stage forms (`StageInputForm`, `SubmittedStageInputs`)
+- [x] **P2.5**: Bounded inline output preview cutoff (`400` chars / `8` lines, HTTP `Range` fetch) + `"Preview full output"` action in `NodeInspector` (`FEAT-UI-9`)
 
 ### Phase 3 — Graph Default Collapsing, 2-Tier Inspector & 1-Click `★` Stage Pinning (`FEAT-UI-12` Part B)
 - [ ] **P3.1**: Safe `stages.<id>.inputs` / `outputs` mutation helpers & automatic stale-ref cleanup in `ui/src/graph/mutations.ts`
@@ -110,13 +110,13 @@ Self-contained implementation plan for **PLynx** on branch `feat/ui-qol-improvem
 #### P2.1: Frontier-Only Stage Auto-Open (`StageCard.tsx` & `StepperView.tsx`)
 - **Problem**: `StageCard.tsx` (lines 40–49) sets `open = true` whenever `hasReadyOutput === true`, leaving every completed stage wide open in multi-stage runs.
 - **What to build**:
-  - [ ] In `StepperView.tsx`, compute `frontierStageId` when `Boolean(runState)`:
+  - [x] In `StepperView.tsx`, compute `frontierStageId` when `Boolean(runState)`:
     1. First stage with `stage.status === "WAITING"` or `stage.actions.length > 0`, else
     2. First stage with `stage.status === "FAILED"`, else
     3. First stage with `stage.status === "RUNNING"`, else
     4. Last stage in `stages` that has `stage.completed > 0` or produced outputs (falling back to `stages.at(-1)?.id`).
-  - [ ] Pass `isFrontier={!runState || stages.length === 1 || stage.id === frontierStageId}` and `readyOutputCount` (number of produced featured outputs, or `1` if fallback produced output exists) to `StageCard`.
-  - [ ] In `StageCard.tsx`:
+  - [x] Pass `isFrontier={!runState || stages.length === 1 || stage.id === frontierStageId}` and `readyOutputCount` (number of produced featured outputs, or `1` if fallback produced output exists) to `StageCard`.
+  - [x] In `StageCard.tsx`:
     - Initialize `open` to `Boolean(isFrontier || attention || hasDraftErrors || showInline)`.
     - When `isFrontier` or `attention` changes during a live run: if `!manuallyToggled.current && !showInline`, set `setOpen(Boolean(isFrontier || attention || hasDraftErrors))`. Thus when Stage 1 completes and Stage 2 becomes `isFrontier`, Stage 1 auto-collapses and Stage 2 auto-opens—**never** closing a stage where `manuallyToggled.current === true`!
     - In `StageStatus` (`StageCard.tsx` line 8), when `readyOutputCount > 0`, append a muted summary item (`{readyOutputCount} {readyOutputCount === 1 ? "output" : "outputs"}`) so collapsed completed stages clearly advertise available outputs in 1 line.
@@ -124,27 +124,27 @@ Self-contained implementation plan for **PLynx** on branch `feat/ui-qol-improvem
 #### P2.2 & P2.3: `.stage-field` Hierarchy, Boxed Outputs & Compact Actions (`index.css`, `StageRunContent.tsx`, `SubmittedStageInputs.tsx`)
 - **Problem**: Labels and values share primary white text with no dividers or value boxes, `.stage-fields` collapses to 1 column at `< 32rem` (`512px`), and each output renders raw unboxed text plus a second row of tall `32px` buttons.
 - **What to build**:
-  - [ ] Update `.stage-fields` / `.stage-field` / `.stage-field-label` in `ui/src/index.css`:
+  - [x] Update `.stage-fields` / `.stage-field` / `.stage-field-label` in `ui/src/index.css`:
     - Tighten StageCard body spacing (`space-y-3 p-2.5` instead of `space-y-4 p-3`) and `StageRunContent` spacing (`space-y-3` instead of `space-y-4`, `stage-fields` with subtle row dividers `divide-y divide-[var(--border-subtle)]`).
     - `.stage-field`: `grid-template-columns: minmax(7rem, min(30%, 11rem)) minmax(0, 1fr); gap: 0.25rem 0.75rem; padding: 0.375rem 0; font-size: var(--font-size-sm);`.
     - `.stage-field-label`: `color: var(--text-secondary); font-size: var(--font-size-sm); font-weight: var(--font-weight-semibold); line-height: 1.4;`.
     - Lower `@container stage-fields` single-column stack threshold from `(width < 32rem)` to `(width < 22rem)` (`352px`).
-  - [ ] Update `Result` in `ui/src/components/StageRunContent.tsx`:
+  - [x] Update `Result` in `ui/src/components/StageRunContent.tsx`:
     - **Short single-line scalars & single HTTP(S) URLs** (`kind === "scalar"`, `!String(scalarValue).includes("\n")`, `String(scalarValue).length <= 120`): render inline on the value row (`text-[var(--text-primary)]`, monospace for numbers/booleans) alongside compact right-aligned action buttons—no full-width block box.
     - **Multi-line scalars, text/Markdown/JSON/CSV excerpts (`StageTextExcerpt`), and non-previewable filenames**: wrap inside a recessed output box (`rounded border border-[var(--border-subtle)] bg-[var(--bg-panel-secondary)] px-2.5 py-1.5 text-xs max-h-24 overflow-hidden`).
     - **Compact `22px` action buttons**: Replace full `32px` `.control-button` rows below outputs with compact `h-[22px] min-h-[22px] px-2 text-[11px]` `.control-button` controls tucked into a compact header/inline action cluster—**preserving** `aria-label={`Preview ${label}`}` (and `event.currentTarget.focus()`) and `aria-label={`Download ${label}`}`!
-  - [ ] Update `ui/src/components/SubmittedStageInputs.tsx`:
+  - [x] Update `ui/src/components/SubmittedStageInputs.tsx`:
     - Style `source === "default"` rows with muted value text (`text-[var(--text-secondary)]`) and a subtle `default` pill.
     - Clamp multi-line or `> 160`-char submitted string/JSON values to `max-h-16 overflow-y-auto rounded bg-[var(--bg-panel-secondary)] border border-[var(--border-subtle)] px-2 py-1 font-mono text-[11px]` instead of unbounded raw `whitespace-pre-wrap`.
 
 #### P2.4: Compact Stage File Input & Collapsible Optional Stage Inputs (`PortInput.tsx`, `StageInputForm.tsx`)
 - **Problem**: `PortInput.tsx` (`fileDropZone`, lines 559–646) renders both a tall dashed box and a second path `<input>` (~95px per file port), and `StageInputForm` shows all optional defaulted stage inputs at equal prominence with required inputs.
 - **What to build**:
-  - [ ] In `ui/src/components/PortInput.tsx` (`fileDropZone && port.type === "file"`):
+  - [x] In `ui/src/components/PortInput.tsx` (`fileDropZone && port.type === "file"`):
     - Replace the stacked dashed box + path input with a single compact drag-target row (`stage-file-picker flex items-center gap-1.5 rounded border p-1`, highlighting border in `var(--color-primary)` on `dragover`) containing:
       1. The path/status `<input id={id} data-testid={effectiveTestId} type="text" ... />` (`flex-1 min-w-0 px-2 py-1 text-xs font-mono`, showing `"Uploaded: <name>"` hint or path), and
       2. A compact `<label className="control-button !h-6 !min-h-6 !px-2 !text-[11px] shrink-0">` upload button wrapping `<input type="file" aria-label={`Upload file for ${port.name}`} ... className="sr-only" />` (**keep exact `aria-label={`Upload file for ${port.name}`}` for E2E compatibility!**).
-  - [ ] In `ui/src/components/StageInputForm.tsx`:
+  - [x] In `ui/src/components/StageInputForm.tsx`:
     - Expose `onDirtyChange?: (dirty: boolean) => void` (true when `Object.keys(draft).length > 0`) for `RunInputsForm` modal guard.
     - Partition `fields` into **Primary** (`field.required` or `key in existing` with non-default override or `Boolean(errors[key])` or when *all* fields in the stage are optional and `fields.length <= 3`) vs. **Optional Defaults** (`!field.required` when the stage already has `>= 1` Primary field and `fields.length > 3`).
     - Render Primary fields immediately; wrap Optional Defaults in a `<details data-testid="stage-optional-inputs">` (`<summary className="cursor-pointer text-xs text-[var(--text-secondary)]">Optional inputs ({optionalControls.length})</summary>`) auto-opened if any optional field has a draft edit or validation error.
@@ -152,10 +152,10 @@ Self-contained implementation plan for **PLynx** on branch `feat/ui-qol-improvem
 #### P2.5: Properties Pane Inline Output Preview Cutoff (`NodeInspector.tsx`, `FEAT-UI-9`)
 - **Problem**: `InlineOutputPreview` (`ui/src/graph/NodeInspector.tsx` lines 149–275) fetches up to `2 MiB` per output and mounts full Markdown/JSON/CSV/Text previewers in `max-h-40` blocks for every produced output.
 - **What to build**:
-  - [ ] Export constants `INLINE_PREVIEW_MAX_BYTES = 2048`, `INLINE_PREVIEW_MAX_CHARS = 400`, and `INLINE_PREVIEW_MAX_LINES = 8`.
-  - [ ] For non-media (`!isDirectUrl`) text/JSON/Markdown/CSV outputs in `InlineOutputPreview`, send `headers: { Range: `bytes=0-${INLINE_PREVIEW_MAX_BYTES - 1}` }` (falling back safely if a mock/server returns `200` within `MAX_TEXT_PREVIEW_BYTES`, slicing to `INLINE_PREVIEW_MAX_BYTES` if larger).
-  - [ ] Truncate `displayContent` when `response.status === 206`, `(target.sizeBytes ?? 0) > INLINE_PREVIEW_MAX_BYTES`, `displayContent.length > INLINE_PREVIEW_MAX_CHARS`, or line count `> INLINE_PREVIEW_MAX_LINES`.
-  - [ ] Pass `onPreviewArtifact` into `InlineOutputPreview`:
+  - [x] Export constants `INLINE_PREVIEW_MAX_BYTES = 2048`, `INLINE_PREVIEW_MAX_CHARS = 400`, and `INLINE_PREVIEW_MAX_LINES = 8`.
+  - [x] For non-media (`!isDirectUrl`) text/JSON/Markdown/CSV outputs in `InlineOutputPreview`, send `headers: { Range: `bytes=0-${INLINE_PREVIEW_MAX_BYTES - 1}` }` (falling back safely if a mock/server returns `200` within `MAX_TEXT_PREVIEW_BYTES`, slicing to `INLINE_PREVIEW_MAX_BYTES` if larger).
+  - [x] Truncate `displayContent` when `response.status === 206`, `(target.sizeBytes ?? 0) > INLINE_PREVIEW_MAX_BYTES`, `displayContent.length > INLINE_PREVIEW_MAX_CHARS`, or line count `> INLINE_PREVIEW_MAX_LINES`.
+  - [x] Pass `onPreviewArtifact` into `InlineOutputPreview`:
     - If short and untruncated (`isScalarPrimitive && !displayContent.includes("\n") && displayContent.length <= 100`), render a compact 1-line recessed value (`py-1 px-2 font-mono text-xs`).
     - Otherwise render the capped excerpt (`max-h-28 overflow-hidden`) and, when `isTruncated && onPreviewArtifact`, render a compact footer bar with `<button type="button" data-testid={`inline-preview-expand-${target.title}`} onClick={...}>Preview full output</button>` opening `ArtifactPreviewDialog`.
 

@@ -65,50 +65,116 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
   const downloadHref = target
     ? (kind === "file" || !previewGuard.previewable ? `${target.url}?download=1` : target.url)
     : undefined;
+  const renderedScalar = kind === "scalar" && "value" in manifest ? displayValue(scalarValue) : "";
+  const isInlineScalar =
+    kind === "scalar" &&
+    "value" in manifest &&
+    (Boolean(safeHref) ||
+      (!String(scalarValue).includes("\n") &&
+        !renderedScalar.includes("\n") &&
+        String(scalarValue).length <= 120 &&
+        renderedScalar.length <= 120));
+  const actions = target ? (
+    <div className="flex shrink-0 flex-wrap items-center gap-1">
+      {previewGuard.previewable && onPreviewArtifact && (
+        <button
+          className="control-button m-0 h-[22px] min-h-[22px] gap-1 px-2 py-0 text-[11px]"
+          type="button"
+          onClick={event => {
+            event.currentTarget.focus();
+            onPreviewArtifact(target);
+          }}
+          aria-label={`Preview ${label}`}
+        >
+          <FeatherIcon name="eye" size={11} /> Preview
+        </button>
+      )}
+      <a
+        className="control-button m-0 h-[22px] min-h-[22px] gap-1 px-2 py-0 text-[11px]"
+        href={downloadHref}
+        download={target.filename}
+        aria-label={`Download ${label}`}
+      >
+        <FeatherIcon name="download" size={11} />
+        {kind === "directory" ? "Download manifest" : "Download"}
+      </a>
+    </div>
+  ) : null;
+
   return (
     <li className="stage-field">
       <div className="stage-field-label" title={refName}>
         {label === refName ? <code>{label}</code> : label}
       </div>
-      <div className="min-w-0 space-y-2">
-        {target ? <>
-          {previewGuard.previewable ? <>
-            {kind === "scalar" && "value" in manifest && (safeHref ? (
-              <a
-                href={safeHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid={`stage-output-link-${refName}`}
-                className="inline-flex items-center gap-1 break-all underline text-[var(--color-primary)]"
+      <div className="min-w-0">
+        {target ? (
+          previewGuard.previewable && isInlineScalar ? (
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+              {safeHref ? (
+                <a
+                  href={safeHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid={`stage-output-link-${refName}`}
+                  className="inline-flex min-w-0 items-center gap-1 break-all underline text-[var(--color-primary)]"
+                >
+                  <span>{String(scalarValue).trim()}</span>
+                  <FeatherIcon name="external-link" size={12} />
+                </a>
+              ) : (
+                <span
+                  className={`min-w-0 whitespace-pre-wrap text-[var(--text-primary)]${
+                    typeof scalarValue === "number" || typeof scalarValue === "boolean"
+                      ? " font-mono"
+                      : ""
+                  }`}
+                >
+                  {renderedScalar}
+                </span>
+              )}
+              {actions}
+            </div>
+          ) : previewGuard.previewable && (preview === "image" || preview === "audio") ? (
+            <div className="space-y-1.5">
+              {preview === "image" && <img loading="lazy" className="stage-output-image" src={target.url} alt={label} />}
+              {preview === "audio" && <audio controls preload="none" className="h-9 max-w-full" src={target.url} aria-label={label} />}
+              {actions}
+            </div>
+          ) : previewGuard.previewable && (kind === "scalar" || textFile) ? (
+            <div className="space-y-1">
+              <div
+                data-testid={`stage-output-box-${refName}`}
+                className="max-h-24 overflow-hidden rounded border border-[var(--border-subtle)] bg-[var(--bg-panel-secondary)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
               >
-                <span>{String(scalarValue).trim()}</span>
-                <FeatherIcon name="external-link" size={12} />
-              </a>
-            ) : <p className="whitespace-pre-wrap">{excerpt(displayValue(scalarValue))}</p>)}
-            {preview === "image" && <img loading="lazy" className="stage-output-image" src={target.url} alt={label} />}
-            {preview === "audio" && <audio controls preload="none" className="h-9 max-w-full" src={target.url} aria-label={label} />}
-            {kind === "file" && preview !== "image" && preview !== "audio" && (textFile
-              ? (sizeBytes === 0 ? <p>Empty text</p> : <StageTextExcerpt key={target.url} url={target.url} filename={filename} />)
-              : <p><code>{filename ?? displayValue("path" in manifest ? manifest.path : undefined)}</code></p>)}
-          </> : <>
-            {filename ? <p><code>{filename}</code></p> : previewGuard.reason && <p className="text-[var(--text-secondary)]">{previewGuard.reason}</p>}
-            {filename && previewGuard.reason && <p className="text-[11px] text-[var(--text-secondary)]">{previewGuard.reason}</p>}
-          </>}
-          <div className="flex flex-wrap gap-2">
-            {previewGuard.previewable && onPreviewArtifact && (
-              <button className="control-button" type="button" onClick={event => {
-                event.currentTarget.focus();
-                onPreviewArtifact(target);
-              }} aria-label={`Preview ${label}`}>
-                <FeatherIcon name="eye" size={13} /> Preview
-              </button>
-            )}
-            <a className="control-button" href={downloadHref} download={target.filename} aria-label={`Download ${label}`}>
-              <FeatherIcon name="download" size={13} />
-              {kind === "directory" ? "Download manifest" : "Download"}
-            </a>
-          </div>
-        </> : <p className="text-[var(--text-secondary)]">{describeRecordedPort(record)}</p>}
+                {kind === "scalar" ? (
+                  <p className="whitespace-pre-wrap">{excerpt(renderedScalar)}</p>
+                ) : sizeBytes === 0 ? (
+                  <p>Empty text</p>
+                ) : (
+                  <StageTextExcerpt key={target.url} url={target.url} filename={filename} />
+                )}
+              </div>
+              <div className="flex justify-end">{actions}</div>
+            </div>
+          ) : (
+            <div
+              data-testid={`stage-output-box-${refName}`}
+              className="flex max-h-24 flex-wrap items-center justify-between gap-2 overflow-hidden rounded border border-[var(--border-subtle)] bg-[var(--bg-panel-secondary)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
+            >
+              <div className="min-w-0">
+                {previewGuard.previewable ? (
+                  <p><code>{filename ?? displayValue("path" in manifest ? manifest.path : undefined)}</code></p>
+                ) : (
+                  <>
+                    {filename ? <p><code>{filename}</code></p> : previewGuard.reason && <p className="text-[var(--text-secondary)]">{previewGuard.reason}</p>}
+                    {filename && previewGuard.reason && <p className="text-[11px] text-[var(--text-secondary)]">{previewGuard.reason}</p>}
+                  </>
+                )}
+              </div>
+              {actions}
+            </div>
+          )
+        ) : <p className="text-[var(--text-secondary)]">{describeRecordedPort(record)}</p>}
       </div>
     </li>
   );
@@ -134,7 +200,7 @@ export function StageRunContent({ run, stage, onApproved, onCheckpointAnswered, 
   const inputAction = stage.actions.find(action => action.kind === "input");
   const pending = stage.actions.filter(action => action.kind !== "input");
   return (
-    <div className="space-y-4 text-xs empty:hidden" data-testid={`stage-run-content-${stage.id}`}>
+    <div className="space-y-3 text-xs empty:hidden" data-testid={`stage-run-content-${stage.id}`}>
       {pending.length > 0 && (
         <section aria-labelledby={`${id}-attention`} className="space-y-2">
           <h3 id={`${id}-attention`} className="text-sm font-semibold">Needs your attention</h3>
@@ -160,7 +226,7 @@ export function StageRunContent({ run, stage, onApproved, onCheckpointAnswered, 
         <section aria-labelledby={`${id}-results`} className="space-y-2">
           <h3 id={`${id}-results`} className="text-[length:var(--font-size-sm)] font-semibold">Outputs</h3>
           {visible.length > 0 && (
-            <ul className="stage-fields space-y-3">
+            <ul className="stage-fields divide-y divide-[var(--border-subtle)]">
               {visible.map(({ ref, label }) => (
                 <Result key={ref} runId={run.id} refName={ref.slice(1)} label={label ?? ref.split(".")[1]}
                   record={outputs.get(ref)} onPreviewArtifact={onPreviewArtifact} />
@@ -170,7 +236,7 @@ export function StageRunContent({ run, stage, onApproved, onCheckpointAnswered, 
           {remaining.length > 0 && (
             <details>
               <summary className="cursor-pointer font-semibold">View all outputs</summary>
-              <ul className="stage-fields mt-2 space-y-3">
+              <ul className="stage-fields mt-2 divide-y divide-[var(--border-subtle)]">
                 {remaining.map(record => (
                   <Result key={portRef(record)} runId={run.id} refName={portRef(record).slice(1)} label={`${record.node_id}.${record.port}`}
                     record={record} onPreviewArtifact={onPreviewArtifact} />

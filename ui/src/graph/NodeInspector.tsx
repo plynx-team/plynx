@@ -148,8 +148,49 @@ export function buildOutputPreviewTarget(
   return target;
 }
 
-function InlineOutputPreview({ target }: { target: ArtifactPreviewTarget }) {
-  const [content, setContent] = useState<string | null>(null);
+export const INLINE_PREVIEW_MAX_BYTES = 2048;
+export const INLINE_PREVIEW_MAX_CHARS = 400;
+export const INLINE_PREVIEW_MAX_LINES = 8;
+
+function isPartialContentRange(contentRange: string | null | undefined): boolean {
+  if (!contentRange) return true;
+  const match = /bytes\s+\d+-(\d+)\/(\d+|\*)/i.exec(contentRange);
+  if (!match) return true;
+  if (match[2] === "*") return true;
+  const end = Number(match[1]);
+  const total = Number(match[2]);
+  return Number.isFinite(end) && Number.isFinite(total) ? end + 1 < total : true;
+}
+
+function capInlinePreviewText(text: string): { text: string; truncated: boolean } {
+  let capped = text;
+  let truncated = false;
+  const lines = capped.split(/\r?\n/);
+  if (lines.length > INLINE_PREVIEW_MAX_LINES) {
+    capped = lines.slice(0, INLINE_PREVIEW_MAX_LINES).join("\n");
+    truncated = true;
+  }
+  if (capped.length > INLINE_PREVIEW_MAX_CHARS) {
+    capped = capped.slice(0, INLINE_PREVIEW_MAX_CHARS);
+    truncated = true;
+  }
+  return { text: capped, truncated };
+}
+
+interface LoadedInlinePreview {
+  text: string;
+  isScalarPrimitive: boolean;
+  byteTruncated: boolean;
+}
+
+function InlineOutputPreview({
+  target,
+  onPreviewArtifact,
+}: {
+  target: ArtifactPreviewTarget;
+  onPreviewArtifact?: (target: ArtifactPreviewTarget) => void;
+}) {
+  const [loaded, setLoaded] = useState<LoadedInlinePreview | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -158,10 +199,12 @@ function InlineOutputPreview({ target }: { target: ArtifactPreviewTarget }) {
 
   useEffect(() => {
     if (isDirectUrl) {
+      setLoaded(null);
       setLoading(false);
       return;
     }
     if (typeof fetch !== "function") {
+      setLoaded(null);
       setLoading(false);
       return;
     }
@@ -171,7 +214,10 @@ function InlineOutputPreview({ target }: { target: ArtifactPreviewTarget }) {
     setLoading(true);
     setError(null);
 
-    fetch(target.url, { signal: controller.signal })
+    fetch(target.url, {
+      headers: { Range: `bytes=0-${INLINE_PREVIEW_MAX_BYTES - 1}` },
+      signal: controller.signal,
+    })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const rawLength = res.headers?.get?.("Content-Length");
@@ -179,7 +225,11 @@ function InlineOutputPreview({ target }: { target: ArtifactPreviewTarget }) {
           rawLength !== null && rawLength !== undefined && rawLength !== ""
             ? Number(rawLength)
             : NaN;
-        if (Number.isFinite(parsedLength) && parsedLength > MAX_TEXT_PREVIEW_BYTES) {
+        if (
+          res.status !== 206 &&
+          Number.isFinite(parsedLength) &&
+          parsedLength > MAX_TEXT_PREVIEW_BYTES
+        ) {
           controller.abort();
           if (active) {
             setError("File exceeds 2 MiB preview limit.");
@@ -196,12 +246,53 @@ function InlineOutputPreview({ target }: { target: ArtifactPreviewTarget }) {
           }
           return null;
         }
-        return res.text();
+        const partial =
+          res.status === 206 &&
+          isPartialContentRange(res.headers?.get?.("Content-Range"));
+        return res.text().then((text) => ({ text, partial }));
       })
-      .then((text) => {
-        if (text === null) return;
+      .then((payload) => {
+        if (payload === null) return;
         if (active) {
-          setContent(text);
+          const { text, partial } = payload;
+          if (!partial && kind === "json") {
+            const unwrapped = unwrapScalarOutput(text);
+            if (unwrapped.isScalarPrimitive) {
+              setLoaded({
+                text: unwrapped.text.slice(0, INLINE_PREVIEW_MAX_BYTES),
+                isScalarPrimitive: true,
+                byteTruncated:
+                  text.length > INLINE_PREVIEW_MAX_BYTES ||
+                  unwrapped.text.length > INLINE_PREVIEW_MAX_BYTES,
+              });
+            } else {
+              let formatted = unwrapped.text;
+              if (formatted === text) {
+                try {
+                  formatted = JSON.stringify(JSON.parse(text), null, 2);
+                } catch {
+                  // Leave unformatted if invalid JSON
+                }
+              }
+              setLoaded({
+                text: formatted.slice(0, INLINE_PREVIEW_MAX_BYTES),
+                isScalarPrimitive: false,
+                byteTruncated:
+                  text.length > INLINE_PREVIEW_MAX_BYTES ||
+                  formatted.length > INLINE_PREVIEW_MAX_BYTES,
+              });
+            }
+          } else {
+            const unwrapped =
+              kind === "json" || kind === "text"
+                ? unwrapScalarOutput(text)
+                : { text, isScalarPrimitive: false };
+            setLoaded({
+              text: unwrapped.text.slice(0, INLINE_PREVIEW_MAX_BYTES),
+              isScalarPrimitive: unwrapped.isScalarPrimitive && !partial,
+              byteTruncated: partial || text.length > INLINE_PREVIEW_MAX_BYTES,
+            });
+          }
           setLoading(false);
         }
       })
@@ -215,7 +306,7 @@ function InlineOutputPreview({ target }: { target: ArtifactPreviewTarget }) {
       active = false;
       controller.abort();
     };
-  }, [target.url, target.mediaType, target.filename, isDirectUrl]);
+  }, [target.url, target.mediaType, target.filename, isDirectUrl, kind]);
 
   if (loading) {
     return (
@@ -235,43 +326,121 @@ function InlineOutputPreview({ target }: { target: ArtifactPreviewTarget }) {
     return null;
   }
 
-  const unwrapped =
-    content !== null && (kind === "json" || kind === "text")
-      ? unwrapScalarOutput(content)
-      : { text: content ?? "", isScalarPrimitive: false };
+  if (!isDirectUrl && loaded === null) {
+    return null;
+  }
+
   const effectiveKind =
-    kind === "json" && unwrapped.isScalarPrimitive ? "text" : kind;
-  const displayContent = unwrapped.text;
+    kind === "json" && loaded?.isScalarPrimitive ? "text" : kind;
+  const rawDisplay = loaded?.text ?? "";
+  const capped = isDirectUrl
+    ? { text: "", truncated: false }
+    : capInlinePreviewText(rawDisplay);
+  const displayContent = capped.text;
+  const isTruncated =
+    !isDirectUrl &&
+    Boolean(
+      loaded?.byteTruncated ||
+        (target.sizeBytes ?? 0) > INLINE_PREVIEW_MAX_BYTES ||
+        capped.truncated,
+    );
+
+  if (
+    !isDirectUrl &&
+    !isTruncated &&
+    loaded?.isScalarPrimitive &&
+    !displayContent.includes("\n") &&
+    displayContent.length <= 100
+  ) {
+    return (
+      <div
+        data-testid={`inline-output-preview-${target.title}`}
+        className="mt-1 truncate rounded px-2 py-1 font-mono text-xs"
+        style={{
+          backgroundColor: "var(--bg-panel-secondary)",
+          border: "1px solid var(--border-subtle)",
+          color: "var(--text-primary)",
+        }}
+        title={displayContent}
+      >
+        {displayContent === "" ? (
+          <span style={{ color: "var(--text-tertiary)" }}>Empty text</span>
+        ) : (
+          displayContent
+        )}
+      </div>
+    );
+  }
 
   return (
     <div
       data-testid={`inline-output-preview-${target.title}`}
-      className="mt-1 max-h-40 overflow-auto rounded p-2 text-xs"
+      className="mt-1 overflow-hidden rounded text-xs"
       style={{
         backgroundColor: "var(--bg-panel-secondary)",
         border: "1px solid var(--border-subtle)",
       }}
     >
-      {effectiveKind === "image" && (
-        <ImagePreviewer url={target.url} alt={target.title} />
+      <div className={isDirectUrl ? "p-2" : "max-h-28 overflow-hidden p-2"}>
+        {effectiveKind === "image" && (
+          <ImagePreviewer url={target.url} alt={target.title} />
+        )}
+        {effectiveKind === "audio" && (
+          <audio controls src={target.url} className="my-1 w-full" />
+        )}
+        {effectiveKind === "csv" && loaded !== null && (
+          <CsvPreviewer
+            content={displayContent}
+            delimiter=","
+            maxRows={INLINE_PREVIEW_MAX_LINES}
+          />
+        )}
+        {effectiveKind === "tsv" && loaded !== null && (
+          <CsvPreviewer
+            content={displayContent}
+            delimiter="\t"
+            maxRows={INLINE_PREVIEW_MAX_LINES}
+          />
+        )}
+        {effectiveKind === "json" && loaded !== null && (
+          <JsonPreviewer content={displayContent} />
+        )}
+        {effectiveKind === "markdown" && loaded !== null && (
+          <MarkdownPreviewer content={displayContent} />
+        )}
+        {effectiveKind === "text" && loaded !== null && (
+          <TextPreviewer content={displayContent} />
+        )}
+        {effectiveKind === "pdf" && (
+          <p className="font-mono text-[11px] text-[var(--text-secondary)]">
+            {target.filename ?? "PDF document"}
+          </p>
+        )}
+      </div>
+      {isTruncated && onPreviewArtifact && (
+        <div
+          className="flex items-center justify-between border-t px-2 py-1 text-[11px]"
+          style={{
+            borderColor: "var(--border-subtle)",
+            backgroundColor: "var(--bg-canvas)",
+          }}
+        >
+          <span style={{ color: "var(--text-tertiary)" }}>Truncated</span>
+          <button
+            type="button"
+            data-testid={`inline-preview-expand-${target.title}`}
+            onClick={(event) => {
+              event.currentTarget.focus();
+              onPreviewArtifact(target);
+            }}
+            className="inline-flex items-center gap-1 font-semibold hover:underline"
+            style={{ color: "var(--color-primary)" }}
+          >
+            <FeatherIcon name="maximize-2" size={10} />
+            <span>Preview full output</span>
+          </button>
+        </div>
       )}
-      {effectiveKind === "audio" && (
-        <audio controls src={target.url} className="w-full my-1" />
-      )}
-      {effectiveKind === "csv" && content !== null && (
-        <CsvPreviewer content={content} delimiter="," />
-      )}
-      {effectiveKind === "tsv" && content !== null && (
-        <CsvPreviewer content={content} delimiter="\t" />
-      )}
-      {effectiveKind === "json" && content !== null && (
-        <JsonPreviewer content={displayContent} />
-      )}
-      {effectiveKind === "markdown" && content !== null && (
-        <MarkdownPreviewer content={content} />
-      )}
-      {(effectiveKind === "text" || effectiveKind === "pdf") &&
-        content !== null && <TextPreviewer content={displayContent} />}
     </div>
   );
 }
@@ -1632,7 +1801,10 @@ export function NodeInspector({
 
                     {target &&
                       (previewGuard.previewable ? (
-                        <InlineOutputPreview target={target} />
+                        <InlineOutputPreview
+                          target={target}
+                          onPreviewArtifact={onPreviewArtifact}
+                        />
                       ) : (
                         previewGuard.reason && (
                           <p

@@ -92,6 +92,7 @@ export function PortInput({
   const [uploading, setUploading] = useState<boolean>(false);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+  const [isDragOver, setIsDragOver] = useState<boolean>(false);
 
   const [jsonMode, setJsonMode] = useState<"raw" | "list">(() =>
     allowListEditor &&
@@ -557,21 +558,47 @@ export function PortInput({
           : "";
 
     if (fileDropZone && port.type === "file") {
+      const placeholder =
+        port.default !== null && port.default !== undefined
+          ? `Default: ${String(port.default)}`
+          : port.media
+            ? `Drop ${port.media} file or enter path...`
+            : "Drop file or enter path...";
       return (
-        <div className="space-y-1.5">
+        <div className="space-y-1">
           <div
-            className="stage-file-picker relative flex flex-col items-center justify-center rounded border border-dashed p-3 text-center"
+            data-testid={`${effectiveTestId}-dropzone`}
+            data-drag-over={isDragOver ? "true" : undefined}
+            className="stage-file-picker flex items-center gap-1.5 rounded border p-1 transition-colors"
             style={{
-              borderColor: "var(--border-default)",
-              backgroundColor: "var(--bg-app)",
+              borderColor: isDragOver
+                ? "var(--color-primary)"
+                : "var(--border-default)",
+              backgroundColor: isDragOver
+                ? "var(--color-primary-subtle)"
+                : "var(--bg-app)",
+            }}
+            onDragEnter={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (!readOnly) setIsDragOver(true);
             }}
             onDragOver={(e) => {
               e.preventDefault();
               e.stopPropagation();
+              if (!readOnly) setIsDragOver(true);
+            }}
+            onDragLeave={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                setIsDragOver(false);
+              }
             }}
             onDrop={(e) => {
               e.preventDefault();
               e.stopPropagation();
+              setIsDragOver(false);
               if (readOnly) return;
               const file = e.dataTransfer.files?.[0];
               if (file) {
@@ -580,63 +607,58 @@ export function PortInput({
             }}
           >
             <input
-              type="file"
+              id={id}
+              data-testid={effectiveTestId}
+              type="text"
               disabled={readOnly}
-              accept={getFileAccept(port.media)}
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                if (file) {
-                  void handleUpload(file);
-                }
-              }}
-              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-              aria-label={`Upload file for ${port.name}`}
+              placeholder={placeholder}
+              value={strVal}
+              onChange={(e) =>
+                onChange(
+                  e.target.value === "" ? undefined : e.target.value,
+                  e.target.value,
+                )
+              }
+              className="min-w-0 flex-1 px-2 py-1 font-mono text-xs"
             />
-            {uploading ? (
-              <span className="text-xs" style={{ color: "var(--color-primary)" }}>
-                Uploading {uploadedFileName}...
-              </span>
-            ) : strVal.startsWith(".plynx/uploads/") ? (
-              <div
-                className="flex max-w-full items-center gap-1.5 text-xs"
-                style={{ color: "var(--color-status-success)" }}
-              >
-                <FeatherIcon name="check-circle" size={14} className="shrink-0" />
-                <span className="[overflow-wrap:anywhere]">Uploaded: {strVal.split("/").pop()}</span>
-              </div>
-            ) : (
-              <div
-                className="flex flex-col items-center gap-1 text-xs"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                <FeatherIcon name="upload" size={16} />
-                <span>Drop file here, or click to browse</span>
-                {port.media && (
-                  <span
-                    className="text-[10px]"
-                    style={{ color: "var(--text-tertiary)" }}
-                  >
-                    Accepts {port.media} files
-                  </span>
-                )}
-              </div>
-            )}
+            <label
+              className={`control-button !m-0 !h-6 !min-h-6 shrink-0 gap-1 !px-2 !text-[11px]${
+                readOnly ? " disabled pointer-events-none" : ""
+              }`}
+              title={port.media ? `Accepts ${port.media} files` : "Upload file"}
+            >
+              <FeatherIcon name="upload" size={11} />
+              <span>{uploading ? "Uploading…" : "Upload"}</span>
+              <input
+                type="file"
+                disabled={readOnly}
+                accept={getFileAccept(port.media)}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    void handleUpload(file);
+                  }
+                }}
+                className="sr-only"
+                aria-label={`Upload file for ${port.name}`}
+              />
+            </label>
           </div>
-          <input
-            id={id}
-            data-testid={effectiveTestId}
-            type="text"
-            disabled={readOnly}
-            placeholder="Or enter path / upload path manually..."
-            value={strVal}
-            onChange={(e) =>
-              onChange(
-                e.target.value === "" ? undefined : e.target.value,
-                e.target.value,
-              )
-            }
-            className="w-full px-2 py-1 text-xs font-mono"
-          />
+          {uploading ? (
+            <p className="text-[11px]" style={{ color: "var(--color-primary)" }}>
+              Uploading {uploadedFileName}...
+            </p>
+          ) : strVal.startsWith(".plynx/uploads/") ? (
+            <div
+              className="flex max-w-full items-center gap-1 text-[11px]"
+              style={{ color: "var(--color-status-success)" }}
+            >
+              <FeatherIcon name="check-circle" size={11} className="shrink-0" />
+              <span className="[overflow-wrap:anywhere]">
+                Uploaded: {strVal.split(/[\\/]/).pop()}
+              </span>
+            </div>
+          ) : null}
           {uploadError && (
             <p className="text-[10px]" style={{ color: "var(--color-error)" }}>
               {uploadError}

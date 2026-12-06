@@ -1,3 +1,4 @@
+import "@testing-library/jest-dom/vitest";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, fireEvent, cleanup } from "@testing-library/react";
 import { RunInputsForm } from "./RunInputsForm";
@@ -95,10 +96,101 @@ describe("RunInputsForm component", () => {
       expect(screen.getByText("Stage One")).toBeDefined();
     });
 
-    // Check fields rendered
-    expect(screen.getByText("Drop file here, or click to browse")).toBeDefined();
+    // Check fields rendered (compact single-row file picker + scalar inputs)
+    expect(screen.getByTestId("port-input-path-dropzone")).toBeDefined();
+    expect(screen.getByPlaceholderText("Default: data/input.txt")).toBeDefined();
+    expect(screen.getByLabelText("Upload file for path")).toBeDefined();
     expect(screen.getByPlaceholderText("Default: _processed")).toBeDefined();
     expect(screen.getByPlaceholderText("Default: 1")).toBeDefined();
+  });
+
+  it("supports drag-and-drop file upload on compact single-row picker and collapses Optional inputs (N) when > 3 fields (P2.4)", async () => {
+    vi.spyOn(client, "uploadFile").mockResolvedValue({
+      path: ".plynx/uploads/dropped.csv",
+    });
+    const fourInputs: Array<WorkflowInputSpec> = [
+      {
+        node_id: "reader",
+        name: "path",
+        type: "file",
+        nullable: false,
+        required: true,
+        default: null,
+        stage_id: "s1",
+      },
+      {
+        node_id: "processor",
+        name: "suffix",
+        type: "str",
+        nullable: false,
+        required: false,
+        default: "_v1",
+        stage_id: "s1",
+      },
+      {
+        node_id: "processor",
+        name: "count",
+        type: "int",
+        nullable: false,
+        required: false,
+        default: 2,
+        stage_id: "s1",
+      },
+      {
+        node_id: "processor",
+        name: "trim",
+        type: "bool",
+        nullable: false,
+        required: false,
+        default: true,
+        stage_id: "s1",
+      },
+    ];
+    vi.spyOn(client, "fetchStageFields").mockResolvedValue(
+      describeFields(fourInputs),
+    );
+    vi.mocked(client.createRun).mockRejectedValueOnce(
+      new client.StageFormError("Invalid optional count", {
+        "processor.count": "Must be positive",
+      }),
+    );
+
+    render(
+      <RouterProvider>
+        <RunInputsForm workflowPath="workflows/process.yaml" />
+      </RouterProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("port-input-path-dropzone")).toBeDefined();
+    });
+
+    // Primary required file input is visible; 3 optional inputs are collapsed inside details
+    const optionalDetails = screen.getByTestId("stage-optional-inputs");
+    expect(optionalDetails).not.toHaveAttribute("open");
+    expect(screen.getByText("Optional inputs (3)")).toBeDefined();
+
+    // Drag-over highlights border in primary color, drag-leave clears it, drop uploads file
+    const dropzone = screen.getByTestId("port-input-path-dropzone");
+    fireEvent.dragOver(dropzone);
+    expect(dropzone).toHaveAttribute("data-drag-over", "true");
+    expect(dropzone.style.borderColor).toBe("var(--color-primary)");
+
+    fireEvent.dragLeave(dropzone, { relatedTarget: document.body });
+    expect(dropzone).not.toHaveAttribute("data-drag-over");
+
+    const file = new File(["col1,col2\n1,2\n"], "dropped.csv", {
+      type: "text/csv",
+    });
+    fireEvent.drop(dropzone, { dataTransfer: { files: [file] } });
+
+    await screen.findByText("Uploaded: dropped.csv");
+    expect(screen.getByDisplayValue(".plynx/uploads/dropped.csv")).toBeDefined();
+
+    // Submitting when server returns a field error on an optional field auto-opens Optional inputs (3)
+    fireEvent.click(screen.getByRole("button", { name: "Start Run" }));
+    await screen.findByText("Must be positive");
+    expect(optionalDetails).toHaveAttribute("open");
   });
 
   it("submits the form with filled inputs and triggers createRun", async () => {

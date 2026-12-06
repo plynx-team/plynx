@@ -1,8 +1,13 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpEntry, RunState, Workflow } from "../api/types.gen";
-import { NodeInspector } from "./NodeInspector";
+import {
+  INLINE_PREVIEW_MAX_BYTES,
+  INLINE_PREVIEW_MAX_CHARS,
+  INLINE_PREVIEW_MAX_LINES,
+  NodeInspector,
+} from "./NodeInspector";
 
 vi.mock("../api/client", () => ({
   uploadFile: vi.fn().mockResolvedValue({ path: ".plynx/uploads/sample.txt" }),
@@ -868,5 +873,100 @@ describe("NodeInspector component (Task 6.11)", () => {
     expect(screen.queryByTestId("properties-resize-handle")).toBeNull();
     expect(screen.getByTestId("node-inspector").style.width).toBe("");
     void rerender;
+  });
+
+  it("caps InlineOutputPreview with HTTP Range (2048B / 400 chars / 8 lines), renders short scalars compactly, and triggers Preview full output (FEAT-UI-9)", async () => {
+    expect(INLINE_PREVIEW_MAX_BYTES).toBe(2048);
+    expect(INLINE_PREVIEW_MAX_CHARS).toBe(400);
+    expect(INLINE_PREVIEW_MAX_LINES).toBe(8);
+
+    const tenLines = Array.from({ length: 10 }, (_, idx) => `Line ${idx + 1}`).join("\n");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/outputs/summary")) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ kind: "scalar", value: "short-ok" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(tenLines, {
+          status: 206,
+          headers: {
+            "Content-Type": "text/markdown",
+            "Content-Range": "bytes 0-120/4096",
+          },
+        }),
+      );
+    });
+
+    const onPreview = vi.fn();
+    render(
+      <NodeInspector
+        nodeId="rich"
+        workflow={WORKFLOW}
+        opsMap={OPS_MAP}
+        runState={{
+          ...RUN_STATE,
+          recorded_ports: [
+            {
+              node_id: "rich",
+              direction: "output",
+              port: "summary",
+              status: "produced",
+              value: { kind: "scalar", value: "short-ok" },
+            },
+            {
+              node_id: "rich",
+              direction: "output",
+              port: "report",
+              status: "produced",
+              value: {
+                kind: "file",
+                sha256: "f".repeat(64),
+                filename: "report.md",
+                media: "text/markdown",
+                size_bytes: 4096,
+              },
+            },
+          ],
+        }}
+        readOnly={true}
+        onPreviewArtifact={onPreview}
+      />,
+    );
+
+    // Both fetches send Range: bytes=0-2047
+    await waitFor(() => {
+      expect(screen.getByTestId("inline-output-preview-rich.summary")).toHaveTextContent("short-ok");
+      expect(screen.getByTestId("inline-output-preview-rich.report")).toBeInTheDocument();
+    });
+
+    for (const [, init] of fetchSpy.mock.calls) {
+      expect((init?.headers as Record<string, string>)?.Range).toBe("bytes=0-2047");
+    }
+
+    // Short scalar primitive is rendered as compact 1-line pill without expand button
+    expect(screen.queryByTestId("inline-preview-expand-rich.summary")).toBeNull();
+
+    // 10-line / 4096-byte report is capped at 8 lines (Line 9 and Line 10 excluded) and shows "Preview full output"
+    const reportPreview = screen.getByTestId("inline-output-preview-rich.report");
+    expect(reportPreview).toHaveTextContent("Line 8");
+    expect(reportPreview).not.toHaveTextContent("Line 9");
+
+    const expandBtn = screen.getByTestId("inline-preview-expand-rich.report");
+    expect(expandBtn).toHaveTextContent("Preview full output");
+    fireEvent.click(expandBtn);
+    expect(onPreview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "rich.report",
+        filename: "report.md",
+        sizeBytes: 4096,
+      }),
+    );
+
+    fetchSpy.mockRestore();
   });
 });

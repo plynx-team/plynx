@@ -31,6 +31,33 @@ interface DraftPreview {
   errors: string[];
 }
 
+function countStageReadyOutputs(stage: RunStage, runState?: RunState | null): number {
+  if (!runState?.recorded_ports?.length) return 0;
+  const produced = runState.recorded_ports.filter(
+    record => record.direction === "output" && record.status === "produced",
+  );
+  if (stage.definition?.outputs?.length) {
+    const producedRefs = new Set(produced.map(record => `$${record.node_id}.${record.port}`));
+    return stage.definition.outputs.filter(field => producedRefs.has(field.ref)).length;
+  }
+  const stageNodeIds = new Set(stage.nodes.map(node => node.id));
+  return produced.some(record => stageNodeIds.has(record.node_id)) ? 1 : 0;
+}
+
+function stageHasProducedOutputs(stage: RunStage, runState?: RunState | null): boolean {
+  if (!runState?.recorded_ports?.length) return false;
+  const stageNodeIds = new Set(stage.nodes.map(node => node.id));
+  return runState.recorded_ports.some(
+    record =>
+      record.direction === "output" &&
+      record.status === "produced" &&
+      (stageNodeIds.has(record.node_id) ||
+        stage.definition?.outputs?.some(
+          field => field.ref === `$${record.node_id}.${record.port}`,
+        )),
+  );
+}
+
 export function StepperView({
   runState,
   workflowPath,
@@ -121,8 +148,13 @@ export function StepperView({
     .filter(node => !node.spec?.meta?.superseded_by && node.state?.cache_hit).length;
   const percent = total > 0 ? Math.round((completed / total) * 100) : 0;
   const hasWaitingStage = Boolean(runState && runState.status === "WAITING_FOR_USER" && stages.some((s) => s.status === "WAITING"));
-  const initialStage = stages.find(stage => stage.status === "WAITING" || stage.status === "FAILED") ??
-    stages.find(stage => stage.status === "RUNNING") ?? stages.at(-1);
+  const frontierStageId = runState
+    ? (stages.find(stage => stage.status === "WAITING" || stage.actions.length > 0)?.id ??
+       stages.find(stage => stage.status === "FAILED")?.id ??
+       stages.find(stage => stage.status === "RUNNING")?.id ??
+       [...stages].reverse().find(stage => stage.completed > 0 || stageHasProducedOutputs(stage, runState))?.id ??
+       stages.at(-1)?.id)
+    : undefined;
 
   return (
     <div ref={workspace} className="stepper-workspace flex h-full min-h-0">
@@ -152,17 +184,13 @@ export function StepperView({
           const errors = currentPreview?.stageErrors.get(stage.id);
           return (
             <StageCard key={JSON.stringify([runState?.id, stage.id])}
-              hasReadyOutput={runState?.recorded_ports?.some(record =>
-                record.direction === "output" && record.status === "produced" &&
-                (stage.definition?.outputs?.length
-                  ? stage.definition.outputs.some(field => field.ref === `$${record.node_id}.${record.port}`)
-                  : stage.nodes.some(node => node.id === record.node_id))
-              )} stage={stage} run={runState}
+              isFrontier={!runState || stages.length === 1 || stage.id === frontierStageId}
+              readyOutputCount={countStageReadyOutputs(stage, runState)}
+              stage={stage} run={runState}
               inlineInspector={inline && hasSelectedNodeInStage ? inspector : undefined}
               isWaitingFocus={hasWaitingStage && stage.status === "WAITING"}
               dimmed={hasWaitingStage && stage.status !== "WAITING" && !hasSelectedNodeInStage}
               hasDraftErrors={Boolean(errors)}
-              initiallyOpen={!runState || stages.length === 1 || stage === initialStage}
               runDiff={runState ? runDiff : undefined} selectedNodeId={selectedNodeId} onSelectNode={selectOperation} onViewLogs={selectOperation} opsMap={opsMap}>
               {runState ? (
                 <StageRunContent run={runState} stage={stage} onApproved={onApproved}

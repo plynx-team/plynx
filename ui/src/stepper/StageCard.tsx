@@ -5,25 +5,36 @@ import type { WorkflowRunDiff } from "../graph/runDiff";
 import { StageActivity } from "../components/StageActivity";
 import { NodeRow } from "./NodeRow";
 
-export function StageStatus({ stage }: { stage: RunStage }) {
+export function StageStatus({
+  stage,
+  readyOutputCount = 0,
+}: {
+  stage: RunStage;
+  readyOutputCount?: number;
+}) {
   return (
     <span className="inline-flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
       <span className={`status-badge ${stage.status}`}>{stage.status}</span>
       {stage.blocker && <span>{stage.blocker}</span>}
       <span className="text-[var(--text-secondary)]">{stage.completed}/{stage.total} completed</span>
       {stage.running > 0 && <span className="text-[var(--text-secondary)]">{stage.running} running</span>}
+      {readyOutputCount > 0 && (
+        <span className="text-[var(--text-secondary)]">
+          {readyOutputCount} {readyOutputCount === 1 ? "output" : "outputs"}
+        </span>
+      )}
     </span>
   );
 }
 
 export function StageCard({
-  stage, run, inlineInspector, initiallyOpen, hasReadyOutput, hasDraftErrors, dimmed, isWaitingFocus, runDiff, selectedNodeId, onSelectNode, onViewLogs, opsMap, children,
+  stage, run, inlineInspector, isFrontier, readyOutputCount = 0, hasDraftErrors, dimmed, isWaitingFocus, runDiff, selectedNodeId, onSelectNode, onViewLogs, opsMap, children,
 }: {
   stage: RunStage;
   run?: RunState | null;
   inlineInspector?: ReactNode;
-  initiallyOpen: boolean;
-  hasReadyOutput?: boolean;
+  isFrontier: boolean;
+  readyOutputCount?: number;
   hasDraftErrors?: boolean;
   dimmed?: boolean;
   isWaitingFocus?: boolean;
@@ -37,19 +48,17 @@ export function StageCard({
   const attention = stage.actions.at(-1)?.id ??
     (stage.status === "FAILED" || stage.status === "WAITING" ? stage.status : null) ??
     (hasDraftErrors ? "draft-errors" : null);
-  const [open, setOpen] = useState(initiallyOpen || Boolean(attention) || hasReadyOutput === true);
-
-  useEffect(() => {
-    if (attention) setOpen(true);
-  }, [attention]);
-
-  const manuallyToggled = useRef(false);
-  useEffect(() => {
-    if (hasReadyOutput && !manuallyToggled.current) setOpen(true);
-  }, [hasReadyOutput]);
-
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const showInline = Boolean(inlineInspector);
+  const manuallyToggled = useRef(false);
+  const [open, setOpen] = useState(() => Boolean(isFrontier || attention || hasDraftErrors || showInline));
+
+  useEffect(() => {
+    if (!manuallyToggled.current && !showInline) {
+      setOpen(Boolean(isFrontier || attention || hasDraftErrors));
+    }
+  }, [isFrontier, attention, hasDraftErrors, showInline]);
+
   useEffect(() => {
     if (showInline && detailsRef.current) {
       setOpen(true);
@@ -72,11 +81,11 @@ export function StageCard({
       <summary onClick={() => { manuallyToggled.current = true; }} className="cursor-pointer rounded bg-[var(--bg-header)] px-3 py-2">
         <h2 className="inline text-[length:var(--font-size-base)] font-semibold [overflow-wrap:anywhere]">{stage.title}</h2>
         {stage.status !== "DRAFT" && (
-          <span className="block pt-1 pl-4"><StageStatus stage={stage} /></span>
+          <span className="block pt-1 pl-4"><StageStatus stage={stage} readyOutputCount={readyOutputCount} /></span>
         )}
         {hasDraftErrors && <span className="ml-2 text-xs text-[var(--color-error)]">Check inputs</span>}
       </summary>
-      <div className="space-y-4 p-3">
+      <div className="space-y-3 p-2.5">
         {children}
         {failureId && onViewLogs && (
           <div className="flex flex-wrap items-center gap-2 text-xs">
