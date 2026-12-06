@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - **1-click `★` stage port pinning & collapsed graph defaults**: Added `★` pin toggles and inline stage label editing in `NodeInspector` and **Exposed Stage Fields** in `StageInspectorPanel` (with automatic `$node.port` cleanup on node deletion, stage moves, or input wiring), plus collapsed `+ N default(s)` toggles on Graph `WorkflowNode` cards and 2-tier **Optional defaults** grouping in `NodeInspector`.
 
 ### Changed
+- Pinning an input in the graph editor removes its workflow literal. The stage form then uses the operation default or asks for a value if the input is required.
 - `plynx runs --json` emits a run list with drift alerts, including in an empty workspace.
 - Resume validates input overrides, records partial values and their sources, and checks ownership and the workflow snapshot before accepting an approval.
 - **Compact `stage_context.json` & versioned registry cache**: `stage_context.json` now includes pack summaries (`packs`) and compact `registered_ops` schemas; `.plynx/registry_cache.json` records `plynx_version` (schema v7) so cached AST metadata refreshes automatically on upgrades.

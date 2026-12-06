@@ -37,7 +37,16 @@ export function SubmittedStageInputs({ run, stage }: { run: RunState; stage: Run
         const value = Object.hasOwn(answers, key) ? answers[key] : known[key];
         const source = receipt?.input_sources?.[key] ?? run.input_sources?.[key];
         const isDefault = source === "default";
+        const isPreset = source === "preset";
+        const recorded = !field.type
+          ? run.recorded_ports?.find(p => p.direction === "input" && `${p.node_id}.${p.port}` === key)
+          : undefined;
+        const recordedKind =
+          recorded?.value && typeof recorded.value === "object" && "kind" in recorded.value
+            ? (recorded.value as Record<string, unknown>).kind
+            : undefined;
         const isFile = field.type === "file" || field.type === "directory" ||
+          recordedKind === "file" || recordedKind === "directory" ||
           (!field.type && typeof value === "string" && value.startsWith(".plynx/uploads/"));
         const shown = isFile && typeof value === "string" ? value.split(/[\\/]/).at(-1) : value;
         const rendered = displayValue(shown);
@@ -53,15 +62,15 @@ export function SubmittedStageInputs({ run, stage }: { run: RunState; stage: Run
                 {rendered}
               </div>
             ) : isFile ? (
-              <code>{rendered}</code>
+              <code title={typeof value === "string" ? value : undefined}>{rendered}</code>
             ) : (
               <span className="whitespace-pre-wrap">{rendered}</span>
             )}
-            {isDefault && (
+            {(isDefault || isPreset) && (
               <>
                 <span className="sr-only"> · </span>
                 <span className="ml-1.5 inline-block rounded border border-[var(--border-subtle)] bg-[var(--bg-panel-secondary)] px-1.5 py-0 text-[10px] leading-4 text-[var(--text-secondary)]">
-                  default
+                  {isDefault ? "default" : "preset"}
                 </span>
               </>
             )}

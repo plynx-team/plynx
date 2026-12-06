@@ -289,7 +289,7 @@ def materialize_inputs(
             )
             if ref_val is not None:
                 resolved_inputs[port_name] = ref_val
-        else:
+        elif not (run_inputs and f"{node_id}.{port_name}" in run_inputs):
             expected_type = _resolve_expected_port_type(port_name, port_types, op_entry)
             resolved_inputs[port_name] = _materialize_literal_binding(
                 node_id=node_id,

@@ -69,6 +69,9 @@ def resolve_stage_inputs(
             sources[key] = source
         elif key in existing:
             value = existing[key]
+        elif field.has_preset:
+            value = field.preset
+            sources[key] = "preset"
         elif not field.required:
             value = field.default
             sources[key] = "default"

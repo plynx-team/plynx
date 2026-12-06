@@ -55,7 +55,7 @@ class RunStatus(StrEnum):
 
 
 InputReviewMode = Literal["missing", "review"]
-InputSource = Literal["cli", "api", "stage", "default"]
+InputSource = Literal["cli", "api", "stage", "preset", "default"]
 
 
 class StageGateStatus(StrEnum):
@@ -622,6 +622,8 @@ class StageInputField(InputPortSpec):
     node_id: str
     label: str
     source: Literal["declared", "required"]
+    has_preset: bool = False
+    preset: Any = None
 
 
 class StageOutputField(OutputPortSpec):

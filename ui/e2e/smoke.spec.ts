@@ -852,24 +852,34 @@ nodes:
       await expect(page.getByTestId("inspector-input-question")).toHaveValue("foo or woo saved?");
       await expect(page.getByTestId("inspector-star-input-allow_freeform")).toHaveAttribute("aria-pressed", "true");
       await expect(page.getByTestId("inspector-stage-input-label-allow_freeform")).toHaveValue("Allow custom answer");
-      await expect(page.getByTestId("inspector-input-allow_freeform")).toHaveCount(0);
+      await expect(page.getByTestId("inspector-input-allow_freeform")).toBeVisible();
 
-      // A conflicting fixed value in hand-edited YAML must still surface validation errors on save, Stepper, and Run.
-      const invalidYaml = fs
+      // A literal value on an exposed input acts as a stage preset without error.
+      const presetYaml = fs
         .readFileSync(wfFile, "utf-8")
         .replace(/question: .+/, "$&\n      allow_freeform: true");
-      expect(invalidYaml).toContain("allow_freeform: true");
+      expect(presetYaml).toContain("allow_freeform: true");
+      fs.writeFileSync(wfFile, presetYaml, "utf-8");
+      await page.reload();
+      await page.getByTestId("graph-node-pick").click();
+      await expect(page.getByTestId("inspector-input-allow_freeform")).toBeChecked();
+
+      // Exposing a wired input in hand-edited YAML must surface validation errors on save, Stepper, and Run.
+      const invalidYaml = fs
+        .readFileSync(wfFile, "utf-8")
+        .replace(/ {2}print:\n(?: {4}.+\n)+/, "$&    inputs:\n      - ref: $echo.text\n");
+      expect(invalidYaml).toContain("- ref: $echo.text");
       fs.writeFileSync(wfFile, invalidYaml, "utf-8");
       await page.reload();
       await page.getByTestId("stage-group-print").click({ position: { x: 16, y: 12 } });
       await page.getByTestId("inspector-stage-title").fill("2. Print updated");
       await page.getByTestId("btn-save-workflow").click();
-      const declarationError = "Stage 'ask' inputs '$pick.allow_freeform': input is already fixed in YAML";
+      const declarationError = "Stage 'print' inputs '$echo.text': input is already wired in YAML";
       await expect(page.getByTestId("save-error-banner")).toContainText(declarationError);
 
       await page.getByRole("tab", { name: "Stepper" }).click();
-      await expect(page.getByTestId("stage-card-ask").getByRole("alert")).toContainText(declarationError);
-      await expect(page.getByTestId("stage-card-print").getByRole("alert")).toHaveCount(0);
+      await expect(page.getByTestId("stage-card-print").getByRole("alert")).toContainText(declarationError);
+      await expect(page.getByTestId("stage-card-ask").getByRole("alert")).toHaveCount(0);
 
       await page.getByTestId("btn-run-workflow").click();
       await page.getByTestId("btn-run-without-saving").click();

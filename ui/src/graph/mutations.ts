@@ -257,11 +257,6 @@ export function toggleStagePortInWorkflow(
     ? fields.filter(field => field.ref !== ref)
     : [...fields, { ref, label: defaultLabel || portName }];
   const stages = { ...workflow.stages, [stageId]: { ...stage, [key]: updated } };
-  if (!pinned && direction === "input" && Object.hasOwn(node.inputs ?? {}, portName)) {
-    const inputs = { ...node.inputs };
-    delete inputs[portName];
-    return { ...workflow, stages, nodes: { ...workflow.nodes, [nodeId]: { ...node, inputs } } };
-  }
   return { ...workflow, stages };
 }
 
@@ -314,7 +309,7 @@ export function updateNodeInWorkflow(workflow: Workflow, nodeId: string, node: N
   const stage = stages[destinationId];
   if (stage?.inputs) {
     const inputs = stage.inputs.filter(field =>
-      !field.ref.startsWith(prefix) || !Object.hasOwn(node.inputs ?? {}, field.ref.slice(prefix.length)),
+      !field.ref.startsWith(prefix) || !extractNodeRef(node.inputs?.[field.ref.slice(prefix.length)]),
     );
     if (inputs.length !== stage.inputs.length) stages[destinationId] = { ...stage, inputs };
   }
