@@ -60,13 +60,13 @@ plynx run \
   workflows/parametrized.yaml
 ```
 
-The browser and interactive CLI review the stage's declared inputs and unbound required ports together. At launch, review the first stage. Later forms appear when their stage is ready. Unattended CLI runs use supplied values and Python defaults, and exit with code `2` if an input, approval or checkpoint still needs an answer. The API defaults to the same missing-input policy. Set `input_review_mode: "review"` on launch to review editable fields in each stage. [Run API](../PROTOCOL.md#10-rest-api)
+The browser and interactive CLI review the stage's declared inputs and unbound required ports together. At launch, review the first stage. Later forms appear when their stage is ready. Unattended CLI runs use the supplied value, then the authored preset, then the Python default. They exit with code `2` if an input, approval or checkpoint still needs an answer. The API defaults to the same missing-input policy. Set `input_review_mode: "review"` on launch to review editable fields in each stage. [Run API](../PROTOCOL.md#10-rest-api)
 
 ## 3. Stages and Approval Gates
 
 Group nodes into ordered stages using the top-level `stages:` mapping and assign each node via `stage: <stage_id>`. Edges must stay within the same stage or point to a later stage.
 
-Use stage `inputs` and `outputs` lists to expose unbound inputs and feature results. Each entry uses `ref: $node.port` for a port in the same stage and an optional `label`. The workflow's `stage-fields` API describes these ports using their Python schemas and defaults. The [quickstart](../../README.md#quickstart) exposes **Suffix** and **Ending** across two stages and features the draft and final messages. Label inputs with what the operator should supply and feature results the operator needs to check or use. Required unbound ports appear after the declared fields. Edit stage declarations in YAML or star a declared port in the operation inspector. Pinning an input clears its fixed value. Edit field labels in the operation or stage inspector. Existing workflows can omit stage port declarations and still collect required inputs and list their outputs.
+Use stage `inputs` and `outputs` lists to expose editable inputs and feature results. Each entry uses `ref: $node.port` for a port in the same stage and an optional `label`. The workflow's `stage-fields` API describes these ports with their Python schemas, operation defaults, and any authored presets. The [quickstart](../../README.md#quickstart) exposes **Suffix** and **Ending** across two stages and features the draft and final messages. Label inputs with what the operator should supply and feature results the operator needs to check or use. Required unbound ports appear after the declared fields. Edit stage declarations in YAML or star a declared port in the operation inspector. Pinning, unpinning, and editing a label preserve the node’s literal. For a file preset, enter its workspace-relative path. Wiring an exposed input removes its declaration. Edit field labels in the operation or stage inspector. Existing workflows can omit stage port declarations and still collect required inputs and list their outputs.
 
 Set `require_approval: true` on a stage to pause the run after all nodes in that stage succeed, before any later stage begins:
 
@@ -132,7 +132,7 @@ plynx ui
 
 ## 5. Previewing Inputs and Inspecting a Run
 
-In the editor, open Stepper to preview each stage’s **Inputs** with Python defaults. The preview follows the current draft, including unsaved edits, and flags validation errors on affected stages. Click **Run Workflow** to edit the first stage’s values and choose whether to force a re-run. The browser asks for later stage values when those stages are ready.
+In the editor, open Stepper to preview each stage’s **Inputs** with authored presets and Python defaults. The preview follows the current draft, including unsaved edits, and flags validation errors on affected stages. Click **Run Workflow** to edit the first stage’s values and choose whether to force a re-run. The browser asks for later stage values when those stages are ready.
 
 In Stepper, the stage needing attention opens on its own. Stages with ready results also open automatically. **Inputs** shows values as text after submission, including whitespace labels such as **1 space**. **Outputs** shows featured results in declaration order and displays text, image, and supported audio previews inline. Use **Preview** for the full artifact and **Download** to save it. Press Escape or close the preview to return focus to its button. If a stage has no featured outputs, the first available operation output appears on the card. Expand **View all outputs** for the rest.
 

@@ -14,7 +14,7 @@ Instructions for AI coding agents working on the PLynx codebase.
 
 1. [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — module boundaries, invariants, non-goals.
 2. [docs/PROTOCOL.md](docs/PROTOCOL.md) — exact wire formats, YAML schema, REST API, CLI, SQLite tables.
-3. [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md) — authoring and debugging reference for workflows and operations.
+3. [docs/AGENT_GUIDE.md](docs/AGENT_GUIDE.md) — authoring and debugging reference for workflows and operations. Edit this source for `plynx agent-guide`. Editable installs read it directly, and the build includes it in the wheel.
 
 ## Code Structure
 
