@@ -4,23 +4,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
-## [Unreleased]
+## [2.2.0] - 2026-12-06
+
+PLynx 2.2 adds unattended stage approvals and repair decisions, improves operation discovery for pack authors and agents, and makes large workflows easier to inspect in the browser.
 
 ### Added
-- **2-skill split (`plynx-create-workflow` & `plynx-run-workflow`) and Claude Code mirroring**: `plynx init` now installs and refreshes both bundled thin shims in `.agents/skills/` (leaving custom user skills untouched) and mirrors them to `.claude/skills/` when `.claude/` or `CLAUDE.md` is present.
-- **Section-scoped `plynx agent-guide`**: Added `--section <workflow|pack|run>` and updated `AGENT_GUIDE.md` with direct CAS output rules, `[project].description` hygiene, non-interactive `resume` gate workflows, and `[DRIFT]` graduation guidance.
-- **Progressive operation discovery (`plynx ops`)**: Added `--packs`, `--pack <name>`, and positional `[OP_IDS...]` (matching `<pack>/<module>:<Name>` or unique bare `<Name>`), plus 1-line docstring summaries in plain table output.
-- **Non-interactive `plynx resume` flags**: Added `--set`, `--input`, `--approve-stage`, `--approve-patch`, and `--reject-patch` to supply deferred stage inputs and resolve stage approval or validator patch gates without interactive prompts.
-- **Static `plynx validate` lint warnings**: Added non-blocking warnings for raw `str` path-like output ports on custom ops, missing/placeholder/multiline/overlong `[project].description` metadata in custom packs, and stage field hygiene (`> 6` stage inputs, `> 3` stage outputs, or multiline / `> 40`-char stage labels).
-- **Offline-safe cached PyPI update notifier**: Added `.plynx/update_check.json` (24h TTL, detached 1.5s PyPI refresh, `NO_UPDATE_NOTIFIER` / `CI` opt-out) with strictly scoped notices on `plynx agent-guide` (`stdout`) and interactive TTY human commands (`stderr`).
-- **Resizable Web UI panes & modal ergonomics**: Added drag-resizable docked `.PropertiesBar` (`340px` default, `@container` responsive parameter columns) and bottom `LogsPanel` drawer with `localStorage` persistence and double-click reset, 1-click **Maximize / Restore** and edge/corner resize handles on `ArtifactPreviewDialog` and the `RunInputsForm` launch modal, and `pointerdown`-guarded backdrop + `Escape` dismissal with dirty-form guards across modals.
-- **1-click `★` stage port pinning & collapsed graph defaults**: Added `★` pin toggles and inline stage label editing in `NodeInspector` and **Exposed Stage Fields** in `StageInspectorPanel` (with automatic `$node.port` cleanup on node deletion, stage moves, or input wiring), plus collapsed `+ N default(s)` toggles on Graph `WorkflowNode` cards and 2-tier **Optional defaults** grouping in `NodeInspector`.
+
+- Resume a waiting run in automation. Use `--set` or `--input` to supply deferred values, `--approve-stage` to approve a stage, and `--approve-patch` or `--reject-patch` to resolve a validator's repair proposal. [Resume flags and exit codes](docs/PROTOCOL.md#11-cli)
+- Browse packs with `plynx ops --packs`, filter operations with `--pack <name>`, or look up an operation by full ID or unique name. The table includes docstring summaries, and `--json` returns pack summaries or full operation schemas.
+- `plynx init` installs or refreshes separate workflow authoring and run skills. It also mirrors them into Claude Code workspaces. Use `plynx agent-guide --section workflow`, `--section pack`, or `--section run` for a focused reference. [Agent guide](docs/AGENT_GUIDE.md)
+- `plynx validate` warns about path-like custom outputs declared as `str`, missing or poorly formatted pack descriptions, and unusually large stage forms or long labels. Warnings are advisory. [Validation rules](docs/PROTOCOL.md)
+- PLynx checks PyPI for updates in the background and caches the result for 24 hours. Set `NO_UPDATE_NOTIFIER=1` to disable it.
+- Resize the browser properties panel and logs drawer, and resize or maximize the run launch and artifact preview dialogs. The browser remembers the sizes. In the graph, use the star beside a port to expose a stage input or feature an output, then edit its label in the inspector.
 
 ### Changed
-- `plynx runs --json` emits a run list with drift alerts, including in an empty workspace.
-- Resume validates input overrides, records partial values and their sources, and checks ownership and the workflow snapshot before accepting an approval.
-- **Compact `stage_context.json` & versioned registry cache**: `stage_context.json` now includes pack summaries (`packs`) and compact `registered_ops` schemas; `.plynx/registry_cache.json` records `plynx_version` (schema v7) so cached AST metadata refreshes automatically on upgrades.
-- **Stepper density, frontier auto-open & bounded inline previews**: Stepper runs now auto-open only the active frontier stage and stages needing attention (preserving manual toggles and showing ready output counts on collapsed headers), render recessed boxes for multi-line/file outputs alongside inline short scalars and compact `22px` actions, use a single-row drag-target file picker and collapsible **Optional inputs (N)** in stage forms, and cap `NodeInspector` inline output previews to `2 KiB` (`Range` fetch) / `8` lines / `400` chars with a **Preview full output** modal trigger.
+
+- `plynx runs --json` returns an object with `runs` and `drift_alerts`, including when the workspace has no runs.
+- Resume validates overrides against the run snapshot. It records partial input submissions and keeps the gate open until required inputs are supplied. Stage and repair decisions apply to the specific pending request after the engine claims the run and validates the snapshot.
+- Stage validators receive pack summaries and compact operation schemas in `stage_context.json`. The `plynx-sdk` agent prompt now points to `plynx ops <op_id> --json` for full metadata, including defaults. The SDK's operation authoring API is unchanged.
+- Stepper opens the next active stage and stages needing attention, preserves manual toggles, and shows ready result counts on collapsed stages. Stage forms support drag-and-drop file uploads and collapse long optional input lists. Graph cards collapse untouched defaults, and the node inspector shows short output excerpts with a full preview action.
+
+### Fixed
+
+- Graph edits keep stage fields in sync when moving a node, wiring an exposed input, or deleting a node. Dialogs ignore drag gestures that end on the backdrop and keep unsaved forms open on Escape or backdrop clicks.
+- Upgrading PLynx refreshes cached operation metadata so discovery picks up changes to the extractor.
+- Release builds verify the newly built wheel before placing artifacts in `dist/`, even when older wheels are already present.
+
+### Upgrading
+
+- Use `uv tool upgrade plynx` for a uv tool install or `python -m pip install --upgrade plynx` for a pip install. `plynx` 2.2.0 requires `plynx-sdk>=2.2.0,<3.0.0` in the engine environment. To refresh bundled agent skills in an existing workspace, run `plynx init` from its root.
+- If a custom stage validator reads `stage_context.json` directly, use `plynx ops <op_id> --json` for metadata omitted from compact `registered_ops` entries. Scripts that parsed the text from `plynx runs --json` should read the `runs` and `drift_alerts` fields. [Protocol reference](docs/PROTOCOL.md)
 
 ## [2.1.0] - 2026-12-04
 
