@@ -28,7 +28,8 @@ plynx run --non-interactive workflows/my_flow.yaml
 ### Workflow design
 
 - Reuse registered operations. Give each node one inspectable result. Separate expensive computation from formatting so edits can reuse cached results.
-- Label operator inputs and feature useful outputs. For a typed file, put `$node.port` directly in the stage outputs. Add a workspace export only when the user requests a local copy.
+- Expose only 1–4 primary operator inputs in `stages.<id>.inputs`; bind defaults on `nodes.<id>.inputs` or rely on Python port defaults for advanced filter/tuning knobs so Stepper stays uncluttered.
+- Feature 1–2 primary deliverables per stage in `stages.<id>.outputs` (omit intermediate debug or count ports; they remain inspectable via *View all outputs*). For a typed file, put `$node.port` directly in the stage outputs and add a workspace export only when the user requests a local copy.
 - Put external writes in a later stage. Set `require_approval: true` on the preceding review stage. Its gate opens **after** its nodes finish.
 - Test a normal input, a recoverable anomaly and a case that needs human input. Give the stage validator an outcome and the evidence it should check.
 
@@ -71,7 +72,7 @@ nodes:
 
 - Declare `nodes` at the top level. Node IDs match `^[a-z][a-z0-9_]*$`. Edges stay within a stage or point to a later one.
 - Use `<pack>/<module>:<Name>` for `op`. Bind inputs to YAML literals or `$node.output`. Use `$$` for a literal leading dollar. Relative file and directory paths resolve from the workspace. Omitted required ports become run inputs.
-- Stage `inputs` and `outputs` are ordered lists of `{ref: "$node.port", label?: str}`. Each port belongs to that stage. Leave exposed inputs unbound on the node.
+- Stage `inputs` and `outputs` are ordered lists of `{ref: "$node.port", label?: str}`. Each port belongs to that stage. Leave exposed inputs unbound on the node. Keep `label` values to short noun phrases (`2–4` words, `<= 28` chars), never prose sentences.
 
 ### Agents and repairs
 
@@ -114,7 +115,6 @@ class RepeatText(Op):
     SIDE_EFFECTS = SideEffect.NONE
 
     class Outputs(TypedDict):
-        text: str
         out_file: TextFile
 
     def run(
@@ -126,7 +126,7 @@ class RepeatText(Op):
         body = (text.upper() if style == "upper" else text) * repeat
         out = Path("repeated.txt")
         out.write_text(body, encoding="utf-8")
-        return {"text": body, "out_file": out}
+        return {"out_file": out}
 
 
 @op(title="Count Files", category="Custom", cacheable=True)
@@ -138,7 +138,8 @@ def count_files(folder: Directory) -> int:
 - Pass variable keys, schemas and prompts through typed ports. Keep titles and docstrings accurate for arbitrary valid inputs. Run `uv lock` in the pack and test each new op with `pytest` on at least two distinct input shapes before wiring it into a workflow.
 - Discovery reads the Python AST. Use literal metadata, decorator arguments and port defaults, or `SideEffect` enum members for side effects. Check `valid` and `error` with `plynx ops --pack <pack_name> --json`.
 - Use `SideEffect.NONE` for local computation, `READ` for external queries and `WRITE` for external mutations. `WRITE` implies `CACHEABLE = False`. Disable caching on a `READ` op that needs fresh data.
-- Class inputs are `run` parameters. Declare outputs with `Outputs(TypedDict)`. For variadic inputs use `ALLOW_EXTRA_INPUTS = True` and typed `**extra`. Use typed file outputs such as `MarkdownFile`, `JsonFile`, `CsvFile` or `TextFile`, `Directory` for a directory, and `Url` for a link. Read inputs without modifying them. Write output files inside the current `workdir/` and return their paths. The scalar/JSON limit is 1 MiB.
+- Class inputs are `run` parameters; use concise `1–2` word `snake_case` port names (`repo`, `state`, `limit`) and give optional filter/tuning ports sensible Python defaults. Declare outputs with `Outputs(TypedDict)`, and never emit duplicate scalar and file output ports for the same payload unless downstream wiring requires both.
+- For variadic inputs use `ALLOW_EXTRA_INPUTS = True` and typed `**extra`. Use typed file outputs such as `MarkdownFile`, `JsonFile`, `CsvFile` or `TextFile`, `Directory` for a directory, and `Url` for a link. Read inputs without modifying them. Write output files inside the current `workdir/` and return their paths. The scalar/JSON limit is 1 MiB.
 - `self.checkpoint(...)` asks one question. `self.checkpoint_batch([...])` returns a map from question IDs to answers. The ID `default` is reserved for single questions. Answering replays `run()` from the top. Keep earlier steps idempotent and let checkpoint interrupts propagate.
 - Use `self.warn(...)` when downstream can consume the output. Raise when the operation cannot produce its promised result. Stage validators can inspect the warning or failure log.
 - `AgentOp` can inherit `run()` and materialize its declared outputs, or implement `run()` with `self.run_agent(...)` or `self.agent_turn(...)`. Recorded turns replay from `agent_turns.json`.

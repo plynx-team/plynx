@@ -1,8 +1,15 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
+import { toggleStagePortInWorkflow, updateStageFieldLabelInWorkflow } from "./mutations";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { OpEntry, RunState, Workflow } from "../api/types.gen";
-import { NodeInspector } from "./NodeInspector";
+import {
+  INLINE_PREVIEW_MAX_BYTES,
+  INLINE_PREVIEW_MAX_CHARS,
+  INLINE_PREVIEW_MAX_LINES,
+  NodeInspector,
+} from "./NodeInspector";
 
 vi.mock("../api/client", () => ({
   uploadFile: vi.fn().mockResolvedValue({ path: ".plynx/uploads/sample.txt" }),
@@ -10,6 +17,7 @@ vi.mock("../api/client", () => ({
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
   vi.clearAllMocks();
 });
 
@@ -797,4 +805,226 @@ describe("NodeInspector component (Task 6.11)", () => {
 
     fetchSpy.mockRestore();
   });
+
+  it("resizes docked PropertiesBar, persists width in localStorage, resets on double-click, and disables sash when inline (FEAT-UI-8)", () => {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 1400,
+    });
+
+    const { rerender, unmount } = render(
+      <NodeInspector nodeId="rich" workflow={WORKFLOW} opsMap={OPS_MAP} />,
+    );
+
+    const inspector = screen.getByTestId("node-inspector");
+    const handle = screen.getByTestId("properties-resize-handle");
+    expect(handle).toHaveAttribute("role", "separator");
+    expect(handle).toHaveAttribute("aria-orientation", "vertical");
+    expect(handle).toHaveAttribute("aria-label", "Resize properties pane");
+    expect(inspector.style.width).toBe("340px");
+
+    // Drag left by 80px -> width increases from 340 to 420
+    fireEvent.pointerDown(handle, { button: 0, clientX: 1000 });
+    fireEvent.pointerMove(window, { clientX: 920 });
+    fireEvent.pointerUp(window);
+
+    expect(inspector.style.width).toBe("420px");
+    expect(window.localStorage.getItem("plynx:ui:propertiesWidth")).toBe("420");
+
+    // Clamp max width: Math.min(720, Math.floor(1400 * 0.45)) = 630
+    fireEvent.pointerDown(handle, { button: 0, clientX: 920 });
+    fireEvent.pointerMove(window, { clientX: 100 });
+    fireEvent.pointerUp(window);
+    expect(inspector.style.width).toBe("630px");
+
+    // Clamp min width: 280
+    fireEvent.pointerDown(handle, { button: 0, clientX: 500 });
+    fireEvent.pointerMove(window, { clientX: 1200 });
+    fireEvent.pointerUp(window);
+    expect(inspector.style.width).toBe("280px");
+
+    // Remounting StageInspectorPanel reads persisted width from localStorage
+    unmount();
+    window.localStorage.setItem("plynx:ui:propertiesWidth", "410");
+    const { rerender: rerender2 } = render(
+      <NodeInspector
+        nodeId={undefined}
+        selectedStageId="s1"
+        workflow={WORKFLOW}
+        opsMap={OPS_MAP}
+      />,
+    );
+    const stageInspector = screen.getByTestId("stage-inspector");
+    expect(stageInspector.style.width).toBe("410px");
+
+    // Double-click sash resets to 340px
+    fireEvent.doubleClick(screen.getByTestId("properties-resize-handle"));
+    expect(stageInspector.style.width).toBe("340px");
+    expect(window.localStorage.getItem("plynx:ui:propertiesWidth")).toBe("340");
+
+    // Inline mode (narrow Stepper fallback) omits sash and fixed pixel width
+    rerender2(
+      <NodeInspector
+        inline={true}
+        nodeId="rich"
+        workflow={WORKFLOW}
+        opsMap={OPS_MAP}
+      />,
+    );
+    expect(screen.queryByTestId("properties-resize-handle")).toBeNull();
+    expect(screen.getByTestId("node-inspector").style.width).toBe("");
+    void rerender;
+  });
+
+  it("caps InlineOutputPreview with HTTP Range (2048B / 400 chars / 8 lines), renders short scalars compactly, and triggers Preview full output (FEAT-UI-9)", async () => {
+    expect(INLINE_PREVIEW_MAX_BYTES).toBe(2048);
+    expect(INLINE_PREVIEW_MAX_CHARS).toBe(400);
+    expect(INLINE_PREVIEW_MAX_LINES).toBe(8);
+
+    const tenLines = Array.from({ length: 10 }, (_, idx) => `Line ${idx + 1}`).join("\n");
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith("/outputs/summary")) {
+        return Promise.resolve(
+          new Response(JSON.stringify({ kind: "scalar", value: "short-ok" }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      }
+      return Promise.resolve(
+        new Response(tenLines, {
+          status: 206,
+          headers: {
+            "Content-Type": "text/markdown",
+            "Content-Range": "bytes 0-120/4096",
+          },
+        }),
+      );
+    });
+
+    const onPreview = vi.fn();
+    render(
+      <NodeInspector
+        nodeId="rich"
+        workflow={WORKFLOW}
+        opsMap={OPS_MAP}
+        runState={{
+          ...RUN_STATE,
+          recorded_ports: [
+            {
+              node_id: "rich",
+              direction: "output",
+              port: "summary",
+              status: "produced",
+              value: { kind: "scalar", value: "short-ok" },
+            },
+            {
+              node_id: "rich",
+              direction: "output",
+              port: "report",
+              status: "produced",
+              value: {
+                kind: "file",
+                sha256: "f".repeat(64),
+                filename: "report.md",
+                media: "text/markdown",
+                size_bytes: 4096,
+              },
+            },
+          ],
+        }}
+        readOnly={true}
+        onPreviewArtifact={onPreview}
+      />,
+    );
+
+    // Both fetches send Range: bytes=0-2047
+    await waitFor(() => {
+      expect(screen.getByTestId("inline-output-preview-rich.summary")).toHaveTextContent("short-ok");
+      expect(screen.getByTestId("inline-output-preview-rich.report")).toBeInTheDocument();
+    });
+
+    for (const [, init] of fetchSpy.mock.calls) {
+      expect((init?.headers as Record<string, string>)?.Range).toBe("bytes=0-2047");
+    }
+
+    // Short scalar primitive is rendered as compact 1-line pill without expand button
+    expect(screen.queryByTestId("inline-preview-expand-rich.summary")).toBeNull();
+
+    // 10-line / 4096-byte report is capped at 8 lines (Line 9 and Line 10 excluded) and shows "Preview full output"
+    const reportPreview = screen.getByTestId("inline-output-preview-rich.report");
+    expect(reportPreview).toHaveTextContent("Line 8");
+    expect(reportPreview).not.toHaveTextContent("Line 9");
+
+    const expandBtn = screen.getByTestId("inline-preview-expand-rich.report");
+    expect(expandBtn).toHaveTextContent("Preview full output");
+    fireEvent.click(expandBtn);
+    expect(onPreview).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: "rich.report",
+        filename: "report.md",
+        sizeBytes: 4096,
+      }),
+    );
+
+    fetchSpy.mockRestore();
+  });
+});
+
+it("promotes pinned defaults, edits labels in both inspectors and unpins from the stage", () => {
+  function Editor({ stage = false, readOnly = false }) {
+    const [wf, setWf] = useState<Workflow>({
+      ...WORKFLOW, nodes: { ...WORKFLOW.nodes, rich: {
+        ...WORKFLOW.nodes!.rich, inputs: { text: "$producer.text", count: 0 },
+      } },
+    });
+    return <NodeInspector workflow={wf} opsMap={OPS_MAP} nodeId={stage ? undefined : "rich"}
+      selectedStageId={stage ? "s2" : undefined} readOnly={readOnly} runState={readOnly ? RUN_STATE : undefined}
+      onToggleStagePort={(...args) => setWf(old => toggleStagePortInWorkflow(old, ...args))}
+      onUpdateStageFieldLabel={(...args) => setWf(old => updateStageFieldLabelInWorkflow(old, ...args))} />;
+  }
+  const { rerender } = render(<Editor />);
+  const rowOrder = () => screen.getAllByTestId(/^inspector-port-(text|mode|count|enabled|config)$/)
+    .map(el => el.getAttribute("data-testid")?.replace("inspector-port-", ""));
+  expect(rowOrder()).toEqual(["text", "count", "mode", "enabled", "config"]);
+  expect(screen.getByText("Optional defaults (3)")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Expose text in stage inputs" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Expose mode in stage inputs" }));
+  expect(rowOrder()).toEqual(["text", "mode", "count", "enabled", "config"]);
+  expect(screen.getByText("Optional defaults (2)")).toBeInTheDocument();
+  expect(screen.getByText("Stage input")).toBeInTheDocument();
+  expect(screen.getByTestId("inspector-star-input-mode")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByTestId("inspector-input-mode")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByTestId("inspector-stage-input-label-mode"), { target: { value: "Review mode" } });
+  fireEvent.click(screen.getByRole("button", { name: "Feature summary in stage outputs" }));
+  expect(screen.getByTestId("inspector-star-output-summary")).toHaveAttribute("aria-pressed", "true");
+  rerender(<Editor stage />);
+  expect(screen.getByLabelText("Stage input label for $rich.mode")).toHaveValue("Review mode");
+  fireEvent.change(screen.getByLabelText("Stage output label for $rich.summary"), { target: { value: " Report title " } });
+  fireEvent.click(screen.getByRole("button", { name: "Remove $rich.mode from stage inputs" }));
+  rerender(<Editor />);
+  expect(screen.getByTestId("inspector-stage-output-label-summary")).toHaveValue("Report title");
+  expect(screen.getByTestId("inspector-star-input-mode")).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(screen.getByRole("button", { name: "Remove summary from stage outputs" }));
+  rerender(<Editor stage />);
+  expect(screen.getByText(/Star ports on an operation/)).toBeInTheDocument();
+  rerender(<Editor readOnly />);
+  expect(screen.queryByText(/Optional defaults/)).not.toBeInTheDocument();
+  expect(screen.queryByTestId(/^inspector-star-/)).not.toBeInTheDocument();
+});
+
+it("removes a stale stage field from the selected stage without pinning it in the node's current stage", () => {
+  const onToggle = vi.fn();
+  const onUpdate = vi.fn();
+  const workflow = {
+    ...WORKFLOW,
+    stages: { ...WORKFLOW.stages, s1: { outputs: [{ ref: "$rich.summary" }, { ref: "$producer.text" }] } },
+  };
+  render(<NodeInspector nodeId={undefined} selectedStageId="s1" workflow={workflow} opsMap={OPS_MAP}
+    onUpdateStage={onUpdate} onToggleStagePort={onToggle} />);
+  fireEvent.click(screen.getByRole("button", { name: "Remove $rich.summary from stage outputs" }));
+  expect(onToggle).not.toHaveBeenCalled();
+  expect(onUpdate).toHaveBeenCalledWith("s1", { outputs: [{ ref: "$producer.text" }] });
 });

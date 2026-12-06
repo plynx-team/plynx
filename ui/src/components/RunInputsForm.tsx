@@ -12,6 +12,11 @@ import type {
 } from "../api/types.gen";
 
 import { useRouter } from "../router/Router";
+import {
+  RUN_MODAL_BOUNDS_STORAGE_KEY,
+  useModalDismiss,
+  useResizableModal,
+} from "../utils/resizable";
 import { ControlButton, ControlPanel, ControlSeparator } from "./ControlPanel";
 import { FeatherIcon } from "./FeatherIcon";
 import { StageInputForm } from "./StageInputForm";
@@ -38,8 +43,32 @@ export function RunInputsForm({
   const [stage, setStage] = useState<StageFields>();
   const [occurrenceId, setOccurrenceId] = useState("");
   const [noCache, setNoCache] = useState(false);
+  const [formDirty, setFormDirty] = useState(false);
+  const [formBusy, setFormBusy] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
+  const isDirty = formDirty || noCache;
+  const isBusy = formBusy || submitting;
+  const { onBackdropPointerDownCapture, onBackdropClick } = useModalDismiss({
+    isOpen: asModal,
+    canDismiss: asModal && Boolean(onClose) && !isDirty && !isBusy,
+    onClose,
+  });
+
+  const {
+    maximized,
+    windowRef,
+    windowStyle,
+    toggleMaximized,
+    startResize,
+    resetBounds,
+  } = useResizableModal({
+    storageKey: RUN_MODAL_BOUNDS_STORAGE_KEY,
+    fallbackWidth: 672,
+    fallbackHeight: 520,
+  });
   useEffect(() => {
     let active = true;
     setLoading(true);
@@ -59,18 +88,23 @@ export function RunInputsForm({
   }, [workflowPath, inMemoryWorkflow, inMemoryLayout]);
 
   async function startRun(inputs: Record<string, unknown>) {
-    const res = await createRun({
-      workflow_path: workflowPath,
-      workflow: inMemoryWorkflow ?? undefined,
-      layout: inMemoryLayout ?? undefined,
-      input_review_mode: "review",
-      reviewed_stage: stage?.stage_id,
-      occurrence_id: stage ? occurrenceId : undefined,
-      inputs,
-      no_cache: noCache,
-    });
-    if (onRunStarted) onRunStarted(res.run_id);
-    else navigate(`/runs/${res.run_id}`);
+    setSubmitting(true);
+    try {
+      const res = await createRun({
+        workflow_path: workflowPath,
+        workflow: inMemoryWorkflow ?? undefined,
+        layout: inMemoryLayout ?? undefined,
+        input_review_mode: "review",
+        reviewed_stage: stage?.stage_id,
+        occurrence_id: stage ? occurrenceId : undefined,
+        inputs,
+        no_cache: noCache,
+      });
+      if (onRunStarted) onRunStarted(res.run_id);
+      else navigate(`/runs/${res.run_id}`);
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   const formBody = (
@@ -142,7 +176,13 @@ export function RunInputsForm({
         !error && <div className="PropertiesBoxContent space-y-3">
           <h2>{stage && (workflowDoc?.workflow.stages?.[stage.stage_id]?.title || stage.stage_id)}</h2>
           {!stage?.inputs.length && <p>No unbound input parameters required</p>}
-          <StageInputForm fields={stage?.inputs ?? []} action="Start Run" onSubmit={startRun}>
+          <StageInputForm
+            fields={stage?.inputs ?? []}
+            action="Start Run"
+            onSubmit={startRun}
+            onDirtyChange={setFormDirty}
+            onBusyChange={setFormBusy}
+          >
             <label className="flex items-center gap-2 text-xs cursor-pointer">
               <input
                 type="checkbox"
@@ -181,10 +221,18 @@ export function RunInputsForm({
         aria-modal="true"
         data-testid="run-inputs-modal"
         className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+        onPointerDownCapture={onBackdropPointerDownCapture}
+        onClick={onBackdropClick}
       >
-        <div className="PreviewDialogWindow max-h-[90vh] w-full max-w-2xl overflow-y-auto">
+        <div
+          ref={windowRef}
+          data-testid="run-inputs-modal-window"
+          className="PreviewDialogWindow max-h-[90vh] w-full max-w-2xl"
+          style={windowStyle}
+          onClick={(e) => e.stopPropagation()}
+        >
           <div
-            className="flex items-center justify-between px-4 py-2.5"
+            className="flex items-center justify-between px-4 py-2.5 shrink-0"
             style={{
               backgroundColor: "var(--bg-header)",
               borderBottom: "1px solid var(--border-subtle)",
@@ -198,20 +246,55 @@ export function RunInputsForm({
               />
               <span className="text-sm font-bold">Run Workflow</span>
             </div>
-            {onClose && (
+            <div className="flex items-center gap-1 shrink-0">
               <button
                 type="button"
-                aria-label="Close run modal"
-                data-testid="btn-close-run-modal"
-                onClick={onClose}
-                className="p-1"
+                onClick={toggleMaximized}
+                aria-label={maximized ? "Restore dialog size" : "Maximize dialog"}
+                title={maximized ? "Restore dialog size" : "Maximize dialog"}
+                data-testid="btn-toggle-maximize-modal"
+                className="shrink-0 p-1"
                 style={{ color: "var(--text-secondary)" }}
               >
-                <FeatherIcon name="x" size={16} />
+                <FeatherIcon name={maximized ? "minimize-2" : "maximize-2"} size={14} />
               </button>
-            )}
+              {onClose && (
+                <button
+                  type="button"
+                  aria-label="Close run modal"
+                  data-testid="btn-close-run-modal"
+                  onClick={onClose}
+                  className="p-1"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  <FeatherIcon name="x" size={16} />
+                </button>
+              )}
+            </div>
           </div>
-          {formBody}
+          <div className="flex-1 min-h-0 overflow-auto">{formBody}</div>
+          {!maximized && (
+            <>
+              <div
+                data-testid="modal-resize-handle-e"
+                className="modal-resize-handle-e"
+                onPointerDown={(e) => startResize("e", e)}
+                onDoubleClick={resetBounds}
+              />
+              <div
+                data-testid="modal-resize-handle-s"
+                className="modal-resize-handle-s"
+                onPointerDown={(e) => startResize("s", e)}
+                onDoubleClick={resetBounds}
+              />
+              <div
+                data-testid="modal-resize-handle-se"
+                className="modal-resize-handle-se"
+                onPointerDown={(e) => startResize("se", e)}
+                onDoubleClick={resetBounds}
+              />
+            </>
+          )}
         </div>
       </div>
     );

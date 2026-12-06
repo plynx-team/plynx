@@ -222,6 +222,60 @@ def _resolve_stage_declarations(
     return fields
 
 
+STAGE_MAX_RECOMMENDED_INPUTS = 6
+STAGE_MAX_RECOMMENDED_OUTPUTS = 3
+STAGE_MAX_RECOMMENDED_LABEL_LEN = 40
+
+
+def _check_stage_field_hygiene(
+    workflow: Workflow,
+    issues: list[ValidationIssue],
+) -> None:
+    for stage_id, stage in workflow.stages.items():
+        if len(stage.inputs) > STAGE_MAX_RECOMMENDED_INPUTS:
+            issues.append(
+                ValidationIssue(
+                    severity="warning",
+                    stage_id=stage_id,
+                    message=(
+                        f"Stage '{stage_id}' exposes {len(stage.inputs)} stage inputs "
+                        f"(> {STAGE_MAX_RECOMMENDED_INPUTS}); keep 1-4 primary run inputs in "
+                        f"stages.{stage_id}.inputs and assign defaults on node ports for "
+                        "optional knobs"
+                    ),
+                )
+            )
+        if len(stage.outputs) > STAGE_MAX_RECOMMENDED_OUTPUTS:
+            issues.append(
+                ValidationIssue(
+                    severity="warning",
+                    stage_id=stage_id,
+                    message=(
+                        f"Stage '{stage_id}' features {len(stage.outputs)} stage outputs "
+                        f"(> {STAGE_MAX_RECOMMENDED_OUTPUTS}); feature 1-2 primary deliverables "
+                        f"in stages.{stage_id}.outputs (secondary outputs remain available under "
+                        "'View all outputs')"
+                    ),
+                )
+            )
+        for declaration in (*stage.inputs, *stage.outputs):
+            label = declaration.label
+            if label is not None and (
+                "\n" in label or "\r" in label or len(label) > STAGE_MAX_RECOMMENDED_LABEL_LEN
+            ):
+                issues.append(
+                    ValidationIssue(
+                        severity="warning",
+                        stage_id=stage_id,
+                        message=(
+                            f"Stage '{stage_id}' label for {declaration.ref!r} is "
+                            f"{len(label)} chars (or multiline); use a concise 2-4 word label "
+                            "(<= 28 chars)"
+                        ),
+                    )
+                )
+
+
 def get_stage_fields(workflow: Workflow, registry: OpRegistry) -> list[StageFields]:
     """Describe valid authored fields and unbound required inputs."""
     fields = _resolve_stage_declarations(workflow, registry, [])
@@ -746,6 +800,7 @@ def validate_workflow(
 
     node_ops = _resolve_node_ops(workflow, registry, issues)
     _resolve_stage_declarations(workflow, registry, issues)
+    _check_stage_field_hygiene(workflow, issues)
     validator_ops = _validate_stage_validators(
         workflow, registry, node_ops, stage_index, run_inputs, issues
     )

@@ -32,18 +32,39 @@ export function SubmittedStageInputs({ run, stage }: { run: RunState; stage: Run
   const labels = [...fields.values()].map(field => field.label);
   return <section aria-labelledby={id} className="space-y-2">
     <h3 id={id} className="text-[length:var(--font-size-sm)] font-semibold">Inputs</h3>
-    <dl className="stage-fields space-y-2">
+    <dl className="stage-fields divide-y divide-[var(--border-subtle)]">
       {[...fields].map(([key, field]) => {
         const value = Object.hasOwn(answers, key) ? answers[key] : known[key];
         const source = receipt?.input_sources?.[key] ?? run.input_sources?.[key];
+        const isDefault = source === "default";
         const isFile = field.type === "file" || field.type === "directory" ||
           (!field.type && typeof value === "string" && value.startsWith(".plynx/uploads/"));
         const shown = isFile && typeof value === "string" ? value.split(/[\\/]/).at(-1) : value;
+        const rendered = displayValue(shown);
+        const isClamped = !isFile && (rendered.includes("\n") || rendered.length > 160);
         return <div key={key} className="stage-field">
           <dt className="stage-field-label" title={key}>{field.label}{labels.indexOf(field.label) !== labels.lastIndexOf(field.label) && <> (<code>{key.split(".")[0]}</code>)</>}</dt>
-          <dd className="whitespace-pre-wrap">
-            {isFile ? <code>{displayValue(shown)}</code> : displayValue(shown)}
-            {source === "default" && <small className="text-[var(--text-secondary)]"> · default</small>}
+          <dd className={`min-w-0 ${isDefault ? "text-[var(--text-secondary)]" : "text-[var(--text-primary)]"}`}>
+            {isClamped ? (
+              <div
+                data-testid={`submitted-input-box-${key}`}
+                className="max-h-16 overflow-y-auto whitespace-pre-wrap rounded border border-[var(--border-subtle)] bg-[var(--bg-panel-secondary)] px-2 py-1 font-mono text-[11px]"
+              >
+                {rendered}
+              </div>
+            ) : isFile ? (
+              <code>{rendered}</code>
+            ) : (
+              <span className="whitespace-pre-wrap">{rendered}</span>
+            )}
+            {isDefault && (
+              <>
+                <span className="sr-only"> · </span>
+                <span className="ml-1.5 inline-block rounded border border-[var(--border-subtle)] bg-[var(--bg-panel-secondary)] px-1.5 py-0 text-[10px] leading-4 text-[var(--text-secondary)]">
+                  default
+                </span>
+              </>
+            )}
           </dd>
         </div>;
       })}

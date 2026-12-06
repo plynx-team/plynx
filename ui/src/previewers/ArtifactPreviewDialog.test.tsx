@@ -16,6 +16,7 @@ import { TextPreviewer } from "./TextPreviewer";
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
 });
 
 describe("detectPreviewKind", () => {
@@ -315,5 +316,122 @@ describe("ArtifactPreviewDialog component (Task 6.7)", () => {
     expect(binNotice.textContent).toContain("Binary file cannot be previewed.");
     expect(textSpy).not.toHaveBeenCalled();
     fetchSpy.mockRestore();
+  });
+
+  it("dismisses on Escape and pointerdown-verified backdrop click, ignoring drag-out clicks (FEAT-UI-10)", () => {
+    Object.defineProperties(HTMLDialogElement.prototype, {
+      showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+      close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+    });
+    const onClose = vi.fn();
+
+    const { unmount } = render(
+      <ArtifactPreviewDialog
+        title="Preview Doc"
+        url="/api/v1/runs/1/nodes/gen/outputs/doc"
+        filename="doc.txt"
+        mediaType="text/plain"
+        initialContent="hello"
+        onClose={onClose}
+      />,
+    );
+
+    const dialog = screen.getByTestId("artifact-preview-dialog");
+    const win = screen.getByTestId("artifact-preview-window");
+
+    // Dragging selection from inside window out to backdrop must NOT close
+    fireEvent.pointerDown(win);
+    fireEvent.pointerUp(dialog);
+    fireEvent.click(dialog);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Pressing and clicking directly on backdrop closes
+    fireEvent.pointerDown(dialog);
+    fireEvent.click(dialog);
+    expect(onClose).toHaveBeenCalledTimes(1);
+    unmount();
+
+    // Pressing Escape closes
+    const onCloseEsc = vi.fn();
+    render(
+      <ArtifactPreviewDialog
+        title="Preview Doc"
+        url="/api/v1/runs/1/nodes/gen/outputs/doc"
+        filename="doc.txt"
+        mediaType="text/plain"
+        initialContent="hello"
+        onClose={onCloseEsc}
+      />,
+    );
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onCloseEsc).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports Maximize/Restore and clamped corner drag-resizing persisted in localStorage (FEAT-UI-11)", () => {
+    Object.defineProperties(HTMLDialogElement.prototype, {
+      showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
+      close: { configurable: true, value(this: HTMLDialogElement) { this.open = false; } },
+    });
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 1200,
+    });
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      writable: true,
+      value: 900,
+    });
+
+    const onClose = vi.fn();
+    render(
+      <ArtifactPreviewDialog
+        title="Resizable Preview"
+        url="/api/v1/runs/1/nodes/gen/outputs/table"
+        filename="table.csv"
+        mediaType="text/csv"
+        initialContent={"a,b\n1,2"}
+        onClose={onClose}
+      />,
+    );
+
+    const win = screen.getByTestId("artifact-preview-window");
+    const seHandle = screen.getByTestId("modal-resize-handle-se");
+
+    // Resize via bottom-right handle (+64 width, +80 height from fallback 896x560)
+    fireEvent.pointerDown(seHandle, { button: 0, clientX: 800, clientY: 500 });
+    fireEvent.pointerMove(window, { clientX: 864, clientY: 580 });
+    fireEvent.pointerUp(window);
+    expect(win.style.width).toBe("960px");
+    expect(win.style.height).toBe("640px");
+
+    // Clamp to [420, innerWidth - 32] x [280, innerHeight - 32]
+    fireEvent.pointerDown(seHandle, { button: 0, clientX: 864, clientY: 580 });
+    fireEvent.pointerMove(window, { clientX: 50, clientY: 50 });
+    fireEvent.pointerUp(window);
+    expect(win.style.width).toBe("420px");
+    expect(win.style.height).toBe("280px");
+
+    // Toggle maximize -> hides resize handles and expands to calc(100vw - 2rem) x calc(100vh - 2rem)
+    const maxBtn = screen.getByTestId("btn-toggle-maximize-modal");
+    expect(maxBtn.getAttribute("aria-label")).toBe("Maximize dialog");
+    fireEvent.click(maxBtn);
+    expect(maxBtn.getAttribute("aria-label")).toBe("Restore dialog size");
+    expect(["calc(100vw - 2rem)", "calc(-2rem + 100vw)"]).toContain(
+      win.style.width,
+    );
+    expect(["calc(100vh - 2rem)", "calc(-2rem + 100vh)"]).toContain(
+      win.style.height,
+    );
+    expect(screen.queryByTestId("modal-resize-handle-se")).toBeNull();
+
+    // Restore returns to custom dimensions and persists to localStorage
+    fireEvent.click(maxBtn);
+    expect(maxBtn.getAttribute("aria-label")).toBe("Maximize dialog");
+    expect(win.style.width).toBe("420px");
+    expect(win.style.height).toBe("280px");
+    expect(
+      JSON.parse(window.localStorage.getItem("plynx:ui:previewModalBounds") ?? "{}"),
+    ).toEqual({ width: 420, height: 280, maximized: false });
   });
 });

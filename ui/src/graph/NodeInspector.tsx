@@ -6,7 +6,7 @@ import type {
   OutputPortSpec,
   RecordedPort,
   RunState,
-  StageValidatorSpec,
+  Stage,
   Workflow,
 } from "../api/types.gen";
 import {
@@ -14,6 +14,7 @@ import {
   getPortIconColor,
   getPortIconName,
 } from "../components/FeatherIcon";
+import { PropertiesBarAside } from "../components/PropertiesBarAside";
 import {
   MAX_TEXT_PREVIEW_BYTES,
   canPreviewArtifact,
@@ -35,6 +36,7 @@ import { describeRecordedPort, includeRecordedPorts, recordedInputSource } from 
 import { LiteralWidget } from "./LiteralWidget";
 import { toSnakeCaseId } from "./mutations";
 import type { NodeDiff } from "./runDiff";
+import { StageFieldLabel, StagePinButton, type StageFieldActions } from "./StageFieldControls";
 import { StageInspectorPanel } from "./StageInspectorPanel";
 import {
   extractNodeRef,
@@ -56,7 +58,8 @@ export interface ArtifactPreviewTarget {
 
 export type OperationTab = "Inputs" | "Outputs";
 
-export interface NodeInspectorProps {
+export interface NodeInspectorProps extends StageFieldActions {
+  inline?: boolean;
   operationTab?: OperationTab;
   onChangeTab?: (tab: OperationTab) => void;
   onClose?: () => void;
@@ -88,11 +91,7 @@ export interface NodeInspectorProps {
   ) => void;
   onUpdateStage?: (
     stageId: string,
-    updates: {
-      title?: string;
-      require_approval?: boolean;
-      validator?: StageValidatorSpec | null;
-    },
+    updates: Stage,
   ) => void;
   onDeleteStage?: (
     stageId: string,
@@ -146,8 +145,49 @@ export function buildOutputPreviewTarget(
   return target;
 }
 
-function InlineOutputPreview({ target }: { target: ArtifactPreviewTarget }) {
-  const [content, setContent] = useState<string | null>(null);
+export const INLINE_PREVIEW_MAX_BYTES = 2048;
+export const INLINE_PREVIEW_MAX_CHARS = 400;
+export const INLINE_PREVIEW_MAX_LINES = 8;
+
+function isPartialContentRange(contentRange: string | null | undefined): boolean {
+  if (!contentRange) return true;
+  const match = /bytes\s+\d+-(\d+)\/(\d+|\*)/i.exec(contentRange);
+  if (!match) return true;
+  if (match[2] === "*") return true;
+  const end = Number(match[1]);
+  const total = Number(match[2]);
+  return Number.isFinite(end) && Number.isFinite(total) ? end + 1 < total : true;
+}
+
+function capInlinePreviewText(text: string): { text: string; truncated: boolean } {
+  let capped = text;
+  let truncated = false;
+  const lines = capped.split(/\r?\n/);
+  if (lines.length > INLINE_PREVIEW_MAX_LINES) {
+    capped = lines.slice(0, INLINE_PREVIEW_MAX_LINES).join("\n");
+    truncated = true;
+  }
+  if (capped.length > INLINE_PREVIEW_MAX_CHARS) {
+    capped = capped.slice(0, INLINE_PREVIEW_MAX_CHARS);
+    truncated = true;
+  }
+  return { text: capped, truncated };
+}
+
+interface LoadedInlinePreview {
+  text: string;
+  isScalarPrimitive: boolean;
+  byteTruncated: boolean;
+}
+
+function InlineOutputPreview({
+  target,
+  onPreviewArtifact,
+}: {
+  target: ArtifactPreviewTarget;
+  onPreviewArtifact?: (target: ArtifactPreviewTarget) => void;
+}) {
+  const [loaded, setLoaded] = useState<LoadedInlinePreview | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -156,10 +196,12 @@ function InlineOutputPreview({ target }: { target: ArtifactPreviewTarget }) {
 
   useEffect(() => {
     if (isDirectUrl) {
+      setLoaded(null);
       setLoading(false);
       return;
     }
     if (typeof fetch !== "function") {
+      setLoaded(null);
       setLoading(false);
       return;
     }
@@ -169,7 +211,10 @@ function InlineOutputPreview({ target }: { target: ArtifactPreviewTarget }) {
     setLoading(true);
     setError(null);
 
-    fetch(target.url, { signal: controller.signal })
+    fetch(target.url, {
+      headers: { Range: `bytes=0-${INLINE_PREVIEW_MAX_BYTES - 1}` },
+      signal: controller.signal,
+    })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const rawLength = res.headers?.get?.("Content-Length");
@@ -177,7 +222,11 @@ function InlineOutputPreview({ target }: { target: ArtifactPreviewTarget }) {
           rawLength !== null && rawLength !== undefined && rawLength !== ""
             ? Number(rawLength)
             : NaN;
-        if (Number.isFinite(parsedLength) && parsedLength > MAX_TEXT_PREVIEW_BYTES) {
+        if (
+          res.status !== 206 &&
+          Number.isFinite(parsedLength) &&
+          parsedLength > MAX_TEXT_PREVIEW_BYTES
+        ) {
           controller.abort();
           if (active) {
             setError("File exceeds 2 MiB preview limit.");
@@ -194,12 +243,53 @@ function InlineOutputPreview({ target }: { target: ArtifactPreviewTarget }) {
           }
           return null;
         }
-        return res.text();
+        const partial =
+          res.status === 206 &&
+          isPartialContentRange(res.headers?.get?.("Content-Range"));
+        return res.text().then((text) => ({ text, partial }));
       })
-      .then((text) => {
-        if (text === null) return;
+      .then((payload) => {
+        if (payload === null) return;
         if (active) {
-          setContent(text);
+          const { text, partial } = payload;
+          if (!partial && kind === "json") {
+            const unwrapped = unwrapScalarOutput(text);
+            if (unwrapped.isScalarPrimitive) {
+              setLoaded({
+                text: unwrapped.text.slice(0, INLINE_PREVIEW_MAX_BYTES),
+                isScalarPrimitive: true,
+                byteTruncated:
+                  text.length > INLINE_PREVIEW_MAX_BYTES ||
+                  unwrapped.text.length > INLINE_PREVIEW_MAX_BYTES,
+              });
+            } else {
+              let formatted = unwrapped.text;
+              if (formatted === text) {
+                try {
+                  formatted = JSON.stringify(JSON.parse(text), null, 2);
+                } catch {
+                  // Leave unformatted if invalid JSON
+                }
+              }
+              setLoaded({
+                text: formatted.slice(0, INLINE_PREVIEW_MAX_BYTES),
+                isScalarPrimitive: false,
+                byteTruncated:
+                  text.length > INLINE_PREVIEW_MAX_BYTES ||
+                  formatted.length > INLINE_PREVIEW_MAX_BYTES,
+              });
+            }
+          } else {
+            const unwrapped =
+              kind === "json" || kind === "text"
+                ? unwrapScalarOutput(text)
+                : { text, isScalarPrimitive: false };
+            setLoaded({
+              text: unwrapped.text.slice(0, INLINE_PREVIEW_MAX_BYTES),
+              isScalarPrimitive: unwrapped.isScalarPrimitive && !partial,
+              byteTruncated: partial || text.length > INLINE_PREVIEW_MAX_BYTES,
+            });
+          }
           setLoading(false);
         }
       })
@@ -213,7 +303,7 @@ function InlineOutputPreview({ target }: { target: ArtifactPreviewTarget }) {
       active = false;
       controller.abort();
     };
-  }, [target.url, target.mediaType, target.filename, isDirectUrl]);
+  }, [target.url, target.mediaType, target.filename, isDirectUrl, kind]);
 
   if (loading) {
     return (
@@ -233,48 +323,127 @@ function InlineOutputPreview({ target }: { target: ArtifactPreviewTarget }) {
     return null;
   }
 
-  const unwrapped =
-    content !== null && (kind === "json" || kind === "text")
-      ? unwrapScalarOutput(content)
-      : { text: content ?? "", isScalarPrimitive: false };
+  if (!isDirectUrl && loaded === null) {
+    return null;
+  }
+
   const effectiveKind =
-    kind === "json" && unwrapped.isScalarPrimitive ? "text" : kind;
-  const displayContent = unwrapped.text;
+    kind === "json" && loaded?.isScalarPrimitive ? "text" : kind;
+  const rawDisplay = loaded?.text ?? "";
+  const capped = isDirectUrl
+    ? { text: "", truncated: false }
+    : capInlinePreviewText(rawDisplay);
+  const displayContent = capped.text;
+  const isTruncated =
+    !isDirectUrl &&
+    Boolean(
+      loaded?.byteTruncated ||
+        (target.sizeBytes ?? 0) > INLINE_PREVIEW_MAX_BYTES ||
+        capped.truncated,
+    );
+
+  if (
+    !isDirectUrl &&
+    !isTruncated &&
+    loaded?.isScalarPrimitive &&
+    !displayContent.includes("\n") &&
+    displayContent.length <= 100
+  ) {
+    return (
+      <div
+        data-testid={`inline-output-preview-${target.title}`}
+        className="mt-1 truncate rounded px-2 py-1 font-mono text-xs"
+        style={{
+          backgroundColor: "var(--bg-panel-secondary)",
+          border: "1px solid var(--border-subtle)",
+          color: "var(--text-primary)",
+        }}
+        title={displayContent}
+      >
+        {displayContent === "" ? (
+          <span style={{ color: "var(--text-tertiary)" }}>Empty text</span>
+        ) : (
+          displayContent
+        )}
+      </div>
+    );
+  }
 
   return (
     <div
       data-testid={`inline-output-preview-${target.title}`}
-      className="mt-1 max-h-40 overflow-auto rounded p-2 text-xs"
+      className="mt-1 overflow-hidden rounded text-xs"
       style={{
         backgroundColor: "var(--bg-panel-secondary)",
         border: "1px solid var(--border-subtle)",
       }}
     >
-      {effectiveKind === "image" && (
-        <ImagePreviewer url={target.url} alt={target.title} />
+      <div className={isDirectUrl ? "p-2" : "max-h-28 overflow-hidden p-2"}>
+        {effectiveKind === "image" && (
+          <ImagePreviewer url={target.url} alt={target.title} />
+        )}
+        {effectiveKind === "audio" && (
+          <audio controls src={target.url} className="my-1 w-full" />
+        )}
+        {effectiveKind === "csv" && loaded !== null && (
+          <CsvPreviewer
+            content={displayContent}
+            delimiter=","
+            maxRows={INLINE_PREVIEW_MAX_LINES}
+          />
+        )}
+        {effectiveKind === "tsv" && loaded !== null && (
+          <CsvPreviewer
+            content={displayContent}
+            delimiter="\t"
+            maxRows={INLINE_PREVIEW_MAX_LINES}
+          />
+        )}
+        {effectiveKind === "json" && loaded !== null && (
+          <JsonPreviewer content={displayContent} />
+        )}
+        {effectiveKind === "markdown" && loaded !== null && (
+          <MarkdownPreviewer content={displayContent} />
+        )}
+        {effectiveKind === "text" && loaded !== null && (
+          <TextPreviewer content={displayContent} />
+        )}
+        {effectiveKind === "pdf" && (
+          <p className="font-mono text-[11px] text-[var(--text-secondary)]">
+            {target.filename ?? "PDF document"}
+          </p>
+        )}
+      </div>
+      {isTruncated && onPreviewArtifact && (
+        <div
+          className="flex items-center justify-between border-t px-2 py-1 text-[11px]"
+          style={{
+            borderColor: "var(--border-subtle)",
+            backgroundColor: "var(--bg-canvas)",
+          }}
+        >
+          <span style={{ color: "var(--text-tertiary)" }}>Truncated</span>
+          <button
+            type="button"
+            data-testid={`inline-preview-expand-${target.title}`}
+            onClick={(event) => {
+              event.currentTarget.focus();
+              onPreviewArtifact(target);
+            }}
+            className="inline-flex items-center gap-1 font-semibold hover:underline"
+            style={{ color: "var(--color-primary)" }}
+          >
+            <FeatherIcon name="maximize-2" size={10} />
+            <span>Preview full output</span>
+          </button>
+        </div>
       )}
-      {effectiveKind === "audio" && (
-        <audio controls src={target.url} className="w-full my-1" />
-      )}
-      {effectiveKind === "csv" && content !== null && (
-        <CsvPreviewer content={content} delimiter="," />
-      )}
-      {effectiveKind === "tsv" && content !== null && (
-        <CsvPreviewer content={content} delimiter="\t" />
-      )}
-      {effectiveKind === "json" && content !== null && (
-        <JsonPreviewer content={displayContent} />
-      )}
-      {effectiveKind === "markdown" && content !== null && (
-        <MarkdownPreviewer content={content} />
-      )}
-      {(effectiveKind === "text" || effectiveKind === "pdf") &&
-        content !== null && <TextPreviewer content={displayContent} />}
     </div>
   );
 }
 
 export function NodeInspector({
+  inline = false,
   operationTab, onChangeTab, onClose,
   nodeId,
   selectedStageId,
@@ -284,6 +453,8 @@ export function NodeInspector({
   runState,
   nodeDiff,
   readOnly = false,
+  onToggleStagePort,
+  onUpdateStageFieldLabel,
   onUpdateNodeSpec,
   onBindReference,
   onUnbindInput,
@@ -345,11 +516,14 @@ export function NodeInspector({
   if (selectedStageId && (!nodeId || !spec)) {
     return (
       <StageInspectorPanel
+        inline={inline}
         selectedStageId={selectedStageId}
         workflow={workflow}
         opsMap={opsMap}
         readOnly={readOnly}
         onSelectStage={onSelectStage}
+        onToggleStagePort={onToggleStagePort}
+        onUpdateStageFieldLabel={onUpdateStageFieldLabel}
         onUpdateStage={onUpdateStage}
         onDeleteStage={onDeleteStage}
         onReorderStages={onReorderStages}
@@ -360,9 +534,9 @@ export function NodeInspector({
   if (!nodeId || !spec) {
     const totalNodes = Object.keys(workflow.nodes ?? {}).length;
     return (
-      <aside
+      <PropertiesBarAside
+        inline={inline}
         data-testid="node-inspector"
-        className="PropertiesBar"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="PropertiesHeader">
@@ -661,7 +835,7 @@ export function NodeInspector({
             references, and preview outputs.
           </p>
         </div>
-      </aside>
+      </PropertiesBarAside>
     );
   }
 
@@ -676,6 +850,18 @@ export function NodeInspector({
   const records = effectiveReadOnly && runState ? runState.recorded_ports?.filter(p => p.node_id === nodeId) ?? [] : undefined;
   if (records) includeRecordedPorts(ports, records);
   const currentStage = spec.stage || DEFAULT_STAGE_ID;
+  const stage = workflow.stages?.[currentStage];
+  const inputRows = ports.inputs.map(port => {
+    const rawVal = spec.inputs?.[port.name];
+    const ref = extractNodeRef(rawVal);
+    const starred = stage?.inputs?.find(field => field.ref === `$${nodeId}.${port.name}`);
+    const isDynamicExtra = Boolean(opEntry?.allow_extra_inputs && !opEntry.inputs.some(p => p.name === port.name));
+    const primary = effectiveReadOnly || Boolean(starred) || rawVal !== undefined ||
+      isDynamicExtra || (port.required && port.default == null);
+    return { port, rawVal, ref, starred, isDynamicExtra, primary };
+  });
+  const primaryRows = inputRows.filter(row => row.primary);
+  const defaultRows = inputRows.filter(row => !row.primary);
   const nodeRunState = runState?.nodes?.[nodeId];
   const displayTitle = spec.title || opEntry?.title || nodeId;
 
@@ -709,9 +895,9 @@ export function NodeInspector({
   const Definition = operationTab ? "details" : "div";
   const Technical = runStagePanel ? "details" : "div";
   return (
-    <aside
+    <PropertiesBarAside
+      inline={inline}
       data-testid="node-inspector"
-      className="PropertiesBar"
       aria-label={`Properties of ${displayTitle} (${nodeId})`}
       onClick={(e) => e.stopPropagation()}
     >
@@ -1296,16 +1482,10 @@ export function NodeInspector({
               </p>
             ) : (
               <div className="divide-y divide-[#3c3c3c]">
-                {ports.inputs.map((port) => {
-                  const rawVal = spec.inputs?.[port.name];
-                  const ref = extractNodeRef(rawVal);
+                {[...primaryRows, ...defaultRows].map(({ port, rawVal, ref, starred, isDynamicExtra, primary }, index) => {
                   const record = records?.find(p => p.direction === "input" && p.port === port.name);
                   const agentConfig = Boolean(opEntry?.agent_role || isValidatorNode) && ["provider", "model"].includes(port.name);
                   const source = runState && record ? recordedInputSource(runState, record, rawVal, agentConfig) : undefined;
-                  const isDynamicExtra = Boolean(
-                    opEntry?.allow_extra_inputs &&
-                      !opEntry.inputs.some((p) => p.name === port.name),
-                  );
                   const compatibleOutputs = effectiveReadOnly
                     ? []
                     : getCompatibleUpstreamOutputs(
@@ -1316,11 +1496,12 @@ export function NodeInspector({
                       );
 
                   return (
-                    <div
-                      key={port.name}
-                      data-testid={`inspector-port-${port.name}`}
-                      className="py-1.5"
-                    >
+                    <div key={port.name} data-testid={`inspector-port-${port.name}`} className="py-1.5">
+                      {index === primaryRows.length && (
+                        <div className="mb-1 text-xs text-[var(--text-tertiary)]">
+                          Optional defaults ({defaultRows.length})
+                        </div>
+                      )}
                       <div className="ParameterItem">
                         <div
                           className="ParameterNameCell"
@@ -1333,7 +1514,14 @@ export function NodeInspector({
                             size={12}
                             style={{ color: getPortIconColor(port.type, port.media) }}
                           />
-                          <span className="truncate font-semibold">
+                          {!effectiveReadOnly && onToggleStagePort && (
+                            <StagePinButton port={port.name} direction="input" pinned={Boolean(starred)}
+                              disabledReason={ref ? "Unbind this input before exposing it"
+                                : isDynamicExtra || !opEntry?.valid ? "Only declared operation ports can be exposed"
+                                : undefined}
+                              onClick={() => onToggleStagePort(nodeId, port.name, "input")} />
+                          )}
+                          <span className={`truncate font-semibold ${primary ? "text-[var(--text-primary)]" : "text-[var(--text-tertiary)]"}`}>
                             {port.name}
                           </span>
                           {port.required && (
@@ -1410,6 +1598,12 @@ export function NodeInspector({
                                 </div>
                               )}
                             </div>
+                          ) : starred && !effectiveReadOnly ? (
+                            <div className="flex flex-wrap items-center gap-1">
+                              <small className="rounded bg-[var(--bg-panel-secondary)] px-1 text-[var(--text-secondary)]">Stage input</small>
+                              <StageFieldLabel key={starred.ref} field={starred} stageId={currentStage} direction="input"
+                                onUpdateStageFieldLabel={onUpdateStageFieldLabel} />
+                            </div>
                           ) : (
                             <LiteralWidget
                               key={`${nodeId}-${port.name}`}
@@ -1426,7 +1620,7 @@ export function NodeInspector({
 
                       {!ref && (
                         <div className="flex items-center justify-end gap-1.5 mt-1">
-                          {!records && rawVal === undefined &&
+                          {!records && !starred && rawVal === undefined &&
                             port.required &&
                             port.default === null && (
                               <span
@@ -1532,6 +1726,7 @@ export function NodeInspector({
               </p>
             ) : (
               ports.outputs.map((out) => {
+                const starred = stage?.outputs?.find(field => field.ref === `$${nodeId}.${out.name}`);
                 const recorded = records?.find(p => p.direction === "output" && p.port === out.name);
                 const recordedMeta =
                   recorded ??
@@ -1573,6 +1768,11 @@ export function NodeInspector({
                           size={12}
                           style={{ color: getPortIconColor(out.type, out.media) }}
                         />
+                        {!effectiveReadOnly && onToggleStagePort && (
+                          <StagePinButton port={out.name} direction="output" pinned={Boolean(starred)}
+                            disabledReason={opEntry?.valid ? undefined : "Only declared operation ports can be featured"}
+                            onClick={() => onToggleStagePort(nodeId, out.name, "output")} />
+                        )}
                         <span className="truncate font-semibold">
                           {out.name}
                         </span>
@@ -1626,9 +1826,16 @@ export function NodeInspector({
                       </div>
                     </div>
 
+                    {starred && !effectiveReadOnly && (
+                      <StageFieldLabel key={starred.ref} field={starred} stageId={currentStage} direction="output"
+                        onUpdateStageFieldLabel={onUpdateStageFieldLabel} />
+                    )}
                     {target &&
                       (previewGuard.previewable ? (
-                        <InlineOutputPreview target={target} />
+                        <InlineOutputPreview
+                          target={target}
+                          onPreviewArtifact={onPreviewArtifact}
+                        />
                       ) : (
                         previewGuard.reason && (
                           <p
@@ -1647,6 +1854,6 @@ export function NodeInspector({
         </div>}
         </Technical>
       </div>
-    </aside>
+    </PropertiesBarAside>
   );
 }

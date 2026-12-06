@@ -86,6 +86,20 @@ Rules:
 - Graph coordinates live in the layout sidecar. Unknown top-level, stage, or node keys are a validation error.
 - YAML is read and written with `ruamel.yaml` so comments and key order survive UI edits.
 
+### Static validation warnings (`plynx validate` / `POST /workflows/validate`)
+
+Non-blocking issues return `severity: "warning"` (`plynx validate` still exits `0`):
+
+| Check | Attribution | Condition |
+|---|---|---|
+| Stage input count | `stage_id` | `len(stages.<id>.inputs) > 6` (recommend `1–4` primary run inputs; keep optional knobs on node/port defaults) |
+| Stage output count | `stage_id` | `len(stages.<id>.outputs) > 3` (recommend `1–2` primary deliverables; secondary outputs stay under *View all outputs*) |
+| Stage field label | `stage_id` | `label` in `stages.<id>.inputs` or `outputs` contains `\n`/`\r` or exceeds `40` characters (recommend `<= 28` chars) |
+| Unbound required input | `node_id` | Required node or validator port (`default is None`) is unset in YAML and `run_inputs` |
+| Unguarded external write | `node_id` | `SideEffect.WRITE` node lacks a preceding `require_approval: true` stage gate after non-local upstream producers |
+| Raw `str` path output | `node_id` | Custom op output (`path`, `*_path`, `*_filepath`, `*_dir`) uses `str` instead of a typed CAS `Path` / `Directory` alias |
+| Pack hygiene | `null` | Isolated custom pack lacks `uv.lock`, or `[project].description` is missing, placeholder, multiline, or `> 140` chars |
+
 Layout sidecar `workflows/.<name>.layout.json` (UI-owned, engine ignores it, copied into the run snapshot; viewport coordinates are stored locally in the client):
 
 ```json

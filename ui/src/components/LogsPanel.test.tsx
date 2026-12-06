@@ -6,6 +6,7 @@ import type { NodeLogEvent, RunEvent } from "../api/types.gen";
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
   vi.restoreAllMocks();
 });
 
@@ -268,5 +269,56 @@ describe("LogsPanel component (Task 6.4)", () => {
     fireEvent.click(summary);
     expect(details?.open).toBe(true);
     expect(JSON.parse(details?.querySelector("pre")?.textContent ?? "null")).toEqual(patch);
+  });
+
+  it("resizes logs drawer height via top sash, persists to localStorage, resets on double-click, and hides sash when collapsed (FEAT-UI-8)", async () => {
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      writable: true,
+      value: 900,
+    });
+
+    const { unmount } = render(<LogsPanel runId="run-100" nodeId="echo_node" />);
+    await waitFor(() => {
+      expect(screen.getByText("Starting node attempt 1...")).toBeDefined();
+    });
+
+    const handle = screen.getByTestId("logs-resize-handle");
+    const body = screen.getByTestId("logs-body");
+    expect(handle.getAttribute("role")).toBe("separator");
+    expect(handle.getAttribute("aria-orientation")).toBe("horizontal");
+    expect(handle.getAttribute("aria-label")).toBe("Resize logs panel");
+    expect(body.style.height).toBe("192px");
+
+    // Drag up by 68px -> height increases to 260px
+    fireEvent.pointerDown(handle, { button: 0, clientY: 600 });
+    fireEvent.pointerMove(window, { clientY: 532 });
+    fireEvent.pointerUp(window);
+    expect(body.style.height).toBe("260px");
+    expect(window.localStorage.getItem("plynx:ui:logsHeight")).toBe("260");
+
+    // Clamp max height: Math.floor(900 * 0.6) = 540
+    fireEvent.pointerDown(handle, { button: 0, clientY: 500 });
+    fireEvent.pointerMove(window, { clientY: 10 });
+    fireEvent.pointerUp(window);
+    expect(body.style.height).toBe("540px");
+
+    // Clamp min height: 96
+    fireEvent.pointerDown(handle, { button: 0, clientY: 200 });
+    fireEvent.pointerMove(window, { clientY: 800 });
+    fireEvent.pointerUp(window);
+    expect(body.style.height).toBe("96px");
+
+    // Double-click resets to 192px
+    fireEvent.doubleClick(handle);
+    expect(body.style.height).toBe("192px");
+    expect(window.localStorage.getItem("plynx:ui:logsHeight")).toBe("192");
+
+    // Collapsing hides both body and resize handle
+    fireEvent.click(screen.getByRole("button", { name: /Logs:\s*echo_node/i }));
+    expect(screen.queryByTestId("logs-resize-handle")).toBeNull();
+    expect(screen.queryByTestId("logs-body")).toBeNull();
+
+    unmount();
   });
 });

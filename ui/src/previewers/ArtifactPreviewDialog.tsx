@@ -1,5 +1,10 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { FeatherIcon } from "../components/FeatherIcon";
+import {
+  PREVIEW_MODAL_BOUNDS_STORAGE_KEY,
+  useModalDismiss,
+  useResizableModal,
+} from "../utils/resizable";
 import { CsvPreviewer } from "./CsvPreviewer";
 import { ImagePreviewer } from "./ImagePreviewer";
 import { JsonPreviewer } from "./JsonPreviewer";
@@ -272,7 +277,34 @@ export function ArtifactPreviewDialog({
   onClose,
 }: ArtifactPreviewDialogProps) {
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const closedRef = useRef<boolean>(false);
   const titleId = useId();
+
+  const triggerClose = useCallback(() => {
+    if (closedRef.current) return;
+    closedRef.current = true;
+    onClose();
+  }, [onClose]);
+
+  const { onBackdropPointerDownCapture, onBackdropClick } = useModalDismiss({
+    isOpen: true,
+    canDismiss: true,
+    onClose: triggerClose,
+  });
+
+  const {
+    maximized,
+    windowRef,
+    windowStyle,
+    toggleMaximized,
+    startResize,
+    resetBounds,
+  } = useResizableModal({
+    storageKey: PREVIEW_MODAL_BOUNDS_STORAGE_KEY,
+    fallbackWidth: 896,
+    fallbackHeight: 560,
+  });
   const initialGuard = canPreviewArtifact({ mediaType, filename, sizeBytes });
   const kind = detectPreviewKind(mediaType, filename);
   const isDirectUrl = kind === "pdf" || kind === "image" || kind === "audio";
@@ -296,8 +328,10 @@ export function ArtifactPreviewDialog({
   const displayContent = unwrapped.text;
 
   useLayoutEffect(() => {
+    closedRef.current = false;
     const dialog = dialogRef.current!;
     dialog.showModal();
+    closeButtonRef.current?.focus();
     return () => dialog.close();
   }, []);
 
@@ -372,21 +406,29 @@ export function ArtifactPreviewDialog({
       aria-labelledby={titleId}
       onCancel={event => {
         event.preventDefault();
-        onClose();
+        triggerClose();
       }}
+      onPointerDownCapture={onBackdropPointerDownCapture}
+      onClick={onBackdropClick}
       data-testid="artifact-preview-dialog"
       className="artifact-preview"
     >
-      <div className="PreviewDialogWindow max-h-[90vh]">
+      <div
+        ref={windowRef}
+        data-testid="artifact-preview-window"
+        className="PreviewDialogWindow w-full max-w-4xl max-h-[90vh]"
+        style={windowStyle}
+        onClick={(e) => e.stopPropagation()}
+      >
         {/* Dialog Header */}
         <div
-          className="flex items-center justify-between px-4 py-2.5"
+          className="flex items-center justify-between px-4 py-2.5 shrink-0"
           style={{
             backgroundColor: "var(--bg-header)",
             borderBottom: "1px solid var(--border-subtle)",
           }}
         >
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 min-w-0">
             <FeatherIcon
               name="eye"
               size={15}
@@ -394,19 +436,34 @@ export function ArtifactPreviewDialog({
             />
             <h2 id={titleId} className="text-sm font-semibold [overflow-wrap:anywhere]">{title}</h2>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close dialog"
-            className="shrink-0 p-1"
-            style={{ color: "var(--text-secondary)" }}
-          >
-            <FeatherIcon name="x" size={16} />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={toggleMaximized}
+              aria-label={maximized ? "Restore dialog size" : "Maximize dialog"}
+              title={maximized ? "Restore dialog size" : "Maximize dialog"}
+              data-testid="btn-toggle-maximize-modal"
+              className="shrink-0 p-1"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <FeatherIcon name={maximized ? "minimize-2" : "maximize-2"} size={14} />
+            </button>
+            <button
+              ref={closeButtonRef}
+              autoFocus
+              type="button"
+              onClick={triggerClose}
+              aria-label="Close dialog"
+              className="shrink-0 p-1"
+              style={{ color: "var(--text-secondary)" }}
+            >
+              <FeatherIcon name="x" size={16} />
+            </button>
+          </div>
         </div>
 
         {/* Informational Note Banner */}
-        <div className="preview-note-banner">
+        <div className="preview-note-banner shrink-0">
           <div className="preview-note-text font-mono">
             {filename || title} {mediaType ? `(${mediaType})` : ""}
           </div>
@@ -490,6 +547,28 @@ export function ArtifactPreviewDialog({
             </div>
           )}
         </div>
+        {!maximized && (
+          <>
+            <div
+              data-testid="modal-resize-handle-e"
+              className="modal-resize-handle-e"
+              onPointerDown={(e) => startResize("e", e)}
+              onDoubleClick={resetBounds}
+            />
+            <div
+              data-testid="modal-resize-handle-s"
+              className="modal-resize-handle-s"
+              onPointerDown={(e) => startResize("s", e)}
+              onDoubleClick={resetBounds}
+            />
+            <div
+              data-testid="modal-resize-handle-se"
+              className="modal-resize-handle-se"
+              onPointerDown={(e) => startResize("se", e)}
+              onDoubleClick={resetBounds}
+            />
+          </>
+        )}
       </div>
     </dialog>
   );

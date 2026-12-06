@@ -17,6 +17,7 @@ import { computeWorkflowRunDiff, type WorkflowRunDiff } from "../graph/runDiff";
 import { StageStatus } from "../stepper/StageCard";
 import { StepperView } from "../stepper/StepperView";
 import { FeatherIcon } from "./FeatherIcon";
+import { PropertiesBarAside } from "./PropertiesBarAside";
 import { RunActionDraftContext, type RunActionDrafts } from "./runActionDrafts";
 import { getRunStages, stageOfNode } from "./runStages";
 import { StageActivity } from "./StageActivity";
@@ -187,7 +188,7 @@ function RunInspection({
     <div className="flex flex-1 min-h-0 flex-row overflow-hidden">
       {/* Center Workspace + Bottom Docked Logs Drawer */}
       <div
-        className="flex flex-1 min-w-0 flex-col overflow-hidden relative"
+        className="flex flex-1 min-w-[360px] flex-col overflow-hidden relative"
         style={{ backgroundColor: "var(--bg-canvas)" }}
       >
         {/* Visually present view mode title for accessibility and tests */}
@@ -306,7 +307,7 @@ function RunInspection({
       </div>
 
       {viewMode === "graph" && stage && !selectedNodeId ? (
-        <aside className="PropertiesBar" aria-label="Stage properties">
+        <PropertiesBarAside aria-label="Stage properties">
           <div className="PropertiesHeader">{stage.title}</div>
           <div className="PropertiesBoxRoot">
             {stagePanel}
@@ -325,7 +326,7 @@ function RunInspection({
               </details>
             )}
           </div>
-        </aside>
+        </PropertiesBarAside>
       ) : viewMode === "graph" && selectedNodeId && (
         <NodeInspector
           nodeId={selectedNodeId}

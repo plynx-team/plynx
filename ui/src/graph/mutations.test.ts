@@ -3,12 +3,17 @@ import type { OpEntry, Workflow, WorkflowLayout } from "../api/types.gen";
 import {
   addNodeToWorkflow,
   addStageToWorkflow,
+  connectEdgeInWorkflow,
   deleteNodeFromWorkflow,
   deleteStageFromWorkflow,
   duplicateNodeInWorkflow,
   generateNodeId,
   generateStageId,
+  prepareWorkflowForSave,
   reorderStagesInWorkflow,
+  toggleStagePortInWorkflow,
+  updateNodeInWorkflow,
+  updateStageFieldLabelInWorkflow,
   toSnakeCaseId,
   updateStageInWorkflow,
 } from "./mutations";
@@ -188,6 +193,65 @@ describe("graph mutations (Task 6.9)", () => {
     expect(valid.success).toBe(true);
     if (valid.success) {
       expect(Object.keys(valid.workflow.stages ?? {})).toEqual(["prep", "ask", "print"]);
+    }
+  });
+});
+
+describe("stage port declarations", () => {
+  const exposed = { ref: "$pick.prompt", label: "Question" };
+  const featured = { ref: "$pick.choice", label: "Answer" };
+  const withInput = toggleStagePortInWorkflow(BASE_WORKFLOW, "pick", "prompt", "input", "Question");
+  const pinned = toggleStagePortInWorkflow(withInput, "pick", "choice", "output", "Answer");
+
+  it("unfixes pinned inputs, preserves labels on save, and toggles both directions independently", () => {
+    expect(BASE_WORKFLOW.nodes?.pick.inputs?.prompt).toBe("foo or woo?");
+    expect(pinned.nodes?.pick.inputs).toEqual({});
+    expect(prepareWorkflowForSave(pinned).stages?.ask).toMatchObject({ inputs: [exposed], outputs: [featured] });
+    const noInput = toggleStagePortInWorkflow(pinned, "pick", "prompt", "input");
+    expect(noInput.stages?.ask).toMatchObject({ inputs: [], outputs: [featured] });
+    expect(noInput.nodes?.pick.inputs).toEqual({});
+    expect(toggleStagePortInWorkflow(noInput, "pick", "choice", "output").stages?.ask.outputs).toEqual([]);
+    expect(toggleStagePortInWorkflow(pinned, "missing", "x", "input")).toBe(pinned);
+    expect(toggleStagePortInWorkflow(pinned, "echo", "text", "input")).toBe(pinned);
+  });
+
+  it("materializes implicit main, trims labels, and falls back to the port name for a blank label", () => {
+    const wf = toggleStagePortInWorkflow({ version: 1, nodes: { n: { op: "op" } } }, "n", "x", "input");
+    expect(wf.stages?.main.inputs).toEqual([{ ref: "$n.x", label: "x" }]);
+    const renamed = updateStageFieldLabelInWorkflow(wf, "main", "input", "$n.x", "  My label ");
+    expect(renamed.stages?.main.inputs?.[0].label).toBe("My label");
+    expect(updateStageFieldLabelInWorkflow(renamed, "main", "input", "$n.x", " ").stages?.main.inputs?.[0].label).toBeNull();
+  });
+
+  it("removes only the exposed input when wiring or fixing that port", () => {
+    const wired = connectEdgeInWorkflow(pinned, "echo", "text", "pick", "prompt");
+    const literal = updateNodeInWorkflow(pinned, "pick", { ...pinned.nodes!.pick, inputs: { prompt: false } });
+    for (const wf of [wired, literal]) {
+      expect(wf.stages?.ask).toMatchObject({ inputs: [], outputs: [featured] });
+    }
+    expect(wired.nodes?.pick.inputs?.prompt).toEqual({ from_node: "echo", output: "text" });
+    expect(literal.nodes?.pick.inputs?.prompt).toBe(false);
+  });
+
+  it("removes deleted node references across stages and preserves similarly named nodes", () => {
+    const other = { ref: "$pick_copy.choice" };
+    const wf = { ...pinned, stages: { ...pinned.stages, print: { inputs: [exposed], outputs: [other, featured] } } };
+    const deleted = deleteNodeFromWorkflow(wf, BASE_LAYOUT, "pick").workflow;
+    expect(deleted.stages?.ask).toMatchObject({ inputs: [], outputs: [] });
+    expect(deleted.stages?.print).toEqual({ inputs: [], outputs: [other] });
+  });
+
+  it("carries stage fields in declaration order on node and stage moves, retaining existing destination labels", () => {
+    const first = { ref: "$echo.text" };
+    const duplicate = { ...exposed, label: "Existing" };
+    const wf = { ...pinned, stages: { ...pinned.stages, print: { inputs: [duplicate], outputs: [first] } } };
+    const moved = updateNodeInWorkflow(wf, "pick", { ...wf.nodes!.pick, stage: "print" });
+    expect(moved.stages?.ask).toMatchObject({ inputs: [], outputs: [] });
+    const merged = deleteStageFromWorkflow(wf, BASE_LAYOUT, "ask", { reassignToStageId: "print" }).workflow;
+    expect(merged.stages?.ask).toBeUndefined();
+    for (const result of [moved, merged]) {
+      expect(result.nodes?.pick.stage).toBe("print");
+      expect(result.stages?.print).toMatchObject({ inputs: [duplicate], outputs: [first, featured] });
     }
   });
 });

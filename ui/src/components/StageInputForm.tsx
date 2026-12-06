@@ -1,4 +1,4 @@
-import { useId, type ReactNode, type FormEvent } from "react";
+import { useEffect, useId, useState, type ReactNode, type FormEvent } from "react";
 import type { StageInputField } from "../api/types.gen";
 import { StageFormError } from "../api/client";
 import { PortInput } from "./PortInput";
@@ -14,18 +14,30 @@ interface StageInputFormProps {
   action?: string;
   occurrenceId?: string;
   onSubmit?: (inputs: Record<string, unknown>) => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
+  onBusyChange?: (busy: boolean) => void;
   children?: ReactNode;
 }
 
 export function StageInputForm({
-  fields, existing = {}, action, occurrenceId, onSubmit, children,
+  fields, existing = {}, action, occurrenceId, onSubmit, onDirtyChange, onBusyChange, children,
 }: StageInputFormProps) {
   const formId = useId();
   const [{ fields: draft, errors, error, busy, uploadCount }, updateDraft] =
     useRunActionDraft("gate", occurrenceId, initialDraft);
   const labels = fields.map(field => field.label || field.name);
   const readOnly = !onSubmit;
-  const disabled = readOnly || busy || uploadCount > 0;
+  const isBusy = busy || uploadCount > 0;
+  const disabled = readOnly || isBusy;
+  const isDirty = Object.keys(draft).length > 0;
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    onBusyChange?.(isBusy);
+  }, [isBusy, onBusyChange]);
 
   function change(key: string, value: unknown, raw?: string) {
     updateDraft(prev => ({
@@ -68,7 +80,17 @@ export function StageInputForm({
     }
   }
 
-  const controls = fields.map((field, index) => {
+  const isPrimaryField = (field: StageInputField) => {
+    const key = field.ref.slice(1);
+    const hasNonDefaultExisting =
+      key in existing &&
+      JSON.stringify(existing[key]) !== JSON.stringify(field.default);
+    return field.required || hasNonDefaultExisting;
+  };
+  const canCollapseOptional =
+    fields.length > 3 && fields.some(isPrimaryField);
+
+  const renderField = (field: StageInputField, index: number) => {
     const key = field.ref.slice(1);
     let value = field.required ? undefined : field.default;
     if (key in existing) value = existing[key];
@@ -117,13 +139,59 @@ export function StageInputForm({
         </div>
       </div>
     );
-  });
+  };
 
-  if (readOnly) return <div className="stage-fields space-y-2">{controls}</div>;
+  const indexedFields = fields.map((field, index) => ({ field, index, key: field.ref.slice(1) }));
+  const primaryEntries = canCollapseOptional
+    ? indexedFields.filter(({ field }) => isPrimaryField(field))
+    : indexedFields;
+  const optionalEntries = canCollapseOptional
+    ? indexedFields.filter(({ field }) => !isPrimaryField(field))
+    : [];
+  const primaryControls = primaryEntries.map(({ field, index }) => renderField(field, index));
+  const optionalControls = optionalEntries.map(({ field, index }) => renderField(field, index));
+
+  const hasOptionalDraft = optionalEntries.some(({ key }) => Boolean(draft[key]));
+  const hasOptionalError = optionalEntries.some(({ key }) => Boolean(errors[key]));
+  const [userOptionalOpen, setUserOptionalOpen] = useState<boolean | null>(null);
+  const optionalOpen = hasOptionalError || (userOptionalOpen ?? hasOptionalDraft);
+
+  const optionalSection = optionalControls.length > 0 && (
+    <details
+      data-testid="stage-optional-inputs"
+      open={optionalOpen}
+      onToggle={(event) => {
+        if (event.target === event.currentTarget) {
+          setUserOptionalOpen(event.currentTarget.open);
+        }
+      }}
+    >
+      <summary className="cursor-pointer py-1 text-xs text-[var(--text-secondary)]">
+        Optional inputs ({optionalControls.length})
+      </summary>
+      <div className="stage-fields mt-1 divide-y divide-[var(--border-subtle)]">
+        {optionalControls}
+      </div>
+    </details>
+  );
+
+  if (readOnly) {
+    return (
+      <div className="space-y-2">
+        {primaryControls.length > 0 && (
+          <div className="stage-fields divide-y divide-[var(--border-subtle)]">{primaryControls}</div>
+        )}
+        {optionalSection}
+      </div>
+    );
+  }
 
   return (
     <form className="stage-input-form space-y-3" onSubmit={event => void submit(event)}>
-      {controls.length > 0 && <div className="stage-fields space-y-2">{controls}</div>}
+      {primaryControls.length > 0 && (
+        <div className="stage-fields divide-y divide-[var(--border-subtle)]">{primaryControls}</div>
+      )}
+      {optionalSection}
       {uploadCount > 0 && <p role="status">Uploading stage files…</p>}
       {error && <p role="alert">{error}</p>}
       {children}

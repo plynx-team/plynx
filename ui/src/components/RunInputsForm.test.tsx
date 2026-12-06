@@ -1,3 +1,4 @@
+import "@testing-library/jest-dom/vitest";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { render, screen, waitFor, fireEvent, cleanup } from "@testing-library/react";
 import { RunInputsForm } from "./RunInputsForm";
@@ -7,6 +8,7 @@ import type { StageFields, WorkflowDocument, WorkflowInputSpec } from "../api/ty
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
   vi.restoreAllMocks();
 });
 
@@ -94,10 +96,101 @@ describe("RunInputsForm component", () => {
       expect(screen.getByText("Stage One")).toBeDefined();
     });
 
-    // Check fields rendered
-    expect(screen.getByText("Drop file here, or click to browse")).toBeDefined();
+    // Check fields rendered (compact single-row file picker + scalar inputs)
+    expect(screen.getByTestId("port-input-path-dropzone")).toBeDefined();
+    expect(screen.getByPlaceholderText("Default: data/input.txt")).toBeDefined();
+    expect(screen.getByLabelText("Upload file for path")).toBeDefined();
     expect(screen.getByPlaceholderText("Default: _processed")).toBeDefined();
     expect(screen.getByPlaceholderText("Default: 1")).toBeDefined();
+  });
+
+  it("supports drag-and-drop file upload on compact single-row picker and collapses Optional inputs (N) when > 3 fields (P2.4)", async () => {
+    vi.spyOn(client, "uploadFile").mockResolvedValue({
+      path: ".plynx/uploads/dropped.csv",
+    });
+    const fourInputs: Array<WorkflowInputSpec> = [
+      {
+        node_id: "reader",
+        name: "path",
+        type: "file",
+        nullable: false,
+        required: true,
+        default: null,
+        stage_id: "s1",
+      },
+      {
+        node_id: "processor",
+        name: "suffix",
+        type: "str",
+        nullable: false,
+        required: false,
+        default: "_v1",
+        stage_id: "s1",
+      },
+      {
+        node_id: "processor",
+        name: "count",
+        type: "int",
+        nullable: false,
+        required: false,
+        default: 2,
+        stage_id: "s1",
+      },
+      {
+        node_id: "processor",
+        name: "trim",
+        type: "bool",
+        nullable: false,
+        required: false,
+        default: true,
+        stage_id: "s1",
+      },
+    ];
+    vi.spyOn(client, "fetchStageFields").mockResolvedValue(
+      describeFields(fourInputs),
+    );
+    vi.mocked(client.createRun).mockRejectedValueOnce(
+      new client.StageFormError("Invalid optional count", {
+        "processor.count": "Must be positive",
+      }),
+    );
+
+    render(
+      <RouterProvider>
+        <RunInputsForm workflowPath="workflows/process.yaml" />
+      </RouterProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("port-input-path-dropzone")).toBeDefined();
+    });
+
+    // Primary required file input is visible; 3 optional inputs are collapsed inside details
+    const optionalDetails = screen.getByTestId("stage-optional-inputs");
+    expect(optionalDetails).not.toHaveAttribute("open");
+    expect(screen.getByText("Optional inputs (3)")).toBeDefined();
+
+    // Drag-over highlights border in primary color, drag-leave clears it, drop uploads file
+    const dropzone = screen.getByTestId("port-input-path-dropzone");
+    fireEvent.dragOver(dropzone);
+    expect(dropzone).toHaveAttribute("data-drag-over", "true");
+    expect(dropzone.style.borderColor).toBe("var(--color-primary)");
+
+    fireEvent.dragLeave(dropzone, { relatedTarget: document.body });
+    expect(dropzone).not.toHaveAttribute("data-drag-over");
+
+    const file = new File(["col1,col2\n1,2\n"], "dropped.csv", {
+      type: "text/csv",
+    });
+    fireEvent.drop(dropzone, { dataTransfer: { files: [file] } });
+
+    await screen.findByText("Uploaded: dropped.csv");
+    expect(screen.getByDisplayValue(".plynx/uploads/dropped.csv")).toBeDefined();
+
+    // Submitting when server returns a field error on an optional field auto-opens Optional inputs (3)
+    fireEvent.click(screen.getByRole("button", { name: "Start Run" }));
+    await screen.findByText("Must be positive");
+    expect(optionalDetails).toHaveAttribute("open");
   });
 
   it("submits the form with filled inputs and triggers createRun", async () => {
@@ -386,5 +479,98 @@ describe("RunInputsForm component", () => {
     expect(second[0].occurrence_id).toBe(first[0].occurrence_id);
     expect(second[0].inputs).toEqual({"reader.path": ".plynx/uploads/data.txt", "processor.count": 0});
     expect(client.uploadFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("asModal dismisses on Escape/backdrop when clean, blocks dismissal when dirty or noCache, and supports Maximize/resize (FEAT-UI-10, FEAT-UI-11)", async () => {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 1280,
+    });
+    Object.defineProperty(window, "innerHeight", {
+      configurable: true,
+      writable: true,
+      value: 860,
+    });
+
+    const onClose = vi.fn();
+    const { unmount } = render(
+      <RouterProvider>
+        <RunInputsForm
+          workflowPath="workflows/process.yaml"
+          asModal={true}
+          onClose={onClose}
+        />
+      </RouterProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("File Processing Workflow")).toBeDefined();
+    });
+
+    const backdrop = screen.getByTestId("run-inputs-modal");
+    const modalWindow = screen.getByTestId("run-inputs-modal-window");
+
+    // Drag-out from inside modal window to backdrop does NOT close
+    fireEvent.pointerDown(modalWindow);
+    fireEvent.pointerUp(backdrop);
+    fireEvent.click(backdrop);
+    expect(onClose).not.toHaveBeenCalled();
+
+    // Clean backdrop click closes
+    fireEvent.pointerDown(backdrop);
+    fireEvent.click(backdrop);
+    expect(onClose).toHaveBeenCalledTimes(1);
+
+    // Clean Escape closes
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(2);
+
+    // Checking noCache marks modal dirty -> blocks Escape and backdrop dismissal
+    const noCacheCheckbox = screen.getByRole("checkbox", {
+      name: /Force re-run/i,
+    });
+    fireEvent.click(noCacheCheckbox);
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerDown(backdrop);
+    fireEvent.click(backdrop);
+    expect(onClose).toHaveBeenCalledTimes(2);
+
+    // Unchecking noCache restores clean state, then editing a field marks dirty again
+    fireEvent.click(noCacheCheckbox);
+    const suffixInput = screen.getByPlaceholderText("Default: _processed");
+    fireEvent.change(suffixInput, { target: { value: "_custom" } });
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerDown(backdrop);
+    fireEvent.click(backdrop);
+    expect(onClose).toHaveBeenCalledTimes(2);
+
+    // Explicit Cancel and X buttons still close when dirty
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(onClose).toHaveBeenCalledTimes(3);
+    fireEvent.click(screen.getByTestId("btn-close-run-modal"));
+    expect(onClose).toHaveBeenCalledTimes(4);
+
+    // Resize & Maximize
+    const seHandle = screen.getByTestId("modal-resize-handle-se");
+    fireEvent.pointerDown(seHandle, { button: 0, clientX: 600, clientY: 500 });
+    fireEvent.pointerMove(window, { clientX: 728, clientY: 580 });
+    fireEvent.pointerUp(window);
+    expect(modalWindow.style.width).toBe("800px");
+    expect(modalWindow.style.height).toBe("600px");
+
+    const maxBtn = screen.getByTestId("btn-toggle-maximize-modal");
+    fireEvent.click(maxBtn);
+    expect(["calc(100vw - 2rem)", "calc(-2rem + 100vw)"]).toContain(
+      modalWindow.style.width,
+    );
+    expect(["calc(100vh - 2rem)", "calc(-2rem + 100vh)"]).toContain(
+      modalWindow.style.height,
+    );
+    expect(
+      JSON.parse(window.localStorage.getItem("plynx:ui:runModalBounds") ?? "{}"),
+    ).toEqual({ width: 800, height: 600, maximized: true });
+
+    unmount();
   });
 });

@@ -40,6 +40,7 @@ beforeAll(() => {
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
   vi.clearAllMocks();
 });
 
@@ -674,6 +675,91 @@ describe("WorkflowEditor palette & node operations (Task 6.9)", () => {
       await waitFor(() => {
         expect(screen.queryByTestId("run-mode-hud")).not.toBeInTheDocument();
       });
+    });
+
+    it("supports Escape and pointerdown-guarded backdrop dismissal with dirty guards on editor modals (FEAT-UI-10)", async () => {
+      const twoStageDoc: WorkflowDocument = {
+        workflow: {
+          version: 1,
+          name: "two_stage_wf",
+          stages: {
+            s1: { title: "Stage 1", require_approval: false },
+            s2: { title: "Stage 2", require_approval: false },
+          },
+          nodes: {
+            echo: {
+              op: "standard_io/demo:Echo",
+              title: "Echo one",
+              stage: "s1",
+              inputs: { text: "hello" },
+            },
+          },
+        },
+        layout: null,
+      };
+      vi.mocked(client.fetchWorkflow).mockResolvedValue(twoStageDoc);
+      vi.mocked(client.fetchOps).mockResolvedValue(MOCK_OPS);
+
+      render(
+        <RouterProvider>
+          <WorkflowEditor workflowPath="examples/workflows/sample.yaml" />
+        </RouterProvider>,
+      );
+
+      await waitFor(() => {
+        expect(screen.getByTestId("graph-node-echo")).toBeInTheDocument();
+      });
+
+      // 1. Add Stage modal from toolbar: clean Escape closes, dirty blocks Escape/backdrop, Cancel closes
+      fireEvent.click(screen.getByTestId("btn-add-stage"));
+      const addModal = screen.getByTestId("modal-add-stage");
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.queryByTestId("modal-add-stage")).not.toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId("btn-add-stage"));
+      fireEvent.change(screen.getByTestId("modal-input-stage-title"), {
+        target: { value: "Dirty Stage" },
+      });
+      const dirtyAddModal = screen.getByTestId("modal-add-stage");
+      fireEvent.keyDown(window, { key: "Escape" });
+      fireEvent.pointerDown(dirtyAddModal);
+      fireEvent.click(dirtyAddModal);
+      expect(screen.getByTestId("modal-add-stage")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(screen.queryByTestId("modal-add-stage")).not.toBeInTheDocument();
+      void addModal;
+
+      // 2. Delete Stage confirmation modal (s1 has 1 op): Escape & pointerdown-verified backdrop close
+      const s1Row = screen.getByTestId("workflow-stage-row-s1");
+      const deleteS1Btn = s1Row.querySelector('button[title="Delete stage"]')!;
+      fireEvent.click(deleteS1Btn);
+      expect(screen.getByTestId("modal-delete-stage")).toBeInTheDocument();
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(screen.queryByTestId("modal-delete-stage")).not.toBeInTheDocument();
+
+      fireEvent.click(deleteS1Btn);
+      const deleteBackdrop = screen.getByTestId("modal-delete-stage");
+      fireEvent.pointerDown(screen.getByTestId("btn-confirm-delete-stage"));
+      fireEvent.click(deleteBackdrop);
+      expect(screen.getByTestId("modal-delete-stage")).toBeInTheDocument();
+      fireEvent.pointerDown(deleteBackdrop);
+      fireEvent.click(deleteBackdrop);
+      expect(screen.queryByTestId("modal-delete-stage")).not.toBeInTheDocument();
+
+      // 3. Unsaved run confirm dialog: make editor dirty, click Run, dismiss with Escape
+      fireEvent.click(screen.getByTestId("palette-op-standard_io/text:Concat"));
+      await waitFor(() => {
+        expect(screen.getByTestId("graph-node-concat")).toBeInTheDocument();
+      });
+      fireEvent.click(screen.getByTestId("btn-run-workflow"));
+      expect(
+        screen.getByTestId("unsaved-run-confirm-dialog"),
+      ).toBeInTheDocument();
+      fireEvent.keyDown(window, { key: "Escape" });
+      expect(
+        screen.queryByTestId("unsaved-run-confirm-dialog"),
+      ).not.toBeInTheDocument();
     });
   });
 });

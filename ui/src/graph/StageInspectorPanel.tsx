@@ -4,13 +4,17 @@ import type {
   GraphEditPolicy,
   InputPortSpec,
   OpEntry,
+  Stage,
   StageValidatorSpec,
   ValidatorMode,
   Workflow,
 } from "../api/types.gen";
 import { FeatherIcon } from "../components/FeatherIcon";
 import { PortInput } from "../components/PortInput";
+import { PropertiesBarAside } from "../components/PropertiesBarAside";
 import { DEFAULT_STAGE_ID, DEFAULT_STAGE_TITLE, getOrderedStageIds } from "./layout";
+import { extractNodeRef } from "./types";
+import { StageFieldLabel, type StageFieldActions } from "./StageFieldControls";
 
 const DEFAULT_VALIDATOR_OP = "standard_io/agent:StageSupervisor";
 
@@ -64,7 +68,8 @@ const FALLBACK_VALIDATOR_PORTS: ReadonlyArray<InputPortSpec> = [
   },
 ];
 
-export interface StageInspectorPanelProps {
+export interface StageInspectorPanelProps extends StageFieldActions {
+  inline?: boolean;
   selectedStageId: string;
   workflow: Workflow;
   opsMap?: Record<string, OpEntry>;
@@ -72,11 +77,7 @@ export interface StageInspectorPanelProps {
   onSelectStage?: (stageId: string | undefined) => void;
   onUpdateStage?: (
     stageId: string,
-    patch: {
-      title?: string;
-      require_approval?: boolean;
-      validator?: StageValidatorSpec | null;
-    },
+    patch: Stage,
   ) => void;
   onDeleteStage?: (stageId: string) => void;
   onReorderStages?: (
@@ -85,11 +86,14 @@ export interface StageInspectorPanelProps {
 }
 
 export function StageInspectorPanel({
+  inline = false,
   selectedStageId,
   workflow,
   opsMap = {},
   readOnly = false,
   onSelectStage,
+  onToggleStagePort,
+  onUpdateStageFieldLabel,
   onUpdateStage,
   onDeleteStage,
   onReorderStages,
@@ -168,9 +172,9 @@ export function StageInspectorPanel({
   };
 
   return (
-    <aside
+    <PropertiesBarAside
+      inline={inline}
       data-testid="stage-inspector"
-      className="PropertiesBar"
       onClick={(e) => e.stopPropagation()}
     >
       <div className="PropertiesHeader">
@@ -265,6 +269,55 @@ export function StageInspectorPanel({
                 </div>
               </label>
             </div>
+          </div>
+        </div>
+
+        <div className="PropertiesBox">
+          <div className="PropertiesBoxHeader">Exposed Stage Fields</div>
+          <div className="PropertiesBoxContent space-y-2 text-xs">
+            {!stageSpec?.inputs?.length && !stageSpec?.outputs?.length && (
+              <p className="text-[var(--text-tertiary)]">Star ports on an operation to feature them in this stage</p>
+            )}
+            {(["input", "output"] as const).map(direction => {
+              const fieldKey = direction === "input" ? "inputs" : "outputs";
+              const fields = stageSpec?.[fieldKey] ?? [];
+              if (!fields.length) return null;
+              return <div key={direction} className="space-y-1">
+                <div className="font-semibold">{direction === "input" ? "Inputs" : "Outputs"}</div>
+                {fields.map(field => {
+                  const ref = extractNodeRef(field.ref);
+                  const owner = ref && workflow.nodes?.[ref.from_node];
+                  const canToggle = owner && (owner.stage || DEFAULT_STAGE_ID) === selectedStageId &&
+                    !(direction === "input" && extractNodeRef(owner.inputs?.[ref.output]));
+                  function removeField() {
+                    if (ref && canToggle && onToggleStagePort) {
+                      onToggleStagePort(ref.from_node, ref.output, direction);
+                    } else {
+                      // An old or invalid reference can only be removed from the list that owns it.
+                      onUpdateStage?.(selectedStageId, {
+                        [fieldKey]: fields.filter(item => item.ref !== field.ref),
+                      });
+                    }
+                  }
+                  return <div key={field.ref} className="ParameterItem">
+                    <span className="ParameterNameCell font-mono break-all">{field.ref}</span>
+                    <div className="ParameterValueCell flex items-center gap-1">
+                      {readOnly ? field.label || ref?.output : (
+                        <StageFieldLabel field={field} stageId={selectedStageId} direction={direction}
+                          onUpdateStageFieldLabel={onUpdateStageFieldLabel} />
+                      )}
+                      {!readOnly && (onUpdateStage || (canToggle && onToggleStagePort)) && (
+                        <button type="button" className="control-button"
+                          aria-label={`Remove ${field.ref} from stage ${direction}s`}
+                          onClick={removeField}>
+                          <FeatherIcon name="x" size={12} />
+                        </button>
+                      )}
+                    </div>
+                  </div>;
+                })}
+              </div>;
+            })}
           </div>
         </div>
 
@@ -560,6 +613,6 @@ export function StageInspectorPanel({
           </div>
         )}
       </div>
-    </aside>
+    </PropertiesBarAside>
   );
 }
