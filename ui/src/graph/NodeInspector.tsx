@@ -14,6 +14,7 @@ import {
   getPortIconColor,
   getPortIconName,
 } from "../components/FeatherIcon";
+import { PropertiesBarAside } from "../components/PropertiesBarAside";
 import {
   MAX_TEXT_PREVIEW_BYTES,
   canPreviewArtifact,
@@ -57,6 +58,7 @@ export interface ArtifactPreviewTarget {
 export type OperationTab = "Inputs" | "Outputs";
 
 export interface NodeInspectorProps {
+  inline?: boolean;
   operationTab?: OperationTab;
   onChangeTab?: (tab: OperationTab) => void;
   onClose?: () => void;
@@ -275,6 +277,7 @@ function InlineOutputPreview({ target }: { target: ArtifactPreviewTarget }) {
 }
 
 export function NodeInspector({
+  inline = false,
   operationTab, onChangeTab, onClose,
   nodeId,
   selectedStageId,
@@ -345,6 +348,7 @@ export function NodeInspector({
   if (selectedStageId && (!nodeId || !spec)) {
     return (
       <StageInspectorPanel
+        inline={inline}
         selectedStageId={selectedStageId}
         workflow={workflow}
         opsMap={opsMap}
@@ -360,9 +364,9 @@ export function NodeInspector({
   if (!nodeId || !spec) {
     const totalNodes = Object.keys(workflow.nodes ?? {}).length;
     return (
-      <aside
+      <PropertiesBarAside
+        inline={inline}
         data-testid="node-inspector"
-        className="PropertiesBar"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="PropertiesHeader">
@@ -661,7 +665,7 @@ export function NodeInspector({
             references, and preview outputs.
           </p>
         </div>
-      </aside>
+      </PropertiesBarAside>
     );
   }
 
@@ -709,9 +713,9 @@ export function NodeInspector({
   const Definition = operationTab ? "details" : "div";
   const Technical = runStagePanel ? "details" : "div";
   return (
-    <aside
+    <PropertiesBarAside
+      inline={inline}
       data-testid="node-inspector"
-      className="PropertiesBar"
       aria-label={`Properties of ${displayTitle} (${nodeId})`}
       onClick={(e) => e.stopPropagation()}
     >
@@ -1647,6 +1651,6 @@ export function NodeInspector({
         </div>}
         </Technical>
       </div>
-    </aside>
+    </PropertiesBarAside>
   );
 }

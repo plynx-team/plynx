@@ -2,6 +2,7 @@ import type { OpEntry, Workflow, WorkflowLayout } from "../api/types.gen";
 import { FeatherIcon } from "../components/FeatherIcon";
 import { RunInputsForm } from "../components/RunInputsForm";
 import { ArtifactPreviewDialog } from "../previewers/ArtifactPreviewDialog";
+import { useModalDismiss } from "../utils/resizable";
 import { DEFAULT_STAGE_ID, getOrderedStageIds } from "./layout";
 import { prepareWorkflowForSave, toSnakeCaseId } from "./mutations";
 import type { ArtifactPreviewTarget } from "./NodeInspector";
@@ -85,6 +86,27 @@ export function WorkflowEditorModals({
   const reassignTargetTitle =
     workflow?.stages?.[reassignTargetStageId]?.title || reassignTargetStageId;
 
+  const unsavedConfirmDismiss = useModalDismiss({
+    isOpen: showUnsavedRunConfirm,
+    canDismiss: true,
+    onClose: onCloseUnsavedRunConfirm,
+  });
+
+  const isAddStageDirty = Boolean(
+    newStageModalTitle.trim() || newStageModalRequireApproval,
+  );
+  const addStageDismiss = useModalDismiss({
+    isOpen: showAddStageModal,
+    canDismiss: !isAddStageDirty,
+    onClose: onCloseAddStageModal,
+  });
+
+  const deleteStageDismiss = useModalDismiss({
+    isOpen: Boolean(stageToDelete),
+    canDismiss: true,
+    onClose: onCloseDeleteStage,
+  });
+
   return (
     <>
       {showUnsavedRunConfirm && (
@@ -93,7 +115,8 @@ export function WorkflowEditorModals({
           aria-modal="true"
           data-testid="unsaved-run-confirm-dialog"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
-          onClick={onCloseUnsavedRunConfirm}
+          onPointerDownCapture={unsavedConfirmDismiss.onBackdropPointerDownCapture}
+          onClick={unsavedConfirmDismiss.onBackdropClick}
         >
           <div
             className="w-full max-w-md rounded border border-[#404040] bg-[#242424] shadow-2xl overflow-hidden"
@@ -211,7 +234,8 @@ export function WorkflowEditorModals({
           aria-modal="true"
           data-testid="modal-add-stage"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-          onClick={onCloseAddStageModal}
+          onPointerDownCapture={addStageDismiss.onBackdropPointerDownCapture}
+          onClick={addStageDismiss.onBackdropClick}
         >
           <div
             className="w-full max-w-sm rounded-lg p-5 shadow-xl space-y-4"
@@ -309,7 +333,8 @@ export function WorkflowEditorModals({
           aria-modal="true"
           data-testid="modal-delete-stage"
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-          onClick={onCloseDeleteStage}
+          onPointerDownCapture={deleteStageDismiss.onBackdropPointerDownCapture}
+          onClick={deleteStageDismiss.onBackdropClick}
         >
           <div
             className="w-full max-w-md rounded-lg p-5 shadow-xl space-y-4"

@@ -1,4 +1,4 @@
-import { useId, type ReactNode, type FormEvent } from "react";
+import { useEffect, useId, type ReactNode, type FormEvent } from "react";
 import type { StageInputField } from "../api/types.gen";
 import { StageFormError } from "../api/client";
 import { PortInput } from "./PortInput";
@@ -14,18 +14,30 @@ interface StageInputFormProps {
   action?: string;
   occurrenceId?: string;
   onSubmit?: (inputs: Record<string, unknown>) => Promise<void>;
+  onDirtyChange?: (dirty: boolean) => void;
+  onBusyChange?: (busy: boolean) => void;
   children?: ReactNode;
 }
 
 export function StageInputForm({
-  fields, existing = {}, action, occurrenceId, onSubmit, children,
+  fields, existing = {}, action, occurrenceId, onSubmit, onDirtyChange, onBusyChange, children,
 }: StageInputFormProps) {
   const formId = useId();
   const [{ fields: draft, errors, error, busy, uploadCount }, updateDraft] =
     useRunActionDraft("gate", occurrenceId, initialDraft);
   const labels = fields.map(field => field.label || field.name);
   const readOnly = !onSubmit;
-  const disabled = readOnly || busy || uploadCount > 0;
+  const isBusy = busy || uploadCount > 0;
+  const disabled = readOnly || isBusy;
+  const isDirty = Object.keys(draft).length > 0;
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    onBusyChange?.(isBusy);
+  }, [isBusy, onBusyChange]);
 
   function change(key: string, value: unknown, raw?: string) {
     updateDraft(prev => ({

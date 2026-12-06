@@ -77,6 +77,7 @@ export function StepperView({
   const workflow = runState?.workflow_snapshot ?? workflowDoc?.workflow ?? { version: 1 };
   const inspector = selectedNodeId && (
     <NodeInspector key={`${selectedNodeId}-${selection.revision}`} nodeId={selectedNodeId}
+      inline={inline}
       workflow={workflow} runState={runState} opsMap={opsMap ?? {}} readOnly={Boolean(runState) || !editControls}
       nodeDiff={runDiff?.nodes[selectedNodeId]} operationTab={tab}
       onChangeTab={tab => setSelection(previous => ({ ...previous, id: selectedNodeId, tab }))}

@@ -190,4 +190,47 @@ describe("WorkflowPicker component", () => {
       );
     });
   });
+
+  it("dismisses NewWorkflowModal on Escape/backdrop only when untouched, blocking dismissal when dirty (FEAT-UI-10)", async () => {
+    render(
+      <RouterProvider>
+        <WorkflowPicker />
+      </RouterProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText("Foo or Woo Demo")).toBeDefined();
+    });
+
+    // Open clean modal -> Escape closes
+    fireEvent.click(screen.getByTestId("btn-new-workflow"));
+    expect(screen.getByTestId("modal-new-workflow")).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.queryByTestId("modal-new-workflow")).not.toBeInTheDocument();
+
+    // Open clean modal -> pointerdown-verified backdrop click closes
+    fireEvent.click(screen.getByTestId("btn-new-workflow"));
+    const backdrop = screen.getByTestId("modal-new-workflow");
+    fireEvent.pointerDown(screen.getByTestId("input-new-workflow-name"));
+    fireEvent.click(backdrop);
+    expect(screen.getByTestId("modal-new-workflow")).toBeInTheDocument();
+
+    fireEvent.pointerDown(backdrop);
+    fireEvent.click(backdrop);
+    expect(screen.queryByTestId("modal-new-workflow")).not.toBeInTheDocument();
+
+    // Open modal and type name -> dirty guard blocks Escape & backdrop click, explicit Cancel closes
+    fireEvent.click(screen.getByTestId("btn-new-workflow"));
+    fireEvent.change(screen.getByTestId("input-new-workflow-name"), {
+      target: { value: "Draft Pipeline" },
+    });
+    const dirtyBackdrop = screen.getByTestId("modal-new-workflow");
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.pointerDown(dirtyBackdrop);
+    fireEvent.click(dirtyBackdrop);
+    expect(screen.getByTestId("modal-new-workflow")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByTestId("btn-cancel-new-workflow"));
+    expect(screen.queryByTestId("modal-new-workflow")).not.toBeInTheDocument();
+  });
 });

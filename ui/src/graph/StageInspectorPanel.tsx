@@ -10,6 +10,7 @@ import type {
 } from "../api/types.gen";
 import { FeatherIcon } from "../components/FeatherIcon";
 import { PortInput } from "../components/PortInput";
+import { PropertiesBarAside } from "../components/PropertiesBarAside";
 import { DEFAULT_STAGE_ID, DEFAULT_STAGE_TITLE, getOrderedStageIds } from "./layout";
 
 const DEFAULT_VALIDATOR_OP = "standard_io/agent:StageSupervisor";
@@ -65,6 +66,7 @@ const FALLBACK_VALIDATOR_PORTS: ReadonlyArray<InputPortSpec> = [
 ];
 
 export interface StageInspectorPanelProps {
+  inline?: boolean;
   selectedStageId: string;
   workflow: Workflow;
   opsMap?: Record<string, OpEntry>;
@@ -85,6 +87,7 @@ export interface StageInspectorPanelProps {
 }
 
 export function StageInspectorPanel({
+  inline = false,
   selectedStageId,
   workflow,
   opsMap = {},
@@ -168,9 +171,9 @@ export function StageInspectorPanel({
   };
 
   return (
-    <aside
+    <PropertiesBarAside
+      inline={inline}
       data-testid="stage-inspector"
-      className="PropertiesBar"
       onClick={(e) => e.stopPropagation()}
     >
       <div className="PropertiesHeader">
@@ -560,6 +563,6 @@ export function StageInspectorPanel({
           </div>
         )}
       </div>
-    </aside>
+    </PropertiesBarAside>
   );
 }

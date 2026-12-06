@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from "react";
 import { saveWorkflow } from "../api/client";
 import type { WorkflowDocument } from "../api/types.gen";
 import { useRouter } from "../router/Router";
+import { useModalDismiss } from "../utils/resizable";
 import { FeatherIcon } from "./FeatherIcon";
 
 export interface NewWorkflowModalProps {
@@ -45,16 +46,14 @@ export function NewWorkflowModal({
     }
   }, [isOpen]);
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOpen, onClose]);
+  const isDirty = Boolean(
+    name.trim() || description.trim() || pathManuallyEdited,
+  );
+  const { onBackdropPointerDownCapture, onBackdropClick } = useModalDismiss({
+    isOpen,
+    canDismiss: !isDirty && !isSubmitting,
+    onClose,
+  });
 
   if (!isOpen) return null;
 
@@ -143,7 +142,8 @@ export function NewWorkflowModal({
       aria-labelledby={titleId}
       data-testid="modal-new-workflow"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-      onClick={onClose}
+      onPointerDownCapture={onBackdropPointerDownCapture}
+      onClick={onBackdropClick}
     >
       <div
         className="w-full max-w-md rounded-lg p-5 shadow-xl space-y-4"

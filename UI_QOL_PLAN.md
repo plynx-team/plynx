@@ -24,11 +24,11 @@ Self-contained implementation plan for **PLynx** on branch `feat/ui-qol-improvem
 ## 1. Master Phased Checklist
 
 ### Phase 1 — Resizable Panes & Modal Ergonomics (`FEAT-UI-8`, `FEAT-UI-10`, `FEAT-UI-11`)
-- [ ] **P1.1**: Shared pointer-sash resize hook/utility with viewport clamping, `localStorage` persistence, and double-click reset
-- [ ] **P1.2**: Resizable docked `.PropertiesBar` (`NodeInspector`, `StageInspectorPanel`, `RunInspector`) + responsive `@container` `.ParameterItem` column sizing
-- [ ] **P1.3**: Resizable bottom `LogsPanel` drawer height (`stdout` / `stderr` / `Agent Turns`)
-- [ ] **P1.4**: Safe backdrop-click (`pointerdown`-guarded) + `Escape` dismissal with dirty-form guards across all modals
-- [ ] **P1.5**: Drag-resizable & 1-click Maximizable/Restorable modal frame (`ArtifactPreviewDialog` & `RunInputsForm` modal)
+- [x] **P1.1**: Shared pointer-sash resize hook/utility with viewport clamping, `localStorage` persistence, and double-click reset
+- [x] **P1.2**: Resizable docked `.PropertiesBar` (`NodeInspector`, `StageInspectorPanel`, `RunInspector`) + responsive `@container` `.ParameterItem` column sizing
+- [x] **P1.3**: Resizable bottom `LogsPanel` drawer height (`stdout` / `stderr` / `Agent Turns`)
+- [x] **P1.4**: Safe backdrop-click (`pointerdown`-guarded) + `Escape` dismissal with dirty-form guards across all modals
+- [x] **P1.5**: Drag-resizable & 1-click Maximizable/Restorable modal frame (`ArtifactPreviewDialog` & `RunInputsForm` modal)
 
 ### Phase 2 — Stepper/Stage Density, Boxed Outputs & Sidebar Preview Caps (`FEAT-UI-9`, `FEAT-UI-12` Part A)
 - [ ] **P2.1**: Frontier-only Stage auto-open in Run mode (`StageCard` + `StepperView`) with `manuallyToggled` preservation & collapsed output-count badge
@@ -62,14 +62,14 @@ Self-contained implementation plan for **PLynx** on branch `feat/ui-qol-improvem
 #### P1.1 & P1.2: Resizable `.PropertiesBar` + Responsive Field Grid (`FEAT-UI-8`)
 - **Problem**: `.PropertiesBar` (`ui/src/index.css` line 1322) is hardcoded to `width: 300px; min-width: 300px`, truncating snake_case port names (`38%` = `~105px`), while naive percentage columns (`grid-template-columns: 38% 1fr` on `.ParameterItem`, line 1447) waste horizontal space if widened.
 - **What to build**:
-  - [ ] Create a small zero-dependency hook/component (e.g. `ui/src/utils/useResizableSize.ts`) managing pointer-drag resizing (`setPointerCapture` / `pointermove` / `pointerup`), safe `localStorage` read/write (swallowing storage errors in private/sandboxed browsers), viewport clamping on window resize, and double-click reset.
-  - [ ] Apply shared width state (`localStorage` key `plynx:ui:propertiesWidth`, default `340`, min `280`, max `Math.min(720, Math.floor(window.innerWidth * 0.45))`) across all docked `.PropertiesBar` surfaces:
+  - [x] Create a small zero-dependency hook/component (e.g. `ui/src/utils/useResizableSize.ts`) managing pointer-drag resizing (`setPointerCapture` / `pointermove` / `pointerup`), safe `localStorage` read/write (swallowing storage errors in private/sandboxed browsers), viewport clamping on window resize, and double-click reset.
+  - [x] Apply shared width state (`localStorage` key `plynx:ui:propertiesWidth`, default `340`, min `280`, max `Math.min(720, Math.floor(window.innerWidth * 0.45))`) across all docked `.PropertiesBar` surfaces:
     1. `ui/src/graph/NodeInspector.tsx` (both `<aside className="PropertiesBar">` branches — skip sash & fixed pixel width when rendered inside `.stepper-workspace details .PropertiesBar`, or pass an `inline?: boolean` prop from `StepperView.tsx`).
     2. `ui/src/graph/StageInspectorPanel.tsx`.
     3. `ui/src/components/RunInspector.tsx` (Graph mode `<aside className="PropertiesBar" aria-label="Stage properties">`).
-  - [ ] Render a `4px`-wide left-edge drag sash (`role="separator"`, `aria-orientation="vertical"`, `aria-label="Resize properties pane"`, `data-testid="properties-resize-handle"`, `cursor: col-resize`) that highlights `var(--color-primary)` on `:hover` / active drag and resets width to `340px` on `onDoubleClick`.
-  - [ ] Enforce `min-width: 360px` on the center Graph/Stepper flex column (`WorkflowEditor.tsx` & `RunInspector.tsx`) so `.PropertiesBar` can never crush the main workspace.
-  - [ ] Update `ui/src/index.css`:
+  - [x] Render a `4px`-wide left-edge drag sash (`role="separator"`, `aria-orientation="vertical"`, `aria-label="Resize properties pane"`, `data-testid="properties-resize-handle"`, `cursor: col-resize`) that highlights `var(--color-primary)` on `:hover` / active drag and resets width to `340px` on `onDoubleClick`.
+  - [x] Enforce `min-width: 360px` on the center Graph/Stepper flex column (`WorkflowEditor.tsx` & `RunInspector.tsx`) so `.PropertiesBar` can never crush the main workspace.
+  - [x] Update `ui/src/index.css`:
     - Add `container: properties-bar / inline-size;` on `.PropertiesBar`.
     - Change `.ParameterItem` from `grid-template-columns: 38% 1fr` to `grid-template-columns: minmax(96px, 140px) minmax(0, 1fr)` so widening `.PropertiesBar` gives 100% of extra width to inputs/previews.
     - Add `@container properties-bar (width < 290px)` stacking `.ParameterItem` to `grid-template-columns: minmax(0, 1fr)`.
@@ -77,8 +77,8 @@ Self-contained implementation plan for **PLynx** on branch `feat/ui-qol-improvem
 #### P1.3: Resizable `LogsPanel` Drawer (`FEAT-UI-8`)
 - **Problem**: `ui/src/components/LogsPanel.tsx` (line 375) hardcodes log body height to `h-48` (`192px`).
 - **What to build**:
-  - [ ] Add a `4px`-tall top-edge drag sash on `LogsPanel` (`role="separator"`, `aria-orientation="horizontal"`, `aria-label="Resize logs panel"`, `data-testid="logs-resize-handle"`, `cursor: row-resize`, hidden when `collapsed === true`).
-  - [ ] Persist height under `localStorage` key `plynx:ui:logsHeight` (default `192`, min `96`, max `Math.floor(window.innerHeight * 0.6)`); double-clicking the sash resets height to `192px`. If dragging while `collapsed` is false, apply `style={{ height: `${logsHeight}px` }}` in place of hardcoded `h-48`.
+  - [x] Add a `4px`-tall top-edge drag sash on `LogsPanel` (`role="separator"`, `aria-orientation="horizontal"`, `aria-label="Resize logs panel"`, `data-testid="logs-resize-handle"`, `cursor: row-resize`, hidden when `collapsed === true`).
+  - [x] Persist height under `localStorage` key `plynx:ui:logsHeight` (default `192`, min `96`, max `Math.floor(window.innerHeight * 0.6)`); double-clicking the sash resets height to `192px`. If dragging while `collapsed` is false, apply `style={{ height: `${logsHeight}px` }}` in place of hardcoded `h-48`.
 
 #### P1.4: Safe Backdrop Dismissal, `Escape` & Dirty-Form Guards (`FEAT-UI-10`)
 - **Problem**:
@@ -86,18 +86,18 @@ Self-contained implementation plan for **PLynx** on branch `feat/ui-qol-improvem
   - `RunInputsForm.tsx` (`asModal={true}`) ignores both backdrop clicks and `Escape`.
   - `NewWorkflowModal.tsx` and `WorkflowEditorModals.tsx` (`modal-add-stage`) close unconditionally on backdrop click even when the user has typed unsaved form input, and naive `onClick` on backdrops can misfire when dragging text selections or resize handles out of a modal.
 - **What to build**:
-  - [ ] **Pointer-down origin guard**: Only treat a backdrop click as an outside dismissal when **both** `pointerdown` and `click` originated on the backdrop itself (never when dragging a text selection or resize handle from inside the dialog and releasing outside).
-  - [ ] **`ArtifactPreviewDialog.tsx`** (read-only): Dismiss via `onClose()` on `Escape` (existing `onCancel`) and on `pointerdown`-verified backdrop clicks outside `.PreviewDialogWindow` (`data-testid="artifact-preview-window"`).
-  - [ ] **`RunInputsForm.tsx` (`asModal={true}`)**: Determine `isDirty` from whether any `StageInputForm` draft field was modified (`onDirtyChange?: (dirty: boolean) => void` from `StageInputForm`) or `noCache === true`. Allow `Escape` and `pointerdown`-verified backdrop clicks to call `onClose()` **only when `!isDirty && !busy`**; explicit `Cancel` and `X` buttons always close.
-  - [ ] **`NewWorkflowModal.tsx`**: Compute `isDirty = Boolean(name.trim() || description.trim() || pathManuallyEdited)`. Block backdrop-click and `Escape` dismissal when `isDirty || isSubmitting` (keep explicit `Cancel` and `X` buttons active).
-  - [ ] **`WorkflowEditorModals.tsx`**:
+  - [x] **Pointer-down origin guard**: Only treat a backdrop click as an outside dismissal when **both** `pointerdown` and `click` originated on the backdrop itself (never when dragging a text selection or resize handle from inside the dialog and releasing outside).
+  - [x] **`ArtifactPreviewDialog.tsx`** (read-only): Dismiss via `onClose()` on `Escape` (existing `onCancel`) and on `pointerdown`-verified backdrop clicks outside `.PreviewDialogWindow` (`data-testid="artifact-preview-window"`).
+  - [x] **`RunInputsForm.tsx` (`asModal={true}`)**: Determine `isDirty` from whether any `StageInputForm` draft field was modified (`onDirtyChange?: (dirty: boolean) => void` from `StageInputForm`) or `noCache === true`. Allow `Escape` and `pointerdown`-verified backdrop clicks to call `onClose()` **only when `!isDirty && !busy`**; explicit `Cancel` and `X` buttons always close.
+  - [x] **`NewWorkflowModal.tsx`**: Compute `isDirty = Boolean(name.trim() || description.trim() || pathManuallyEdited)`. Block backdrop-click and `Escape` dismissal when `isDirty || isSubmitting` (keep explicit `Cancel` and `X` buttons active).
+  - [x] **`WorkflowEditorModals.tsx`**:
     - `unsaved-run-confirm-dialog` & `modal-delete-stage`: Add `Escape` key dismissal + `pointerdown`-guarded backdrop click.
     - `modal-add-stage`: Compute `isDirty = Boolean(newStageModalTitle.trim() || newStageModalRequireApproval)`; allow backdrop/`Escape` dismissal only when `!isDirty` (explicit `Cancel` always closes).
 
 #### P1.5: Resizable & Maximizable Modals (`FEAT-UI-11`)
 - **Problem**: `ArtifactPreviewDialog` (`max-width: 56rem; max-h-[90vh]`) and `RunInputsForm` (`asModal`, `max-w-2xl max-h-[90vh]`) have fixed max dimensions that cramp wide CSV tables, Markdown reports, PDFs, or multi-field launch forms.
 - **What to build**:
-  - [ ] Add a reusable modal frame behavior (shared component or hook, `localStorage` keys `plynx:ui:previewModalBounds` and `plynx:ui:runModalBounds`) to `ArtifactPreviewDialog` and `RunInputsForm` (`asModal`):
+  - [x] Add a reusable modal frame behavior (shared component or hook, `localStorage` keys `plynx:ui:previewModalBounds` and `plynx:ui:runModalBounds`) to `ArtifactPreviewDialog` and `RunInputsForm` (`asModal`):
     1. **Header Maximize / Restore button**: Next to the `X` close button, add `<button type="button" aria-label={maximized ? "Restore dialog size" : "Maximize dialog"} data-testid="btn-toggle-maximize-modal">` with `<FeatherIcon name={maximized ? "minimize-2" : "maximize-2"} size={14} />`. When maximized, size the window to `calc(100vw - 2rem)` by `calc(100vh - 2rem)`.
     2. **Edge/corner drag resize**: Add right, bottom, and bottom-right resize handles (`data-testid="modal-resize-handle-se"`, disabled while `maximized`), clamping width to `[420px, window.innerWidth - 32]` and height to `[280px, window.innerHeight - 32]`, keeping `.preview-content-box` / modal body `flex-1 min-h-0 overflow-auto` so internal scrolling never breaks.
 

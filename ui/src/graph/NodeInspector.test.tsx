@@ -10,6 +10,7 @@ vi.mock("../api/client", () => ({
 
 afterEach(() => {
   cleanup();
+  window.localStorage.clear();
   vi.clearAllMocks();
 });
 
@@ -796,5 +797,76 @@ describe("NodeInspector component (Task 6.11)", () => {
     ).toBeInTheDocument();
 
     fetchSpy.mockRestore();
+  });
+
+  it("resizes docked PropertiesBar, persists width in localStorage, resets on double-click, and disables sash when inline (FEAT-UI-8)", () => {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      writable: true,
+      value: 1400,
+    });
+
+    const { rerender, unmount } = render(
+      <NodeInspector nodeId="rich" workflow={WORKFLOW} opsMap={OPS_MAP} />,
+    );
+
+    const inspector = screen.getByTestId("node-inspector");
+    const handle = screen.getByTestId("properties-resize-handle");
+    expect(handle).toHaveAttribute("role", "separator");
+    expect(handle).toHaveAttribute("aria-orientation", "vertical");
+    expect(handle).toHaveAttribute("aria-label", "Resize properties pane");
+    expect(inspector.style.width).toBe("340px");
+
+    // Drag left by 80px -> width increases from 340 to 420
+    fireEvent.pointerDown(handle, { button: 0, clientX: 1000 });
+    fireEvent.pointerMove(window, { clientX: 920 });
+    fireEvent.pointerUp(window);
+
+    expect(inspector.style.width).toBe("420px");
+    expect(window.localStorage.getItem("plynx:ui:propertiesWidth")).toBe("420");
+
+    // Clamp max width: Math.min(720, Math.floor(1400 * 0.45)) = 630
+    fireEvent.pointerDown(handle, { button: 0, clientX: 920 });
+    fireEvent.pointerMove(window, { clientX: 100 });
+    fireEvent.pointerUp(window);
+    expect(inspector.style.width).toBe("630px");
+
+    // Clamp min width: 280
+    fireEvent.pointerDown(handle, { button: 0, clientX: 500 });
+    fireEvent.pointerMove(window, { clientX: 1200 });
+    fireEvent.pointerUp(window);
+    expect(inspector.style.width).toBe("280px");
+
+    // Remounting StageInspectorPanel reads persisted width from localStorage
+    unmount();
+    window.localStorage.setItem("plynx:ui:propertiesWidth", "410");
+    const { rerender: rerender2 } = render(
+      <NodeInspector
+        nodeId={undefined}
+        selectedStageId="s1"
+        workflow={WORKFLOW}
+        opsMap={OPS_MAP}
+      />,
+    );
+    const stageInspector = screen.getByTestId("stage-inspector");
+    expect(stageInspector.style.width).toBe("410px");
+
+    // Double-click sash resets to 340px
+    fireEvent.doubleClick(screen.getByTestId("properties-resize-handle"));
+    expect(stageInspector.style.width).toBe("340px");
+    expect(window.localStorage.getItem("plynx:ui:propertiesWidth")).toBe("340");
+
+    // Inline mode (narrow Stepper fallback) omits sash and fixed pixel width
+    rerender2(
+      <NodeInspector
+        inline={true}
+        nodeId="rich"
+        workflow={WORKFLOW}
+        opsMap={OPS_MAP}
+      />,
+    );
+    expect(screen.queryByTestId("properties-resize-handle")).toBeNull();
+    expect(screen.getByTestId("node-inspector").style.width).toBe("");
+    void rerender;
   });
 });

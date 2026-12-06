@@ -7,6 +7,13 @@ import {
 import type { AgentTurnModel } from "../api/types.gen";
 import { MarkdownPreviewer } from "../previewers/MarkdownPreviewer";
 import { parseAnsi, stripAnsi } from "../utils/ansi";
+import {
+  DEFAULT_LOGS_HEIGHT,
+  getMaxLogsHeight,
+  LOGS_HEIGHT_STORAGE_KEY,
+  MIN_LOGS_HEIGHT,
+  useResizableSize,
+} from "../utils/resizable";
 import { ControlButton } from "./ControlPanel";
 import { FeatherIcon } from "./FeatherIcon";
 
@@ -62,6 +69,21 @@ export function LogsPanel({ runId, nodeId, onClose, initialTab = "all" }: LogsPa
   const [filterQuery, setFilterQuery] = useState<string>("");
   const [copied, setCopied] = useState<boolean>(false);
   const logContainerRef = useRef<HTMLDivElement>(null);
+  const {
+    size: logsHeight,
+    maxSize: maxLogsHeight,
+    isDragging,
+    onPointerDown,
+    resetSize,
+  } = useResizableSize({
+    storageKey: LOGS_HEIGHT_STORAGE_KEY,
+    defaultSize: DEFAULT_LOGS_HEIGHT,
+    minSize: MIN_LOGS_HEIGHT,
+    getMaxSize: getMaxLogsHeight,
+    axis: "vertical",
+    invert: true,
+    disabled: collapsed,
+  });
 
   const refreshAgentTurns = useCallback(
     async (isActiveCheck: () => boolean) => {
@@ -220,6 +242,20 @@ export function LogsPanel({ runId, nodeId, onClose, initialTab = "all" }: LogsPa
 
   return (
     <div data-testid="logs-panel" className="logs-drawer">
+      {!collapsed && (
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize logs panel"
+          aria-valuenow={logsHeight}
+          aria-valuemin={MIN_LOGS_HEIGHT}
+          aria-valuemax={maxLogsHeight}
+          data-testid="logs-resize-handle"
+          className={`pane-resize-handle-horizontal ${isDragging ? "is-dragging" : ""}`.trim()}
+          onPointerDown={onPointerDown}
+          onDoubleClick={resetSize}
+        />
+      )}
       {/* Drawer Header */}
       <div className="logs-drawer-header">
         <div className="flex flex-wrap items-center gap-2">
@@ -372,8 +408,10 @@ export function LogsPanel({ runId, nodeId, onClose, initialTab = "all" }: LogsPa
       {!collapsed && (
         <div
           ref={logContainerRef}
-          className="h-48 overflow-y-auto p-2.5 font-mono text-xs leading-relaxed"
+          data-testid="logs-body"
+          className="overflow-y-auto p-2.5 font-mono text-xs leading-relaxed"
           style={{
+            height: `${logsHeight}px`,
             backgroundColor: "var(--bg-app)",
             color: "var(--text-primary)",
           }}

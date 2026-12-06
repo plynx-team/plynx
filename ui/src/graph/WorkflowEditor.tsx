@@ -1494,7 +1494,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
           {/* Center Workspace */}
           <div
             data-testid="workspace-center"
-            className={`workspace-center flex flex-1 min-w-0 flex-col overflow-hidden relative ${
+            className={`workspace-center flex flex-1 min-w-[360px] flex-col overflow-hidden relative ${
               isInspectingRun ? "is-inspecting-run" : ""
             }`}
           >
