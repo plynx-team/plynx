@@ -575,6 +575,7 @@ textarea:read-only {
   background-color: #1e1e1e;
   border: 1px solid #404040;
   border-radius: 3px;
+  pointer-events: none;
 }
 
 .react-flow__minimap-mask {

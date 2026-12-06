@@ -47,9 +47,9 @@ Self-contained implementation plan for **PLynx** on branch `feat/ui-qol-improvem
 - [x] **P4.2**: Concise port naming, stage curation (`1–4` inputs, `1–2` outputs, `<= 28`-char labels), and single-output `RepeatText` update in `docs/AGENT_GUIDE.md`
 
 ### Phase 5 — Docs Sync, Test Suites & Full Packaging Gate
-- [ ] **P5.1**: Update `docs/UI_STYLE.md`, `docs/PROTOCOL.md`, and `CHANGELOG.md` (`## [Unreleased]`)
-- [ ] **P5.2**: Add/update Vitest unit tests, pytest validator/doc tests, and Playwright E2E assertions (`ui/e2e/smoke.spec.ts`)
-- [ ] **P5.3**: Pass full Python + UI + Wheel verification suite cleanly
+- [x] **P5.1**: Update `docs/UI_STYLE.md`, `docs/PROTOCOL.md`, and `CHANGELOG.md` (`## [Unreleased]`)
+- [x] **P5.2**: Add/update Vitest unit tests, pytest validator/doc tests, and Playwright E2E assertions (`ui/e2e/smoke.spec.ts`)
+- [x] **P5.3**: Pass full Python + UI + Wheel verification suite cleanly
 
 ---
 
@@ -238,23 +238,23 @@ Self-contained implementation plan for **PLynx** on branch `feat/ui-qol-improvem
 ### Phase 5 — Docs Sync, Test Suites & Full Packaging Gate
 
 #### P5.1: Documentation Updates
-- [ ] Update `docs/UI_STYLE.md` (sections 4, 5, 6, 7): resizable `.PropertiesBar` (`340px` default, `localStorage`, `@container` columns) and `LogsPanel`, frontier-only stage auto-open + `manuallyToggled`, `.stage-field` `22rem` stack + muted labels + recessed multi-line output boxes + compact `22px` actions, Graph `WorkflowNode` collapsed optional defaults, 1-click `★` stage port pinning in `NodeInspector` / `StageInspectorPanel`, bounded inline sidebar previews (`FEAT-UI-9`), and modal backdrop/`Escape` guards + resize/maximize (`FEAT-UI-10`..`11`).
-- [ ] Update `docs/PROTOCOL.md` (validation warnings table/section for stage field hygiene lint) and `CHANGELOG.md` (`## [Unreleased]`).
+- [x] Update `docs/UI_STYLE.md` (sections 4, 5, 6, 7): resizable `.PropertiesBar` (`340px` default, `localStorage`, `@container` columns) and `LogsPanel`, frontier-only stage auto-open + `manuallyToggled`, `.stage-field` `22rem` stack + muted labels + recessed multi-line output boxes + compact `22px` actions, Graph `WorkflowNode` collapsed optional defaults, 1-click `★` stage port pinning in `NodeInspector` / `StageInspectorPanel`, bounded inline sidebar previews (`FEAT-UI-9`), and modal backdrop/`Escape` guards + resize/maximize (`FEAT-UI-10`..`11`).
+- [x] Update `docs/PROTOCOL.md` (validation warnings table/section for stage field hygiene lint) and `CHANGELOG.md` (`## [Unreleased]`).
 
 #### P5.2: Automated Test Coverage
-- [ ] **Vitest (`ui/src/**/*.test.tsx`)**:
+- [x] **Vitest (`ui/src/**/*.test.tsx`)**:
   - `LogsPanel.test.tsx` & `NodeInspector.test.tsx`: drag-resizing + double-click reset + `localStorage` persistence (`FEAT-UI-8`), bounded `InlineOutputPreview` truncation + `"Preview full output"` trigger (`FEAT-UI-9`), 2-tier primary vs. optional-default port grouping, and `★` stage input/output pinning (`FEAT-UI-12`).
   - `ArtifactPreviewDialog.test.tsx` & `RunInputsForm.test.tsx` & `WorkflowEditor.test.tsx`: `pointerdown`-verified backdrop dismissal, `Escape` dismissal, dirty-form dismissal blocking (`FEAT-UI-10`), and modal Maximize/Restore + resize clamping (`FEAT-UI-11`).
   - `StepperView.test.tsx`: frontier-only stage auto-open (Stage 1 collapses when Stage 2 runs/waits; `manuallyToggled` Stage 1 stays open; Draft mode keeps stages open; collapsed output count badge; boxed vs. inline scalar rendering; collapsible `Optional inputs (N)`). *Note: update `StepperView.test.tsx` line 591+ if needed while preserving `Preview ${label}` / `Download ${label}` role queries.*
   - `mutations.test.ts` & `GraphView.test.tsx`: `toggleStagePortInWorkflow` (unfixing `node.inputs[port]` on star, blocking wired inputs, cleaning up `$node.port` on node delete / stage move / wire bind) and `WorkflowNode` `+ N defaults` toggle.
-- [ ] **Pytest (`tests/`)**:
+- [x] **Pytest (`tests/`)**:
   - `tests/test_stage_declarations.py`: test `> 6` stage inputs warning, `> 3` stage outputs warning, `> 40`-char / multiline stage label warning, and `0` warnings across all `examples/workflows/*.yaml`.
   - `tests/test_docs_snippets.py`: verify full & sectioned `plynx agent-guide` and all doc snippets pass.
-- [ ] **Playwright E2E (`ui/e2e/smoke.spec.ts`)**:
+- [x] **Playwright E2E (`ui/e2e/smoke.spec.ts`)**:
   - Update lines 334–338 where `first` completed stage now auto-collapses when `last` stage enters `WAITING`: assert `first` is collapsed by default (`not.toHaveAttribute("open")`) with `1 output` summary, click `first`'s `<summary>` to expand it, verify `Preview Message file` / `Download Message file` and focus return still pass, and add an assertion for modal backdrop/maximize or `.PropertiesBar` resize handle visibility.
 
 #### P5.3: Final Verification Gate (Must Pass 100% Before PR)
-- [ ] Run from `/home/khaxis/workspace/plynx`:
+- [x] Run from `/home/khaxis/workspace/plynx`:
   ```bash
   uv run ruff check
   uv run ruff format --check

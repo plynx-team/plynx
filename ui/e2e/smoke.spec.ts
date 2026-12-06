@@ -114,15 +114,23 @@ test.describe("PLynx UI Smoke Test", () => {
     await expect(checkpointCard).not.toBeVisible({ timeout: 10000 });
     await expect(page.getByTestId("run-status-badge")).toHaveText("SUCCESS", { timeout: 10000 });
 
+    // Frontier stage ('print') is open while earlier completed stage ('ask') auto-collapses with output count
+    await expect(page.getByTestId("stage-card-print")).toHaveAttribute("open");
+    await expect(askStage).not.toHaveAttribute("open");
+    await expect(askStage.getByText("1 output", { exact: true })).toBeVisible();
+    await askStage.locator("> summary").click();
+    await expect(askStage).toHaveAttribute("open");
     await expect(askStage.getByRole("link", { name: "Download pick.choice" })).toBeVisible();
 
     // Operation selection opens Inputs and the bottom log pane.
     await askStage.getByText("Technical details", { exact: true }).click();
     await pickNode.click();
     const inspector = page.getByTestId("node-inspector");
+    await expect(inspector.getByTestId("properties-resize-handle")).toBeVisible();
     await expect(inspector.getByRole("button", { name: "Inputs", exact: true })).toHaveAttribute("aria-pressed", "true");
     const logs = page.getByTestId("logs-panel");
     await expect(logs).toBeVisible();
+    await expect(logs.getByTestId("logs-resize-handle")).toBeVisible();
     await expect(inspector.getByTestId("logs-panel")).toHaveCount(0);
     await expect(logs.getByRole("tab", { name: "stdout" })).toHaveAttribute("aria-selected", "true");
     await expect(logs.getByText("--- attempt 2 ---", { exact: true })).toBeVisible();
@@ -183,6 +191,10 @@ test.describe("PLynx UI Smoke Test", () => {
     const gate = page.getByTestId("stage-approval-card-finish");
     await expect(gate.getByLabel(/Ending/)).toHaveValue(" ");
     const compose = page.getByTestId("stage-card-compose");
+    await expect(compose).not.toHaveAttribute("open");
+    await expect(compose.getByText("1 output", { exact: true })).toBeVisible();
+    await compose.locator("> summary").click();
+    await expect(compose).toHaveAttribute("open");
     const submitted = compose.getByRole("region", { name: "Inputs" });
     await expect(submitted.getByText("Hello", { exact: true })).toBeVisible();
     await expect(submitted.locator("dd").first()).toHaveText("1 space · default");
@@ -278,8 +290,16 @@ test.describe("PLynx UI Smoke Test", () => {
     await expect(validator).toHaveCSS("animation-name", "none");
     await expect(validator).toHaveCSS("outline-style", "solid");
     await stage.getByRole("button", { name: /^render / }).press("Enter");
-    await expect(page.getByTestId("node-inspector")).toBeVisible();
+    const inspector = page.getByTestId("node-inspector");
+    await expect(inspector).toBeVisible();
     await expect(stage.getByTestId("node-inspector")).toHaveCount(0);
+    const resizeHandle = inspector.getByTestId("properties-resize-handle");
+    await expect(resizeHandle).toBeVisible();
+    const handleBox = (await resizeHandle.boundingBox())!;
+    await page.mouse.move(handleBox.x + handleBox.width / 2, handleBox.y + 80);
+    await page.mouse.down();
+    await page.mouse.move(handleBox.x - 90, handleBox.y + 80, { steps: 6 });
+    await page.mouse.up();
     await expect.poll(async () => (await thumbnail.boundingBox())!.x).toBe((await outputLabel.boundingBox())!.x);
     expect((await thumbnail.boundingBox())!.y).toBeGreaterThan((await outputLabel.boundingBox())!.y);
     expect(await stage.evaluate(el => el.scrollWidth)).toBe(await stage.evaluate(el => el.clientWidth));
@@ -331,17 +351,28 @@ nodes:
       });
       await expect(gate.getByRole("button", { name: "Start stage" })).toBeDisabled();
 
-      await expect(first).toHaveAttribute("open");
+      await expect(first).not.toHaveAttribute("open");
+      await expect(first.getByText("1 output", { exact: true })).toBeVisible();
       await expect(last).toHaveAttribute("open");
       await expect(first.getByText("COMPLETED", { exact: true })).toBeVisible();
+      await first.locator("> summary").click();
+      await expect(first).toHaveAttribute("open");
       await expect(first.getByRole("region", { name: "Inputs" }).getByText("!", { exact: true })).toBeVisible();
       const messageFile = first.getByRole("listitem").filter({
         has: page.getByRole("button", { name: "Preview Message file" }),
       });
-      await expect(messageFile.getByText(`Hello ${name}!`, { exact: true })).toBeVisible();
+      await expect(messageFile.getByTestId("stage-output-box-save.file")).toContainText(`Hello ${name}!`);
       await first.getByRole("button", { name: "Preview Message file" }).press("Enter");
-      await expect(page.getByTestId("artifact-preview-dialog")).toContainText(`Hello ${name}!`);
-      await page.getByRole("button", { name: "Close dialog" }).click();
+      const previewDialog = page.getByTestId("artifact-preview-dialog");
+      await expect(previewDialog).toContainText(`Hello ${name}!`);
+      const maximizeBtn = previewDialog.getByTestId("btn-toggle-maximize-modal");
+      await expect(maximizeBtn).toHaveAttribute("aria-label", "Maximize dialog");
+      await maximizeBtn.click();
+      await expect(maximizeBtn).toHaveAttribute("aria-label", "Restore dialog size");
+      await maximizeBtn.click();
+      await expect(maximizeBtn).toHaveAttribute("aria-label", "Maximize dialog");
+      await previewDialog.click({ position: { x: 4, y: 4 } });
+      await expect(previewDialog).not.toBeVisible();
       await expect(first.getByRole("button", { name: "Preview Message file" })).toBeFocused();
       const download = page.waitForEvent("download");
       await first.getByRole("link", { name: "Download Message file" }).click();
@@ -350,10 +381,12 @@ nodes:
       await first.getByText("Technical details", { exact: true }).click();
       await first.getByRole("button", { name: /^save / }).click();
       const inspector = page.getByTestId("node-inspector");
+      await expect(inspector.getByTestId("properties-resize-handle")).toBeVisible();
       await expect(inspector.getByTestId("inspector-port-text")).toContainText(`Hello ${name}!`);
       await expect(inspector.getByTestId("inspector-port-text")).toContainText("$join.text");
       await page.setViewportSize({ width: 700, height: 800 });
       await expect(first.getByTestId("node-inspector")).toBeVisible();
+      await expect(first.getByTestId("properties-resize-handle")).toHaveCount(0);
       await expect(gate.getByLabel(/Ending/)).toHaveValue(" draft ending");
       await inspector.getByRole("button", { name: "Close operation inspector" }).click();
       await page.setViewportSize({ width: 1280, height: 720 });
@@ -629,8 +662,14 @@ nodes:
     await expect(concatBtn).toBeVisible();
     await concatBtn.click();
 
-    // New node appears on the canvas
+    // New node appears on the canvas with untouched optional defaults collapsed
     await expect(page.getByTestId("graph-node-concat")).toBeVisible();
+    const toggleDefaults = page.getByTestId("node-toggle-defaults-concat");
+    await expect(toggleDefaults).toHaveText("+ 1 default");
+    await expect(page.getByTestId("node-input-concat-b")).toHaveCount(0);
+    await toggleDefaults.click();
+    await expect(toggleDefaults).toHaveText("Hide defaults");
+    await expect(page.getByTestId("node-input-concat-b")).toBeVisible();
 
     // Duplicate the newly added node
     await page.getByTestId("btn-duplicate-node").click();
@@ -811,9 +850,19 @@ nodes:
       await expect(page.getByTestId("dirty-indicator")).not.toBeVisible();
       await page.getByTestId("graph-node-pick").click();
       await expect(page.getByTestId("inspector-input-question")).toHaveValue("foo or woo saved?");
+      await expect(page.getByTestId("inspector-star-input-allow_freeform")).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByTestId("inspector-stage-input-label-allow_freeform")).toHaveValue("Allow custom answer");
+      await expect(page.getByTestId("inspector-input-allow_freeform")).toHaveCount(0);
 
-      // A fixed value would make the declared input non-editable, so saving must fail.
-      await page.getByTestId("inspector-input-allow_freeform").check();
+      // A conflicting fixed value in hand-edited YAML must still surface validation errors on save, Stepper, and Run.
+      const invalidYaml = fs
+        .readFileSync(wfFile, "utf-8")
+        .replace(/question: .+/, "$&\n      allow_freeform: true");
+      expect(invalidYaml).toContain("allow_freeform: true");
+      fs.writeFileSync(wfFile, invalidYaml, "utf-8");
+      await page.reload();
+      await page.getByTestId("stage-group-print").click({ position: { x: 16, y: 12 } });
+      await page.getByTestId("inspector-stage-title").fill("2. Print updated");
       await page.getByTestId("btn-save-workflow").click();
       const declarationError = "Stage 'ask' inputs '$pick.allow_freeform': input is already fixed in YAML";
       await expect(page.getByTestId("save-error-banner")).toContainText(declarationError);
