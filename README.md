@@ -27,6 +27,8 @@ uv tool install plynx
 pip install plynx
 ```
 
+See the [release notes and upgrade instructions](CHANGELOG.md) when updating an existing installation.
+
 ## Quickstart
 
 Initialize a workspace in any directory:
