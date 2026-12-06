@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
-## [Unreleased]
+## [2.2.0] - 2026-12-06
 
 ### Added
 - **2-skill split (`plynx-create-workflow` & `plynx-run-workflow`) and Claude Code mirroring**: `plynx init` now installs and refreshes both bundled thin shims in `.agents/skills/` (leaving custom user skills untouched) and mirrors them to `.claude/skills/` when `.claude/` or `CLAUDE.md` is present.

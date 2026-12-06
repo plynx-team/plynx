@@ -1,4 +1,4 @@
-# Protocol (PLynx v2.1.0)
+# Protocol (PLynx v2.2.0)
 
 Exact formats. Code must match this file. Change this file first, then the code, in the same commit. Schema version of every JSON manifest: `"schema": 1`.
 
@@ -516,7 +516,7 @@ JSON over loopback, with no auth. Routes are mounted at `/api/v1` and root `/`.
 
 | Method and path | Purpose |
 |---|---|
-| `GET /health` | `{ "status": "ok", "version": "2.1.0" }` |
+| `GET /health` | `{ "status": "ok", "version": "2.2.0" }` |
 | `GET /ops` | list of registered operations (`OpEntry`) |
 | `GET /workflows` | list of workflow paths with name and stage count (`WorkflowListItem`) |
 | `GET /workflows/{path}` | `{ workflow, layout }` (`WorkflowDocument`) |
