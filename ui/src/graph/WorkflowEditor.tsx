@@ -21,7 +21,7 @@ import type {
   OutputPortSpec,
   RunState,
   RunSummary,
-  StageValidatorSpec,
+  Stage,
   Viewport,
   Workflow,
   WorkflowLayout,
@@ -57,6 +57,9 @@ import {
   ensureLayout,
   prepareWorkflowForSave,
   reorderStagesInWorkflow,
+  toggleStagePortInWorkflow,
+  updateNodeInWorkflow,
+  updateStageFieldLabelInWorkflow,
   updateStageInWorkflow,
 } from "./mutations";
 import {
@@ -460,17 +463,11 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
   const handleUpdateStage = useCallback(
     (
       stageId: string,
-      updates: {
-        title?: string;
-        require_approval?: boolean;
-        validator?: StageValidatorSpec | null;
-      },
+      updates: Stage,
     ) => {
-      if (!workflow) return;
-      const nextWf = updateStageInWorkflow(workflow, stageId, updates);
-      commitStateChange(nextWf, undefined, { coalesce: true });
+      commitStateChange(wf => updateStageInWorkflow(wf, stageId, updates), undefined, { coalesce: true });
     },
-    [workflow, commitStateChange],
+    [commitStateChange],
   );
 
   const handleDeleteStageRequest = useCallback(
@@ -779,19 +776,19 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     ) => {
       const currentWf = workflowRef.current;
       if (!currentWf?.nodes?.[nodeId]) return;
-      const nextWf: Workflow = {
-        ...currentWf,
-        nodes: {
-          ...currentWf.nodes,
-          [nodeId]: updater(currentWf.nodes[nodeId]),
-        },
-      };
+      const nextWf = updateNodeInWorkflow(currentWf, nodeId, updater(currentWf.nodes[nodeId]));
       commitStateChange(nextWf, undefined, {
         coalesce: options?.coalesce ?? true,
       });
     },
     [commitStateChange],
   );
+
+  const handleToggleStagePort = (nodeId: string, port: string, direction: "input" | "output", label?: string) =>
+    commitStateChange(wf => toggleStagePortInWorkflow(wf, nodeId, port, direction, label));
+
+  const handleUpdateStageFieldLabel = (stageId: string, direction: "input" | "output", ref: string, label: string) =>
+    commitStateChange(wf => updateStageFieldLabelInWorkflow(wf, stageId, direction, ref, label), undefined, { coalesce: true });
 
   const handleInlineLiteralChange = useCallback(
     (nodeId: string, portName: string, nextVal: unknown) => {
@@ -1665,7 +1662,8 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
                     workflowPath={workflowPath}
                     workflowDoc={{ workflow, layout }}
                     editControls={{ onUpdateNodeSpec: handleUpdateNodeSpec, onBindReference: handleBindReference,
-                      onUnbindInput: handleUnbindInput, onAddStage: handleAddStage }}
+                      onUnbindInput: handleUnbindInput, onAddStage: handleAddStage,
+                      onToggleStagePort: handleToggleStagePort, onUpdateStageFieldLabel: handleUpdateStageFieldLabel }}
                     selectedNodeId={selectedNodeId}
                     onSelectNode={handleSelectNode}
                     opsMap={opsMap}
@@ -1683,6 +1681,8 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
               onSelectStage={handleSelectStage}
               workflow={workflow}
               opsMap={opsMap}
+              onToggleStagePort={handleToggleStagePort}
+              onUpdateStageFieldLabel={handleUpdateStageFieldLabel}
               onUpdateNodeSpec={handleUpdateNodeSpec}
               onBindReference={handleBindReference}
               onUnbindInput={handleUnbindInput}

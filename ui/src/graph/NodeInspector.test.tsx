@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { toggleStagePortInWorkflow, updateStageFieldLabelInWorkflow } from "./mutations";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -969,4 +971,60 @@ describe("NodeInspector component (Task 6.11)", () => {
 
     fetchSpy.mockRestore();
   });
+});
+
+it("promotes pinned defaults, edits labels in both inspectors and unpins from the stage", () => {
+  function Editor({ stage = false, readOnly = false }) {
+    const [wf, setWf] = useState<Workflow>({
+      ...WORKFLOW, nodes: { ...WORKFLOW.nodes, rich: {
+        ...WORKFLOW.nodes!.rich, inputs: { text: "$producer.text", count: 0 },
+      } },
+    });
+    return <NodeInspector workflow={wf} opsMap={OPS_MAP} nodeId={stage ? undefined : "rich"}
+      selectedStageId={stage ? "s2" : undefined} readOnly={readOnly} runState={readOnly ? RUN_STATE : undefined}
+      onToggleStagePort={(...args) => setWf(old => toggleStagePortInWorkflow(old, ...args))}
+      onUpdateStageFieldLabel={(...args) => setWf(old => updateStageFieldLabelInWorkflow(old, ...args))} />;
+  }
+  const { rerender } = render(<Editor />);
+  const rowOrder = () => screen.getAllByTestId(/^inspector-port-(text|mode|count|enabled|config)$/)
+    .map(el => el.getAttribute("data-testid")?.replace("inspector-port-", ""));
+  expect(rowOrder()).toEqual(["text", "count", "mode", "enabled", "config"]);
+  expect(screen.getByText("Optional defaults (3)")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Expose text in stage inputs" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Expose mode in stage inputs" }));
+  expect(rowOrder()).toEqual(["text", "mode", "count", "enabled", "config"]);
+  expect(screen.getByText("Optional defaults (2)")).toBeInTheDocument();
+  expect(screen.getByText("Stage input")).toBeInTheDocument();
+  expect(screen.getByTestId("inspector-star-input-mode")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByTestId("inspector-input-mode")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByTestId("inspector-stage-input-label-mode"), { target: { value: "Review mode" } });
+  fireEvent.click(screen.getByRole("button", { name: "Feature summary in stage outputs" }));
+  expect(screen.getByTestId("inspector-star-output-summary")).toHaveAttribute("aria-pressed", "true");
+  rerender(<Editor stage />);
+  expect(screen.getByLabelText("Stage input label for $rich.mode")).toHaveValue("Review mode");
+  fireEvent.change(screen.getByLabelText("Stage output label for $rich.summary"), { target: { value: " Report title " } });
+  fireEvent.click(screen.getByRole("button", { name: "Remove $rich.mode from stage inputs" }));
+  rerender(<Editor />);
+  expect(screen.getByTestId("inspector-stage-output-label-summary")).toHaveValue("Report title");
+  expect(screen.getByTestId("inspector-star-input-mode")).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(screen.getByRole("button", { name: "Remove summary from stage outputs" }));
+  rerender(<Editor stage />);
+  expect(screen.getByText(/Star ports on an operation/)).toBeInTheDocument();
+  rerender(<Editor readOnly />);
+  expect(screen.queryByText(/Optional defaults/)).not.toBeInTheDocument();
+  expect(screen.queryByTestId(/^inspector-star-/)).not.toBeInTheDocument();
+});
+
+it("removes a stale stage field from the selected stage without pinning it in the node's current stage", () => {
+  const onToggle = vi.fn();
+  const onUpdate = vi.fn();
+  const workflow = {
+    ...WORKFLOW,
+    stages: { ...WORKFLOW.stages, s1: { outputs: [{ ref: "$rich.summary" }, { ref: "$producer.text" }] } },
+  };
+  render(<NodeInspector nodeId={undefined} selectedStageId="s1" workflow={workflow} opsMap={OPS_MAP}
+    onUpdateStage={onUpdate} onToggleStagePort={onToggle} />);
+  fireEvent.click(screen.getByRole("button", { name: "Remove $rich.summary from stage outputs" }));
+  expect(onToggle).not.toHaveBeenCalled();
+  expect(onUpdate).toHaveBeenCalledWith("s1", { outputs: [{ ref: "$producer.text" }] });
 });

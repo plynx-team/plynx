@@ -13,7 +13,7 @@ import type {
   WorkflowLayout,
 } from "../api/types.gen";
 import { getPortIconColor } from "../components/FeatherIcon";
-import { includeRecordedPorts } from "./recordedPorts";
+import { includeRecordedPorts, recordedInputSource } from "./recordedPorts";
 import type { WorkflowRunDiff } from "./runDiff";
 import {
   extractNodeRef,
@@ -727,11 +727,16 @@ export function buildGraphElements(
           ports.inputs.push(field);
         }
       }
+      const defaultRunInputs = records?.filter(record => {
+        if (record.direction !== "input" || record.status === "unavailable" || !runState) return false;
+        const agentConfig = Boolean(opEntry?.agent_role) && ["provider", "model"].includes(record.port);
+        return recordedInputSource(runState, record, spec.inputs?.[record.port], agentConfig) === "default";
+      }).map(record => record.port);
       const stageInputs = Object.fromEntries(ports.inputs.flatMap(port => {
         const ref = `$${nodeId}.${port.name}`;
         const declared = stageSpec?.inputs?.find(field => field.ref === ref);
         const reviewed = reviewedFields.find(field => field.ref === ref);
-        return declared || reviewed || !runState && port.required && spec.inputs?.[port.name] === undefined
+        return declared || reviewed
           ? [[port.name, declared?.label ?? reviewed?.label ?? port.name]]
           : [];
       }));
@@ -764,6 +769,7 @@ export function buildGraphElements(
           inputs: ports.inputs,
           outputs: ports.outputs,
           stageInputs,
+          defaultRunInputs,
           stageOutputs,
           isSelected: selectedNodeId === nodeId,
           readOnly: readOnly || isSnapshotOnly,

@@ -1746,3 +1746,12 @@ textarea:read-only {
   box-sizing: border-box;
 }
 }
+
+.stage-pin {
+  flex: none;
+  padding: 2px;
+  color: var(--text-tertiary);
+}
+
+.stage-pin[aria-pressed="true"] { color: var(--color-warning); }
+.stage-pin:disabled { opacity: 0.45; }

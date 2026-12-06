@@ -38,9 +38,9 @@ Self-contained implementation plan for **PLynx** on branch `feat/ui-qol-improvem
 - [x] **P2.5**: Bounded inline output preview cutoff (`400` chars / `8` lines, HTTP `Range` fetch) + `"Preview full output"` action in `NodeInspector` (`FEAT-UI-9`)
 
 ### Phase 3 — Graph Default Collapsing, 2-Tier Inspector & 1-Click `★` Stage Pinning (`FEAT-UI-12` Part B)
-- [ ] **P3.1**: Safe `stages.<id>.inputs` / `outputs` mutation helpers & automatic stale-ref cleanup in `ui/src/graph/mutations.ts`
-- [ ] **P3.2**: 2-tier port ordering (Primary vs. muted Optional Defaults) + 1-click `★` "Expose in Stage" toggle in `NodeInspector` & exposed-fields list in `StageInspectorPanel`
-- [ ] **P3.3**: Collapse untouched optional-default widgets on Graph `WorkflowNode` cards behind a `+ N defaults` toggle
+- [x] **P3.1**: Safe `stages.<id>.inputs` / `outputs` mutation helpers & automatic stale-ref cleanup in `ui/src/graph/mutations.ts`
+- [x] **P3.2**: 2-tier port ordering (Primary vs. muted Optional Defaults) + 1-click `★` "Expose in Stage" toggle in `NodeInspector` & exposed-fields list in `StageInspectorPanel`
+- [x] **P3.3**: Collapse untouched optional-default widgets on Graph `WorkflowNode` cards behind a `+ N defaults` toggle
 
 ### Phase 4 — Agent Stage-Curation Guidance & `plynx validate` Lint (`FEAT-AGT-7`)
 - [ ] **P4.1**: Non-blocking `plynx validate` stage field hygiene warnings (`> 6` stage inputs, `> 3` stage outputs, `> 40`-char / multiline labels)
@@ -168,7 +168,7 @@ Self-contained implementation plan for **PLynx** on branch `feat/ui-qol-improvem
 #### P3.1: Safe Stage Field Mutations & Stale-Ref Hygiene (`ui/src/graph/mutations.ts`)
 - **Problem**: `validator.py` (lines 156–177) raises validation errors if a `stages.<id>.inputs` entry points to a deleted node, a node in another stage, or a port present in `node.inputs` (`"input is already wired/fixed in YAML"`). Currently `mutations.ts` does not manage `stages.<id>.inputs` / `outputs`.
 - **What to build**:
-  - [ ] Add `toggleStagePortInWorkflow(workflow: Workflow, nodeId: string, portName: string, direction: "input" | "output", defaultLabel?: string): Workflow` in `ui/src/graph/mutations.ts`:
+  - [x] Add `toggleStagePortInWorkflow(workflow: Workflow, nodeId: string, portName: string, direction: "input" | "output", defaultLabel?: string): Workflow` in `ui/src/graph/mutations.ts`:
     - Resolve `node = workflow.nodes?.[nodeId]` and `stageId = node.stage || DEFAULT_STAGE_ID`; return `workflow` unchanged if missing.
     - Ref string is `ref = `$${nodeId}.${portName}`` (note: raw in-memory `Workflow` model stores single `$`; `prepareWorkflowForSave` only escapes `$$` inside `node.inputs`, **never** inside `stage.inputs[i].ref`—verify `prepareWorkflowForSave` leaves `stage.inputs` / `stage.outputs` `ref` untouched!).
     - **Input toggle (`direction === "input"`)**:
@@ -176,8 +176,8 @@ Self-contained implementation plan for **PLynx** on branch `feat/ui-qol-improvem
       - If `ref` is already in `stage.inputs`: remove it from `stage.inputs`.
       - If `ref` is not in `stage.inputs`: append `{ ref, label: defaultLabel || portName }` to `stage.inputs` **and** delete `portName` from `node.inputs` so the port is no longer fixed in YAML!
     - **Output toggle (`direction === "output"`)**: toggle `{ ref, label: defaultLabel || portName }` in `stage.outputs`.
-  - [ ] Add `updateStageFieldLabelInWorkflow(workflow: Workflow, stageId: string, direction: "input" | "output", ref: string, label: string): Workflow` (trims label; sets `label: trimmed || null`).
-  - [ ] **Automatic reference cleanup across existing mutations** in `mutations.ts` / `WorkflowEditor.tsx`:
+  - [x] Add `updateStageFieldLabelInWorkflow(workflow: Workflow, stageId: string, direction: "input" | "output", ref: string, label: string): Workflow` (trims label; sets `label: trimmed || null`).
+  - [x] **Automatic reference cleanup across existing mutations** in `mutations.ts` / `WorkflowEditor.tsx`:
     - `deleteNodeFromWorkflow`: strip any `$${nodeId}.*` entries from all `stages[*].inputs` and `stages[*].outputs`.
     - `deleteStageFromWorkflow`: when reassigning nodes from `targetStageId` to `reassignTarget`, move matching `$${nid}.*` stage `inputs`/`outputs` declarations to `reassignTarget` (deduplicating refs).
     - Node stage reassignment (`NodeInspector` stage `<select>`): strip or move `$${nodeId}.*` stage field declarations from the old stage to the new stage.
@@ -185,23 +185,23 @@ Self-contained implementation plan for **PLynx** on branch `feat/ui-qol-improvem
 
 #### P3.2: 2-Tier Inspector Ports & 1-Click `★` Pin UI (`NodeInspector.tsx`, `StageInspectorPanel.tsx`, `WorkflowEditor.tsx`, `StepperView.tsx`)
 - **What to build**:
-  - [ ] Thread `onToggleStagePort?: (nodeId: string, portName: string, direction: "input" | "output", defaultLabel?: string) => void` and `onUpdateStageFieldLabel?: (stageId: string, direction: "input" | "output", ref: string, label: string) => void` from `WorkflowEditor.tsx` into `NodeInspector`, `StageInspectorPanel`, and editor `StepperView`.
-  - [ ] In `NodeInspector.tsx` (**Inputs / Parameters**):
+  - [x] Thread `onToggleStagePort?: (nodeId: string, portName: string, direction: "input" | "output", defaultLabel?: string) => void` and `onUpdateStageFieldLabel?: (stageId: string, direction: "input" | "output", ref: string, label: string) => void` from `WorkflowEditor.tsx` into `NodeInspector`, `StageInspectorPanel`, and editor `StepperView`.
+  - [x] In `NodeInspector.tsx` (**Inputs / Parameters**):
     - Identify `starredInput = currentStage?.inputs?.find(f => f.ref === `$${nodeId}.${port.name}`)`.
     - Partition `ports.inputs` into **Primary** (`Boolean(ref)` wired, `Boolean(starredInput)`, `port.required && port.default == null`, `rawVal !== undefined`, `isDynamicExtra`, or `Boolean(records)`) vs. **Optional Defaults** (unwired, unstarred, optional ports with defaults and `rawVal === undefined` in editor mode).
     - Render Primary ports at full contrast first; if Optional Defaults is non-empty, render a subtle muted divider (`Optional defaults (N)`) with `--text-tertiary` port names below it.
     - On each non-validator input port in Editor mode (`!effectiveReadOnly && onToggleStagePort`), render a compact `★` pin button (`data-testid={`inspector-star-input-${port.name}`}`, `aria-pressed={Boolean(starredInput)}`, `aria-label={starredInput ? `Remove ${port.name} from stage inputs` : `Expose ${port.name} in stage inputs`}`, disabled when `Boolean(ref)` wired, colored `var(--color-warning)` `#ffa726` when active, `var(--text-tertiary)` when inactive).
     - When `Boolean(starredInput)` in Editor mode, show a compact `"Stage input"` badge + inline stage `label` input (`data-testid={`inspector-stage-input-label-${port.name}`}`) instead of writing a conflicting fixed literal into `node.inputs`.
-  - [ ] In `NodeInspector.tsx` (**Outputs**):
+  - [x] In `NodeInspector.tsx` (**Outputs**):
     - Identify `starredOutput = currentStage?.outputs?.find(f => f.ref === `$${nodeId}.${out.name}`)`.
     - In Editor mode (`!effectiveReadOnly && onToggleStagePort`), render the `★` pin button (`data-testid={`inspector-star-output-${out.name}`}`, `aria-pressed={Boolean(starredOutput)}`, `aria-label={starredOutput ? `Remove ${out.name} from stage outputs` : `Feature ${out.name} in stage outputs`}`) plus optional inline `label` edit when starred.
-  - [ ] In `StageInspectorPanel.tsx`:
+  - [x] In `StageInspectorPanel.tsx`:
     - Add a compact **Exposed Stage Fields** `PropertiesBox` showing starred `inputs` and `outputs` for `selectedStageId` with editable `label` inputs and `x` unpin buttons (or muted empty hint *"Star ports on an operation to feature them in this stage"*).
 
 #### P3.3: Collapse Untouched Optional Defaults on Graph Nodes (`WorkflowNode.tsx`)
 - **Problem**: `WorkflowNode.tsx` (lines 95–97, 378–534) renders a widget pill/textarea for *every* unwired port, bloating universal 8–10 input operations on the canvas.
 - **What to build**:
-  - [ ] In `ui/src/graph/WorkflowNode.tsx`:
+  - [x] In `ui/src/graph/WorkflowNode.tsx`:
     - Partition `unwiredInputs` into:
       1. `primaryWidgets`: ports where `Boolean(stageInputs?.[port.name])` (starred), `port.required && port.default == null`, `spec.inputs?.[port.name] !== undefined` (explicitly set), `Boolean(nodeDiff?.changedInputs?.[port.name])`, or (during a run, `Boolean(records)`) where input source is not `"default"` or port is in `stageInputs`.
       2. `defaultWidgets`: remaining untouched optional ports that have defaults.

@@ -16,7 +16,7 @@ export interface StepperViewProps {
   runDiff?: WorkflowRunDiff | null;
   selectedNodeId?: string;
   onSelectNode?: (nodeId: string | undefined) => void;
-  editControls?: Pick<NodeInspectorProps, "onUpdateNodeSpec" | "onBindReference" | "onUnbindInput" | "onAddStage">;
+  editControls?: Pick<NodeInspectorProps, "onUpdateNodeSpec" | "onBindReference" | "onUnbindInput" | "onAddStage" | "onToggleStagePort" | "onUpdateStageFieldLabel">;
   opsMap?: Record<string, OpEntry>;
   onApproved?: (stageId: string) => void;
   onCheckpointAnswered?: () => void;

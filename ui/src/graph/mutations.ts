@@ -3,7 +3,6 @@ import type {
   NodeSpec,
   OpEntry,
   Stage,
-  StageValidatorSpec,
   Workflow,
   WorkflowLayout,
 } from "../api/types.gen";
@@ -237,6 +236,91 @@ export function duplicateNodeInWorkflow(
   return { workflow: nextWorkflow, layout: nextLayout, nodeId };
 }
 
+type PortDirection = "input" | "output";
+
+export function toggleStagePortInWorkflow(
+  workflow: Workflow, nodeId: string, portName: string,
+  direction: PortDirection, defaultLabel?: string,
+): Workflow {
+  const node = workflow.nodes?.[nodeId];
+  if (!node || (direction === "input" && extractNodeRef(node.inputs?.[portName]))) return workflow;
+
+  const stageId = node.stage || DEFAULT_STAGE_ID;
+  const stage = workflow.stages?.[stageId] ?? {
+    title: stageId === DEFAULT_STAGE_ID ? DEFAULT_STAGE_TITLE : stageId,
+  };
+  const key = direction === "input" ? "inputs" : "outputs";
+  const fields = stage[key] ?? [];
+  const ref = `$${nodeId}.${portName}`;
+  const pinned = fields.some(field => field.ref === ref);
+  const updated = pinned
+    ? fields.filter(field => field.ref !== ref)
+    : [...fields, { ref, label: defaultLabel || portName }];
+  const stages = { ...workflow.stages, [stageId]: { ...stage, [key]: updated } };
+  if (!pinned && direction === "input" && Object.hasOwn(node.inputs ?? {}, portName)) {
+    const inputs = { ...node.inputs };
+    delete inputs[portName];
+    return { ...workflow, stages, nodes: { ...workflow.nodes, [nodeId]: { ...node, inputs } } };
+  }
+  return { ...workflow, stages };
+}
+
+export function updateStageFieldLabelInWorkflow(
+  workflow: Workflow, stageId: string, direction: PortDirection, ref: string, label: string,
+): Workflow {
+  const stage = workflow.stages?.[stageId];
+  const key = direction === "input" ? "inputs" : "outputs";
+  const fields = stage?.[key];
+  if (!fields?.some(field => field.ref === ref)) return workflow;
+  const updated = fields.map(field => field.ref === ref ? { ...field, label: label.trim() || null } : field);
+  return { ...workflow, stages: { ...workflow.stages, [stageId]: { ...stage, [key]: updated } } };
+}
+
+// Move matching declarations in their authored order. Omit the destination to remove them.
+function moveStageFields(
+  stages: Record<string, Stage>, source: Stage, matches: (ref: string) => boolean,
+  sourceId?: string, destinationId?: string,
+) {
+  for (const key of ["inputs", "outputs"] as const) {
+    const fields = source[key] ?? [];
+    const moved = fields.filter(field => matches(field.ref));
+    if (!moved.length) continue;
+    if (sourceId !== undefined) {
+      stages[sourceId] = { ...stages[sourceId], [key]: fields.filter(field => !matches(field.ref)) };
+    }
+    if (destinationId !== undefined) {
+      const destination = stages[destinationId];
+      const merged = [...(destination?.[key] ?? [])];
+      for (const field of moved) {
+        if (!merged.some(existing => existing.ref === field.ref)) merged.push(field);
+      }
+      stages[destinationId] = { ...destination, [key]: merged };
+    }
+  }
+}
+
+export function updateNodeInWorkflow(workflow: Workflow, nodeId: string, node: NodeSpec): Workflow {
+  const previous = workflow.nodes?.[nodeId];
+  if (!previous) return workflow;
+  const next = { ...workflow, nodes: { ...workflow.nodes, [nodeId]: node } };
+  const sourceId = previous.stage || DEFAULT_STAGE_ID;
+  const destinationId = node.stage || DEFAULT_STAGE_ID;
+  const prefix = `$${nodeId}.`;
+  const source = workflow.stages?.[sourceId];
+  const stages = { ...workflow.stages };
+  if (source && sourceId !== destinationId) {
+    moveStageFields(stages, source, ref => ref.startsWith(prefix), sourceId, destinationId);
+  }
+  const stage = stages[destinationId];
+  if (stage?.inputs) {
+    const inputs = stage.inputs.filter(field =>
+      !field.ref.startsWith(prefix) || !Object.hasOwn(node.inputs ?? {}, field.ref.slice(prefix.length)),
+    );
+    if (inputs.length !== stage.inputs.length) stages[destinationId] = { ...stage, inputs };
+  }
+  return workflow.stages ? { ...next, stages } : next;
+}
+
 export function deleteNodeFromWorkflow(
   workflow: Workflow,
   layout: WorkflowLayout | null | undefined,
@@ -273,9 +357,15 @@ export function deleteNodeFromWorkflow(
   const nextLayoutNodes = { ...baseLayout.nodes };
   delete nextLayoutNodes[targetNodeId];
 
+  const stages = { ...workflow.stages };
+  for (const [stageId, stage] of Object.entries(stages)) {
+    moveStageFields(stages, stage, ref => ref.startsWith(`$${targetNodeId}.`), stageId);
+  }
+
   return {
     workflow: {
       ...workflow,
+      ...(workflow.stages && { stages }),
       nodes: nextNodes,
     },
     layout: {
@@ -297,19 +387,13 @@ export function connectEdgeInWorkflow(
   const targetSpec = existingNodes[targetNodeId];
   if (!targetSpec) return workflow;
 
-  return {
-    ...workflow,
-    nodes: {
-      ...existingNodes,
-      [targetNodeId]: {
-        ...targetSpec,
-        inputs: {
-          ...(targetSpec.inputs ?? {}),
-          [targetPort]: { from_node: sourceNodeId, output: sourcePort },
-        },
-      },
+  return updateNodeInWorkflow(workflow, targetNodeId, {
+    ...targetSpec,
+    inputs: {
+      ...targetSpec.inputs,
+      [targetPort]: { from_node: sourceNodeId, output: sourcePort },
     },
-  };
+  });
 }
 
 export function disconnectEdgeInWorkflow(
@@ -498,6 +582,14 @@ export function deleteStageFromWorkflow(
         nextNodes[nid] = spec;
       }
     }
+    const source = workflow.stages?.[targetStageId];
+    if (source) {
+      moveStageFields(existingStages, source, ref => {
+        const parsed = extractNodeRef(ref);
+        const node = parsed && workflow.nodes?.[parsed.from_node];
+        return Boolean(node && (node.stage || DEFAULT_STAGE_ID) === targetStageId);
+      }, undefined, reassignTarget);
+    }
     nextWf = {
       ...nextWf,
       nodes: nextNodes,
@@ -510,11 +602,7 @@ export function deleteStageFromWorkflow(
 export function updateStageInWorkflow(
   workflow: Workflow,
   stageId: string,
-  updates: {
-    title?: string | null;
-    require_approval?: boolean;
-    validator?: StageValidatorSpec | null;
-  },
+  updates: Stage,
 ): Workflow {
   const existingStages = { ...(workflow.stages ?? {}) };
   const current = existingStages[stageId] ?? {
@@ -524,6 +612,7 @@ export function updateStageInWorkflow(
 
   existingStages[stageId] = {
     ...current,
+    ...updates,
     title: updates.title !== undefined ? (updates.title?.trim() || null) : current.title,
     require_approval:
       updates.require_approval !== undefined

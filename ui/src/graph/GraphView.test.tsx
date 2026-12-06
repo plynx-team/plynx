@@ -635,3 +635,61 @@ describe("GraphView component (Task 6.8)", () => {
     expect(screen.queryByTestId("node-output-preview-exporter-big_log")).toBeNull();
   });
 });
+
+describe("graph input widgets", () => {
+  const prompt = MOCK_OPS[0].inputs[0];
+  const op: OpEntry = {
+    ...MOCK_OPS[0],
+    inputs: [
+      prompt,
+      { ...prompt, name: "suffix", default: "" },
+      { ...prompt, name: "count", type: "int", default: 0 },
+      { ...prompt, name: "fixed" },
+      { ...prompt, name: "required", required: true, default: null },
+    ],
+  };
+  const doc: WorkflowDocument = { workflow: {
+    version: 1,
+    stages: { main: { inputs: [{ ref: "$pick.prompt", label: "Question" }] } },
+    nodes: { pick: { op: op.id, inputs: { fixed: "" } } },
+  } };
+
+  it("collapses only untouched defaults and protects pinned inputs without hiding any sockets", () => {
+    render(<GraphView workflowDoc={doc} ops={[op]} readOnly={false} />);
+    const toggle = screen.getByTestId("node-toggle-defaults-pick");
+    expect(toggle).toHaveTextContent("+ 2 defaults");
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    for (const port of op.inputs) expect(screen.getByTestId(`handle-in-pick-${port.name}`)).toBeInTheDocument();
+    expect(screen.getByTitle("Stage input: prompt")).toHaveTextContent("Question");
+    expect(screen.queryByTestId("node-input-pick-prompt")).not.toBeInTheDocument();
+    expect(screen.getByTestId("node-input-pick-required")).toBeEnabled();
+    expect(screen.getByTestId("node-input-pick-fixed")).toBeEnabled();
+    expect(screen.queryByTestId("node-input-pick-suffix")).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(screen.getByTestId("node-input-pick-suffix")).toBeEnabled();
+    expect(screen.getByTestId("node-input-pick-count")).toBeEnabled();
+    expect(toggle).toHaveTextContent("Hide defaults");
+    fireEvent.click(toggle);
+    expect(screen.queryByTestId("node-input-pick-count")).not.toBeInTheDocument();
+  });
+
+  it("keeps submitted overrides and exposed values visible in runs while collapsing recorded defaults", () => {
+    const run: RunState = {
+      ...MOCK_RUN_STATE, workflow_snapshot: doc.workflow,
+      run_inputs: { "pick.suffix": "Override" }, input_sources: { "pick.suffix": "stage" },
+      recorded_ports: [
+        { node_id: "pick", port: "count", direction: "input", status: "consumed", value: { kind: "scalar", value: 0 } },
+        { node_id: "pick", port: "suffix", direction: "input", status: "submitted", value: "Override" },
+        { node_id: "pick", port: "prompt", direction: "input", status: "consumed", value: { kind: "scalar", value: "Ask" } },
+      ],
+    };
+    render(<GraphView workflowDoc={doc} runState={run} ops={[op]} readOnly />);
+    expect(screen.getByText('submitted · "Override"')).toBeInTheDocument();
+    expect(screen.getByText('consumed · "Ask"')).toBeInTheDocument();
+    expect(screen.queryByText("consumed · 0")).not.toBeInTheDocument();
+    const toggle = screen.getByTestId("node-toggle-defaults-pick");
+    expect(toggle).toHaveTextContent("+ 1 default");
+    fireEvent.click(toggle);
+    expect(screen.getByText("consumed · 0")).toBeInTheDocument();
+  });
+});

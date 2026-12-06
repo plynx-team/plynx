@@ -6,7 +6,7 @@ import type {
   OutputPortSpec,
   RecordedPort,
   RunState,
-  StageValidatorSpec,
+  Stage,
   Workflow,
 } from "../api/types.gen";
 import {
@@ -36,6 +36,7 @@ import { describeRecordedPort, includeRecordedPorts, recordedInputSource } from 
 import { LiteralWidget } from "./LiteralWidget";
 import { toSnakeCaseId } from "./mutations";
 import type { NodeDiff } from "./runDiff";
+import { StageFieldLabel, StagePinButton, type StageFieldActions } from "./StageFieldControls";
 import { StageInspectorPanel } from "./StageInspectorPanel";
 import {
   extractNodeRef,
@@ -57,7 +58,7 @@ export interface ArtifactPreviewTarget {
 
 export type OperationTab = "Inputs" | "Outputs";
 
-export interface NodeInspectorProps {
+export interface NodeInspectorProps extends StageFieldActions {
   inline?: boolean;
   operationTab?: OperationTab;
   onChangeTab?: (tab: OperationTab) => void;
@@ -90,11 +91,7 @@ export interface NodeInspectorProps {
   ) => void;
   onUpdateStage?: (
     stageId: string,
-    updates: {
-      title?: string;
-      require_approval?: boolean;
-      validator?: StageValidatorSpec | null;
-    },
+    updates: Stage,
   ) => void;
   onDeleteStage?: (
     stageId: string,
@@ -456,6 +453,8 @@ export function NodeInspector({
   runState,
   nodeDiff,
   readOnly = false,
+  onToggleStagePort,
+  onUpdateStageFieldLabel,
   onUpdateNodeSpec,
   onBindReference,
   onUnbindInput,
@@ -523,6 +522,8 @@ export function NodeInspector({
         opsMap={opsMap}
         readOnly={readOnly}
         onSelectStage={onSelectStage}
+        onToggleStagePort={onToggleStagePort}
+        onUpdateStageFieldLabel={onUpdateStageFieldLabel}
         onUpdateStage={onUpdateStage}
         onDeleteStage={onDeleteStage}
         onReorderStages={onReorderStages}
@@ -849,6 +850,18 @@ export function NodeInspector({
   const records = effectiveReadOnly && runState ? runState.recorded_ports?.filter(p => p.node_id === nodeId) ?? [] : undefined;
   if (records) includeRecordedPorts(ports, records);
   const currentStage = spec.stage || DEFAULT_STAGE_ID;
+  const stage = workflow.stages?.[currentStage];
+  const inputRows = ports.inputs.map(port => {
+    const rawVal = spec.inputs?.[port.name];
+    const ref = extractNodeRef(rawVal);
+    const starred = stage?.inputs?.find(field => field.ref === `$${nodeId}.${port.name}`);
+    const isDynamicExtra = Boolean(opEntry?.allow_extra_inputs && !opEntry.inputs.some(p => p.name === port.name));
+    const primary = effectiveReadOnly || Boolean(starred) || rawVal !== undefined ||
+      isDynamicExtra || (port.required && port.default == null);
+    return { port, rawVal, ref, starred, isDynamicExtra, primary };
+  });
+  const primaryRows = inputRows.filter(row => row.primary);
+  const defaultRows = inputRows.filter(row => !row.primary);
   const nodeRunState = runState?.nodes?.[nodeId];
   const displayTitle = spec.title || opEntry?.title || nodeId;
 
@@ -1469,16 +1482,10 @@ export function NodeInspector({
               </p>
             ) : (
               <div className="divide-y divide-[#3c3c3c]">
-                {ports.inputs.map((port) => {
-                  const rawVal = spec.inputs?.[port.name];
-                  const ref = extractNodeRef(rawVal);
+                {[...primaryRows, ...defaultRows].map(({ port, rawVal, ref, starred, isDynamicExtra, primary }, index) => {
                   const record = records?.find(p => p.direction === "input" && p.port === port.name);
                   const agentConfig = Boolean(opEntry?.agent_role || isValidatorNode) && ["provider", "model"].includes(port.name);
                   const source = runState && record ? recordedInputSource(runState, record, rawVal, agentConfig) : undefined;
-                  const isDynamicExtra = Boolean(
-                    opEntry?.allow_extra_inputs &&
-                      !opEntry.inputs.some((p) => p.name === port.name),
-                  );
                   const compatibleOutputs = effectiveReadOnly
                     ? []
                     : getCompatibleUpstreamOutputs(
@@ -1489,11 +1496,12 @@ export function NodeInspector({
                       );
 
                   return (
-                    <div
-                      key={port.name}
-                      data-testid={`inspector-port-${port.name}`}
-                      className="py-1.5"
-                    >
+                    <div key={port.name} data-testid={`inspector-port-${port.name}`} className="py-1.5">
+                      {index === primaryRows.length && (
+                        <div className="mb-1 text-xs text-[var(--text-tertiary)]">
+                          Optional defaults ({defaultRows.length})
+                        </div>
+                      )}
                       <div className="ParameterItem">
                         <div
                           className="ParameterNameCell"
@@ -1506,7 +1514,14 @@ export function NodeInspector({
                             size={12}
                             style={{ color: getPortIconColor(port.type, port.media) }}
                           />
-                          <span className="truncate font-semibold">
+                          {!effectiveReadOnly && onToggleStagePort && (
+                            <StagePinButton port={port.name} direction="input" pinned={Boolean(starred)}
+                              disabledReason={ref ? "Unbind this input before exposing it"
+                                : isDynamicExtra || !opEntry?.valid ? "Only declared operation ports can be exposed"
+                                : undefined}
+                              onClick={() => onToggleStagePort(nodeId, port.name, "input")} />
+                          )}
+                          <span className={`truncate font-semibold ${primary ? "text-[var(--text-primary)]" : "text-[var(--text-tertiary)]"}`}>
                             {port.name}
                           </span>
                           {port.required && (
@@ -1583,6 +1598,12 @@ export function NodeInspector({
                                 </div>
                               )}
                             </div>
+                          ) : starred && !effectiveReadOnly ? (
+                            <div className="flex flex-wrap items-center gap-1">
+                              <small className="rounded bg-[var(--bg-panel-secondary)] px-1 text-[var(--text-secondary)]">Stage input</small>
+                              <StageFieldLabel key={starred.ref} field={starred} stageId={currentStage} direction="input"
+                                onUpdateStageFieldLabel={onUpdateStageFieldLabel} />
+                            </div>
                           ) : (
                             <LiteralWidget
                               key={`${nodeId}-${port.name}`}
@@ -1599,7 +1620,7 @@ export function NodeInspector({
 
                       {!ref && (
                         <div className="flex items-center justify-end gap-1.5 mt-1">
-                          {!records && rawVal === undefined &&
+                          {!records && !starred && rawVal === undefined &&
                             port.required &&
                             port.default === null && (
                               <span
@@ -1705,6 +1726,7 @@ export function NodeInspector({
               </p>
             ) : (
               ports.outputs.map((out) => {
+                const starred = stage?.outputs?.find(field => field.ref === `$${nodeId}.${out.name}`);
                 const recorded = records?.find(p => p.direction === "output" && p.port === out.name);
                 const recordedMeta =
                   recorded ??
@@ -1746,6 +1768,11 @@ export function NodeInspector({
                           size={12}
                           style={{ color: getPortIconColor(out.type, out.media) }}
                         />
+                        {!effectiveReadOnly && onToggleStagePort && (
+                          <StagePinButton port={out.name} direction="output" pinned={Boolean(starred)}
+                            disabledReason={opEntry?.valid ? undefined : "Only declared operation ports can be featured"}
+                            onClick={() => onToggleStagePort(nodeId, out.name, "output")} />
+                        )}
                         <span className="truncate font-semibold">
                           {out.name}
                         </span>
@@ -1799,6 +1826,10 @@ export function NodeInspector({
                       </div>
                     </div>
 
+                    {starred && !effectiveReadOnly && (
+                      <StageFieldLabel key={starred.ref} field={starred} stageId={currentStage} direction="output"
+                        onUpdateStageFieldLabel={onUpdateStageFieldLabel} />
+                    )}
                     {target &&
                       (previewGuard.previewable ? (
                         <InlineOutputPreview

@@ -20,6 +20,10 @@ import {
   type WorkflowGraphNode,
 } from "./types";
 
+function stagePortLabel(labels: Record<string, string> | undefined, port: string) {
+  return labels && Object.hasOwn(labels, port) ? labels[port] || port : undefined;
+}
+
 function getStatusIcon(status?: NodeStatus): {
   icon: FeatherIconName;
   color: string;
@@ -66,6 +70,7 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
     onLiteralChange,
     onPreviewOutput,
   } = data;
+  const [showDefaults, setShowDefaults] = useState(false);
   const [descExpanded, setDescExpanded] = useState<boolean>(false);
   const [expandedPorts, setExpandedPorts] = useState<Record<string, boolean>>(
     {},
@@ -95,6 +100,17 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
   const unwiredInputs: Array<InputPortSpec> = inputs.filter(
     (port) => extractNodeRef(spec.inputs?.[port.name]) === null,
   );
+
+  const primaryWidgets: InputPortSpec[] = [];
+  const defaultWidgets: InputPortSpec[] = [];
+  for (const port of unwiredInputs) {
+    const primary = stagePortLabel(stageInputs, port.name) || (port.required && port.default == null)
+      || spec.inputs?.[port.name] !== undefined || nodeDiff?.changedInputs?.[port.name]
+      || (records && !data.defaultRunInputs?.includes(port.name));
+    if (primary) primaryWidgets.push(port);
+    else defaultWidgets.push(port);
+  }
+  const visibleWidgets = showDefaults ? [...primaryWidgets, ...defaultWidgets] : primaryWidgets;
 
   const hasDiff = Boolean(nodeDiff && nodeDiff.status !== "unchanged");
 
@@ -260,7 +276,8 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
                 const rawVal = spec.inputs?.[port.name];
                 const ref = extractNodeRef(rawVal);
                 const dotColor = getPortIconColor(port.type, port.media);
-                const stageLabel = stageInputs?.[port.name];
+                const stageLabel = stagePortLabel(stageInputs, port.name) ??
+                  (!records && port.required && rawVal === undefined ? port.name : undefined);
                 return (
                   <div key={port.name} className="flow-node-socket-row input">
                     <Handle
@@ -331,7 +348,7 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
                         : undefined,
                   }).previewable;
                 const dotColor = getPortIconColor(port.type, port.media);
-                const stageLabel = stageOutputs?.[port.name];
+                const stageLabel = stagePortLabel(stageOutputs, port.name);
                 return (
                   <div key={port.name} className="flow-node-socket-row output">
                     {canPreview && onPreviewOutput && (
@@ -380,12 +397,19 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
             className="flow-node-widgets nodrag"
             onClick={(e) => e.stopPropagation()}
           >
-            {unwiredInputs.map((port) => {
+            {visibleWidgets.map((port) => {
               if (records) {
                 const text = describeRecordedPort(records.find(p => p.direction === "input" && p.port === port.name));
                 return <div key={port.name} className="comfy-widget-pill" title={text}>
                   <span className="comfy-widget-label">{port.name}</span>
                   <span className="truncate">{text}</span>
+                </div>;
+              }
+              const pinnedLabel = stagePortLabel(stageInputs, port.name);
+              if (pinnedLabel) {
+                return <div key={port.name} className="comfy-widget-pill" title={`Stage input: ${port.name}`}>
+                  <span className="comfy-widget-label"><FeatherIcon name="star" size={10} />Stage input</span>
+                  <span className="truncate">{pinnedLabel}</span>
                 </div>;
               }
               const inputDiff = nodeDiff?.changedInputs?.[port.name];
@@ -530,6 +554,13 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
                 </div>
               );
             })}
+            {defaultWidgets.length > 0 && (
+              <button type="button" data-testid={`node-toggle-defaults-${nodeId}`}
+                className="nodrag self-start text-[10px] text-[var(--text-tertiary)]"
+                aria-expanded={showDefaults} onClick={() => setShowDefaults(open => !open)}>
+                {showDefaults ? "Hide defaults" : `+ ${defaultWidgets.length} default${defaultWidgets.length === 1 ? "" : "s"}`}
+              </button>
+            )}
           </div>
         )}
       </div>
