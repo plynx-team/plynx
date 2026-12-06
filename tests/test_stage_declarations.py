@@ -13,12 +13,26 @@ from plynx.cli import main as cli_main
 from plynx.registry import PackRegistry
 from plynx.server.app import create_app
 from plynx.store import RunStore
-from plynx.workflow.models import StagePortRef, parse_input_value, parse_workflow_yaml
+from plynx.workflow.models import (
+    StagePortRef,
+    Workflow,
+    load_workflow,
+    parse_input_value,
+    parse_workflow_yaml,
+)
 from plynx.workflow.mutation import prepare_and_validate_patch
-from plynx.workflow.validator import get_stage_fields, validate_workflow
+from plynx.workflow.validator import (
+    STAGE_MAX_RECOMMENDED_INPUTS,
+    STAGE_MAX_RECOMMENDED_LABEL_LEN,
+    STAGE_MAX_RECOMMENDED_OUTPUTS,
+    get_stage_fields,
+    get_unbound_run_inputs,
+    validate_workflow,
+)
 from plynx_sdk.protocol import GraphPatchPayload, ResultManifest, ScalarValue
 
 from tests.fakes import FakeRegistry
+from tests.test_docs_snippets import DOC_FILES, _extract_code_blocks
 
 EXAMPLE = """\
 version: 1
@@ -342,3 +356,191 @@ def test_cli_api_and_candidate_patch_reject_binding_a_declared_input(
     )
     assert not mutation.valid
     assert expected in [issue.message for issue in mutation.issues]
+
+
+def _make_wide_stage_registry() -> FakeRegistry:
+    return FakeRegistry(
+        [
+            OpEntry(
+                id="test/io:WideOp",
+                pack="test",
+                module="io",
+                name="WideOp",
+                kind="class",
+                title="Wide Op",
+                source="io.py",
+                inputs=[
+                    InputPortSpec(
+                        name=f"in_{idx}",
+                        type="str",
+                        required=False,
+                        default=f"d{idx}",
+                    )
+                    for idx in range(STAGE_MAX_RECOMMENDED_INPUTS + 2)
+                ],
+                outputs=[
+                    OutputPortSpec(name=f"out_{idx}", type="str")
+                    for idx in range(STAGE_MAX_RECOMMENDED_OUTPUTS + 2)
+                ],
+            )
+        ]
+    )
+
+
+def test_stage_field_hygiene_thresholds_and_warnings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stage hygiene checks warn (non-blocking) on >6 inputs, >3 outputs, and >40-char/multiline labels."""
+    reg = _make_wide_stage_registry()
+
+    # Exact thresholds (6 inputs, 3 outputs, 40-char single-line labels) emit 0 warnings.
+    at_limit_wf = Workflow.model_validate(
+        {
+            "version": 1,
+            "stages": {
+                "compose": {
+                    "inputs": [
+                        {
+                            "ref": f"$wide.in_{idx}",
+                            "label": "x" * STAGE_MAX_RECOMMENDED_LABEL_LEN if idx == 0 else None,
+                        }
+                        for idx in range(STAGE_MAX_RECOMMENDED_INPUTS)
+                    ],
+                    "outputs": [
+                        {
+                            "ref": f"$wide.out_{idx}",
+                            "label": "y" * STAGE_MAX_RECOMMENDED_LABEL_LEN if idx == 0 else None,
+                        }
+                        for idx in range(STAGE_MAX_RECOMMENDED_OUTPUTS)
+                    ],
+                }
+            },
+            "nodes": {"wide": {"op": "test/io:WideOp", "stage": "compose"}},
+        }
+    )
+    assert validate_workflow(at_limit_wf, reg) == []
+
+    # Exceeding input count (>6) and output count (>3) emits non-blocking stage warnings.
+    over_count_wf = Workflow.model_validate(
+        {
+            "version": 1,
+            "stages": {
+                "compose": {
+                    "inputs": [
+                        {"ref": f"$wide.in_{idx}"}
+                        for idx in range(STAGE_MAX_RECOMMENDED_INPUTS + 1)
+                    ],
+                    "outputs": [
+                        {"ref": f"$wide.out_{idx}"}
+                        for idx in range(STAGE_MAX_RECOMMENDED_OUTPUTS + 1)
+                    ],
+                }
+            },
+            "nodes": {"wide": {"op": "test/io:WideOp", "stage": "compose"}},
+        }
+    )
+    count_issues = validate_workflow(over_count_wf, reg)
+    assert not [i for i in count_issues if i.severity == "error"]
+    assert [(i.severity, i.stage_id, i.message) for i in count_issues] == [
+        (
+            "warning",
+            "compose",
+            "Stage 'compose' exposes 7 stage inputs (> 6); keep 1-4 primary run inputs in "
+            "stages.compose.inputs and assign defaults on node ports for optional knobs",
+        ),
+        (
+            "warning",
+            "compose",
+            "Stage 'compose' features 4 stage outputs (> 3); feature 1-2 primary deliverables in "
+            "stages.compose.outputs (secondary outputs remain available under 'View all outputs')",
+        ),
+    ]
+
+    # Labels >40 chars or containing \n / \r on either inputs or outputs emit warnings.
+    long_label = "z" * (STAGE_MAX_RECOMMENDED_LABEL_LEN + 1)
+    bad_labels_wf = Workflow.model_validate(
+        {
+            "version": 1,
+            "stages": {
+                "compose": {
+                    "inputs": [
+                        {"ref": "$wide.in_0", "label": long_label},
+                        {"ref": "$wide.in_1", "label": "Line 1\nLine 2"},
+                    ],
+                    "outputs": [
+                        {"ref": "$wide.out_0", "label": "Line 1\rLine 2"},
+                    ],
+                }
+            },
+            "nodes": {"wide": {"op": "test/io:WideOp", "stage": "compose"}},
+        }
+    )
+    label_issues = validate_workflow(bad_labels_wf, reg)
+    assert not [i for i in label_issues if i.severity == "error"]
+    assert [(i.severity, i.stage_id, i.message) for i in label_issues] == [
+        (
+            "warning",
+            "compose",
+            f"Stage 'compose' label for '$wide.in_0' is {len(long_label)} chars (or multiline); "
+            "use a concise 2-4 word label (<= 28 chars)",
+        ),
+        (
+            "warning",
+            "compose",
+            "Stage 'compose' label for '$wide.in_1' is 13 chars (or multiline); "
+            "use a concise 2-4 word label (<= 28 chars)",
+        ),
+        (
+            "warning",
+            "compose",
+            "Stage 'compose' label for '$wide.out_0' is 13 chars (or multiline); "
+            "use a concise 2-4 word label (<= 28 chars)",
+        ),
+    ]
+
+    # CLI `plynx validate` treats stage hygiene issues as non-blocking warnings (exit 0).
+    monkeypatch.chdir(tmp_path)
+    wf_file = tmp_path / "long_label.yaml"
+    wf_file.write_text(
+        EXAMPLE.replace("label: Suffix", f"label: {long_label}"),
+        encoding="utf-8",
+    )
+    cli_res = CliRunner().invoke(cli_main, ["validate", str(wf_file)])
+    assert cli_res.exit_code == 0, cli_res.output
+    assert "warning:" in cli_res.output
+    assert "label for '$join.b'" in cli_res.output
+
+
+def test_example_and_doc_workflows_emit_zero_stage_hygiene_warnings() -> None:
+    """All examples/workflows/*.yaml and docs workflow snippets emit zero stage hygiene warnings."""
+    from ruamel.yaml import YAML
+
+    root = Path(__file__).resolve().parent.parent
+    reg = PackRegistry(root)
+
+    example_files = sorted((root / "examples" / "workflows").glob("*.yaml"))
+    assert example_files
+
+    for wf_path in example_files:
+        wf = load_workflow(wf_path)
+        dummy_inputs = {f"{u.node_id}.{u.name}": "sample" for u in get_unbound_run_inputs(wf, reg)}
+        issues = validate_workflow(wf, reg, run_inputs=dummy_inputs)
+        non_lock_issues = [i for i in issues if "missing 'uv.lock'" not in i.message]
+        assert non_lock_issues == [], f"{wf_path.name} emitted unexpected issues: {non_lock_issues}"
+
+    yaml_loader = YAML(typ="safe")
+    for doc_path in DOC_FILES:
+        for idx, (lang, code) in enumerate(_extract_code_blocks(doc_path)):
+            if lang not in ("yaml", "yml"):
+                continue
+            parsed = yaml_loader.load(code)
+            if isinstance(parsed, dict) and "version" in parsed and "nodes" in parsed:
+                wf = Workflow.model_validate(parsed)
+                dummy_inputs = {
+                    f"{u.node_id}.{u.name}": "sample" for u in get_unbound_run_inputs(wf, reg)
+                }
+                issues = validate_workflow(wf, reg, run_inputs=dummy_inputs)
+                non_lock_issues = [i for i in issues if "missing 'uv.lock'" not in i.message]
+                assert non_lock_issues == [], (
+                    f"{doc_path.name} snippet #{idx} emitted unexpected issues: {non_lock_issues}"
+                )

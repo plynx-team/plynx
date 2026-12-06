@@ -43,8 +43,8 @@ Self-contained implementation plan for **PLynx** on branch `feat/ui-qol-improvem
 - [x] **P3.3**: Collapse untouched optional-default widgets on Graph `WorkflowNode` cards behind a `+ N defaults` toggle
 
 ### Phase 4 — Agent Stage-Curation Guidance & `plynx validate` Lint (`FEAT-AGT-7`)
-- [ ] **P4.1**: Non-blocking `plynx validate` stage field hygiene warnings (`> 6` stage inputs, `> 3` stage outputs, `> 40`-char / multiline labels)
-- [ ] **P4.2**: Concise port naming, stage curation (`1–4` inputs, `1–2` outputs, `<= 28`-char labels), and single-output `RepeatText` update in `docs/AGENT_GUIDE.md`
+- [x] **P4.1**: Non-blocking `plynx validate` stage field hygiene warnings (`> 6` stage inputs, `> 3` stage outputs, `> 40`-char / multiline labels)
+- [x] **P4.2**: Concise port naming, stage curation (`1–4` inputs, `1–2` outputs, `<= 28`-char labels), and single-output `RepeatText` update in `docs/AGENT_GUIDE.md`
 
 ### Phase 5 — Docs Sync, Test Suites & Full Packaging Gate
 - [ ] **P5.1**: Update `docs/UI_STYLE.md`, `docs/PROTOCOL.md`, and `CHANGELOG.md` (`## [Unreleased]`)
@@ -216,15 +216,15 @@ Self-contained implementation plan for **PLynx** on branch `feat/ui-qol-improvem
 
 #### P4.1: Non-Blocking Stage Hygiene Warnings (`validator.py`)
 - **What to build**:
-  - [ ] In `packages/plynx/src/plynx/workflow/validator.py`, add `_check_stage_field_hygiene(workflow: Workflow, issues: list[ValidationIssue]) -> None` and call it from `validate_workflow`:
+  - [x] In `packages/plynx/src/plynx/workflow/validator.py`, add `_check_stage_field_hygiene(workflow: Workflow, issues: list[ValidationIssue]) -> None` and call it from `validate_workflow`:
     1. `STAGE_MAX_RECOMMENDED_INPUTS = 6`: If `len(stage.inputs) > 6`, append `ValidationIssue(severity="warning", stage_id=stage_id, message=f"Stage '{stage_id}' exposes {len(stage.inputs)} stage inputs (> 6); keep 1-4 primary run inputs in stages.{stage_id}.inputs and assign defaults on node ports for optional knobs")`.
     2. `STAGE_MAX_RECOMMENDED_OUTPUTS = 3`: If `len(stage.outputs) > 3`, append `ValidationIssue(severity="warning", stage_id=stage_id, message=f"Stage '{stage_id}' features {len(stage.outputs)} stage outputs (> 3); feature 1-2 primary deliverables in stages.{stage_id}.outputs (secondary outputs remain available under 'View all outputs')")`.
     3. `STAGE_MAX_RECOMMENDED_LABEL_LEN = 40`: For each declaration in `stage.inputs` and `stage.outputs`, if `declaration.label` contains `\n`/`\r` or `len(declaration.label) > 40`, append `ValidationIssue(severity="warning", stage_id=stage_id, message=f"Stage '{stage_id}' label for {declaration.ref!r} is {len(declaration.label)} chars (or multiline); use a concise 2-4 word label (<= 28 chars)")`.
-  - [ ] Verify all existing `examples/workflows/*.yaml` and `docs/` YAML snippets produce **zero** warnings under `validate_workflow`.
+  - [x] Verify all existing `examples/workflows/*.yaml` and `docs/` YAML snippets produce **zero** warnings under `validate_workflow`.
 
 #### P4.2: Concise Port & Stage Curation Rules (`docs/AGENT_GUIDE.md`)
 - **What to build**:
-  - [ ] Update `docs/AGENT_GUIDE.md` (keeping `## Workflow`, `## Pack`, `## Run` headings intact for `plynx agent-guide --section` and `tests/test_docs_snippets.py`!):
+  - [x] Update `docs/AGENT_GUIDE.md` (keeping `## Workflow`, `## Pack`, `## Run` headings intact for `plynx agent-guide --section` and `tests/test_docs_snippets.py`!):
     - Under `### Workflow design` / `### Workflow YAML`:
       - Instruct agents to expose only **1–4 primary operator inputs** in `stages.<id>.inputs` (bind defaults on `nodes.<id>.inputs` or rely on Python port defaults for advanced filter/tuning knobs so Stepper stays uncluttered).
       - Feature **1–2 primary deliverables** per stage in `stages.<id>.outputs` (do not list intermediate debug/count ports; they remain inspectable via *View all outputs*).
