@@ -1,4 +1,4 @@
-# Architecture (PLynx v2.1.0)
+# Architecture (PLynx v2.2.0)
 
 Rigid reference. No philosophy. Exact formats are in [PROTOCOL.md](PROTOCOL.md).
 
@@ -88,7 +88,7 @@ custom_packs/                   user packs (searched after the packs shipped ins
 | Area | Choice |
 |---|---|
 | Python | >= 3.11. Windows, macOS, Linux. |
-| Packaging | `uv` workspace. Dist names `plynx` and `plynx-sdk`, version `2.1.0`. |
+| Packaging | `uv` workspace. Dist names `plynx` and `plynx-sdk`, version `2.2.0`. |
 | SDK dependencies | stdlib only. Wire models are `dataclasses`. |
 | Engine dependencies | `pydantic>=2` (workflow, REST, SSE models), `fastapi`, `uvicorn`, `click`, `ruamel.yaml` (round-trip YAML writes), `python-multipart` (file uploads). |
 | Scheduling | `graphlib.TopologicalSorter` + `asyncio` + `asyncio.Semaphore(concurrency)`. |
@@ -120,7 +120,7 @@ custom_packs/                   user packs (searched after the packs shipped ins
 
 The engine talks to a node through the `Executor` protocol in `plynx/engine/executor.py`:
 
-| Method | Meaning | v2.1.0 |
+| Method | Meaning | v2.2.0 |
 |---|---|---|
 | `run(request) -> NodeResult` | Execute a node now, in this machine, and wait. | `LocalExecutor` implements it. |
 | `launch(request) -> LaunchHandle` | Hand a node to an external engine and return immediately. | Signature only. Raises `NotImplementedError`. |

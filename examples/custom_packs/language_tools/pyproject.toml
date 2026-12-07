@@ -1,6 +1,6 @@
 [project]
 name = "language-tools"
-version = "2.1.0"
+version = "2.2.0"
 description = "PLynx Node Pack: statistical language detection and agentic text translation."
 requires-python = ">=3.11"
 dependencies = [

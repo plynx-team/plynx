@@ -92,11 +92,11 @@ def test_health_and_not_found(tmp_path: Path) -> None:
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
             health = await client.get("/health")
             assert health.status_code == 200
-            assert health.json() == {"status": "ok", "version": "2.1.0"}
+            assert health.json() == {"status": "ok", "version": "2.2.0"}
 
             v1_health = await client.get("/api/v1/health")
             assert v1_health.status_code == 200
-            assert v1_health.json() == {"status": "ok", "version": "2.1.0"}
+            assert v1_health.json() == {"status": "ok", "version": "2.2.0"}
 
             missing = await client.get("/runs/nonexistent")
             assert missing.status_code == 404

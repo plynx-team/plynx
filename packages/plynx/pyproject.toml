@@ -1,6 +1,6 @@
 [project]
 name = "plynx"
-version = "2.1.0"
+version = "2.2.0"
 description = "Local-first workflow engine, CLI, and web UI for reproducible YAML/Python DAGs."
 readme = "README.md"
 license = "Apache-2.0"
@@ -22,7 +22,7 @@ classifiers = [
 dependencies = [
     "click>=8.1",
     "fastapi>=0.110",
-    "plynx-sdk>=2.1.0,<3.0.0",
+    "plynx-sdk>=2.2.0,<3.0.0",
     "pydantic>=2.7",
     "python-multipart>=0.0.9",
     "ruamel.yaml>=0.18",

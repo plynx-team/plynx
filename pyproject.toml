@@ -1,6 +1,6 @@
 [project]
 name = "plynx-workspace"
-version = "2.1.0"
+version = "2.2.0"
 description = "Development workspace for PLynx v2 (not published)."
 requires-python = ">=3.11"
 dependencies = []
