@@ -47,9 +47,7 @@ class ShowNotesGenerator(Op):
         """
         full_transcript = transcript
         if script is not None:
-            script_path = Path(script)
-            if script_path.is_file():
-                full_transcript = script_path.read_text(encoding="utf-8").strip()
+            full_transcript = Path(script).read_text(encoding="utf-8")
 
         chapter_rows: list[str] = []
         parsed_count = 0

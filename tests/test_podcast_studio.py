@@ -109,7 +109,7 @@ def test_podcast_edited_script(
     (tmp_path / "plynx.yaml").write_text(f'packs: ["{packs.as_posix()}"]\n', encoding="utf-8")
     workflow = tmp_path / PODCAST_WORKFLOW.name
     shutil.copyfile(PODCAST_WORKFLOW, workflow)
-    edited_script = "Today we recorded at the café.\n\nListen for the rain in the next segment."
+    edited_script = "  Today we recorded at the café.\n\nListen for the rain in the next segment.\n"
     result = CliRunner().invoke(
         cli_main,
         ["run", "--non-interactive", "--set", f"write_script.text={edited_script}", str(workflow)],
@@ -135,7 +135,13 @@ def test_podcast_edited_script(
     voice_dir = store.node_dir(run.id, "voiceover")
     voice_outputs = OutputsManifest.from_json((voice_dir / "outputs.json").read_bytes()).outputs
     assert voice_outputs["character_count"] == ScalarValue(value=len(edited_script))
-    if not native_audio:
+    if native_audio:
+        voiceover = voice_outputs["voiceover"]
+        assert isinstance(voiceover, OutputFileValue)
+        with wave.open(str(voice_dir / voiceover.path), "rb") as wav:
+            assert wav.getsampwidth() == 2
+            assert np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").any()
+    else:
         assert (voice_dir / "workdir" / "spoken.txt").read_text(encoding="utf-8") == edited_script
 
     notes_dir = store.node_dir(run.id, "show_notes")

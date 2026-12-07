@@ -69,9 +69,9 @@ class TextToSpeech(Op):
             script_path = Path(script)
             if not script_path.is_file():
                 raise FileNotFoundError(f"Script file not found: {script_path}")
-            content = script_path.read_text(encoding="utf-8").strip()
+            content = script_path.read_text(encoding="utf-8")
 
-        if not content:
+        if not content.strip():
             raise ValueError("Provide non-empty 'text' or a 'script' file for speech synthesis.")
 
         out_path = Path("voiceover.wav")

@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- Podcast narration and show notes preserve leading spaces and trailing newlines in the shared script file.
+
 - The data bundle demo exposes the sample CSV as a preset and features the generated directory and a Markdown audit with the bundle’s actual file count.
 
 ### Removed

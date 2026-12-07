@@ -109,7 +109,7 @@ Run the demos from the root of a full repository checkout with `uv run plynx run
 | [`generative_art_studio.yaml`](examples/workflows/generative_art_studio.yaml) | Palette, zoom and poster title | Poster framing an edge-enhanced Mandelbrot image | `media_studio` |
 | [`midi_groove_studio.yaml`](examples/workflows/midi_groove_studio.yaml) | Chord progression, drum pattern, tempo and bars. Presets include 112 BPM and four bars. | Piano roll and mastered WAV | `pedalboard_studio` and `media_studio` |
 | [`bach_prelude_c_major.yaml`](examples/workflows/bach_prelude_c_major.yaml) | Source MIDI and tempo, preset to the bundled prelude at 84 BPM | Piano roll and mastered piano WAV | `pedalboard_studio` and `media_studio` |
-| [`podcast_producer_macos.yaml`](examples/workflows/podcast_producer_macos.yaml) | Script text and voice. One script feeds narration and the transcript. | Mixed WAV and Markdown show notes | macOS with `say`, plus `podcast_studio`, `pedalboard_studio` and `media_studio` |
+| [`podcast_producer_macos.yaml`](examples/workflows/podcast_producer_macos.yaml) | Script text and voice. Narration and the transcript preserve the script’s surrounding whitespace. | Mixed WAV and Markdown show notes | macOS with `say`, plus `podcast_studio`, `pedalboard_studio` and `media_studio` |
 
 Stage validators can ask for a missing repair value, reuse a completed artifact and redirect a featured result to a fallback. In Stepper, open **Technical details → Activity** to read the validator report, the operator’s decision and any applied change. [Validator repairs](docs/guides/agentic_workflows.md#collecting-repair-inputs)
 
