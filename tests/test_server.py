@@ -1786,8 +1786,8 @@ def test_review_mode_prompts_with_supplied_inputs_and_missing_mode_uses_defaults
             descriptors = await client.get(f"/api/v1/workflows/{workflow_path}/stage-fields")
             assert descriptors.status_code == 200
             compose, finish = descriptors.json()
-            assert [field["label"] for field in compose["inputs"]] == ["Suffix", "a"]
-            assert compose["inputs"][0]["default"] == " "
+            assert [field["label"] for field in compose["inputs"]] == ["Message", "Suffix"]
+            assert compose["inputs"][1]["default"] == " "
             assert [field["label"] for field in finish["outputs"]] == ["Message"]
 
             for mode in ({}, {"input_review_mode": "review"}):

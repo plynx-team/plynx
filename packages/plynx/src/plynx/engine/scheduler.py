@@ -622,7 +622,8 @@ class _RunExecution:
     def _stage_review_fields(self, sid: str) -> list[StageInputField]:
         fields = [f for f in self.stage_fields[sid] if f.node_id not in self.superseded_nodes]
         if self.opts.input_review_mode == "review" or any(
-            f.required and f.ref[1:] not in self.opts.run_inputs for f in fields
+            f.required and not f.has_preset and f.ref[1:] not in self.opts.run_inputs
+            for f in fields
         ):
             return fields
         return []
@@ -2218,7 +2219,7 @@ class Scheduler:
                 )
                 for key in submitted:
                     remaining.pop(key)
-                if any(f.required and f.ref[1:] not in values for f in fields):
+                if any(f.required and not f.has_preset and f.ref[1:] not in values for f in fields):
                     partials.append((gate, submitted))
                     continue
             submissions.append((gate, values, sources, submitted))

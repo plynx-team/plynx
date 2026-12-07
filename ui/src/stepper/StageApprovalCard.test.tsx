@@ -112,7 +112,7 @@ describe("StageApprovalCard component (Task 6.6)", () => {
         stageId="stage2"
         stageTitle="2. Transform"
         gateState={{stage_id:"stage2", occurrence_id:"input-id", kind:"input", status:"WAITING", created_at:100,
-          fields:[{ref:"$processor.text", node_id:"processor", name:"text", label:"Message", type:"str", source:"required", nullable:false, required:true, default:null}]}}
+          fields:[{ref:"$processor.text", node_id:"processor", name:"text", label:"Message", type:"str", source:"required", nullable:false, required:true, default:null, has_preset:false, preset:null}]}}
         onApproved={onApproved}
       />,
     );
@@ -137,6 +137,88 @@ describe("StageApprovalCard component (Task 6.6)", () => {
       expect(client.submitStageInputs).toHaveBeenCalledWith("run-999", "stage2", "input-id", {
         "processor.text": "hello world",
       });
+      expect(onApproved).toHaveBeenCalledWith("stage2");
+    });
+  });
+
+  it("applies existing > preset > default precedence at later stage input gates", async () => {
+    vi.spyOn(client, "submitStageInputs").mockResolvedValue(undefined);
+    const onApproved = vi.fn();
+
+    render(
+      <StageApprovalCard
+        runId="run-preset-gate"
+        stageId="stage2"
+        stageTitle="2. Arrange"
+        runInputs={{ "midi.tempo_bpm": 96 }}
+        gateState={{
+          stage_id: "stage2",
+          occurrence_id: "gate-2",
+          kind: "input",
+          status: "WAITING",
+          created_at: 200,
+          fields: [
+            {
+              ref: "$midi.midi",
+              node_id: "midi",
+              name: "midi",
+              label: "MIDI File",
+              type: "file",
+              source: "declared",
+              nullable: false,
+              required: true,
+              default: null,
+              has_preset: true,
+              preset: "examples/samples/bwv_846_prelude_c_major.mid",
+            },
+            {
+              ref: "$midi.tempo_bpm",
+              node_id: "midi",
+              name: "tempo_bpm",
+              label: "Tempo",
+              type: "float",
+              source: "declared",
+              nullable: false,
+              required: false,
+              default: 120,
+              has_preset: true,
+              preset: 84,
+            },
+            {
+              ref: "$midi.gain_db",
+              node_id: "midi",
+              name: "gain_db",
+              label: "Gain",
+              type: "float",
+              source: "declared",
+              nullable: false,
+              required: false,
+              default: -3,
+              has_preset: true,
+              preset: 0,
+            },
+          ],
+        }}
+        onApproved={onApproved}
+      />,
+    );
+
+    expect((screen.getByTestId("port-input-midi") as HTMLInputElement).value).toBe(
+      "examples/samples/bwv_846_prelude_c_major.mid",
+    );
+    // existing launch override (96) wins over preset (84) and default (120)
+    expect((screen.getByTestId("port-input-tempo_bpm") as HTMLInputElement).value).toBe("96");
+    // falsy preset (0) wins over default (-3)
+    expect((screen.getByTestId("port-input-gain_db") as HTMLInputElement).value).toBe("0");
+
+    fireEvent.click(screen.getByRole("button", { name: "Start stage" }));
+    await waitFor(() => {
+      expect(client.submitStageInputs).toHaveBeenCalledWith(
+        "run-preset-gate",
+        "stage2",
+        "gate-2",
+        {},
+      );
       expect(onApproved).toHaveBeenCalledWith("stage2");
     });
   });

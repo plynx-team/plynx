@@ -316,8 +316,14 @@ def make_terminal_stage_inputs_callback(
             )
             for spec in fields:
                 key = spec.ref[1:]
-                has_value = key in values or not spec.required
-                current = values.get(key, spec.default)
+                if key in values:
+                    has_value, current = True, values[key]
+                elif spec.has_preset:
+                    has_value, current = True, spec.preset
+                elif not spec.required:
+                    has_value, current = True, spec.default
+                else:
+                    has_value, current = False, None
                 hint = f" [{json.dumps(current, ensure_ascii=False)}]" if has_value else ""
                 while True:
                     click.echo(f"  {spec.label} ({key}, {spec.type}){hint}: ", nl=False)

@@ -9,13 +9,9 @@ resolution-markers = [
 
 [manifest]
 members = [
-    "language-tools",
-    "media-studio",
-    "pedalboard-studio",
     "plynx",
     "plynx-sdk",
     "plynx-workspace",
-    "podcast-studio",
     "standard-io",
 ]
 

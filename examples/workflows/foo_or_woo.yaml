@@ -1,9 +1,13 @@
 version: 1
 name: foo_or_woo
+description: Pick foo or woo at a checkpoint and pass the selected answer to Echo.
 concurrency: 4
 stages:
   ask:
     title: 1. Ask
+    outputs:
+      - ref: $pick.choice
+        label: Selected answer
   print: {}
 nodes:
   pick:

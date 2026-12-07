@@ -6,6 +6,7 @@ import asyncio
 import time
 from pathlib import Path
 
+import pytest
 from plynx.api_models import NodeStatus, RunStatus, StageGateStatus
 from plynx.engine import Scheduler, SchedulerOptions
 from plynx.server.app import create_app
@@ -394,3 +395,270 @@ def test_exposing_nullable_default_keeps_cache_key(tmp_path: Path) -> None:
     assert run.run_inputs["read.json_file"] is None
     assert run.input_sources["read.json_file"] == "default"
     assert run.nodes["read"].cache_hit
+
+
+def test_preset_precedence_overrides_deferred_gates_and_file_materialization(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify CLI/API/stage/preset/default precedence at launch and later gates with workspace-relative files."""
+    import json
+
+    import httpx
+    from click.testing import CliRunner
+    from plynx.cli import main as cli_main
+    from plynx_sdk.protocol import ResultManifest, ScalarValue
+
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "plynx.yaml").write_text("workflows: workflows\n", encoding="utf-8")
+    samples = tmp_path / "samples"
+    samples.mkdir()
+    preset_rel = "samples/source.txt"
+    override_rel = "samples/override.txt"
+    (tmp_path / preset_rel).write_text("from_preset", encoding="utf-8")
+    (tmp_path / override_rel).write_text("from_override", encoding="utf-8")
+
+    wf_dir = tmp_path / "workflows"
+    wf_dir.mkdir()
+    wf_file = wf_dir / "precedence.yaml"
+    wf_file.write_text(
+        """\
+version: 1
+name: precedence
+stages:
+  s1:
+    title: "1. Launch Stage"
+    inputs:
+      - ref: $read.path
+        label: Source File
+      - ref: $math.a
+        label: Tempo BPM
+      - ref: $join.b
+        label: Delimiter
+  s2:
+    title: "2. Deferred Stage"
+    inputs:
+      - ref: $s2_join.a
+        label: Prefix
+      - ref: $s2_join.b
+        label: Falsy Empty Suffix
+nodes:
+  read:
+    op: standard_io/demo:ReadText
+    stage: s1
+    inputs:
+      path: samples/source.txt
+  math:
+    op: standard_io/data:MathOp
+    stage: s1
+    inputs:
+      a: 84
+  join:
+    op: standard_io/text:Concat
+    stage: s1
+  s2_join:
+    op: standard_io/text:Concat
+    stage: s2
+    inputs:
+      a: "preset:"
+      b: ""
+  s2_req:
+    op: standard_io/text:Concat
+    stage: s2
+    inputs:
+      b: $s2_join.text
+""",
+        encoding="utf-8",
+    )
+
+    store = RunStore(tmp_path)
+    runner = CliRunner()
+
+    # 1. Unattended CLI run: presets & defaults resolve without opening gates; file path stays workspace-relative.
+    res1 = runner.invoke(
+        cli_main,
+        [
+            "run",
+            "--non-interactive",
+            "--set",
+            "join.a=go",
+            "--set",
+            "s2_req.a=done_",
+            str(wf_file),
+        ],
+    )
+    assert res1.exit_code == 0, res1.output
+    run1_id = res1.output.strip().split("run_id: ")[-1]
+    run1 = store.get_run_state(run1_id)
+    assert run1 is not None and run1.status == RunStatus.SUCCESS
+    assert not run1.stage_gates
+    assert run1.run_inputs == {
+        "join.a": "go",
+        "s2_req.a": "done_",
+        "read.path": preset_rel,
+        "math.a": 84,
+        "join.b": " ",
+        "s2_join.a": "preset:",
+        "s2_join.b": "",
+    }
+    assert not Path(run1.run_inputs["read.path"]).is_absolute()
+    assert run1.input_sources == {
+        "join.a": "cli",
+        "s2_req.a": "cli",
+        "read.path": "preset",
+        "math.a": "preset",
+        "join.b": "default",
+        "s2_join.a": "preset",
+        "s2_join.b": "preset",
+    }
+    manifest1 = json.loads((store.run_dir(run1_id) / "run_manifest.json").read_text("utf-8"))
+    assert manifest1["run_inputs"]["read.path"] == preset_rel
+    assert manifest1["input_sources"] == run1.input_sources
+    assert ResultManifest.from_json(
+        (store.node_dir(run1_id, "read") / "result.json").read_text("utf-8")
+    ).outputs["text"] == ScalarValue(value="from_preset")
+    assert ResultManifest.from_json(
+        (store.node_dir(run1_id, "math") / "result.json").read_text("utf-8")
+    ).outputs["result"] == ScalarValue(value=84.0)
+    assert ResultManifest.from_json(
+        (store.node_dir(run1_id, "s2_req") / "result.json").read_text("utf-8")
+    ).outputs["text"] == ScalarValue(value="done_preset:")
+
+    # 2. Explicit CLI overrides (including falsy 0 over 84 and overriding file preset even when preset file is removed).
+    (tmp_path / preset_rel).unlink()
+    res2 = runner.invoke(
+        cli_main,
+        [
+            "run",
+            "--non-interactive",
+            "--input",
+            f"read.path={override_rel}",
+            "--set",
+            "math.a=0",
+            "--set",
+            "join.a=go",
+            "--set",
+            "join.b=!",
+            "--set",
+            "s2_req.a=done_",
+            str(wf_file),
+        ],
+    )
+    assert res2.exit_code == 0, res2.output
+    run2_id = res2.output.strip().split("run_id: ")[-1]
+    run2 = store.get_run_state(run2_id)
+    assert run2 is not None and run2.status == RunStatus.SUCCESS
+    assert run2.run_inputs["read.path"] == override_rel
+    assert run2.run_inputs["math.a"] == 0
+    assert run2.input_sources["read.path"] == "cli"
+    assert run2.input_sources["math.a"] == "cli"
+    assert run2.input_sources["join.b"] == "cli"
+    materialized_files = list((store.node_dir(run2_id, "read") / "inputs" / "path").iterdir())
+    assert [p.name for p in materialized_files] == ["override.txt"]
+    assert ResultManifest.from_json(
+        (store.node_dir(run2_id, "read") / "result.json").read_text("utf-8")
+    ).outputs["text"] == ScalarValue(value="from_override")
+    assert ResultManifest.from_json(
+        (store.node_dir(run2_id, "math") / "result.json").read_text("utf-8")
+    ).outputs["result"] == ScalarValue(value=0.0)
+
+    # Restore preset file for Stage 2 deferred gate tests via CLI resume and REST review mode.
+    (tmp_path / preset_rel).write_text("from_preset", encoding="utf-8")
+
+    # 3. Deferred Stage 2 input gate in missing mode + `plynx resume --set`
+    res3_pause = runner.invoke(
+        cli_main,
+        ["run", "--non-interactive", "--set", "join.a=go", str(wf_file)],
+    )
+    assert res3_pause.exit_code == 2, res3_pause.output
+    run3_id = res3_pause.output.strip().split("run_id: ")[-1]
+    paused3 = store.get_run_state(run3_id)
+    assert paused3 is not None and paused3.status == RunStatus.WAITING_FOR_USER
+    assert paused3.nodes["read"].status == NodeStatus.SUCCESS
+    assert paused3.stage_gates["s2"].status == StageGateStatus.WAITING
+
+    res3_resume = runner.invoke(
+        cli_main,
+        ["resume", run3_id, "--non-interactive", "--set", "s2_req.a=resumed_"],
+    )
+    assert res3_resume.exit_code == 0, res3_resume.output
+    done3 = store.get_run_state(run3_id)
+    assert done3 is not None and done3.status == RunStatus.SUCCESS
+    assert done3.input_sources["read.path"] == "preset"
+    assert done3.input_sources["s2_join.a"] == "preset"
+    assert done3.input_sources["s2_join.b"] == "preset"
+    assert done3.input_sources["s2_req.a"] == "cli"
+
+    # 4. REST API `review` launch + deferred Stage 2 gate with untouched presets and falsy stage override
+    app = create_app(tmp_path)
+
+    async def api_scenario() -> None:
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client,
+        ):
+            launch = await client.post(
+                "/api/v1/runs",
+                json={
+                    "workflow_path": "workflows/precedence.yaml",
+                    "input_review_mode": "review",
+                    "reviewed_stage": "s1",
+                    "occurrence_id": "review-launch-1",
+                    "inputs": {"join.a": "api_go"},
+                },
+            )
+            assert launch.status_code == 201, launch.text
+            api_run_id = launch.json()["run_id"]
+            async with asyncio.timeout(10):
+                while True:
+                    st = (await client.get(f"/api/v1/runs/{api_run_id}")).json()
+                    if st["status"] == "WAITING_FOR_USER":
+                        break
+                    await asyncio.sleep(0.02)
+            assert st["run_inputs"]["read.path"] == preset_rel
+            assert st["run_inputs"]["math.a"] == 84
+            assert st["input_sources"] == {
+                "join.a": "stage",
+                "read.path": "preset",
+                "math.a": "preset",
+                "join.b": "default",
+            }
+            gate_s2 = st["stage_gates"]["s2"]
+            by_ref = {f["ref"]: f for f in gate_s2["fields"]}
+            assert by_ref["$s2_join.a"]["has_preset"] is True
+            assert by_ref["$s2_join.a"]["preset"] == "preset:"
+            assert by_ref["$s2_join.b"]["has_preset"] is True
+            assert by_ref["$s2_join.b"]["preset"] == ""
+            assert by_ref["$s2_req.a"]["has_preset"] is False
+
+            submit_s2 = await client.post(
+                f"/api/v1/runs/{api_run_id}/stages/s2/inputs",
+                json={
+                    "occurrence_id": gate_s2["occurrence_id"],
+                    "inputs": {"s2_join.a": "", "s2_req.a": "api_done"},
+                },
+            )
+            assert submit_s2.status_code == 200, submit_s2.text
+            await asyncio.wait_for(asyncio.gather(*app.state.background_tasks), timeout=10)
+            final = (await client.get(f"/api/v1/runs/{api_run_id}")).json()
+            assert final["status"] == "SUCCESS"
+            assert final["run_inputs"]["s2_join.a"] == ""
+            assert final["run_inputs"]["s2_join.b"] == ""
+            assert final["input_sources"]["s2_join.a"] == "stage"
+            assert final["input_sources"]["s2_join.b"] == "preset"
+            assert final["input_sources"]["s2_req.a"] == "stage"
+            d1, d2 = final["decisions"]
+            assert d1["input_sources"] == {
+                "join.a": "stage",
+                "read.path": "preset",
+                "math.a": "preset",
+                "join.b": "default",
+            }
+            assert d2["input_sources"] == {
+                "s2_join.a": "stage",
+                "s2_join.b": "preset",
+                "s2_req.a": "stage",
+            }
+
+    asyncio.run(api_scenario())

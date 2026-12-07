@@ -60,7 +60,7 @@ export function StageInputForm({
         if (field.type === "json" && typeof edit.value === "string") {
           issues[key] = `Invalid JSON for ${field.label}`;
         }
-      } else if (field.required && !(key in existing)) {
+      } else if (field.required && !field.has_preset && !(key in existing)) {
         if (field.type === "bool") inputs[key] = false;
         else issues[key] = `${field.label} is required`;
       }
@@ -82,36 +82,46 @@ export function StageInputForm({
 
   const isPrimaryField = (field: StageInputField) => {
     const key = field.ref.slice(1);
+    const baseline = field.has_preset ? field.preset : field.default;
     const hasNonDefaultExisting =
       key in existing &&
-      JSON.stringify(existing[key]) !== JSON.stringify(field.default);
-    return field.required || hasNonDefaultExisting;
+      JSON.stringify(existing[key]) !== JSON.stringify(baseline);
+    return field.required || field.has_preset || hasNonDefaultExisting;
   };
   const canCollapseOptional =
     fields.length > 3 && fields.some(isPrimaryField);
 
   const renderField = (field: StageInputField, index: number) => {
     const key = field.ref.slice(1);
-    let value = field.required ? undefined : field.default;
+    const effectiveRequired = field.required && !field.has_preset;
+    const effectiveDefault = field.has_preset ? field.preset : field.default;
+    const effectivePort = field.has_preset
+      ? { ...field, default: effectiveDefault, required: effectiveRequired }
+      : field;
+    let value = field.has_preset
+      ? field.preset
+      : field.required
+        ? undefined
+        : field.default;
     if (key in existing) value = existing[key];
-    if (draft[key]) value = draft[key].value;
+    if (key in draft) value = draft[key].value;
     const inputId = `${formId}-${key}`;
     const freeText = field.type === "str" && !field.options;
     const label = labels[index];
     const duplicate = labels.indexOf(label) !== labels.lastIndexOf(label);
     const valueHint = typeof value === "string" && (!value || (readOnly && !value.trim())) ? displayValue(value)
       : value === null ? "Null"
-      : value === undefined && (readOnly || !field.required) ? "Unset"
+      : value === undefined && (readOnly || !effectiveRequired) ? "Unset"
       : undefined;
     return (
       <div key={key} className="stage-field">
         <label id={`${inputId}-label`} htmlFor={inputId} className="stage-field-label" title={key}>
-          {label}{duplicate && <> (<code>{field.node_id}</code>)</>}{field.required && " *"}
+          {label}{duplicate && <> (<code>{field.node_id}</code>)</>}{effectiveRequired && " *"}
         </label>
         <div className="min-w-0 space-y-1">
           <PortInput
             id={inputId}
-            port={field}
+            port={effectivePort}
             value={value}
             rawText={draft[key]?.raw}
             readOnly={disabled}

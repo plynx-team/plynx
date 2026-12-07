@@ -72,7 +72,7 @@ nodes:
 
 - Declare `nodes` at the top level. Node IDs match `^[a-z][a-z0-9_]*$`. Edges stay within a stage or point to a later one.
 - Use `<pack>/<module>:<Name>` for `op`. Bind inputs to YAML literals or `$node.output`. Use `$$` for a literal leading dollar. Relative file and directory paths resolve from the workspace. Omitted required ports become run inputs.
-- Stage `inputs` and `outputs` are ordered lists of `{ref: "$node.port", label?: str}`. Each port belongs to that stage. Leave exposed inputs unbound on the node. Keep `label` values to short noun phrases (`2–4` words, `<= 28` chars), never prose sentences.
+- Stage `inputs` and `outputs` are ordered lists of `{ref: "$node.port", label?: str}`. Each port belongs to that stage. Expose an unwired input with or without a YAML literal. A literal on the node is the stage preset. An explicit run value overrides it. Without either value, the stage uses the Python default or asks for a required input. Use workspace-relative paths for file presets. Keep `label` values to short noun phrases (`2–4` words, `<= 28` chars), never prose sentences.
 
 ### Agents and repairs
 

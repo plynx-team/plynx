@@ -1,44 +1,37 @@
 version: 1
 name: interactive_wizard_staged
-description: "Interactive onboarding wizard demonstrating AskChoice with stage approval gates, TemplateFormat, and MarkdownReport."
+description: Choose a project category and role together, then approve the summary before it becomes the body of the onboarding report.
 stages:
   input_stage:
-    title: "1. User Survey & Questionnaire"
-    require_approval: false
-  review_gate:
-    title: "2. Manager Approval Gate"
+    title: Review onboarding choices
     require_approval: true
+    outputs:
+      - ref: $survey.summary_markdown
+        label: Onboarding summary
   report_stage:
-    title: "3. Final Onboarding Report"
-    require_approval: false
+    title: Write onboarding report
+    outputs:
+      - ref: $final_report.report
+        label: Onboarding report
 nodes:
-  choice:
-    op: standard_io/interactive:AskChoice
-    title: "Project Category Selection"
+  survey:
+    op: standard_io/interactive:AskQuestions
+    title: Collect onboarding choices
     stage: input_stage
     inputs:
-      question: "Select your project category:"
-      options_csv: "Machine Learning, Web Automation, Audio Production, Data Analytics"
-  role_choice:
-    op: standard_io/interactive:AskChoice
-    title: "Project Role Selection"
-    stage: input_stage
-    inputs:
-      question: "Select your primary role:"
-      options_csv: "Data Scientist, Software Engineer, DevOps Engineer, Researcher"
-  format_summary:
-    op: standard_io/data:TemplateFormat
-    title: "Format Profile Summary"
-    stage: review_gate
-    inputs:
-      template: "Project Category: {category}\nUser Role: {role}"
-      category: $choice.choice
-      role: $role_choice.choice
+      questions:
+        - id: category
+          header: Project category
+          question: Which category best describes your project?
+          options: [Machine Learning, Web Automation, Audio Production, Data Analytics]
+        - id: role
+          header: Primary role
+          question: What is your primary role?
+          options: [Data Scientist, Software Engineer, DevOps Engineer, Researcher]
   final_report:
     op: standard_io/files:MarkdownReport
-    title: "Compile Onboarding Report"
     stage: report_stage
     inputs:
       title: "Project Onboarding Summary"
-      body: $format_summary.text
+      body: $survey.summary_markdown
       filename: "onboarding_report.md"

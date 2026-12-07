@@ -274,3 +274,45 @@ nodes:
     assert not state.stage_gates
     assert state.run_inputs == {"join.b": "!", "end.b": " "}
     assert state.input_sources == {"join.b": "cli", "end.b": "default"}
+
+
+def test_interactive_cli_displays_and_keeps_authored_presets(tmp_path: Path) -> None:
+    workflow = tmp_path / "presets.yaml"
+    workflow.write_text(
+        """\
+version: 1
+stages:
+  first:
+    inputs:
+      - ref: $join.b
+        label: Suffix
+  second:
+    inputs:
+      - ref: $end.b
+        label: Ending
+nodes:
+  join:
+    op: standard_io/text:Concat
+    stage: first
+    inputs:
+      a: hi
+      b: _preset
+  end:
+    op: standard_io/text:Concat
+    stage: second
+    inputs:
+      a: $join.text
+      b: _tail
+""",
+        encoding="utf-8",
+    )
+    # Press Enter on first stage to keep `_preset`, override second stage with `:empty`
+    reviewed = _run_cli(tmp_path, "run", str(workflow), stdin_text="\n:empty\n")
+    assert reviewed.returncode == 0, reviewed.stderr
+    assert '["_preset"]' in reviewed.stdout
+    assert '["_tail"]' in reviewed.stdout
+    store = RunStore(tmp_path)
+    state = store.get_run_state(store.list_runs()[0].id)
+    assert state is not None
+    assert state.run_inputs == {"join.b": "_preset", "end.b": ""}
+    assert state.input_sources == {"join.b": "preset", "end.b": "stage"}

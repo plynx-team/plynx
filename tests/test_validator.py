@@ -553,13 +553,16 @@ def test_all_curated_showcase_workflows_validate() -> None:
     assert workflows_dir.is_dir()
 
     curated = [
+        "adaptive_doc_review.yaml",
         "bach_prelude_c_major.yaml",
         "data_bundle_pipeline.yaml",
         "foo_or_woo.yaml",
         "generative_art_studio.yaml",
         "interactive_wizard_staged.yaml",
+        "maintenance_handoff.yaml",
         "midi_groove_studio.yaml",
         "podcast_producer_macos.yaml",
+        "stage_example.yaml",
     ]
 
     for name in curated:
@@ -569,6 +572,64 @@ def test_all_curated_showcase_workflows_validate() -> None:
         issues = validate_workflow(wf, reg)
         errors = [issue for issue in issues if issue.severity == "error"]
         assert not errors, f"Workflow {name} had validation errors: {errors}"
+
+
+@pytest.mark.parametrize(
+    ("demo", "controls", "artifacts"),
+    [
+        (
+            "adaptive_doc_review",
+            {"ingest": ["$detect_lang.text"]},
+            {"review": ["$final_report.report"]},
+        ),
+        (
+            "maintenance_handoff",
+            {"prepare": ["$ticket.json_file"]},
+            {"publish_draft": ["$draft.report"]},
+        ),
+        (
+            "midi_groove_studio",
+            {
+                "score_composition": [
+                    "$chords.progression",
+                    "$drums.pattern",
+                    "$chords.bpm",
+                    "$chords.bars",
+                ]
+            },
+            {
+                "score_composition": ["$piano_roll.piano_roll"],
+                "mixing_mastering": ["$mastering.mastered_audio"],
+            },
+        ),
+        (
+            "bach_prelude_c_major",
+            {"composition": ["$score.midi", "$score.tempo_bpm"]},
+            {"composition": ["$piano_roll.piano_roll"], "mastering": ["$mastering.mastered_audio"]},
+        ),
+        (
+            "generative_art_studio",
+            {"synthesis": ["$fractal.palette", "$fractal.zoom"], "publishing": ["$poster.title"]},
+            {"publishing": ["$poster.card"]},
+        ),
+    ],
+)
+def test_demo_stage_fields(
+    demo: str, controls: dict[str, list[str]], artifacts: dict[str, list[str]]
+) -> None:
+    wf = load_workflow(ROOT / "examples/workflows" / f"{demo}.yaml")
+    assert {
+        name: [field.ref for field in stage.inputs]
+        for name, stage in wf.stages.items()
+        if stage.inputs
+    } == controls
+    assert {
+        name: [field.ref for field in stage.outputs]
+        for name, stage in wf.stages.items()
+        if stage.outputs
+    } == artifacts
+    for stage in wf.stages.values():
+        assert all(field.label for field in [*stage.inputs, *stage.outputs])
 
 
 def test_validator_side_effects_write_checks() -> None:

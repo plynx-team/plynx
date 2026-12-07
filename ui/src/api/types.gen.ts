@@ -164,7 +164,7 @@ export interface RunState {
   workflow_sha256: string;
   status: RunStatus;
   input_review_mode: "missing" | "review";
-  input_sources: Record<string, "cli" | "api" | "stage" | "default">;
+  input_sources: Record<string, "cli" | "api" | "stage" | "preset" | "default">;
   run_inputs: Record<string, unknown>;
   owner_pid?: number | null;
   cancel_requested: boolean;
@@ -445,6 +445,8 @@ export interface StageInputField {
   node_id: string;
   label: string;
   source: "declared" | "required";
+  has_preset: boolean;
+  preset: unknown;
 }
 
 /** A featured stage output and its registry schema. */
@@ -619,7 +621,7 @@ export interface DecisionOccurrence {
   questions: Array<CheckpointQuestionState>;
   answer: unknown;
   source?: string | null;
-  input_sources: Record<string, "cli" | "api" | "stage" | "default">;
+  input_sources: Record<string, "cli" | "api" | "stage" | "preset" | "default">;
   created_at: number;
   decided_at?: number | null;
   outcome: "open" | "answered" | "canceled" | "superseded" | "applied";

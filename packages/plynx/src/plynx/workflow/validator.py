@@ -41,8 +41,10 @@ from plynx.workflow.models import (
 
 def literal_matches_port_spec(value: Any, port: InputPortSpec) -> tuple[bool, str | None]:
     if value is None:
-        if port.required:
+        if port.required and not port.nullable:
             return False, f"required input '{port.name}' cannot be null"
+        if not port.nullable and port.default is not None:
+            return False, f"input '{port.name}' cannot be null"
         return True, None
 
     type_ok = False
@@ -171,9 +173,8 @@ def _resolve_stage_port(
         if any(other.name == port_name for other in opposite):
             raise ValueError(f"wrong direction: '{port_name}' is not an {direction} port")
         raise ValueError(f"unknown {direction} port '{port_name}'")
-    if is_input and port_name in node.inputs:
-        binding = "wired" if isinstance(node.inputs[port_name], NodeRef) else "fixed"
-        raise ValueError(f"input is already {binding} in YAML")
+    if is_input and isinstance(node.inputs.get(port_name), NodeRef):
+        raise ValueError("input is already wired in YAML")
     return node_id, port
 
 
@@ -206,12 +207,23 @@ def _resolve_stage_declarations(
                     continue
                 label = declaration.label if declaration.label is not None else port.name
                 if isinstance(port, InputPortSpec):
+                    node = workflow.nodes[node_id]
+                    has_preset = False
+                    preset: Any = None
+                    if port.name in node.inputs and not isinstance(node.inputs[port.name], NodeRef):
+                        raw_preset = node.inputs[port.name]
+                        matches, _ = literal_matches_port_spec(raw_preset, port)
+                        if matches:
+                            has_preset = True
+                            preset = raw_preset
                     stage_fields.inputs.append(
                         StageInputField(
                             ref=ref,
                             node_id=node_id,
                             label=label,
                             source="declared",
+                            has_preset=has_preset,
+                            preset=preset,
                             **port.model_dump(),
                         )
                     )

@@ -252,4 +252,66 @@ describe("WorkflowEditor save, layout sidecar, and dirty indicator (Task 6.12)",
     expect(screen.getByTestId("unsaved-run-confirm-dialog")).toBeInTheDocument();
     expect(screen.queryByTestId("run-inputs-form")).not.toBeInTheDocument();
   });
+
+  it("preserves node literal presets across pin, label edit, save, reload, and unpin", async () => {
+    let persistedDoc: WorkflowDocument = structuredClone(INITIAL_DOC);
+    vi.mocked(client.fetchWorkflow).mockImplementation(async () => structuredClone(persistedDoc));
+    vi.mocked(client.fetchOps).mockResolvedValue(OPS);
+    vi.mocked(client.saveWorkflow).mockImplementation(async (_path, doc) => {
+      persistedDoc = structuredClone(doc);
+      return structuredClone(doc);
+    });
+
+    const { unmount } = render(
+      <RouterProvider>
+        <WorkflowEditor workflowPath="examples/workflows/foo_or_woo.yaml" />
+      </RouterProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("mock-graph-view")).toBeInTheDocument();
+    });
+
+    fireEvent.click(screen.getByTestId("select-pick"));
+    expect(screen.getByTestId("inspector-input-prompt")).toHaveValue("foo or woo?");
+
+    // Pin prompt, edit its stage label, and save
+    fireEvent.click(screen.getByTestId("inspector-star-input-prompt"));
+    expect(screen.getByTestId("inspector-input-prompt")).toHaveValue("foo or woo?");
+    fireEvent.change(screen.getByTestId("inspector-stage-input-label-prompt"), {
+      target: { value: "Prompt Question" },
+    });
+    fireEvent.click(screen.getByTestId("btn-save-workflow"));
+
+    await waitFor(() => {
+      expect(client.saveWorkflow).toHaveBeenCalledTimes(1);
+    });
+    expect(persistedDoc.workflow.nodes?.pick?.inputs).toEqual({ prompt: "foo or woo?" });
+    expect(persistedDoc.workflow.stages?.ask?.inputs).toEqual([
+      { ref: "$pick.prompt", label: "Prompt Question" },
+    ]);
+
+    // Reload editor from saved workflow -> preset and pinned label both survive
+    unmount();
+    render(
+      <RouterProvider>
+        <WorkflowEditor workflowPath="examples/workflows/foo_or_woo.yaml" />
+      </RouterProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("mock-graph-view")).toBeInTheDocument();
+    });
+    fireEvent.click(screen.getByTestId("select-pick"));
+    expect(screen.getByTestId("inspector-star-input-prompt")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByTestId("inspector-stage-input-label-prompt")).toHaveValue("Prompt Question");
+    expect(screen.getByTestId("inspector-input-prompt")).toHaveValue("foo or woo?");
+
+    // Unpin and save -> literal remains on node
+    fireEvent.click(screen.getByTestId("inspector-star-input-prompt"));
+    fireEvent.click(screen.getByTestId("btn-save-workflow"));
+    await waitFor(() => {
+      expect(client.saveWorkflow).toHaveBeenCalledTimes(2);
+    });
+    expect(persistedDoc.workflow.nodes?.pick?.inputs).toEqual({ prompt: "foo or woo?" });
+    expect(persistedDoc.workflow.stages?.ask?.inputs ?? []).toEqual([]);
+  });
 });

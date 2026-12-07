@@ -1598,12 +1598,6 @@ export function NodeInspector({
                                 </div>
                               )}
                             </div>
-                          ) : starred && !effectiveReadOnly ? (
-                            <div className="flex flex-wrap items-center gap-1">
-                              <small className="rounded bg-[var(--bg-panel-secondary)] px-1 text-[var(--text-secondary)]">Stage input</small>
-                              <StageFieldLabel key={starred.ref} field={starred} stageId={currentStage} direction="input"
-                                onUpdateStageFieldLabel={onUpdateStageFieldLabel} />
-                            </div>
                           ) : (
                             <LiteralWidget
                               key={`${nodeId}-${port.name}`}
@@ -1617,6 +1611,14 @@ export function NodeInspector({
                           )}
                         </div>
                       </div>
+
+                      {starred && !effectiveReadOnly && !ref && (
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                          <small className="rounded bg-[var(--bg-panel-secondary)] px-1 text-[var(--text-secondary)]">Stage input</small>
+                          <StageFieldLabel key={starred.ref} field={starred} stageId={currentStage} direction="input"
+                            onUpdateStageFieldLabel={onUpdateStageFieldLabel} />
+                        </div>
+                      )}
 
                       {!ref && (
                         <div className="flex items-center justify-end gap-1.5 mt-1">

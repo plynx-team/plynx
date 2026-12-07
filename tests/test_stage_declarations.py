@@ -144,7 +144,6 @@ def test_stage_fields_rest_round_trip_and_draft_snapshot(tmp_path: Path, stage_i
         ("outputs", "$other.text", "belongs to stage 'later'", ""),
         ("inputs", "$join.b", "duplicate reference", ""),
         ("outputs", "$join.text", "duplicate reference", ""),
-        ("inputs", "$join.a", "already fixed", "fixed"),
         ("inputs", "$join.a", "already wired", "$seed.text"),
     ],
 )
@@ -306,14 +305,24 @@ def test_cli_label_only_edit_reuses_cache_and_accepts_overrides(
         assert manifest.outputs["text"] == ScalarValue(value=f"hi{suffix}")
 
 
-def test_cli_api_and_candidate_patch_reject_binding_a_declared_input(
+def test_cli_api_and_candidate_patch_reject_wiring_a_declared_input_and_allow_preset(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.chdir(tmp_path)
     file = tmp_path / "compose.yaml"
-    invalid = EXAMPLE + '    inputs: {b: "fixed"}\n'
+    with_seed = (
+        EXAMPLE
+        + """\
+  seed:
+    op: standard_io/demo:Echo
+    stage: compose
+    inputs:
+      text: fixed
+"""
+    )
+    invalid = with_seed.replace("  seed:\n", '    inputs: {b: "$seed.text"}\n  seed:\n')
     file.write_text(invalid, encoding="utf-8")
-    expected = "Stage 'compose' inputs '$join.b': input is already fixed in YAML"
+    expected = "Stage 'compose' inputs '$join.b': input is already wired in YAML"
 
     runner = CliRunner()
     for command in ("validate", "run"):
@@ -344,18 +353,185 @@ def test_cli_api_and_candidate_patch_reject_binding_a_declared_input(
             assert [field.ref for field in stage.inputs] == ["$join.a"]
             assert RunStore(tmp_path).list_runs() == []
 
+            # A YAML literal on a declared input is valid and surfaces as a stage preset.
+            preset_draft = parse_workflow_yaml(EXAMPLE + '    inputs: {b: "fixed"}\n').model_dump(
+                mode="json"
+            )
+            ok_preview = await client.post(
+                "/api/v1/workflows/stage-fields", json={"workflow": preset_draft}
+            )
+            assert ok_preview.status_code == 200, ok_preview.text
+            (ok_stage,) = [StageFields.model_validate(row) for row in ok_preview.json()]
+            assert ok_stage.inputs[0].ref == "$join.b"
+            assert ok_stage.inputs[0].has_preset is True
+            assert ok_stage.inputs[0].preset == "fixed"
+
     asyncio.run(scenario())
 
     mutation, _, _ = prepare_and_validate_patch(
-        raw_yaml_bytes=EXAMPLE.encode(),
-        old_snapshot=parse_workflow_yaml(EXAMPLE),
-        patch=GraphPatchPayload(reason="Set suffix", rewire_inputs={"join": {"b": "fixed"}}),
+        raw_yaml_bytes=with_seed.encode(),
+        old_snapshot=parse_workflow_yaml(with_seed),
+        patch=GraphPatchPayload(reason="Wire suffix", rewire_inputs={"join": {"b": "$seed.text"}}),
         injected_by="supervisor",
         default_stage="compose",
         registry=PackRegistry(tmp_path),
     )
     assert not mutation.valid
     assert expected in [issue.message for issue in mutation.issues]
+
+    preset_mutation, _, _ = prepare_and_validate_patch(
+        raw_yaml_bytes=EXAMPLE.encode(),
+        old_snapshot=parse_workflow_yaml(EXAMPLE),
+        patch=GraphPatchPayload(reason="Set suffix preset", rewire_inputs={"join": {"b": "fixed"}}),
+        injected_by="supervisor",
+        default_stage="compose",
+        registry=PackRegistry(tmp_path),
+    )
+    assert preset_mutation.valid, preset_mutation.issues
+
+
+def test_bach_midi_and_falsy_presets_pin_save_reload_unpin(tmp_path: Path) -> None:
+    """Pin, relabel, save, reload, and unpin preserve Bach's 84 BPM, MIDI path, and falsy presets."""
+    import shutil
+
+    root = Path(__file__).resolve().parent.parent
+    (tmp_path / "plynx.yaml").write_text(
+        f"workflows: workflows\npacks:\n  - {(root / 'examples' / 'custom_packs').as_posix()}\n",
+        encoding="utf-8",
+    )
+    sample_rel = "examples/samples/bwv_846_prelude_c_major.mid"
+    dst_sample = tmp_path / sample_rel
+    dst_sample.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(root / sample_rel, dst_sample)
+
+    wf_rel = "workflows/bach_prelude_c_major.yaml"
+    wf_file = tmp_path / wf_rel
+    wf_file.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy(root / "examples" / "workflows" / "bach_prelude_c_major.yaml", wf_file)
+
+    app = create_app(tmp_path)
+
+    async def scenario() -> None:
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client,
+        ):
+            endpoint = f"/api/v1/workflows/{wf_rel}"
+            doc = (await client.get(endpoint)).json()
+            midi_inputs = doc["workflow"]["nodes"]["score"]["inputs"]
+            assert midi_inputs["midi"] == sample_rel
+            assert midi_inputs["tempo_bpm"] == 84
+            assert midi_inputs["transpose_semitones"] == 0
+
+            # Pin MIDI path, 84 BPM, and falsy 0 transpose
+            doc["workflow"]["stages"]["composition"]["inputs"] = [
+                {"ref": "$score.midi", "label": "MIDI File"},
+                {"ref": "$score.tempo_bpm", "label": "Tempo (BPM)"},
+                {"ref": "$score.transpose_semitones", "label": "Transpose"},
+            ]
+            saved = await client.put(endpoint, json=doc)
+            assert saved.status_code == 200, saved.text
+
+            reloaded = (await client.get(endpoint)).json()
+            assert reloaded["workflow"]["nodes"]["score"]["inputs"] == midi_inputs
+            fields_res = await client.get(f"{endpoint}/stage-fields")
+            assert fields_res.status_code == 200, fields_res.text
+            composition = StageFields.model_validate(fields_res.json()[0])
+            assert [
+                (f.ref, f.label, f.has_preset, f.preset, f.default, f.required)
+                for f in composition.inputs
+            ] == [
+                ("$score.midi", "MIDI File", True, sample_rel, None, True),
+                ("$score.tempo_bpm", "Tempo (BPM)", True, 84, 0, False),
+                ("$score.transpose_semitones", "Transpose", True, 0, 0, False),
+            ]
+            assert (await client.get(f"{endpoint}/inputs")).json() == []
+
+            # Edit label and save -> literal preset stays intact
+            reloaded["workflow"]["stages"]["composition"]["inputs"][1]["label"] = "Concert Tempo"
+            assert (await client.put(endpoint, json=reloaded)).status_code == 200
+            after_label = (await client.get(endpoint)).json()
+            assert after_label["workflow"]["nodes"]["score"]["inputs"] == midi_inputs
+            assert (
+                after_label["workflow"]["stages"]["composition"]["inputs"][1]["label"]
+                == "Concert Tempo"
+            )
+
+            # Unpin tempo_bpm and save -> 84 BPM literal stays on the node
+            after_label["workflow"]["stages"]["composition"]["inputs"] = [
+                item
+                for item in after_label["workflow"]["stages"]["composition"]["inputs"]
+                if item["ref"] != "$score.tempo_bpm"
+            ]
+            assert (await client.put(endpoint, json=after_label)).status_code == 200
+            after_unpin = (await client.get(endpoint)).json()
+            assert after_unpin["workflow"]["nodes"]["score"]["inputs"] == midi_inputs
+
+    asyncio.run(scenario())
+
+    # Verify all falsy scalar presets (0, 0.0, False, "", [], {}, None on nullable)
+    falsy_reg = FakeRegistry(
+        [
+            OpEntry(
+                id="test/io:FalsyOp",
+                pack="test",
+                module="io",
+                name="FalsyOp",
+                kind="class",
+                title="Falsy Op",
+                source="io.py",
+                inputs=[
+                    InputPortSpec(name="zero_int", type="int", required=False, default=5),
+                    InputPortSpec(name="zero_float", type="float", required=False, default=1.5),
+                    InputPortSpec(name="flag", type="bool", required=False, default=True),
+                    InputPortSpec(name="empty_str", type="str", required=False, default="x"),
+                    InputPortSpec(name="empty_list", type="json", required=False, default=[1]),
+                    InputPortSpec(name="empty_dict", type="json", required=False, default={"k": 1}),
+                    InputPortSpec(
+                        name="null_opt", type="str", nullable=True, required=True, default=None
+                    ),
+                ],
+                outputs=[],
+            )
+        ]
+    )
+    falsy_presets = {
+        "zero_int": 0,
+        "zero_float": 0.0,
+        "flag": False,
+        "empty_str": "",
+        "empty_list": [],
+        "empty_dict": {},
+        "null_opt": None,
+    }
+    falsy_wf = Workflow.model_validate(
+        {
+            "version": 1,
+            "stages": {"main": {"inputs": [{"ref": f"$n.{k}"} for k in falsy_presets]}},
+            "nodes": {"n": {"op": "test/io:FalsyOp", "inputs": falsy_presets}},
+        }
+    )
+    assert not [
+        issue for issue in validate_workflow(falsy_wf, falsy_reg) if issue.severity == "error"
+    ]
+    (falsy_stage,) = get_stage_fields(falsy_wf, falsy_reg)
+    assert {f.name: (f.has_preset, f.preset) for f in falsy_stage.inputs} == {
+        k: (True, v) for k, v in falsy_presets.items()
+    }
+
+    # Non-nullable port with a default rejects null literal at validation time
+    null_bad_wf = Workflow.model_validate(
+        {
+            "version": 1,
+            "stages": {"main": {"inputs": [{"ref": "$n.zero_int"}]}},
+            "nodes": {"n": {"op": "test/io:FalsyOp", "inputs": {"zero_int": None}}},
+        }
+    )
+    null_errors = [i for i in validate_workflow(null_bad_wf, falsy_reg) if i.severity == "error"]
+    assert len(null_errors) == 1
+    assert "cannot be null" in null_errors[0].message
 
 
 def _make_wide_stage_registry() -> FakeRegistry:
@@ -525,8 +701,7 @@ def test_example_and_doc_workflows_emit_zero_stage_hygiene_warnings() -> None:
         wf = load_workflow(wf_path)
         dummy_inputs = {f"{u.node_id}.{u.name}": "sample" for u in get_unbound_run_inputs(wf, reg)}
         issues = validate_workflow(wf, reg, run_inputs=dummy_inputs)
-        non_lock_issues = [i for i in issues if "missing 'uv.lock'" not in i.message]
-        assert non_lock_issues == [], f"{wf_path.name} emitted unexpected issues: {non_lock_issues}"
+        assert issues == [], f"{wf_path.name} emitted unexpected issues: {issues}"
 
     yaml_loader = YAML(typ="safe")
     for doc_path in DOC_FILES:

@@ -203,16 +203,67 @@ describe("stage port declarations", () => {
   const withInput = toggleStagePortInWorkflow(BASE_WORKFLOW, "pick", "prompt", "input", "Question");
   const pinned = toggleStagePortInWorkflow(withInput, "pick", "choice", "output", "Answer");
 
-  it("unfixes pinned inputs, preserves labels on save, and toggles both directions independently", () => {
+  it("preserves pinned input literals on pin, label edit, save, and unpin while blocking wired inputs", () => {
     expect(BASE_WORKFLOW.nodes?.pick.inputs?.prompt).toBe("foo or woo?");
-    expect(pinned.nodes?.pick.inputs).toEqual({});
+    expect(pinned.nodes?.pick.inputs).toEqual({ prompt: "foo or woo?" });
+    const relabeled = updateStageFieldLabelInWorkflow(pinned, "ask", "input", "$pick.prompt", "Prompt preset");
+    expect(relabeled.nodes?.pick.inputs).toEqual({ prompt: "foo or woo?" });
     expect(prepareWorkflowForSave(pinned).stages?.ask).toMatchObject({ inputs: [exposed], outputs: [featured] });
+    expect(prepareWorkflowForSave(pinned).nodes?.pick.inputs).toEqual({ prompt: "foo or woo?" });
     const noInput = toggleStagePortInWorkflow(pinned, "pick", "prompt", "input");
     expect(noInput.stages?.ask).toMatchObject({ inputs: [], outputs: [featured] });
-    expect(noInput.nodes?.pick.inputs).toEqual({});
+    expect(noInput.nodes?.pick.inputs).toEqual({ prompt: "foo or woo?" });
     expect(toggleStagePortInWorkflow(noInput, "pick", "choice", "output").stages?.ask.outputs).toEqual([]);
     expect(toggleStagePortInWorkflow(pinned, "missing", "x", "input")).toBe(pinned);
     expect(toggleStagePortInWorkflow(pinned, "echo", "text", "input")).toBe(pinned);
+  });
+
+  it("preserves Bach 84 BPM, workspace-relative MIDI path, and falsy scalar presets across pin/label/save/unpin", () => {
+    const bach: Workflow = {
+      version: 1,
+      name: "bach_prelude_c_major",
+      stages: { arrangement: { title: "1. Score Arrangement" } },
+      nodes: {
+        midi: {
+          op: "pedalboard_studio/score:MidiTransform",
+          stage: "arrangement",
+          inputs: {
+            midi: "examples/samples/bwv_846_prelude_c_major.mid",
+            tempo_bpm: 84,
+            transpose_semitones: 0,
+            gain_db: 0.0,
+            enabled: false,
+            suffix: "",
+            items: [],
+            meta: {},
+          },
+        },
+      },
+    };
+    const originalInputs = { ...bach.nodes!.midi.inputs };
+    let wf = bach;
+    for (const [port, label] of [
+      ["midi", "MIDI File"],
+      ["tempo_bpm", "Tempo (BPM)"],
+      ["transpose_semitones", "Transpose"],
+      ["gain_db", "Gain"],
+      ["enabled", "Enabled"],
+      ["suffix", "Suffix"],
+      ["items", "Items"],
+      ["meta", "Metadata"],
+    ] as const) {
+      wf = toggleStagePortInWorkflow(wf, "midi", port, "input", label);
+    }
+    expect(wf.nodes?.midi.inputs).toEqual(originalInputs);
+    wf = updateStageFieldLabelInWorkflow(wf, "arrangement", "input", "$midi.tempo_bpm", "Concert Tempo");
+    expect(wf.nodes?.midi.inputs).toEqual(originalInputs);
+    const saved = prepareWorkflowForSave(wf);
+    expect(saved.nodes?.midi.inputs).toEqual(originalInputs);
+    expect(saved.stages?.arrangement.inputs).toContainEqual({ ref: "$midi.tempo_bpm", label: "Concert Tempo" });
+    expect(saved.stages?.arrangement.inputs).toContainEqual({ ref: "$midi.midi", label: "MIDI File" });
+    const unpinned = toggleStagePortInWorkflow(saved, "midi", "tempo_bpm", "input");
+    expect(unpinned.nodes?.midi.inputs).toEqual(originalInputs);
+    expect(unpinned.stages?.arrangement.inputs?.some(f => f.ref === "$midi.tempo_bpm")).toBe(false);
   });
 
   it("materializes implicit main, trims labels, and falls back to the port name for a blank label", () => {
@@ -223,13 +274,13 @@ describe("stage port declarations", () => {
     expect(updateStageFieldLabelInWorkflow(renamed, "main", "input", "$n.x", " ").stages?.main.inputs?.[0].label).toBeNull();
   });
 
-  it("removes only the exposed input when wiring or fixing that port", () => {
+  it("removes the exposed input when wiring that port, while keeping it when editing literals", () => {
     const wired = connectEdgeInWorkflow(pinned, "echo", "text", "pick", "prompt");
-    const literal = updateNodeInWorkflow(pinned, "pick", { ...pinned.nodes!.pick, inputs: { prompt: false } });
-    for (const wf of [wired, literal]) {
-      expect(wf.stages?.ask).toMatchObject({ inputs: [], outputs: [featured] });
-    }
+    expect(wired.stages?.ask).toMatchObject({ inputs: [], outputs: [featured] });
     expect(wired.nodes?.pick.inputs?.prompt).toEqual({ from_node: "echo", output: "text" });
+
+    const literal = updateNodeInWorkflow(pinned, "pick", { ...pinned.nodes!.pick, inputs: { prompt: false } });
+    expect(literal.stages?.ask).toMatchObject({ inputs: [exposed], outputs: [featured] });
     expect(literal.nodes?.pick.inputs?.prompt).toBe(false);
   });
 

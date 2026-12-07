@@ -238,7 +238,7 @@ describe("StepperView component (Task 6.3)", () => {
     view.rerender(<StepperView runState={{ ...legacy, decisions: [{
       stage_id: "s1", sequence: 1, occurrence_id: "review", kind: "input", outcome: "answered",
       fields: [{ ref: "$source.path", node_id: "source", name: "path", type: "file", source: "required",
-        label: "Submitted document", required: true, nullable: false, default: null }],
+        label: "Submitted document", required: true, nullable: false, default: null, has_preset: false, preset: null }],
       answer: { "source.path": ".plynx/uploads/reviewed.txt" }, input_sources: { "source.path": "api" },
       questions: [], historical_detail: "recorded", created_at: 1,
     }] }} />);
@@ -378,10 +378,10 @@ describe("StepperView component (Task 6.3)", () => {
     const fields: StageFields[] = [{
       stage_id: "s2",
       inputs: [
-        { ref: "$branch_a.text", node_id: "branch_a", name: "text", label: "Text", source: "declared", type: "str", nullable: false, required: false, default: "" },
-        { ref: "$branch_b.text", node_id: "branch_b", name: "text", label: "Text", source: "declared", type: "str", nullable: false, required: true, default: null },
-        { ref: "$branch_a.count", node_id: "branch_a", name: "count", label: "count", source: "declared", type: "int", nullable: false, required: false, default: 0 },
-        { ref: "$branch_a.enabled", node_id: "branch_a", name: "enabled", label: "enabled", source: "declared", type: "bool", nullable: false, required: false, default: false },
+        { ref: "$branch_a.text", node_id: "branch_a", name: "text", label: "Text", source: "declared", type: "str", nullable: false, required: false, default: "", has_preset: false, preset: null },
+        { ref: "$branch_b.text", node_id: "branch_b", name: "text", label: "Text", source: "declared", type: "str", nullable: false, required: true, default: null, has_preset: false, preset: null },
+        { ref: "$branch_a.count", node_id: "branch_a", name: "count", label: "count", source: "declared", type: "int", nullable: false, required: false, default: 0, has_preset: false, preset: null },
+        { ref: "$branch_a.enabled", node_id: "branch_a", name: "enabled", label: "enabled", source: "declared", type: "bool", nullable: false, required: false, default: false, has_preset: false, preset: null },
       ],
       outputs: [],
     }];
@@ -781,5 +781,79 @@ describe("StepperView component (Task 6.3)", () => {
     expect(downloadLink.className).toContain("h-[22px]");
     fireEvent.click(previewBtn);
     expect(onPreview).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders preset badges and workspace-relative file presets in SubmittedStageInputs", () => {
+    const wf: WorkflowDocument = {
+      workflow: {
+        version: 1,
+        name: "Bach Arrangement",
+        stages: {
+          arrangement: {
+            title: "1. Score Arrangement",
+            inputs: [
+              { ref: "$midi.midi", label: "MIDI File" },
+              { ref: "$midi.tempo_bpm", label: "Tempo (BPM)" },
+              { ref: "$midi.transpose_semitones", label: "Transpose" },
+            ],
+          },
+        },
+        nodes: {
+          midi: {
+            op: "pedalboard_studio/score:MidiTransform",
+            stage: "arrangement",
+            inputs: {
+              midi: "examples/samples/bwv_846_prelude_c_major.mid",
+              tempo_bpm: 84,
+            },
+          },
+        },
+      },
+    };
+    const run: RunState = {
+      ...mockRunState,
+      status: "SUCCESS",
+      stage_gates: {},
+      workflow_snapshot: wf.workflow,
+      run_inputs: {
+        "midi.midi": "examples/samples/bwv_846_prelude_c_major.mid",
+        "midi.tempo_bpm": 84,
+        "midi.transpose_semitones": 0,
+      },
+      input_sources: {
+        "midi.midi": "preset",
+        "midi.tempo_bpm": "preset",
+        "midi.transpose_semitones": "default",
+      },
+      nodes: {
+        midi: { node_id: "midi", status: "SUCCESS", cache_hit: false, attempt: 1, warnings: [] },
+      },
+      recorded_ports: [
+        {
+          node_id: "midi",
+          port: "midi",
+          direction: "input",
+          status: "consumed",
+          value: { kind: "file", path: "inputs/midi/bwv_846_prelude_c_major.mid", sha256: "a".repeat(64) },
+        },
+      ],
+    };
+
+    render(<StepperView runState={run} workflowDoc={wf} />);
+    const card = within(screen.getByTestId("stage-card-arrangement"));
+    const inputsRegion = within(card.getByRole("region", { name: "Inputs" }));
+
+    const midiCode = inputsRegion.getByText("bwv_846_prelude_c_major.mid");
+    expect(midiCode.tagName).toBe("CODE");
+    expect(midiCode).toHaveAttribute("title", "examples/samples/bwv_846_prelude_c_major.mid");
+    expect(midiCode.closest("dd")).toHaveTextContent("bwv_846_prelude_c_major.mid · preset");
+
+    const tempoDd = inputsRegion.getByText("84").closest("dd")!;
+    expect(tempoDd.className).toContain("text-[var(--text-primary)]");
+    expect(tempoDd).toHaveTextContent("84 · preset");
+
+    const transposeDd = inputsRegion.getByText("0").closest("dd")!;
+    expect(transposeDd.className).toContain("text-[var(--text-secondary)]");
+    expect(transposeDd).toHaveTextContent("0 · default");
   });
 });

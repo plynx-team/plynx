@@ -11,11 +11,13 @@ A local-first workflow engine. A workflow is a static DAG in `workflow.yaml`. Ea
 ```text
 AGENTS.md
 pyproject.toml            uv workspace (members: packages/*, builtin_packs/*)
-uv.lock
+uv.lock                   development workspace lock
+plynx.yaml                repository workspace configuration
 docs/                     these instructions
 scripts/                  repo tooling (build.py, gen_ts_types.py)
 tests/                    end-to-end tests (cross-package)
-examples/                 sample workspace: plynx.yaml, workflows/, custom_packs/
+examples/                 public workflows, samples, and demo packs
+  custom_packs/<pack>/    standalone uv project with its own uv.lock
 packages/
   plynx-sdk/              stdlib-only. Imported inside node environments.
     pyproject.toml
@@ -178,6 +180,7 @@ One process owns a run at a time (`RUNS.owner_pid`). Other processes (browser, s
 - **First run:** the engine emits `BUILDING_ENVIRONMENT` while `uv` creates an environment.
 - **Environments:** `UV_PROJECT_ENVIRONMENT=.plynx/envs/<pack>-<hash(pyproject+lock)>`, and `uv run --frozen`. Stdlib-only built-in packs (`standard_io`) run directly with `sys.executable -B`, `PYTHONPATH` pointing to the pack source, and `PYTHONDONTWRITEBYTECODE=1` so packs inside `site-packages` stay read-only.
 - **Pack code reuse:** one pack is one `uv` project; ops in a pack share helpers.
+- **Example pack locks:** the root project lists example packs as editable development dependencies. Each example pack resolves the checked-out SDK by relative path. Refresh its lock with `uv lock --project examples/custom_packs/<pack>`.
 - **Op definition:** a class (`Op`) or a function (`@op`). Both produce the same registry schema. Metadata must be literals so static AST reading works. See PROTOCOL.md "Op declaration subset".
 
 ## Architectural decisions

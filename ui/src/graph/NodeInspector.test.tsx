@@ -973,7 +973,7 @@ describe("NodeInspector component (Task 6.11)", () => {
   });
 });
 
-it("promotes pinned defaults, edits labels in both inspectors and unpins from the stage", () => {
+it("promotes pinned defaults, preserves editable literal presets, edits labels in both inspectors and unpins from the stage", () => {
   function Editor({ stage = false, readOnly = false }) {
     const [wf, setWf] = useState<Workflow>({
       ...WORKFLOW, nodes: { ...WORKFLOW.nodes, rich: {
@@ -982,6 +982,7 @@ it("promotes pinned defaults, edits labels in both inspectors and unpins from th
     });
     return <NodeInspector workflow={wf} opsMap={OPS_MAP} nodeId={stage ? undefined : "rich"}
       selectedStageId={stage ? "s2" : undefined} readOnly={readOnly} runState={readOnly ? RUN_STATE : undefined}
+      onUpdateNodeSpec={(nid, updater) => setWf(old => ({ ...old, nodes: { ...old.nodes, [nid]: updater(old.nodes![nid]) } }))}
       onToggleStagePort={(...args) => setWf(old => toggleStagePortInWorkflow(old, ...args))}
       onUpdateStageFieldLabel={(...args) => setWf(old => updateStageFieldLabelInWorkflow(old, ...args))} />;
   }
@@ -992,11 +993,17 @@ it("promotes pinned defaults, edits labels in both inspectors and unpins from th
   expect(screen.getByText("Optional defaults (3)")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Expose text in stage inputs" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Expose mode in stage inputs" }));
+  fireEvent.click(screen.getByRole("button", { name: "Expose count in stage inputs" }));
   expect(rowOrder()).toEqual(["text", "mode", "count", "enabled", "config"]);
   expect(screen.getByText("Optional defaults (2)")).toBeInTheDocument();
-  expect(screen.getByText("Stage input")).toBeInTheDocument();
+  expect(screen.getAllByText("Stage input")).toHaveLength(2);
   expect(screen.getByTestId("inspector-star-input-mode")).toHaveAttribute("aria-pressed", "true");
-  expect(screen.queryByTestId("inspector-input-mode")).not.toBeInTheDocument();
+  expect(screen.getByTestId("inspector-star-input-count")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByTestId("inspector-input-mode")).toBeInTheDocument();
+  expect(screen.getByTestId("inspector-input-count")).toHaveValue(0);
+  fireEvent.change(screen.getByTestId("inspector-input-count"), { target: { value: "84" } });
+  expect(screen.getByTestId("inspector-input-count")).toHaveValue(84);
+  expect(screen.getByTestId("inspector-star-input-count")).toHaveAttribute("aria-pressed", "true");
   fireEvent.change(screen.getByTestId("inspector-stage-input-label-mode"), { target: { value: "Review mode" } });
   fireEvent.click(screen.getByRole("button", { name: "Feature summary in stage outputs" }));
   expect(screen.getByTestId("inspector-star-output-summary")).toHaveAttribute("aria-pressed", "true");
@@ -1004,7 +1011,9 @@ it("promotes pinned defaults, edits labels in both inspectors and unpins from th
   expect(screen.getByLabelText("Stage input label for $rich.mode")).toHaveValue("Review mode");
   fireEvent.change(screen.getByLabelText("Stage output label for $rich.summary"), { target: { value: " Report title " } });
   fireEvent.click(screen.getByRole("button", { name: "Remove $rich.mode from stage inputs" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove $rich.count from stage inputs" }));
   rerender(<Editor />);
+  expect(screen.getByTestId("inspector-input-count")).toHaveValue(84);
   expect(screen.getByTestId("inspector-stage-output-label-summary")).toHaveValue("Report title");
   expect(screen.getByTestId("inspector-star-input-mode")).toHaveAttribute("aria-pressed", "false");
   fireEvent.click(screen.getByRole("button", { name: "Remove summary from stage outputs" }));

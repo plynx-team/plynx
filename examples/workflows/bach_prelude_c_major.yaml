@@ -4,12 +4,23 @@ description: "J.S. Bach - Prelude I in C Major (BWV 846) synthesized with acoust
 stages:
   composition:
     title: "1. Score & Composition"
+    inputs:
+      - ref: $score.midi
+        label: Source MIDI
+      - ref: $score.tempo_bpm
+        label: Tempo (BPM)
+    outputs:
+      - ref: $piano_roll.piano_roll
+        label: Piano roll
   synthesis:
     title: "2. Acoustic Piano Synthesis"
   dsp_effects:
     title: "3. Pedalboard DSP Effects"
   mastering:
     title: "4. Studio Mastering & Visuals"
+    outputs:
+      - ref: $mastering.mastered_audio
+        label: Mastered WAV
 nodes:
   score:
     op: pedalboard_studio/score:MidiTransform

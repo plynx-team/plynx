@@ -69,7 +69,14 @@ function describeFields(inputs: WorkflowInputSpec[]): StageFields[] {
   const stages = new Map<string, StageFields>();
   for (const input of inputs) {
     const stage = stages.get(input.stage_id) ?? {stage_id:input.stage_id, inputs:[], outputs:[]};
-    stage.inputs.push({...input, label:input.name, ref:`$${input.node_id}.${input.name}`, source:"declared"});
+    stage.inputs.push({
+      ...input,
+      label: input.name,
+      ref: `$${input.node_id}.${input.name}`,
+      source: "declared",
+      has_preset: false,
+      preset: null,
+    });
     stages.set(input.stage_id,stage);
   }
   return Array.from(stages.values());
@@ -572,5 +579,181 @@ describe("RunInputsForm component", () => {
     ).toEqual({ width: 800, height: 600, maximized: true });
 
     unmount();
+  });
+
+  it("displays authored presets over operation defaults and submits untouched presets cleanly vs explicit overrides", async () => {
+    vi.spyOn(client, "fetchStageFields").mockResolvedValue([
+      {
+        stage_id: "s1",
+        inputs: [
+          {
+            ref: "$midi.midi",
+            node_id: "midi",
+            name: "midi",
+            label: "MIDI File",
+            type: "file",
+            media: "audio/midi",
+            source: "declared",
+            nullable: false,
+            required: true,
+            default: null,
+            has_preset: true,
+            preset: "examples/samples/bwv_846_prelude_c_major.mid",
+          },
+          {
+            ref: "$midi.tempo_bpm",
+            node_id: "midi",
+            name: "tempo_bpm",
+            label: "Tempo (BPM)",
+            type: "float",
+            source: "declared",
+            nullable: false,
+            required: false,
+            default: 120.0,
+            min: 20,
+            max: 300,
+            has_preset: true,
+            preset: 84,
+          },
+          {
+            ref: "$midi.transpose_semitones",
+            node_id: "midi",
+            name: "transpose_semitones",
+            label: "Transpose",
+            type: "int",
+            source: "declared",
+            nullable: false,
+            required: false,
+            default: 12,
+            has_preset: true,
+            preset: 0,
+          },
+          {
+            ref: "$midi.normalize",
+            node_id: "midi",
+            name: "normalize",
+            label: "Normalize",
+            type: "bool",
+            source: "declared",
+            nullable: false,
+            required: true,
+            default: null,
+            has_preset: true,
+            preset: true,
+          },
+        ],
+        outputs: [],
+      },
+    ]);
+
+    const { unmount } = render(
+      <RouterProvider>
+        <RunInputsForm workflowPath="examples/workflows/bach_prelude_c_major.yaml" />
+      </RouterProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("port-input-midi")).toHaveValue(
+        "examples/samples/bwv_846_prelude_c_major.mid",
+      );
+    });
+
+    // Required file port with a preset does not render "*" and is primary (not collapsed)
+    expect(screen.queryByText("MIDI File *")).toBeNull();
+    expect(screen.getByText("MIDI File")).toBeInTheDocument();
+    expect(screen.getByTestId("port-input-tempo_bpm")).toHaveValue(84);
+    expect(screen.getByTestId("port-input-transpose_semitones")).toHaveValue(0);
+    expect(screen.getByTestId("port-input-normalize")).toBeChecked();
+    expect(screen.queryByTestId("stage-optional-inputs")).toBeNull();
+
+    // Submit untouched -> sends empty inputs so backend records source="preset"
+    fireEvent.click(screen.getByRole("button", { name: "Start Run" }));
+    await waitFor(() => {
+      expect(client.createRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          inputs: {},
+        }),
+      );
+    });
+    unmount();
+
+    // Explicit overrides including falsy values (0, false) over non-falsy presets are sent explicitly
+    vi.mocked(client.createRun).mockClear();
+    vi.spyOn(client, "fetchStageFields").mockResolvedValue([
+      {
+        stage_id: "s1",
+        inputs: [
+          {
+            ref: "$midi.tempo_bpm",
+            node_id: "midi",
+            name: "tempo_bpm",
+            label: "Tempo (BPM)",
+            type: "float",
+            source: "declared",
+            nullable: false,
+            required: false,
+            default: 120.0,
+            min: 20,
+            max: 300,
+            has_preset: true,
+            preset: 84,
+          },
+          {
+            ref: "$midi.transpose_semitones",
+            node_id: "midi",
+            name: "transpose_semitones",
+            label: "Transpose",
+            type: "int",
+            source: "declared",
+            nullable: false,
+            required: false,
+            default: 12,
+            has_preset: true,
+            preset: 5,
+          },
+          {
+            ref: "$midi.normalize",
+            node_id: "midi",
+            name: "normalize",
+            label: "Normalize",
+            type: "bool",
+            source: "declared",
+            nullable: false,
+            required: true,
+            default: null,
+            has_preset: true,
+            preset: true,
+          },
+        ],
+        outputs: [],
+      },
+    ]);
+    render(
+      <RouterProvider>
+        <RunInputsForm workflowPath="examples/workflows/bach_prelude_c_major.yaml" />
+      </RouterProvider>,
+    );
+    await waitFor(() => {
+      expect(screen.getByTestId("port-input-tempo_bpm")).toHaveValue(84);
+    });
+    fireEvent.change(screen.getByTestId("port-input-tempo_bpm"), {
+      target: { value: "96" },
+    });
+    fireEvent.change(screen.getByTestId("port-input-transpose_semitones"), {
+      target: { value: "0" },
+    });
+    fireEvent.click(screen.getByTestId("port-input-normalize"));
+    fireEvent.click(screen.getByRole("button", { name: "Start Run" }));
+    await waitFor(() => {
+      expect(client.createRun).toHaveBeenCalledWith(
+        expect.objectContaining({
+          inputs: {
+            "midi.tempo_bpm": 96,
+            "midi.transpose_semitones": 0,
+            "midi.normalize": false,
+          },
+        }),
+      );
+    });
   });
 });

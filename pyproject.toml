@@ -25,15 +25,16 @@ package = false
 default-groups = ["dev"]
 
 [tool.uv.workspace]
-members = ["packages/*", "builtin_packs/*", "examples/custom_packs/*"]
+members = ["packages/*", "builtin_packs/*"]
+exclude = ["examples/custom_packs/*"]
 
 [tool.uv.sources]
-language-tools = { workspace = true }
-media-studio = { workspace = true }
-pedalboard-studio = { workspace = true }
+language-tools = { path = "examples/custom_packs/language_tools", editable = true }
+media-studio = { path = "examples/custom_packs/media_studio", editable = true }
+pedalboard-studio = { path = "examples/custom_packs/pedalboard_studio", editable = true }
 plynx = { workspace = true }
 plynx-sdk = { workspace = true }
-podcast-studio = { workspace = true }
+podcast-studio = { path = "examples/custom_packs/podcast_studio", editable = true }
 standard-io = { workspace = true }
 
 [tool.ruff]

@@ -5,20 +5,33 @@ from __future__ import annotations
 import platform
 import shutil
 import wave
+from hashlib import sha256
 from pathlib import Path
 
 import numpy as np
 import pytest
-from media_studio.inspect import AudioWaveformVisualizer
+from click.testing import CliRunner
 from pedalboard_studio.effects import AudioMixer
-from pedalboard_studio.score import ChordProgressionScore
-from pedalboard_studio.synth import PolySynth
 from PIL import Image
+from plynx.cli import main as cli_main
+from plynx.engine import LocalExecutor
 from plynx.registry.pack_registry import PackRegistry
-from plynx.workflow.models import load_workflow
+from plynx.store import RunStore
+from plynx.workflow.models import NodeRef, load_workflow
 from plynx.workflow.validator import validate_workflow
-from podcast_studio.notes import ShowNotesGenerator
+from plynx_sdk.protocol import (
+    InputFileValue,
+    InputsManifest,
+    OutputFileValue,
+    OutputsManifest,
+    ResultFileValue,
+    ResultManifest,
+    ScalarValue,
+)
 from podcast_studio.voice import TextToSpeech
+
+ROOT = Path(__file__).resolve().parent.parent
+PODCAST_WORKFLOW = ROOT / "examples" / "workflows" / "podcast_producer_macos.yaml"
 
 
 def test_text_to_speech_synthesis(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -58,87 +71,113 @@ def test_text_to_speech_fails_when_say_unavailable(
         TextToSpeech().run(text="Should fail cleanly.")
 
 
-def test_podcast_cross_pack_full_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify cross-pack pipeline: TTS + MIDI Rhodes BGM -> AudioMixer -> Waveform + ShowNotes."""
-    if platform.system() != "Darwin" or shutil.which("say") is None:
-        pytest.skip("Cross-pack podcast TTS synthesis requires macOS 'say'")
+@pytest.mark.parametrize(
+    "native_audio",
+    [
+        pytest.param(False, id="portable"),
+        pytest.param(
+            True,
+            id="native-macos",
+            marks=pytest.mark.skipif(
+                platform.system() != "Darwin" or shutil.which("say") is None,
+                reason="Native podcast audio requires macOS 'say'",
+            ),
+        ),
+    ],
+)
+def test_podcast_edited_script(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, native_audio: bool
+) -> None:
+    """Run the demo and compare the two script inputs with the written artifact."""
+    if not native_audio:
+        fake_harness = ROOT / "tests" / "fixtures" / "podcast_fake_say_harness.py"
+        build_harness_cmd = LocalExecutor._build_harness_cmd
+
+        def build_command(
+            pack_dir: Path, harness_op: str, node_dir: Path, *, direct_python: bool
+        ) -> list[str]:
+            command = build_harness_cmd(pack_dir, harness_op, node_dir, direct_python=direct_python)
+            if harness_op == "podcast_studio.voice:TextToSpeech":
+                module_flag = command.index("-m")
+                command[module_flag : module_flag + 2] = [str(fake_harness)]
+            return command
+
+        monkeypatch.setattr(LocalExecutor, "_build_harness_cmd", staticmethod(build_command))
+
     monkeypatch.chdir(tmp_path)
-
-    # 1. Voiceover (podcast_studio)
-    tts_op = TextToSpeech()
-    tts_res = tts_op.run(
-        text="Episode 1. Today we discuss graph workflows.",
-        voice="Samantha",
-        rate=180,
+    packs = ROOT / "examples" / "custom_packs"
+    (tmp_path / "plynx.yaml").write_text(f'packs: ["{packs.as_posix()}"]\n', encoding="utf-8")
+    workflow = tmp_path / PODCAST_WORKFLOW.name
+    shutil.copyfile(PODCAST_WORKFLOW, workflow)
+    edited_script = "  Today we recorded at the café.\n\nListen for the rain in the next segment.\n"
+    result = CliRunner().invoke(
+        cli_main,
+        ["run", "--non-interactive", "--set", f"write_script.text={edited_script}", str(workflow)],
     )
-    voice_wav = tts_res["voiceover"]
+    assert result.exit_code == 0, result.output
+    store = RunStore(tmp_path)
+    (run,) = store.list_runs()
 
-    # 2. MIDI Chord Progression -> PolySynth BGM (pedalboard_studio)
-    score_res = ChordProgressionScore().run(
-        progression="ii7 - V7 - Imaj7 - vi7",
-        key="C",
-        bpm=96,
-        bars=2,
-        voicing_style="arpeggio",
-    )
-    bgm_res = PolySynth().run(midi=score_res["midi"], waveform="rhodes", cutoff_hz=2400.0)
-    bgm_wav = bgm_res["audio"]
+    script_dir = store.node_dir(run.id, "write_script")
+    script = ResultManifest.from_json((script_dir / "result.json").read_bytes()).outputs["file"]
+    assert isinstance(script, ResultFileValue)
+    assert script.sha256 == sha256(edited_script.encode("utf-8")).hexdigest()
 
-    # 3. Mixing & Ducking (pedalboard_studio/effects:AudioMixer)
-    mixer_op = AudioMixer()
-    mix_res = mixer_op.run(
-        track_1=voice_wav,
-        track_2=bgm_wav,
-        track_1_gain=1.0,
-        track_2_gain=0.35,
-        ducking_enabled=True,
-        ducking_amount_db=12.0,
-        lead_in_sec=0.5,
-        tail_sec=1.0,
-        loop_background=True,
-    )
-    mixed_wav = mix_res["mixed_audio"]
-    assert mixed_wav.is_file()
-    assert mix_res["total_duration_sec"] >= 1.5
+    for node_id in ("voiceover", "show_notes"):
+        node_dir = store.node_dir(run.id, node_id)
+        consumed = InputsManifest.from_json((node_dir / "inputs.json").read_bytes()).inputs[
+            "script"
+        ]
+        assert isinstance(consumed, InputFileValue)
+        assert consumed.sha256 == script.sha256
+        assert (node_dir / consumed.path).read_text(encoding="utf-8") == edited_script
 
-    # Stereo BGM + Mono Voice -> Stereo output preserved!
-    with wave.open(str(mixed_wav), "rb") as wf:
-        assert wf.getframerate() == 44100
-        assert wf.getnchannels() == 2
+    voice_dir = store.node_dir(run.id, "voiceover")
+    voice_outputs = OutputsManifest.from_json((voice_dir / "outputs.json").read_bytes()).outputs
+    assert voice_outputs["character_count"] == ScalarValue(value=len(edited_script))
+    if native_audio:
+        voiceover = voice_outputs["voiceover"]
+        assert isinstance(voiceover, OutputFileValue)
+        with wave.open(str(voice_dir / voiceover.path), "rb") as wav:
+            assert wav.getsampwidth() == 2
+            assert np.frombuffer(wav.readframes(wav.getnframes()), dtype="<i2").any()
+    else:
+        assert (voice_dir / "workdir" / "spoken.txt").read_text(encoding="utf-8") == edited_script
 
-    # 4. Waveform Visualization (media_studio)
-    vis_op = AudioWaveformVisualizer()
-    vis_res = vis_op.run(audio=mixed_wav, width=600, height=200, theme="emerald")
-    wave_png = vis_res["waveform"]
-    assert wave_png.is_file()
-    with Image.open(str(wave_png)) as img:
-        assert img.size == (600, 200)
+    notes_dir = store.node_dir(run.id, "show_notes")
+    notes_outputs = OutputsManifest.from_json((notes_dir / "outputs.json").read_bytes()).outputs
+    assert notes_outputs["chapter_count"] == ScalarValue(value=0)
+    notes = notes_outputs["show_notes"]
+    assert isinstance(notes, OutputFileValue)
+    markdown = (notes_dir / notes.path).read_text(encoding="utf-8")
+    assert "### Chapter Markers" not in markdown
+    transcript = markdown.split("### Transcript\n\n", 1)[1].split("\n\n### Production Notes", 1)[0]
+    assert transcript == f'"{edited_script}"'
+
+    mixer_dir = store.node_dir(run.id, "mixer")
+    mixed = OutputsManifest.from_json((mixer_dir / "outputs.json").read_bytes()).outputs[
+        "mixed_audio"
+    ]
+    assert isinstance(mixed, OutputFileValue)
+    with wave.open(str(mixer_dir / mixed.path), "rb") as wav:
+        assert wav.getframerate() == 44100
+        assert wav.getnchannels() == 2
+        assert wav.getnframes() > 3 * wav.getframerate()
+
+    visualizer_dir = store.node_dir(run.id, "waveform_visualizer")
+    visualizer_outputs = OutputsManifest.from_json(
+        (visualizer_dir / "outputs.json").read_bytes()
+    ).outputs
+    waveform = visualizer_outputs["waveform"]
+    assert isinstance(waveform, OutputFileValue)
+    with Image.open(visualizer_dir / waveform.path) as img:
+        assert img.size == (800, 240)
         assert img.format == "PNG"
-
-    # 5. Show Notes Generator (podcast_studio)
-    notes_op = ShowNotesGenerator()
-    notes_res = notes_op.run(
-        title="Episode 1: Graph Workflows",
-        podcast_name="Plynx Podcast",
-        host="Plynx Host",
-        summary="A test of autonomous podcast pipeline generation.",
-        chapters="00:00 - Introduction\n00:03 - Graph Scheduling\n00:06 - Outro",
-        transcript="Episode 1. Today we discuss graph workflows.",
-        production_notes="- Synthesized on macOS.",
-    )
-    notes_md = notes_res["show_notes"]
-    assert notes_md.is_file()
-    assert notes_res["chapter_count"] == 3
-    content = notes_md.read_text(encoding="utf-8")
-    assert "# Plynx Podcast" in content
-    assert "Episode 1: Graph Workflows" in content
-    assert "macOS" in content
 
 
 def test_podcast_pack_slim_discovery_and_workflow() -> None:
     """Verify slimmed podcast_studio ops and cross-pack podcast_producer_macos.yaml validation."""
-    workspace_root = Path(__file__).resolve().parent.parent
-    registry = PackRegistry(workspace_root)
+    registry = PackRegistry(ROOT)
 
     # Slimmed podcast_studio has only TextToSpeech and ShowNotesGenerator
     assert registry.get("podcast_studio/voice:TextToSpeech") is not None
@@ -149,12 +188,19 @@ def test_podcast_pack_slim_discovery_and_workflow() -> None:
     # Shared AudioMixer lives in pedalboard_studio
     assert registry.get("pedalboard_studio/effects:AudioMixer") is not None
 
-    workflow_path = workspace_root / "examples" / "workflows" / "podcast_producer_macos.yaml"
-    assert workflow_path.is_file()
-    doc = load_workflow(workflow_path)
+    doc = load_workflow(PODCAST_WORKFLOW)
     issues = validate_workflow(doc, registry=registry)
     errors = [issue for issue in issues if issue.severity == "error"]
     assert not errors, f"Workflow validation errors: {errors}"
+    script = NodeRef(from_node="write_script", output="file")
+    assert doc.nodes["voiceover"].inputs["script"] == script
+    assert doc.nodes["show_notes"].inputs["script"] == script
+    assert [field.ref for field in doc.stages["voiceover_bgm"].inputs] == [
+        "$write_script.text",
+        "$voiceover.voice",
+    ]
+    assert [field.ref for field in doc.stages["mixing"].outputs] == ["$mixer.mixed_audio"]
+    assert [field.ref for field in doc.stages["publishing"].outputs] == ["$show_notes.show_notes"]
 
 
 def test_audio_mixer_stereo_preservation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -4,12 +4,27 @@ description: "Cross-pack music production pipeline combining ChordProgressionSco
 stages:
   score_composition:
     title: "1. Multi-Track MIDI Composition"
+    inputs:
+      - ref: $chords.progression
+        label: Chord progression
+      - ref: $drums.pattern
+        label: Drum pattern
+      - ref: $chords.bpm
+        label: Tempo (BPM)
+      - ref: $chords.bars
+        label: Bars
+    outputs:
+      - ref: $piano_roll.piano_roll
+        label: Piano roll
     require_approval: false
   synthesis:
     title: "2. Polyphonic & Drum Synthesis"
     require_approval: false
   mixing_mastering:
     title: "3. Studio Mixing, Reverb & Mastering"
+    outputs:
+      - ref: $mastering.mastered_audio
+        label: Mastered WAV
     require_approval: false
 nodes:
   chords:
@@ -32,9 +47,9 @@ nodes:
         snare: ....x.......x...
         hat:   x.o.x.o.x.o.x.o.
         clap:  ....X.......X...
-        bass:  C2..C2..G1..A1..
-      bpm: 112
-      bars: 4
+        bass:  C2...C2...G1...A1...
+      bpm: $chords.bpm
+      bars: $chords.bars
       swing: 0.12
   merged_score:
     op: pedalboard_studio/score:MidiMerge

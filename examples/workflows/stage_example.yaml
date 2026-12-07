@@ -4,6 +4,8 @@ stages:
   compose:
     title: Compose message
     inputs:
+      - ref: $join.a
+        label: Message
       - ref: $join.b
         label: Suffix
     outputs:

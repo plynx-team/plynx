@@ -1,10 +1,12 @@
 version: 1
 name: adaptive_doc_review
-description: "Showcase workflow composing statistical language detection (self.warn), StageSupervisor dynamic translation splicing, standard_io AskQuestions batch checkpoints, and MarkdownReport."
+description: Create a Markdown review brief with review preferences and the document. A language mismatch prompts approval for a translation repair.
 stages:
   ingest:
-    title: "1. Ingest & Language Check"
-    require_approval: false
+    title: Check document language
+    inputs:
+      - ref: $detect_lang.text
+        label: Document text
     validator:
       op: standard_io/agent:StageSupervisor
       mode: on_anomaly
@@ -16,8 +18,10 @@ stages:
           stage: ingest, inputs: {text: $detect_lang.text, target_language: English}) and
           rewires format_body.document to $translate_doc.text.
   review:
-    title: "2. Preferences & Report"
-    require_approval: false
+    title: Prepare review brief
+    outputs:
+      - ref: $final_report.report
+        label: Review brief
 nodes:
   detect_lang:
     op: language_tools/ops:DetectLanguage
@@ -46,17 +50,17 @@ nodes:
           allow_freeform: false
   format_body:
     op: standard_io/data:TemplateFormat
-    title: "Format Review Body"
+    title: Assemble review brief
     stage: review
     inputs:
-      template: "{preferences}\n\n## Document Content\n\n{document}"
+      template: "## Review preferences\n\n{preferences}\n\n## Document\n\n{document}"
       preferences: $ask_preferences.summary_markdown
       document: $detect_lang.text
   final_report:
     op: standard_io/files:MarkdownReport
-    title: "Generate Markdown Report"
+    title: Write review brief
     stage: review
     inputs:
-      title: "Quarterly Document Review"
+      title: Document Review Brief
       body: $format_body.text
       filename: "review_brief.md"

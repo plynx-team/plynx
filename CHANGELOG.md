@@ -4,6 +4,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- The `language_tools`, `media_studio`, `pedalboard_studio` and `podcast_studio` example packs each include a checked-in `uv.lock` for isolated demo runs.
+
+### Changed
+
+- CLI, API and browser runs use an explicit run value, the authored stage preset, or the operation default, in that order. The stage-fields API exposes presets and run history records when a preset supplies the value. Relabeling or unpinning an exposed input in Graph preserves the node's literal.
+- The document review demo exposes document text and features a Markdown review brief. The maintenance handoff exposes the sample ticket export and features the repaired draft notice. The stage example labels Message first, and Foo or Woo features the selected answer.
+- The interactive wizard collects category and role in one checkpoint and uses the approved summary as the onboarding report body.
+- The podcast demo exposes script text and voice, uses one script file for narration and the transcript, and features the mixed WAV and Markdown show notes.
+- The groove demo exposes chord progression, drum pattern, BPM and bars. Its sequencer takes BPM and bar count from the chord score. The Bach demo exposes source MIDI and tempo. Both feature the piano roll and mastered WAV. The art demo exposes palette, zoom and title and features the filtered Mandelbrot poster.
+
+### Fixed
+
+- Podcast narration and show notes preserve leading spaces and trailing newlines in the shared script file.
+
+- The data bundle demo exposes the sample CSV as a preset and features the generated directory and a Markdown audit with the bundle’s actual file count.
+
+### Removed
+
+- The interactive wizard replaces `examples/workflows/staged.yaml` as the public stage approval demo.
+
 ## [2.2.0] - 2026-12-06
 
 PLynx 2.2 adds unattended stage approvals and repair decisions, improves operation discovery for pack authors and agents, and makes large workflows easier to inspect in the browser.
