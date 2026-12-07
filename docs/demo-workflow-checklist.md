@@ -35,12 +35,12 @@ Work in phase order on `feat/demo-workflow-usability`. Each prompt refers to thi
 
 ## 5. Simplify interactive and repair demos · Medium effort
 
-- [ ] **Adaptive document review.** Keep the filename and translation repair. Present the deliverable as a *review brief* containing the preferences and document. Expose document text and feature the Markdown brief. Update titles, description and README to match.
-- [ ] **Maintenance handoff.** Expose the ticket export with the sample preset and feature the draft notice. Explain that the bundled ticket intentionally reaches a repair approval. Verify the sample repair with the existing mock-agent test path.
-- [ ] **Interactive wizard.** Collect category and role in one `AskQuestions` checkpoint. Feature its Markdown summary in the same stage and require approval at that stage’s end. Feed the exact approved summary into the next stage’s report. Remove the two choice nodes and the formatter. Test one batch, one approval and both answers in the final report.
-- [ ] **Stage example.** Label `$join.a` “Message” and show it first. Retain Suffix, Ending and both featured results.
-- [ ] **Foo or woo.** Retain the two nodes. Feature the selected answer and document the wire from the checkpoint to Echo as the lesson.
-- [ ] **Staged approval.** Retire `examples/workflows/staged.yaml`; retain `tests/fixtures/workflows/staged.yaml`. Point the public approval example and UI smoke coverage at the wizard. Update references that load the retired path.
+- [x] **Adaptive document review.** Keep the filename and translation repair. Present the deliverable as a *review brief* containing the preferences and document. Expose document text and feature the Markdown brief. Update titles, description and README to match.
+- [x] **Maintenance handoff.** Expose the ticket export with the sample preset and feature the draft notice. Explain that the bundled ticket intentionally reaches a repair approval. Verify the sample repair with the existing mock-agent test path.
+- [x] **Interactive wizard.** Collect category and role in one `AskQuestions` checkpoint. Feature its Markdown summary in the same stage and require approval at that stage’s end. Feed the exact approved summary into the next stage’s report. Remove the two choice nodes and the formatter. Test one batch, one approval and both answers in the final report.
+- [x] **Stage example.** Label `$join.a` “Message” and show it first. Retain Suffix, Ending and both featured results.
+- [x] **Foo or woo.** Retain the two nodes. Feature the selected answer and document the wire from the checkpoint to Echo as the lesson.
+- [x] **Staged approval.** Retire `examples/workflows/staged.yaml`; retain `tests/fixtures/workflows/staged.yaml`. Point the public approval example and UI smoke coverage at the wizard. Update references that load the retired path.
 
 **Prompt** — Implement phase 5 of `docs/demo-workflow-checklist.md`. Cover all six named workflows, exercise the approval and repair paths, and update affected browser tests. Check off the verified items.
 

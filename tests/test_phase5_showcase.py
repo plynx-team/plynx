@@ -18,9 +18,10 @@ from plynx.cli import main as cli_main
 from plynx.registry import PackRegistry
 from plynx.registry.extractor import extract_ops_from_file
 from plynx.store import RunStore
-from plynx.workflow.models import stage_validator_node_id
+from plynx.workflow.models import NodeRef, stage_validator_node_id
 from plynx.workflow.validator import validate_workflow_file
 from plynx_sdk.anomaly import warning_context
+from plynx_sdk.protocol import ResultFileValue, ResultManifest
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -329,6 +330,10 @@ def test_adaptive_doc_review_showcase_end_to_end(
     wf_copy.write_text(showcase_src.read_text(encoding="utf-8"), encoding="utf-8")
 
     val_node_id = stage_validator_node_id("ingest")
+    translated_document = (
+        "Hello team. The quarterly report shows revenue increased by 14% "
+        "driven by enterprise renewals. Thank you for your collaboration."
+    )
     mock_payload = {
         val_node_id: [
             {
@@ -356,10 +361,7 @@ def test_adaptive_doc_review_showcase_end_to_end(
             {
                 "status": "completed",
                 "outputs": {
-                    "text": (
-                        "Hello team. The quarterly report shows revenue increased by 14% "
-                        "driven by enterprise renewals. Thank you for your collaboration."
-                    ),
+                    "text": translated_document,
                     "source_language": "fr",
                 },
             }
@@ -383,6 +385,7 @@ def test_adaptive_doc_review_showcase_end_to_end(
     state_a = store.get_run_state(run_id)
     assert state_a is not None
     assert state_a.status == RunStatus.WAITING_FOR_USER
+    assert state_a.input_sources["detect_lang.text"] == "preset"
     assert state_a.nodes["detect_lang"].status == NodeStatus.SUCCESS
     assert any("'fr'" in w for w in state_a.nodes["detect_lang"].warnings)
     open_patch_cps = [
@@ -437,25 +440,25 @@ def test_adaptive_doc_review_showcase_end_to_end(
     assert state_c is not None
     assert state_c.status == RunStatus.SUCCESS
     assert state_c.nodes["final_report"].status == NodeStatus.SUCCESS
-    report_result = json.loads(
-        (
-            tmp_path / ".plynx" / "runs" / run_id / "nodes" / "final_report" / "result.json"
-        ).read_text(encoding="utf-8")
+    report_result = ResultManifest.from_json(
+        (store.node_dir(run_id, "final_report") / "result.json").read_text(encoding="utf-8")
     )
-    report_out = report_result["outputs"]["report"]
-    assert report_out["kind"] == "file"
-    sha = report_out["sha256"]
-    report_text = (tmp_path / ".plynx" / "cache" / "blobs" / sha[:2] / sha).read_text(
-        encoding="utf-8"
+    report_out = report_result.outputs["report"]
+    assert isinstance(report_out, ResultFileValue)
+    assert report_out.filename == "review_brief.md"
+    sha = report_out.sha256
+    report_text = (tmp_path / ".plynx/cache/blobs" / sha[:2] / sha).read_text(encoding="utf-8")
+    assert report_text == (
+        "# Document Review Brief\n\n"
+        "## Review preferences\n\n"
+        "- **Target Audience**: Executive\n"
+        "- **Focus Areas**: Metrics, Action Items\n\n"
+        f"## Document\n\n{translated_document}\n"
     )
-    assert "# Quarterly Document Review" in report_text
-    assert "- **Target Audience**: Executive" in report_text
-    assert "- **Focus Areas**: Metrics, Action Items" in report_text
-    assert "Hello team. The quarterly report shows revenue increased by 14%" in report_text
 
 
-def test_maintenance_handoff_replacement(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Exercise the same workflow with structured fields and with a superseded formatter."""
+def test_maintenance_handoff_sample_repair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run with structured fields, then approve the sample's repair and retry the formatter."""
     monkeypatch.chdir(tmp_path)
     runner = CliRunner()
     assert runner.invoke(cli_main, ["init", "."]).exit_code == 0
@@ -464,37 +467,37 @@ def test_maintenance_handoff_replacement(tmp_path: Path, monkeypatch: pytest.Mon
     workflow.write_bytes(baseline)
     ticket = Path("examples/samples/maintenance_handoff.json")
     ticket.parent.mkdir(parents=True)
-    ticket.write_text(
+    ticket.write_bytes((ROOT / ticket).read_bytes())
+    Path("structured_ticket.json").write_text(
         json.dumps({"ticket": "OPS-001", "approved_window": "Monday 09:00 UTC", "owner": "Ari"}),
         encoding="utf-8",
     )
     run = ["run", "--non-interactive", "--agent-provider", "mock", str(workflow)]
-    normal = runner.invoke(cli_main, run)
+    normal = runner.invoke(cli_main, [*run, "--input", "ticket.json_file=structured_ticket.json"])
     assert normal.exit_code == 0, normal.output
 
-    ticket.write_bytes((ROOT / ticket).read_bytes())
     supervisor = stage_validator_node_id("prepare")
-    statement = "OPS-317 — approved window: Friday 04:00 UTC. Owner: Mina."
+    approved = {"ticket": "OPS-317", "approved_window": "Friday 04:00 UTC", "owner": "Mina"}
     patch = {
         "reason": "The release-control decision approves Friday with Mina and withdraws Tuesday.",
         "add_nodes": {
-            "interpret_decision": {
-                "op": "standard_io/agent:AgentText",
+            "approved_fields": {
+                "op": "standard_io/agent:AgentJson",
                 "stage": "prepare",
                 "inputs": {
-                    "record": "$ticket.value_json",
-                    "prompt": "State the approved ticket, window and owner from the decision.",
+                    "ticket_json": "$ticket.value_json",
+                    "prompt": "Extract the ticket ID, approved window and owner from the decision.",
                 },
             },
         },
-        "rewire_inputs": {"draft": {"body": "$interpret_decision.text"}},
+        "rewire_inputs": {"notice": {"values": "$approved_fields.data"}},
     }
     monkeypatch.setenv(
         "PLYNX_MOCK_AGENT_RESPONSES",
         json.dumps(
             {
                 supervisor: {"status": "propose_patch", "graph_patch": patch},
-                "interpret_decision": {"status": "completed", "outputs": {"text": statement}},
+                "approved_fields": {"status": "completed", "outputs": {"data": approved}},
             }
         ),
     )
@@ -503,27 +506,38 @@ def test_maintenance_handoff_replacement(tmp_path: Path, monkeypatch: pytest.Mon
     store = RunStore(tmp_path)
     run_id = store.list_runs(limit=1)[0].id
     state = store.get_run_state(run_id)
-    assert state is not None and state.nodes["notice"].status == NodeStatus.FAILED
-    cp = next(c for c in state.checkpoints if c.node_id == supervisor)
+    assert state is not None and state.status == RunStatus.WAITING_FOR_USER
+    assert state.run_inputs["ticket.json_file"] == ticket.as_posix()
+    assert state.input_sources["ticket.json_file"] == "preset"
+    assert state.nodes["notice"].status == NodeStatus.FAILED
+    assert state.nodes["draft"].status == NodeStatus.PENDING
+    (cp,) = state.checkpoints
+    assert cp.node_id == supervisor and cp.options == ["Approve Patch", "Reject"]
+    assert "approved_fields" not in state.nodes
     resumed = runner.invoke(
         cli_main,
-        [
-            "resume",
-            run_id,
-            "--non-interactive",
-            "--answer",
-            f"{supervisor}.{cp.checkpoint_id}=Approve Patch",
-        ],
+        ["resume", run_id, "--non-interactive", "--approve-patch", "prepare"],
     )
     assert resumed.exit_code == 0, resumed.output
     state = store.get_run_state(run_id)
     assert state is not None and state.workflow_snapshot is not None
-    assert state.nodes["notice"].status == NodeStatus.FAILED
-    meta = state.workflow_snapshot.nodes["notice"].meta
-    assert meta is not None and meta.superseded_by == "interpret_decision"
-    assert state.nodes["interpret_decision"].status == NodeStatus.SUCCESS
-    result = json.loads((store.node_dir(run_id, "draft") / "result.json").read_bytes())
-    sha = result["outputs"]["report"]["sha256"]
+    assert state.status == RunStatus.SUCCESS
+    assert state.nodes["approved_fields"].status == NodeStatus.SUCCESS
+    assert state.nodes["notice"].status == NodeStatus.SUCCESS
+    assert state.nodes["notice"].attempt == 2
+    assert state.nodes["ticket"].attempt == 1
+    assert state.workflow_snapshot.nodes["notice"].inputs["values"] == NodeRef(
+        from_node="approved_fields", output="data"
+    )
+    result = ResultManifest.from_json(
+        (store.node_dir(run_id, "draft") / "result.json").read_text(encoding="utf-8")
+    )
+    report_out = result.outputs["report"]
+    assert isinstance(report_out, ResultFileValue)
+    sha = report_out.sha256
     report = (tmp_path / ".plynx/cache/blobs" / sha[:2] / sha).read_text(encoding="utf-8")
-    assert report.strip() == f"# Maintenance notice\n\n{statement}"
+    assert (
+        report
+        == "# Maintenance notice\n\nOPS-317 — approved window: Friday 04:00 UTC. Owner: Mina.\n"
+    )
     assert workflow.read_bytes() == baseline

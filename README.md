@@ -36,7 +36,7 @@ mkdir my-project && cd my-project
 plynx init
 ```
 
-Create `workflows/stage_example.yaml` with two stages. The first exposes a suffix and features the draft. The second receives the draft through a wire and exposes an ending.
+Create `workflows/stage_example.yaml` with two stages. The first exposes the message and suffix and features the draft. The second receives the draft through a wire and exposes an ending.
 
 ```yaml
 version: 1
@@ -45,6 +45,8 @@ stages:
   compose:
     title: Compose message
     inputs:
+      - ref: $join.a
+        label: Message
       - ref: $join.b
         label: Suffix
     outputs:
@@ -76,7 +78,7 @@ plynx runs
 plynx ui
 ```
 
-The unattended run supplies all three editable fields and produces `Hello, world!`. To review the fields at each stage, run `plynx run workflows/stage_example.yaml` in a terminal, or open the workflow in the browser and select **Run**. The launch form shows **Suffix** with its Python default and the required `join.a` input. After **Compose message** finishes, check **Draft message** in **Results**, then enter **Ending** and select **Start stage**.
+The unattended run supplies all three editable fields and produces `Hello, world!`. To review the fields at each stage, run `plynx run workflows/stage_example.yaml` in a terminal, or open the workflow in the browser and select **Run**. Enter the required **Message** and review **Suffix**, which defaults to one space. After **Compose message** finishes, check **Draft message** in **Results**, then enter **Ending** and select **Start stage**.
 
 ## Built-in Operations (`standard_io`)
 
@@ -96,11 +98,11 @@ This repository includes optional demo packs (`examples/custom_packs/`: `languag
 
 | Workflow | Focus |
 | :--- | :--- |
-| [`stage_example.yaml`](examples/workflows/stage_example.yaml) | Labeled input review, a draft result and a final message. Uses only `standard_io`. |
-| [`foo_or_woo.yaml`](examples/workflows/foo_or_woo.yaml) | Minimal 2-node checkpoint workflow using `standard_io`. |
-| [`interactive_wizard_staged.yaml`](examples/workflows/interactive_wizard_staged.yaml) | Multi-stage interactive survey with `require_approval: true` and Markdown report. |
-| [`adaptive_doc_review.yaml`](examples/workflows/adaptive_doc_review.yaml) | End-to-end agentic workflow with `self.warn()`, `StageSupervisor` graph repair, and batch multi-question `checkpoint_batch()`. |
-| [`maintenance_handoff.yaml`](examples/workflows/maintenance_handoff.yaml) | A ticket export records the approved maintenance window in handoff notes. The template fails on missing fields. The supervisor proposes an extraction step between the ticket and the template and asks the operator to approve it. |
+| [`stage_example.yaml`](examples/workflows/stage_example.yaml) | Enter a message and suffix, check the draft, then add an ending to produce the final message. Uses only `standard_io`. |
+| [`foo_or_woo.yaml`](examples/workflows/foo_or_woo.yaml) | Pick an answer at a checkpoint and see it in **Selected answer**. The wire `$pick.choice` passes that answer to Echo's `text` input. |
+| [`interactive_wizard_staged.yaml`](examples/workflows/interactive_wizard_staged.yaml) | Choose a project category and role in one checkpoint. Approve the featured Markdown summary to use it as the body of the onboarding report. |
+| [`adaptive_doc_review.yaml`](examples/workflows/adaptive_doc_review.yaml) | Edit the document text and choose review preferences. The Markdown review brief contains the preferences and document. The French preset prompts you to approve a translation repair. |
+| [`maintenance_handoff.yaml`](examples/workflows/maintenance_handoff.yaml) | Run with the sample ticket export or supply your own. The sample intentionally puts the approved window and owner in handoff notes, so the supervisor proposes a repair and waits for approval before the workflow can produce the draft notice. |
 | [`data_bundle_pipeline.yaml`](examples/workflows/data_bundle_pipeline.yaml) | Starts with a sample CSV you can replace. Features a directory of CSV statistics, merged metadata, and release notes, plus a Markdown report with the bundle’s file count. |
 | [`generative_art_studio.yaml`](examples/workflows/generative_art_studio.yaml) | Choose a Mandelbrot palette and zoom, then frame the edge-enhanced image as a titled poster. |
 | [`midi_groove_studio.yaml`](examples/workflows/midi_groove_studio.yaml) | Set the progression, drum pattern, tempo and bars (112 BPM, four bars by default). Preview the piano roll and listen to the mastered WAV. |

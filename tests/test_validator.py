@@ -553,13 +553,16 @@ def test_all_curated_showcase_workflows_validate() -> None:
     assert workflows_dir.is_dir()
 
     curated = [
+        "adaptive_doc_review.yaml",
         "bach_prelude_c_major.yaml",
         "data_bundle_pipeline.yaml",
         "foo_or_woo.yaml",
         "generative_art_studio.yaml",
         "interactive_wizard_staged.yaml",
+        "maintenance_handoff.yaml",
         "midi_groove_studio.yaml",
         "podcast_producer_macos.yaml",
+        "stage_example.yaml",
     ]
 
     for name in curated:
@@ -574,6 +577,16 @@ def test_all_curated_showcase_workflows_validate() -> None:
 @pytest.mark.parametrize(
     ("demo", "controls", "artifacts"),
     [
+        (
+            "adaptive_doc_review",
+            {"ingest": ["$detect_lang.text"]},
+            {"review": ["$final_report.report"]},
+        ),
+        (
+            "maintenance_handoff",
+            {"prepare": ["$ticket.json_file"]},
+            {"publish_draft": ["$draft.report"]},
+        ),
         (
             "midi_groove_studio",
             {

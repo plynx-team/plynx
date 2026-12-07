@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - **1-click `★` stage port pinning & collapsed graph defaults**: Added `★` pin toggles and inline stage label editing in `NodeInspector` and **Exposed Stage Fields** in `StageInspectorPanel`. Pinning exposes the node’s literal as a stage preset. Relabeling and unpinning preserve the literal. Wiring an exposed input removes its declaration. Added collapsed `+ N default(s)` toggles on Graph `WorkflowNode` cards and 2-tier **Optional defaults** grouping in `NodeInspector`.
 
 ### Changed
+- The document review demo exposes document text and features a Markdown review brief. The maintenance handoff exposes the sample ticket export and features the repaired draft notice. The stage example labels Message first, and Foo or Woo features the selected answer.
+- The interactive wizard collects category and role in one checkpoint and uses the approved summary as the onboarding report body. It replaces the staged approval demo.
 - The podcast demo exposes script text and voice, uses one script file for narration and the transcript, and features the mixed WAV and Markdown show notes.
 - The groove sequencer takes BPM and bar count from the chord score. Both music demos expose score controls and feature the piano roll and mastered WAV. The art demo exposes palette, zoom and title and features the filtered Mandelbrot poster.
 - `plynx runs --json` emits a run list with drift alerts, including in an empty workspace.

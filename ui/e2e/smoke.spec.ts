@@ -74,7 +74,10 @@ test.describe("PLynx UI Smoke Test", () => {
     const descriptors = await page.request.get("/api/v1/workflows/examples/workflows/foo_or_woo.yaml/stage-fields");
     expect(descriptors.ok()).toBe(true);
     expect(await descriptors.json()).toEqual([
-      { stage_id: "ask", inputs: [], outputs: [] },
+      {
+        stage_id: "ask", inputs: [],
+        outputs: [expect.objectContaining({ ref: "$pick.choice", label: "Selected answer" })],
+      },
       { stage_id: "print", inputs: [], outputs: [] },
     ]);
 
@@ -120,7 +123,7 @@ test.describe("PLynx UI Smoke Test", () => {
     await expect(askStage.getByText("1 output", { exact: true })).toBeVisible();
     await askStage.locator("> summary").click();
     await expect(askStage).toHaveAttribute("open");
-    await expect(askStage.getByRole("link", { name: "Download pick.choice" })).toBeVisible();
+    await expect(askStage.getByRole("link", { name: "Download Selected answer" })).toBeVisible();
 
     // Operation selection opens Inputs and the bottom log pane.
     await askStage.getByText("Technical details", { exact: true }).click();
@@ -159,13 +162,13 @@ test.describe("PLynx UI Smoke Test", () => {
     const draftFinish = page.getByTestId("stage-card-finish");
     const fields = draftCompose.getByRole("region", { name: "Inputs" }).getByRole("textbox");
     await expect(fields).toHaveCount(2);
-    await expect(fields.nth(0)).toHaveAccessibleName("Suffix");
-    await expect(fields.nth(0)).toHaveValue(" ");
+    await expect(fields.nth(0)).toHaveAccessibleName("Message *");
+    await expect(fields.nth(0)).toHaveValue("");
     await expect(fields.nth(0)).toBeDisabled();
+    await expect(fields.nth(1)).toHaveAccessibleName("Suffix");
+    await expect(fields.nth(1)).toHaveValue(" ");
     await expect(draftCompose.getByText("1 space", { exact: true })).toBeVisible();
     await expect(draftCompose.getByRole("heading", { name: "Inputs" })).toHaveCSS("font-size", "12px");
-    await expect(fields.nth(1)).toHaveAccessibleName("a *");
-    await expect(fields.nth(1)).toHaveValue("");
     await expect(draftFinish.getByLabel("Ending", { exact: true })).toBeDisabled();
     await expect(draftCompose.locator("details")).not.toHaveAttribute("open");
     await draftCompose.getByText("Technical details").click();
@@ -185,7 +188,7 @@ test.describe("PLynx UI Smoke Test", () => {
     await expect(launch.getByLabel(/Suffix/)).toBeEditable();
     await expect(launch.getByLabel(/Ending/)).toHaveCount(0);
     await expect(launch.getByRole("checkbox", { name: /Force re-run/ })).toBeVisible();
-    await launch.getByTestId("port-input-a").fill("Hello");
+    await launch.getByLabel(/Message/).fill("Hello");
     await launch.getByRole("button", { name: "Start Run" }).click();
 
     const gate = page.getByTestId("stage-approval-card-finish");
@@ -197,7 +200,7 @@ test.describe("PLynx UI Smoke Test", () => {
     await expect(compose).toHaveAttribute("open");
     const submitted = compose.getByRole("region", { name: "Inputs" });
     await expect(submitted.getByText("Hello", { exact: true })).toBeVisible();
-    await expect(submitted.locator("dd").first()).toHaveText("1 space · default");
+    await expect(submitted.locator("dd")).toHaveText(["Hello", "1 space · default"]);
     const draftResults = compose.getByRole("region", { name: "Outputs" });
     await expect(draftResults.getByText("Draft message", { exact: true })).toBeVisible();
     await expect(draftResults.getByText("Hello", { exact: true })).toBeVisible();
@@ -560,31 +563,52 @@ nodes:
     }
   });
 
-  test("Task 6.6: handles Stage approval card with Approve & Continue", async ({ page }) => {
+  test("approves the wizard's batch answers and uses their summary in the report", async ({ page }) => {
+    const workflowPath = "examples/workflows/interactive_wizard_staged.yaml";
     await page.goto("/#/workflows");
-    await expect(page.getByText("examples/workflows/staged.yaml")).toBeVisible();
-
-    // Click "Run" on the staged workflow
-    const stagedCard = page.getByTestId("workflow-card-examples/workflows/staged.yaml");
-    await stagedCard.getByRole("button", { name: "Run" }).click();
-    await expect(page).toHaveURL(/.*#\/workflows\/examples\/workflows\/staged\.yaml/);
-
-    // Launch the run
+    await page.getByTestId(`workflow-card-${workflowPath}`).getByRole("button", { name: "Run" }).click();
     await page.getByRole("button", { name: "Start Run" }).click();
     await expect(page).toHaveURL(/.*#\/runs\/[0-9a-zA-Z_-]+/);
 
-    // Wait for stage gate approval card to appear
-    const gateCard = page.getByTestId("stage-approval-card-stage_1");
-    await expect(gateCard).toBeVisible({ timeout: 10000 });
-    await expect(page.getByText("Stage Gate: Approval Required")).toBeVisible();
+    const inputStage = page.getByTestId("stage-card-input_stage");
+    const checkpoint = inputStage.getByTestId("checkpoint-card-cp_0");
+    const gate = inputStage.getByRole("region", { name: "Stage approval" });
+    const reportStage = page.getByTestId("stage-card-report_stage");
+    const reportLink = reportStage.getByRole("link", { name: "Download Onboarding report" });
+    const submit = checkpoint.getByRole("button", { name: "Submit Answers" });
+    await expect(gate).toHaveCount(0);
+    await checkpoint.getByRole("group", { name: "Project category" }).getByRole("radio", { name: "Audio Production" }).check();
+    await expect(submit).toBeDisabled();
+    await checkpoint.getByRole("group", { name: "Primary role" }).getByRole("radio", { name: "Researcher" }).check();
+    await submit.click();
 
-    // Click "Approve & Continue"
-    const approveBtn = page.getByRole("button", { name: "Approve & Continue" });
-    await expect(approveBtn).toBeVisible();
-    await approveBtn.click();
+    await expect(gate).toBeVisible();
+    await expect(checkpoint).toHaveCount(0);
+    await expect(reportLink).toHaveCount(0);
+    const summary = inputStage.getByRole("region", { name: "Outputs" }).getByRole("paragraph");
+    await expect(summary).toBeVisible();
+    const approvedSummary = await summary.textContent();
+    expect(approvedSummary).toBe("- **Project category**: Audio Production\n- **Primary role**: Researcher");
+    await gate.getByRole("button", { name: "Approve & Continue" }).click();
 
-    // Gate card disappears on approval!
-    await expect(gateCard).not.toBeVisible({ timeout: 10000 });
+    await expect(gate).toHaveCount(0);
+    await expect(page.getByTestId("run-status-badge")).toHaveText("SUCCESS");
+    await expect(reportLink).toBeVisible();
+    const report = await page.request.get((await reportLink.getAttribute("href"))!);
+    expect(report.ok()).toBe(true);
+    expect(await report.text()).toBe(`# Project Onboarding Summary\n\n${approvedSummary}\n`);
+
+    const runId = new URL(page.url()).hash.split("/").at(-1);
+    const stateResponse = await page.request.get(`/api/v1/runs/${runId}`);
+    expect(stateResponse.ok()).toBe(true);
+    const state: RunState = await stateResponse.json();
+    expect(state.decisions.filter(({ kind }) => kind === "checkpoint" || kind === "approval")).toMatchObject([
+      {
+        kind: "checkpoint", stage_id: "input_stage", outcome: "answered",
+        answer: { category: "Audio Production", role: "Researcher" },
+      },
+      { kind: "approval", stage_id: "input_stage", outcome: "answered", answer: true },
+    ]);
   });
 
   test("Task 6.8: toggles between Stepper and read-only Graph view with stage groups and live status", async ({ page }) => {

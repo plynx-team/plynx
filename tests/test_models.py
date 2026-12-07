@@ -23,6 +23,7 @@ from plynx.api_models import (
 from plynx.workflow.models import (
     NodeRef,
     Stage,
+    StagePortRef,
     Workflow,
     load_workflow,
     parse_workflow_yaml,
@@ -42,7 +43,11 @@ def test_example_workflow_parses() -> None:
     assert wf.name == "foo_or_woo"
     assert wf.concurrency == 4
     assert list(wf.stages.keys()) == ["ask", "print"]
-    assert wf.stages["ask"] == Stage(title="1. Ask", require_approval=False)
+    assert wf.stages["ask"] == Stage(
+        title="1. Ask",
+        require_approval=False,
+        outputs=[StagePortRef(ref="$pick.choice", label="Selected answer")],
+    )
     assert wf.stages["print"] == Stage(title="print", require_approval=False)
 
     assert set(wf.nodes.keys()) == {"pick", "echo"}

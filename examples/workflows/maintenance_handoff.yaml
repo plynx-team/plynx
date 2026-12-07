@@ -1,10 +1,13 @@
 version: 1
 name: maintenance_handoff
-description: Produce a maintenance notice from the approved window and owner in a ticket export.
+description: Draft a maintenance notice from a ticket export. The sample requires approval for a repair that extracts the window and owner from handoff notes.
 max_injected_nodes: 2
 stages:
   prepare:
     title: Prepare the notice
+    inputs:
+      - ref: $ticket.json_file
+        label: Ticket export
     validator:
       op: standard_io/agent:StageSupervisor
       mode: on_failure
@@ -28,6 +31,9 @@ stages:
           node and the rewire in the patch so the notice still depends on the original ticket.
   publish_draft:
     title: Save the local draft
+    outputs:
+      - ref: $draft.report
+        label: Draft notice
 nodes:
   ticket:
     op: standard_io/data:JsonExtract

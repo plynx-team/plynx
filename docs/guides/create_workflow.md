@@ -66,32 +66,9 @@ The browser and interactive CLI review the stage's declared inputs and unbound r
 
 Group nodes into ordered stages using the top-level `stages:` mapping and assign each node via `stage: <stage_id>`. Edges must stay within the same stage or point to a later stage.
 
-Use stage `inputs` and `outputs` lists to expose editable inputs and feature results. Each entry uses `ref: $node.port` for a port in the same stage and an optional `label`. The workflow's `stage-fields` API describes these ports with their Python schemas, operation defaults, and any authored presets. The [quickstart](../../README.md#quickstart) exposes **Suffix** and **Ending** across two stages and features the draft and final messages. Label inputs with what the operator should supply and feature results the operator needs to check or use. Required unbound ports appear after the declared fields. Edit stage declarations in YAML or star a declared port in the operation inspector. Pinning, unpinning, and editing a label preserve the node’s literal. For a file preset, enter its workspace-relative path. Wiring an exposed input removes its declaration. Edit field labels in the operation or stage inspector. Existing workflows can omit stage port declarations and still collect required inputs and list their outputs.
+Use stage `inputs` and `outputs` lists to expose editable inputs and feature results. Each entry uses `ref: $node.port` for a port in the same stage and an optional `label`. The workflow's `stage-fields` API describes these ports with their Python schemas, operation defaults, and any authored presets. The [quickstart](../../README.md#quickstart) exposes **Message** and **Suffix** in the first stage and **Ending** in the second. Label inputs with what the operator should supply and feature results the operator needs to check or use. Required unbound ports appear after the declared fields. Edit stage declarations in YAML or star a declared port in the operation inspector. Pinning, unpinning, and editing a label preserve the node’s literal. For a file preset, enter its workspace-relative path. Wiring an exposed input removes its declaration. Edit field labels in the operation or stage inspector. Existing workflows can omit stage port declarations and still collect required inputs and list their outputs.
 
-Set `require_approval: true` on a stage to pause the run after all nodes in that stage succeed, before any later stage begins:
-
-```yaml
-version: 1
-name: Staged Workflow
-stages:
-  prepare:
-    title: "1. Prepare"
-    require_approval: true
-  publish:
-    title: "2. Publish"
-nodes:
-  step1:
-    op: standard_io/demo:Echo
-    stage: prepare
-    inputs:
-      text: prepped
-  step2:
-    op: standard_io/text:Concat
-    stage: publish
-    inputs:
-      a: $step1.text
-      b: " published"
-```
+Set `require_approval: true` on a stage to pause the run after all nodes in that stage succeed, before any later stage begins. In the interactive wizard, `AskQuestions` collects a project category and role in one checkpoint. The same stage features the resulting Markdown summary for approval. The next stage uses that exact summary as the report body. [Interactive wizard workflow](../../examples/workflows/interactive_wizard_staged.yaml)
 
 Resolving a stage approval gate:
 
