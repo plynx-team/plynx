@@ -12,8 +12,8 @@ Work in phase order on `feat/demo-workflow-usability`. Each prompt refers to thi
 
 ## 2. Make the data audit accurate · Medium effort
 
-- [ ] In `data_bundle_pipeline.yaml`, expose the CSV with the existing sample as its preset. Remove `math_calc` and `list_archive`. Wire `$bundle.file_count` directly to a named `TemplateFormat` input and pass its text to the report body. Remove the unconditional VERIFIED claim. Feature the directory in packaging and the report in reporting.
-- [ ] Run the workflow in a temporary workspace. Assert that the Markdown contains the actual count of files in the produced directory and contains no unresolved port references.
+- [x] In `data_bundle_pipeline.yaml`, expose the CSV with the existing sample as its preset. Remove `math_calc` and `list_archive`. Wire `$bundle.file_count` directly to a named `TemplateFormat` input and pass its text to the report body. Remove the unconditional VERIFIED claim. Feature the directory in packaging and the report in reporting.
+- [x] Run the workflow in a temporary workspace. Assert that the Markdown contains the actual count of files in the produced directory and contains no unresolved port references.
 
 **Prompt** — Implement phase 2 of `docs/demo-workflow-checklist.md`. Verify the report against the generated bundle in an end-to-end test, then check off the phase.
 

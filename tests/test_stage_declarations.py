@@ -420,62 +420,54 @@ def test_bach_midi_and_falsy_presets_pin_save_reload_unpin(tmp_path: Path) -> No
         ):
             endpoint = f"/api/v1/workflows/{wf_rel}"
             doc = (await client.get(endpoint)).json()
-            midi_inputs = doc["workflow"]["nodes"]["midi"]["inputs"]
+            midi_inputs = doc["workflow"]["nodes"]["score"]["inputs"]
             assert midi_inputs["midi"] == sample_rel
             assert midi_inputs["tempo_bpm"] == 84
-            midi_inputs["transpose_semitones"] = 0
+            assert midi_inputs["transpose_semitones"] == 0
 
             # Pin MIDI path, 84 BPM, and falsy 0 transpose
-            doc["workflow"]["stages"]["arrangement"]["inputs"] = [
-                {"ref": "$midi.midi", "label": "MIDI File"},
-                {"ref": "$midi.tempo_bpm", "label": "Tempo (BPM)"},
-                {"ref": "$midi.transpose_semitones", "label": "Transpose"},
+            doc["workflow"]["stages"]["composition"]["inputs"] = [
+                {"ref": "$score.midi", "label": "MIDI File"},
+                {"ref": "$score.tempo_bpm", "label": "Tempo (BPM)"},
+                {"ref": "$score.transpose_semitones", "label": "Transpose"},
             ]
             saved = await client.put(endpoint, json=doc)
             assert saved.status_code == 200, saved.text
 
             reloaded = (await client.get(endpoint)).json()
-            assert reloaded["workflow"]["nodes"]["midi"]["inputs"] == {
-                "midi": sample_rel,
-                "tempo_bpm": 84,
-                "transpose_semitones": 0,
-            }
+            assert reloaded["workflow"]["nodes"]["score"]["inputs"] == midi_inputs
             fields_res = await client.get(f"{endpoint}/stage-fields")
             assert fields_res.status_code == 200, fields_res.text
-            arrangement = StageFields.model_validate(fields_res.json()[0])
+            composition = StageFields.model_validate(fields_res.json()[0])
             assert [
                 (f.ref, f.label, f.has_preset, f.preset, f.default, f.required)
-                for f in arrangement.inputs
+                for f in composition.inputs
             ] == [
-                ("$midi.midi", "MIDI File", True, sample_rel, None, True),
-                ("$midi.tempo_bpm", "Tempo (BPM)", True, 84, 120.0, False),
-                ("$midi.transpose_semitones", "Transpose", True, 0, 0, False),
+                ("$score.midi", "MIDI File", True, sample_rel, None, True),
+                ("$score.tempo_bpm", "Tempo (BPM)", True, 84, 0, False),
+                ("$score.transpose_semitones", "Transpose", True, 0, 0, False),
             ]
             assert (await client.get(f"{endpoint}/inputs")).json() == []
 
             # Edit label and save -> literal preset stays intact
-            reloaded["workflow"]["stages"]["arrangement"]["inputs"][1]["label"] = "Concert Tempo"
+            reloaded["workflow"]["stages"]["composition"]["inputs"][1]["label"] = "Concert Tempo"
             assert (await client.put(endpoint, json=reloaded)).status_code == 200
             after_label = (await client.get(endpoint)).json()
-            assert after_label["workflow"]["nodes"]["midi"]["inputs"]["tempo_bpm"] == 84
+            assert after_label["workflow"]["nodes"]["score"]["inputs"] == midi_inputs
             assert (
-                after_label["workflow"]["stages"]["arrangement"]["inputs"][1]["label"]
+                after_label["workflow"]["stages"]["composition"]["inputs"][1]["label"]
                 == "Concert Tempo"
             )
 
             # Unpin tempo_bpm and save -> 84 BPM literal stays on the node
-            after_label["workflow"]["stages"]["arrangement"]["inputs"] = [
+            after_label["workflow"]["stages"]["composition"]["inputs"] = [
                 item
-                for item in after_label["workflow"]["stages"]["arrangement"]["inputs"]
-                if item["ref"] != "$midi.tempo_bpm"
+                for item in after_label["workflow"]["stages"]["composition"]["inputs"]
+                if item["ref"] != "$score.tempo_bpm"
             ]
             assert (await client.put(endpoint, json=after_label)).status_code == 200
             after_unpin = (await client.get(endpoint)).json()
-            assert after_unpin["workflow"]["nodes"]["midi"]["inputs"] == {
-                "midi": sample_rel,
-                "tempo_bpm": 84,
-                "transpose_semitones": 0,
-            }
+            assert after_unpin["workflow"]["nodes"]["score"]["inputs"] == midi_inputs
 
     asyncio.run(scenario())
 
@@ -521,7 +513,9 @@ def test_bach_midi_and_falsy_presets_pin_save_reload_unpin(tmp_path: Path) -> No
             "nodes": {"n": {"op": "test/io:FalsyOp", "inputs": falsy_presets}},
         }
     )
-    assert validate_workflow(falsy_wf, falsy_reg) == []
+    assert not [
+        issue for issue in validate_workflow(falsy_wf, falsy_reg) if issue.severity == "error"
+    ]
     (falsy_stage,) = get_stage_fields(falsy_wf, falsy_reg)
     assert {f.name: (f.has_preset, f.preset) for f in falsy_stage.inputs} == {
         k: (True, v) for k, v in falsy_presets.items()

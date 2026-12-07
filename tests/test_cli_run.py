@@ -2,16 +2,24 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
+from shutil import copyfile
 
 import pytest
 from click.testing import CliRunner
 from plynx.api_models import NodeStatus, NodeStatusEvent, RunStatus
 from plynx.cli import main as cli_main
 from plynx.store import RunStore
-from plynx_sdk.protocol import InputsManifest, ScalarValue
+from plynx_sdk.protocol import (
+    InputsManifest,
+    OutputDirectoryValue,
+    OutputFileValue,
+    OutputsManifest,
+    ScalarValue,
+)
 
-from tests.test_validator import EXAMPLE_WORKFLOW, VALIDATOR_FIXTURES
+from tests.test_validator import EXAMPLE_WORKFLOW, ROOT, VALIDATOR_FIXTURES
 
 
 def test_cli_run_foo_or_woo_exits_0_and_persists_state(
@@ -97,3 +105,48 @@ def test_cli_run_invalid_workflow_exits_1(
     res = runner.invoke(cli_main, ["run", str(bad_wf)])
     assert res.exit_code == 1
     assert "unknown op" in res.output
+
+
+def test_data_bundle_report_matches_generated_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workflow = Path("examples/workflows/data_bundle_pipeline.yaml")
+    sample = Path("examples/samples/sales_metrics.csv")
+    for source in (workflow, sample):
+        destination = tmp_path / source
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        copyfile(ROOT / source, destination)
+    (tmp_path / "plynx.yaml").write_text("workflows: examples/workflows\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+
+    result = CliRunner().invoke(cli_main, ["run", "--non-interactive", workflow.as_posix()])
+    assert result.exit_code == 0, result.output
+
+    store = RunStore(tmp_path)
+    (run,) = store.list_runs()
+    state = store.get_run_state(run.id)
+    assert state is not None and state.status == RunStatus.SUCCESS
+    assert state.run_inputs["csv_analysis.csv_file"] == sample.as_posix()
+    assert state.input_sources["csv_analysis.csv_file"] == "preset"
+
+    bundle_dir = store.node_dir(run.id, "bundle")
+    bundle_outputs = OutputsManifest.from_json(
+        (bundle_dir / "outputs.json").read_text(encoding="utf-8")
+    )
+    bundle = bundle_outputs.outputs["bundle"]
+    assert isinstance(bundle, OutputDirectoryValue)
+    bundle_path = bundle_dir / bundle.path
+    assert bundle_path.is_dir()
+    actual_count = sum(1 for path in bundle_path.rglob("*") if path.is_file())
+
+    report_dir = store.node_dir(run.id, "summary_report")
+    report_outputs = OutputsManifest.from_json(
+        (report_dir / "outputs.json").read_text(encoding="utf-8")
+    )
+    report = report_outputs.outputs["report"]
+    assert isinstance(report, OutputFileValue)
+    markdown = (report_dir / report.path).read_text(encoding="utf-8")
+    assert f"The data bundle contains {actual_count} files." in markdown.splitlines()
+    assert re.search(r"\$[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*", markdown) is None
+    assert "VERIFIED" not in markdown

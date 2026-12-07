@@ -1,16 +1,25 @@
 version: 1
 name: data_bundle_pipeline
-description: "Comprehensive data pipeline demonstrating CsvSummary, MathOp, JsonMerge, WriteText, BundleDirectory, ListDirectory, and MarkdownReport across scalar, structured, and directory types."
+description: "Bundle CSV statistics, pipeline metadata, and release notes, then report the number of files in the bundle."
 stages:
   ingestion:
-    title: "1. Data Ingestion & Calculation"
+    title: "1. Prepare Bundle Files"
     require_approval: false
+    inputs:
+      - ref: $csv_analysis.csv_file
+        label: Source CSV
   packaging:
-    title: "2. Packaging & Manifest Generation"
+    title: "2. Package Bundle"
     require_approval: false
+    outputs:
+      - ref: $bundle.bundle
+        label: Data Bundle
   reporting:
-    title: "3. Audit & Reporting"
+    title: "3. Report File Count"
     require_approval: false
+    outputs:
+      - ref: $summary_report.report
+        label: Bundle Audit
 nodes:
   csv_analysis:
     op: standard_io/data:CsvSummary
@@ -19,14 +28,6 @@ nodes:
     inputs:
       csv_file: "examples/samples/sales_metrics.csv"
       delimiter: ","
-  math_calc:
-    op: standard_io/data:MathOp
-    title: "Throughput Multiplier"
-    stage: ingestion
-    inputs:
-      a: 24.5
-      b: 4.0
-      operation: "mul"
   json_data:
     op: standard_io/data:JsonMerge
     title: "Merge Pipeline Metadata"
@@ -56,21 +57,18 @@ nodes:
       file_b: $json_data.file
       file_c: $csv_analysis.stats_json
       bundle_name: "data_archive"
-  list_archive:
-    op: standard_io/files:ListDirectory
-    title: "Inspect Archive Directory"
-    stage: packaging
+  format_count:
+    op: standard_io/data:TemplateFormat
+    title: "Format Bundle File Count"
+    stage: reporting
     inputs:
-      directory: $bundle.bundle
+      template: "The data bundle contains {file_count} files."
+      file_count: $bundle.file_count
   summary_report:
     op: standard_io/files:MarkdownReport
     title: "Audit Markdown Report"
     stage: reporting
     inputs:
       title: "Data Pipeline & Bundle Audit"
-      body: "Automated ingestion, mathematical calculation, JSON merging, and directory bundling completed."
-      metrics:
-        pipeline_status: "VERIFIED"
-        throughput_multiplier: $math_calc.result
-        archived_files: $list_archive.file_count
+      body: $format_count.text
       filename: "audit_report.md"

@@ -6,6 +6,7 @@ import asyncio
 import time
 from pathlib import Path
 
+import pytest
 from plynx.api_models import NodeStatus, RunStatus, StageGateStatus
 from plynx.engine import Scheduler, SchedulerOptions
 from plynx.server.app import create_app

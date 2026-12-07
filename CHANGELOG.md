@@ -23,6 +23,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - **Compact `stage_context.json` & versioned registry cache**: `stage_context.json` now includes pack summaries (`packs`) and compact `registered_ops` schemas; `.plynx/registry_cache.json` records `plynx_version` (schema v7) so cached AST metadata refreshes automatically on upgrades.
 - **Stepper density, frontier auto-open & bounded inline previews**: Stepper runs now auto-open only the active frontier stage and stages needing attention (preserving manual toggles and showing ready output counts on collapsed headers), render recessed boxes for multi-line/file outputs alongside inline short scalars and compact `22px` actions, use a single-row drag-target file picker and collapsible **Optional inputs (N)** in stage forms, and cap `NodeInspector` inline output previews to `2 KiB` (`Range` fetch) / `8` lines / `400` chars with a **Preview full output** modal trigger.
 
+### Fixed
+- The data bundle demo exposes the sample CSV as a preset, features the generated directory and Markdown audit, and reports the bundle’s actual file count.
+
 ## [2.1.0] - 2026-12-04
 
 ### Added
