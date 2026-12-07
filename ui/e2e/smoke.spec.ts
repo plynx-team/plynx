@@ -306,6 +306,27 @@ test.describe("PLynx UI Smoke Test", () => {
     await expect.poll(async () => (await thumbnail.boundingBox())!.x).toBe((await outputLabel.boundingBox())!.x);
     expect((await thumbnail.boundingBox())!.y).toBeGreaterThan((await outputLabel.boundingBox())!.y);
     expect(await stage.evaluate(el => el.scrollWidth)).toBe(await stage.evaluate(el => el.clientWidth));
+
+    const bar = page.getByTestId("run-mode-hud");
+    const stepperBar = (await bar.boundingBox())!;
+    expect((await page.locator(".stepper-workspace").boundingBox())!.y).toBeGreaterThanOrEqual(stepperBar.y + stepperBar.height);
+    await page.getByRole("tab", { name: "Graph" }).click();
+    const graph = page.locator(".react-flow");
+    async function expectBarAboveGraph() {
+      const header = (await bar.boundingBox())!;
+      const canvas = (await graph.boundingBox())!;
+      const properties = (await page.getByTestId("node-inspector").boundingBox())!;
+      expect(header.x).toBeCloseTo(canvas.x, 0);
+      expect(header.width).toBeCloseTo(canvas.width, 0);
+      expect(header.y + header.height).toBeLessThanOrEqual(canvas.y);
+      expect(header.x + header.width).toBeLessThanOrEqual(properties.x);
+    }
+    await expect(graph).toBeVisible();
+    await expectBarAboveGraph();
+    const graphHandle = page.getByTestId("properties-resize-handle");
+    await graphHandle.dblclick();
+    await expect(graphHandle).toHaveAttribute("aria-valuenow", "340");
+    await expectBarAboveGraph();
   });
 
   test("keeps a later stage draft while inspecting earlier results in Stepper and Graph", async ({ page }) => {

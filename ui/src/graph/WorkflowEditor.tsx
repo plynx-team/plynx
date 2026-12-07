@@ -1314,6 +1314,107 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     }
   }, [selectedRunId]);
 
+  const runHeader = isInspectingRun && (
+    <>
+      <div
+        data-testid="run-mode-hud"
+        className="run-mode-hud"
+      >
+        <div className="flex items-center gap-2 min-w-0 flex-wrap">
+          <span
+            className="inline-flex items-center gap-1.5 font-semibold"
+            style={{ color: "#00d8ff" }}
+          >
+            <FeatherIcon
+              name={
+                selectedRun?.status === "RUNNING"
+                  ? "loader"
+                  : "eye"
+              }
+              size={13}
+              className={
+                selectedRun?.status === "RUNNING"
+                  ? "animate-spin"
+                  : ""
+              }
+            />
+            <span>Inspecting Run</span>
+          </span>
+          <span className="font-mono text-xs truncate">
+            #{selectedRunId}
+          </span>
+          {selectedRun && (
+            <span className={runStatusBadgeClasses(selectedRun.status)}>
+              {selectedRun.status}
+            </span>
+          )}
+          <span
+            className="text-[11px]"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            Read-only snapshot
+          </span>
+          {runDiff?.hasChanges && (
+            <span
+              data-testid="run-hud-diff-indicator"
+              className="node-diff-badge"
+            >
+              <FeatherIcon name="git-commit" size={10} />
+              <span>Editor modified since this run</span>
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-1.5 shrink-0">
+          {selectedRun &&
+            (selectedRun.status === "RUNNING" ||
+              selectedRun.status === "WAITING_FOR_USER") && (
+              <ControlButton
+                icon="x"
+                text="Cancel Run"
+                variant="danger"
+                disabled={runActionBusy || selectedRun.cancel_requested}
+                onClick={() => void handleCancelActiveRun()}
+              />
+            )}
+          {selectedRun &&
+            (selectedRun.status === "FAILED" ||
+              selectedRun.status === "CANCELED" ||
+              (selectedRun.status === "WAITING_FOR_USER" &&
+                !selectedRun.owner_pid)) && (
+              <ControlButton
+                icon="rotate-ccw"
+                text="Resume Run"
+                disabled={runActionBusy}
+                onClick={() => void handleResumeActiveRun()}
+              />
+            )}
+          <ControlButton
+            icon="edit-3"
+            text="Return to Editor"
+            data-testid="btn-return-to-editor"
+            variant="primary"
+            onClick={() => handleSelectRun(null)}
+          />
+        </div>
+      </div>
+      {selectedRun?.error && (
+        <div
+          data-testid="run-error-banner"
+          className="px-3 py-1.5 text-xs flex items-center gap-1.5 shrink-0"
+          style={{
+            borderBottom: "1px solid var(--color-error)",
+            backgroundColor: "rgba(244, 67, 54, 0.15)",
+            color: "#ff8a80",
+          }}
+        >
+          <FeatherIcon name="alert-triangle" size={12} />
+          <span className="font-semibold">Error:</span> {selectedRun.error}
+        </div>
+      )}
+    </>
+  );
+
   return (
     <div
       data-testid="workflow-editor"
@@ -1495,111 +1596,10 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
               isInspectingRun ? "is-inspecting-run" : ""
             }`}
           >
-            {/* Run Inspection Mode Top HUD Banner (overlay in Graph view, inline in Stepper/Runs) */}
-            {isInspectingRun && (
-              <div
-                data-testid="run-mode-hud"
-                className={`run-mode-hud ${
-                  viewMode === "graph" ? "is-graph-overlay" : ""
-                }`}
-              >
-                <div className="flex items-center gap-2 min-w-0 flex-wrap">
-                  <span
-                    className="inline-flex items-center gap-1.5 font-semibold"
-                    style={{ color: "#00d8ff" }}
-                  >
-                    <FeatherIcon
-                      name={
-                        selectedRun?.status === "RUNNING"
-                          ? "loader"
-                          : "eye"
-                      }
-                      size={13}
-                      className={
-                        selectedRun?.status === "RUNNING"
-                          ? "animate-spin"
-                          : ""
-                      }
-                    />
-                    <span>Inspecting Run</span>
-                  </span>
-                  <span className="font-mono text-xs truncate">
-                    #{selectedRunId}
-                  </span>
-                  {selectedRun && (
-                    <span className={runStatusBadgeClasses(selectedRun.status)}>
-                      {selectedRun.status}
-                    </span>
-                  )}
-                  <span
-                    className="text-[11px]"
-                    style={{ color: "var(--text-secondary)" }}
-                  >
-                    Read-only snapshot
-                  </span>
-                  {runDiff?.hasChanges && (
-                    <span
-                      data-testid="run-hud-diff-indicator"
-                      className="node-diff-badge"
-                    >
-                      <FeatherIcon name="git-commit" size={10} />
-                      <span>Editor modified since this run</span>
-                    </span>
-                  )}
-                </div>
-
-                <div className="flex items-center gap-1.5 shrink-0">
-                  {selectedRun &&
-                    (selectedRun.status === "RUNNING" ||
-                      selectedRun.status === "WAITING_FOR_USER") && (
-                      <ControlButton
-                        icon="x"
-                        text="Cancel Run"
-                        variant="danger"
-                        disabled={runActionBusy || selectedRun.cancel_requested}
-                        onClick={() => void handleCancelActiveRun()}
-                      />
-                    )}
-                  {selectedRun &&
-                    (selectedRun.status === "FAILED" ||
-                      selectedRun.status === "CANCELED" ||
-                      (selectedRun.status === "WAITING_FOR_USER" &&
-                        !selectedRun.owner_pid)) && (
-                      <ControlButton
-                        icon="rotate-ccw"
-                        text="Resume Run"
-                        disabled={runActionBusy}
-                        onClick={() => void handleResumeActiveRun()}
-                      />
-                    )}
-                  <ControlButton
-                    icon="edit-3"
-                    text="Return to Editor"
-                    data-testid="btn-return-to-editor"
-                    variant="primary"
-                    onClick={() => handleSelectRun(null)}
-                  />
-                </div>
-              </div>
-            )}
-
-            {isInspectingRun && selectedRun?.error && (
-              <div
-                data-testid="run-error-banner"
-                className="px-3 py-1.5 text-xs flex items-center gap-1.5 shrink-0"
-                style={{
-                  borderBottom: "1px solid var(--color-error)",
-                  backgroundColor: "rgba(244, 67, 54, 0.15)",
-                  color: "#ff8a80",
-                }}
-              >
-                <FeatherIcon name="alert-triangle" size={12} />
-                <span className="font-semibold">Error:</span> {selectedRun.error}
-              </div>
-            )}
-
+            {!selectedRun && runHeader}
             {isInspectingRun && selectedRun ? (
               <RunInspector
+                header={runHeader}
                 runState={selectedRun}
                 viewMode={viewMode}
                 ops={ops}
