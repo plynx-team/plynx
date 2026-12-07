@@ -1,0 +1,19 @@
+version = 1
+revision = 3
+requires-python = ">=3.11"
+
+[[package]]
+name = "plynx-sdk"
+version = "2.1.0"
+source = { editable = "../../../packages/plynx-sdk" }
+
+[[package]]
+name = "podcast-studio"
+version = "2.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "plynx-sdk" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "plynx-sdk", editable = "../../../packages/plynx-sdk" }]

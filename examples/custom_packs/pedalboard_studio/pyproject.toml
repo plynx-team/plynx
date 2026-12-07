@@ -15,5 +15,8 @@ dependencies = [
 requires = ["uv_build>=0.9.0,<0.10"]
 build-backend = "uv_build"
 
+[tool.uv.sources]
+plynx-sdk = { path = "../../../packages/plynx-sdk", editable = true }
+
 [tool.uv.build-backend]
 module-name = "pedalboard_studio"

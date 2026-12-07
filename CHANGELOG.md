@@ -14,20 +14,25 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - **Static `plynx validate` lint warnings**: Added non-blocking warnings for raw `str` path-like output ports on custom ops, missing/placeholder/multiline/overlong `[project].description` metadata in custom packs, and stage field hygiene (`> 6` stage inputs, `> 3` stage outputs, or multiline / `> 40`-char stage labels).
 - **Offline-safe cached PyPI update notifier**: Added `.plynx/update_check.json` (24h TTL, detached 1.5s PyPI refresh, `NO_UPDATE_NOTIFIER` / `CI` opt-out) with strictly scoped notices on `plynx agent-guide` (`stdout`) and interactive TTY human commands (`stderr`).
 - **Resizable Web UI panes & modal ergonomics**: Added drag-resizable docked `.PropertiesBar` (`340px` default, `@container` responsive parameter columns) and bottom `LogsPanel` drawer with `localStorage` persistence and double-click reset, 1-click **Maximize / Restore** and edge/corner resize handles on `ArtifactPreviewDialog` and the `RunInputsForm` launch modal, and `pointerdown`-guarded backdrop + `Escape` dismissal with dirty-form guards across modals.
-- **1-click `★` stage port pinning & collapsed graph defaults**: Added `★` pin toggles and inline stage label editing in `NodeInspector` and **Exposed Stage Fields** in `StageInspectorPanel`. Pinning exposes the node’s literal as a stage preset. Relabeling and unpinning preserve the literal. Wiring an exposed input removes its declaration. Added collapsed `+ N default(s)` toggles on Graph `WorkflowNode` cards and 2-tier **Optional defaults** grouping in `NodeInspector`.
+- **1-click `★` stage port pinning & collapsed graph defaults**: Added `★` pin toggles and inline stage label editing in `NodeInspector` and **Exposed Stage Fields** in `StageInspectorPanel`. Pinning exposes the node’s literal as a stage preset. Relabeling and unpinning preserve the literal. Declarations follow nodes between stages and are removed when a node is deleted or an exposed input is wired. Added collapsed `+ N default(s)` toggles on Graph `WorkflowNode` cards and 2-tier **Optional defaults** grouping in `NodeInspector`.
+- The `language_tools`, `media_studio`, `pedalboard_studio` and `podcast_studio` example packs each include a checked-in `uv.lock` for isolated demo runs.
 
 ### Changed
+- CLI, API and browser runs use an explicit run value, the authored stage preset, or the operation default, in that order. The stage-fields API exposes presets and run history records when a preset supplies the value.
 - The document review demo exposes document text and features a Markdown review brief. The maintenance handoff exposes the sample ticket export and features the repaired draft notice. The stage example labels Message first, and Foo or Woo features the selected answer.
-- The interactive wizard collects category and role in one checkpoint and uses the approved summary as the onboarding report body. It replaces the staged approval demo.
+- The interactive wizard collects category and role in one checkpoint and uses the approved summary as the onboarding report body.
 - The podcast demo exposes script text and voice, uses one script file for narration and the transcript, and features the mixed WAV and Markdown show notes.
-- The groove sequencer takes BPM and bar count from the chord score. Both music demos expose score controls and feature the piano roll and mastered WAV. The art demo exposes palette, zoom and title and features the filtered Mandelbrot poster.
+- The groove demo exposes chord progression, drum pattern, BPM and bars. Its sequencer takes BPM and bar count from the chord score. The Bach demo exposes source MIDI and tempo. Both feature the piano roll and mastered WAV. The art demo exposes palette, zoom and title and features the filtered Mandelbrot poster.
 - `plynx runs --json` emits a run list with drift alerts, including in an empty workspace.
 - Resume validates input overrides, records partial values and their sources, and checks ownership and the workflow snapshot before accepting an approval.
 - **Compact `stage_context.json` & versioned registry cache**: `stage_context.json` now includes pack summaries (`packs`) and compact `registered_ops` schemas; `.plynx/registry_cache.json` records `plynx_version` (schema v7) so cached AST metadata refreshes automatically on upgrades.
 - **Stepper density, frontier auto-open & bounded inline previews**: Stepper runs now auto-open only the active frontier stage and stages needing attention (preserving manual toggles and showing ready output counts on collapsed headers), render recessed boxes for multi-line/file outputs alongside inline short scalars and compact `22px` actions, use a single-row drag-target file picker and collapsible **Optional inputs (N)** in stage forms, and cap `NodeInspector` inline output previews to `2 KiB` (`Range` fetch) / `8` lines / `400` chars with a **Preview full output** modal trigger.
 
 ### Fixed
-- The data bundle demo exposes the sample CSV as a preset, features the generated directory and Markdown audit, and reports the bundle’s actual file count.
+- The data bundle demo exposes the sample CSV as a preset and features the generated directory and a Markdown audit with the bundle’s actual file count.
+
+### Removed
+- The interactive wizard replaces `examples/workflows/staged.yaml` as the public stage approval demo.
 
 ## [2.1.0] - 2026-12-04
 

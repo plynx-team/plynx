@@ -6,7 +6,7 @@ Work in phase order on `feat/demo-workflow-usability`. Each prompt refers to thi
 
 - [x] Allow a stage to expose a node input with a YAML literal. Keep the literal in the node when pinning, unpinning, or editing its label. A wired input cannot be pinned. Wiring an exposed input removes its declaration.
 - [x] Use the same precedence in CLI, API, Stepper and Graph: explicit run value, authored literal, operation default, then required input. Apply it at launch and later stage gates. Keep file presets workspace-relative and record the effective value and source accurately.
-- [ ] Test pin/save/reload/unpin with Bach’s 84 BPM, a sample MIDI path, and falsy scalar presets. Test unattended defaults, explicit overrides, deferred inputs, and existing workflows with unbound featured ports. Update protocol, authoring guidance and the existing Unreleased pinning note.
+- [x] Test pin/save/reload/unpin with Bach’s 84 BPM, a sample MIDI path, and falsy scalar presets. Test unattended defaults, explicit overrides, deferred inputs, and existing workflows with unbound featured ports. Update protocol, authoring guidance and the existing Unreleased pinning note.
 
 **Prompt** — Implement phase 1 of `docs/demo-workflow-checklist.md`. Trace one preset from editor mutation through validation, stage descriptors, execution and recorded history. Verify the listed cases and check off the phase.
 
@@ -29,7 +29,7 @@ Work in phase order on `feat/demo-workflow-usability`. Each prompt refers to thi
 
 - [x] Expose script text and voice. Use the existing `WriteText` op to materialize the script once. Wire its file to both `TextToSpeech.script` and `ShowNotesGenerator.script`. Remove the duplicate narration, transcript and hard-coded chapter times. Feature the mixed WAV in mixing and the Markdown notes in publishing.
 - [x] Test with an edited script. Assert that both operations consume the same artifact and the generated transcript matches its contents. Keep transcript verification runnable on Linux.
-- [ ] Verify native audio on macOS. The native test was skipped on the Linux verification host because it requires macOS `say`.
+- [ ] Verify native audio on macOS. `test_podcast_edited_script[native-macos]` requires macOS `say` and was skipped in phase 6 on Linux.
 
 **Prompt** — Implement phase 4 of `docs/demo-workflow-checklist.md`. Verify script wiring and generated notes with changed text. Report the native macOS test result or its availability, then mark the verified items.
 
@@ -46,8 +46,8 @@ Work in phase order on `feat/demo-workflow-usability`. Each prompt refers to thi
 
 ## 6. Lock packs and verify the catalog · Medium effort
 
-- [ ] Generate and track a reproducible `uv.lock` for each example pack: `language_tools`, `media_studio`, `pedalboard_studio`, and `podcast_studio`. Verify each lock from a clean checkout using the pack runner’s dependency sources. Validate every public demo and confirm the missing-lock warnings are gone.
-- [ ] Update the README catalog to list each of the ten remaining demos once, with its primary controls, featured result and prerequisites. Identify macOS speech and configured agent CLI requirements on the relevant rows.
-- [ ] Recheck Unreleased against the implemented diff. Run the applicable `AGENTS.md` checks, the changed browser smoke tests, and the artifact assertions from phases 2 and 4. Record any platform-specific verification still pending.
+- [x] Generate and track a reproducible `uv.lock` for each example pack: `language_tools`, `media_studio`, `pedalboard_studio`, and `podcast_studio`. Verify each lock from a clean checkout using the pack runner’s dependency sources. Validate every public demo and confirm the missing-lock warnings are gone.
+- [x] Update the README catalog to list each of the ten remaining demos once, with its primary controls, featured result and prerequisites. Identify macOS speech and configured agent CLI requirements on the relevant rows.
+- [x] Recheck Unreleased against the implemented diff. Run the applicable `AGENTS.md` checks, the changed browser smoke tests, and the artifact assertions from phases 2 and 4. Record any platform-specific verification still pending.
 
 **Prompt** — Implement phase 6 of `docs/demo-workflow-checklist.md`. Verify locks, catalog entries, changelog and acceptance tests against the final branch. Report pass/fail by check and leave outstanding items open.

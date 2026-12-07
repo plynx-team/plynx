@@ -701,8 +701,7 @@ def test_example_and_doc_workflows_emit_zero_stage_hygiene_warnings() -> None:
         wf = load_workflow(wf_path)
         dummy_inputs = {f"{u.node_id}.{u.name}": "sample" for u in get_unbound_run_inputs(wf, reg)}
         issues = validate_workflow(wf, reg, run_inputs=dummy_inputs)
-        non_lock_issues = [i for i in issues if "missing 'uv.lock'" not in i.message]
-        assert non_lock_issues == [], f"{wf_path.name} emitted unexpected issues: {non_lock_issues}"
+        assert issues == [], f"{wf_path.name} emitted unexpected issues: {issues}"
 
     yaml_loader = YAML(typ="safe")
     for doc_path in DOC_FILES:

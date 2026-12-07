@@ -94,20 +94,20 @@ Run `plynx ops --packs`, `plynx ops --pack <pack>`, or `plynx ops <op_id> --json
 
 ## Examples (Repository Only)
 
-This repository includes optional demo packs (`examples/custom_packs/`: `language_tools`, `media_studio`, `pedalboard_studio`, `podcast_studio`) and showcase workflows in `examples/workflows/`:
+Run the demos from the root of a full repository checkout with `uv run plynx run examples/workflows/<demo>.yaml`. The example packs under `examples/custom_packs/` use their own `uv.lock` files and the SDK from the checkout. To run the repair demos with their bundled inputs, install and authenticate a supported agent CLI and select its provider in `plynx.yaml`. [Agent CLI setup](docs/guides/agentic_workflows.md)
 
-| Workflow | Focus |
-| :--- | :--- |
-| [`stage_example.yaml`](examples/workflows/stage_example.yaml) | Enter a message and suffix, check the draft, then add an ending to produce the final message. Uses only `standard_io`. |
-| [`foo_or_woo.yaml`](examples/workflows/foo_or_woo.yaml) | Pick an answer at a checkpoint and see it in **Selected answer**. The wire `$pick.choice` passes that answer to Echo's `text` input. |
-| [`interactive_wizard_staged.yaml`](examples/workflows/interactive_wizard_staged.yaml) | Choose a project category and role in one checkpoint. Approve the featured Markdown summary to use it as the body of the onboarding report. |
-| [`adaptive_doc_review.yaml`](examples/workflows/adaptive_doc_review.yaml) | Edit the document text and choose review preferences. The Markdown review brief contains the preferences and document. The French preset prompts you to approve a translation repair. |
-| [`maintenance_handoff.yaml`](examples/workflows/maintenance_handoff.yaml) | Run with the sample ticket export or supply your own. The sample intentionally puts the approved window and owner in handoff notes, so the supervisor proposes a repair and waits for approval before the workflow can produce the draft notice. |
-| [`data_bundle_pipeline.yaml`](examples/workflows/data_bundle_pipeline.yaml) | Starts with a sample CSV you can replace. Features a directory of CSV statistics, merged metadata, and release notes, plus a Markdown report with the bundle’s file count. |
-| [`generative_art_studio.yaml`](examples/workflows/generative_art_studio.yaml) | Choose a Mandelbrot palette and zoom, then frame the edge-enhanced image as a titled poster. |
-| [`midi_groove_studio.yaml`](examples/workflows/midi_groove_studio.yaml) | Set the progression, drum pattern, tempo and bars (112 BPM, four bars by default). Preview the piano roll and listen to the mastered WAV. |
-| [`bach_prelude_c_major.yaml`](examples/workflows/bach_prelude_c_major.yaml) | Choose a source MIDI and tempo (bundled prelude at 84 BPM by default). Preview the piano roll and hear the mastered piano WAV. |
-| [`podcast_producer_macos.yaml`](examples/workflows/podcast_producer_macos.yaml) | Edit the script and choose a voice. The same script drives the narration and Markdown transcript. The workflow features the mixed WAV and show notes. Requires macOS with `say`. |
+| Workflow | Primary controls | Featured results | Prerequisites |
+| :--- | :--- | :--- | :--- |
+| [`stage_example.yaml`](examples/workflows/stage_example.yaml) | Message, suffix and ending | Draft message and final message | Built-in `standard_io` |
+| [`foo_or_woo.yaml`](examples/workflows/foo_or_woo.yaml) | Pick foo or woo at a checkpoint | Selected answer, wired from `$pick.choice` to Echo’s `text` input | Built-in `standard_io` |
+| [`interactive_wizard_staged.yaml`](examples/workflows/interactive_wizard_staged.yaml) | Choose category and role in one checkpoint, then approve the summary | Markdown summary and onboarding report built from that summary | Built-in `standard_io` |
+| [`adaptive_doc_review.yaml`](examples/workflows/adaptive_doc_review.yaml) | Document text, audience and focus areas. With the French preset, the demo asks you to approve a translation repair. | Markdown review brief containing the preferences and document | `language_tools` and a configured agent CLI for translation repair |
+| [`maintenance_handoff.yaml`](examples/workflows/maintenance_handoff.yaml) | Ticket export. The bundled sample intentionally triggers repair approval to extract the approved window and owner from handoff notes. | Markdown draft notice | Built-in `standard_io` and a configured agent CLI for the sample repair |
+| [`data_bundle_pipeline.yaml`](examples/workflows/data_bundle_pipeline.yaml) | Source CSV with a bundled sample preset | Directory of CSV statistics, merged metadata and release notes, plus a Markdown audit with the file count | Built-in `standard_io` |
+| [`generative_art_studio.yaml`](examples/workflows/generative_art_studio.yaml) | Palette, zoom and poster title | Poster framing an edge-enhanced Mandelbrot image | `media_studio` |
+| [`midi_groove_studio.yaml`](examples/workflows/midi_groove_studio.yaml) | Chord progression, drum pattern, tempo and bars. Presets include 112 BPM and four bars. | Piano roll and mastered WAV | `pedalboard_studio` and `media_studio` |
+| [`bach_prelude_c_major.yaml`](examples/workflows/bach_prelude_c_major.yaml) | Source MIDI and tempo, preset to the bundled prelude at 84 BPM | Piano roll and mastered piano WAV | `pedalboard_studio` and `media_studio` |
+| [`podcast_producer_macos.yaml`](examples/workflows/podcast_producer_macos.yaml) | Script text and voice. One script feeds narration and the transcript. | Mixed WAV and Markdown show notes | macOS with `say`, plus `podcast_studio`, `pedalboard_studio` and `media_studio` |
 
 Stage validators can ask for a missing repair value, reuse a completed artifact and redirect a featured result to a fallback. In Stepper, open **Technical details → Activity** to read the validator report, the operator’s decision and any applied change. [Validator repairs](docs/guides/agentic_workflows.md#collecting-repair-inputs)
 
