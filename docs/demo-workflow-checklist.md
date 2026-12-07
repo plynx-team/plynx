@@ -19,9 +19,9 @@ Work in phase order on `feat/demo-workflow-usability`. Each prompt refers to thi
 
 ## 3. Curate music and artwork · High effort
 
-- [ ] **MIDI groove.** Expose progression, drum pattern, tempo and bars. Make the chord generator the single timing source: return its effective integer BPM and bar count and wire both into the sequencer. Keep 112 BPM and four bars as presets. Test two tempo/length combinations with the demo’s 16-step pattern. Feature the piano roll and mastered WAV in their producing stages.
-- [ ] **Bach.** Expose source MIDI and tempo with the bundled prelude and 84 BPM as presets. Feature the piano roll and mastered WAV. Keep the existing synth, effects and technical inspection available.
-- [ ] **Generative art.** Expose palette, zoom and poster title. Feature the poster and remove the demo’s unused metadata audit node. Describe the actual Mandelbrot → filter → poster pipeline in YAML and README.
+- [x] **MIDI groove.** Expose progression, drum pattern, tempo and bars. Make the chord generator the single timing source: return its effective integer BPM and bar count and wire both into the sequencer. Keep 112 BPM and four bars as presets. Test two tempo/length combinations with the demo’s 16-step pattern. Feature the piano roll and mastered WAV in their producing stages.
+- [x] **Bach.** Expose source MIDI and tempo with the bundled prelude and 84 BPM as presets. Feature the piano roll and mastered WAV. Keep the existing synth, effects and technical inspection available.
+- [x] **Generative art.** Expose palette, zoom and poster title. Feature the poster and remove the demo’s unused metadata audit node. Describe the actual Mandelbrot → filter → poster pipeline in YAML and README.
 
 **Prompt** — Implement phase 3 of `docs/demo-workflow-checklist.md`. Test shared timing in the score pack, validate all three workflows, and verify their declared controls and featured artifacts. Check off the phase.
 

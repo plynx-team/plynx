@@ -102,9 +102,9 @@ This repository includes optional demo packs (`examples/custom_packs/`: `languag
 | [`adaptive_doc_review.yaml`](examples/workflows/adaptive_doc_review.yaml) | End-to-end agentic workflow with `self.warn()`, `StageSupervisor` graph repair, and batch multi-question `checkpoint_batch()`. |
 | [`maintenance_handoff.yaml`](examples/workflows/maintenance_handoff.yaml) | A ticket export records the approved maintenance window in handoff notes. The template fails on missing fields. The supervisor proposes an extraction step between the ticket and the template and asks the operator to approve it. |
 | [`data_bundle_pipeline.yaml`](examples/workflows/data_bundle_pipeline.yaml) | Data pipeline covering CSV, JSON, math, directory bundling, and Markdown output. |
-| [`generative_art_studio.yaml`](examples/workflows/generative_art_studio.yaml) | Procedural image generation (Mandelbrot, geometric patterns, filters, metadata). |
-| [`midi_groove_studio.yaml`](examples/workflows/midi_groove_studio.yaml) | Multi-track MIDI sequencing, synthesis, mixing, and mastering. |
-| [`bach_prelude_c_major.yaml`](examples/workflows/bach_prelude_c_major.yaml) | Acoustic piano synthesis and Pedalboard spatial effects. |
+| [`generative_art_studio.yaml`](examples/workflows/generative_art_studio.yaml) | Choose a Mandelbrot palette and zoom, then frame the edge-enhanced image as a titled poster. |
+| [`midi_groove_studio.yaml`](examples/workflows/midi_groove_studio.yaml) | Set the progression, drum pattern, tempo and bars (112 BPM, four bars by default). Preview the piano roll and listen to the mastered WAV. |
+| [`bach_prelude_c_major.yaml`](examples/workflows/bach_prelude_c_major.yaml) | Choose a source MIDI and tempo (bundled prelude at 84 BPM by default). Preview the piano roll and hear the mastered piano WAV. |
 | [`podcast_producer_macos.yaml`](examples/workflows/podcast_producer_macos.yaml) | macOS speech synthesis (`say`), sidechain ducking, and show notes. *(macOS only)* |
 
 Stage validators can ask for a missing repair value, reuse a completed artifact and redirect a featured result to a fallback. In Stepper, open **Technical details → Activity** to read the validator report, the operator’s decision and any applied change. [Validator repairs](docs/guides/agentic_workflows.md#collecting-repair-inputs)

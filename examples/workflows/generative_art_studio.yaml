@@ -1,15 +1,26 @@
 version: 1
 name: generative_art_studio
-description: "Generative digital art pipeline combining fractal math, geometric vector patterns, visual image filtering, presentation card formatting, and media metadata auditing."
+description: "Render a Mandelbrot fractal, enhance its edges, and frame it as a titled poster."
 stages:
   synthesis:
     title: "1. Procedural Art Synthesis"
+    inputs:
+      - ref: $fractal.palette
+        label: Palette
+      - ref: $fractal.zoom
+        label: Zoom
     require_approval: false
   processing:
     title: "2. Image Styling & Filtering"
     require_approval: false
   publishing:
-    title: "3. Poster Framing & Metadata Audit"
+    title: "3. Poster Framing"
+    inputs:
+      - ref: $poster.title
+        label: Poster title
+    outputs:
+      - ref: $poster.card
+        label: Poster
     require_approval: false
 nodes:
   fractal:
@@ -39,9 +50,3 @@ nodes:
       subtitle: "Mathematical Chaos & Geometric Harmony"
       badge: "GENERATIVE"
       border_color: "#00d8ff"
-  metadata_audit:
-    op: media_studio/inspect:MediaMetadataInspector
-    title: "Media Asset Inspector"
-    stage: publishing
-    inputs:
-      image: $poster.card

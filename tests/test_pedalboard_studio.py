@@ -27,7 +27,7 @@ from pedalboard_studio.synth import (
 )
 from PIL import Image
 from plynx.registry.pack_registry import PackRegistry
-from plynx.workflow.models import Workflow, load_workflow
+from plynx.workflow.models import NodeRef, Workflow, load_workflow
 from plynx.workflow.validator import validate_workflow
 
 
@@ -137,6 +137,39 @@ def test_chord_progression_jazz_and_explicit_chords(
         progression="Am7 - Fmaj7 - Cmaj7 - G7", key="C", bars=4
     )
     assert read_midi(res_explicit["midi"]).notes
+
+
+@pytest.mark.parametrize(("bpm", "bars"), [(112, 4), (48, 17)])
+def test_groove_shared_timing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bpm: int, bars: int
+) -> None:
+    path = Path(__file__).resolve().parents[1] / "examples/workflows/midi_groove_studio.yaml"
+    wf = load_workflow(path)
+    monkeypatch.chdir(tmp_path)
+    settings = wf.nodes["chords"].inputs
+    assert (settings["bpm"], settings["bars"]) == (112, 4)
+    chords = ChordProgressionScore().run(**(settings | {"bpm": bpm, "bars": bars}))
+    assert (chords["bpm"], chords["bars"]) == (bpm, bars)
+    pattern = wf.nodes["drums"].inputs
+    for port in ("bpm", "bars"):
+        assert pattern[port] == NodeRef(from_node="chords", output=port)
+    drums = StepSequencer().run(**(pattern | {"bpm": chords["bpm"], "bars": chords["bars"]}))
+
+    beat = 60 / bpm
+    assert chords["duration_sec"] == drums["duration_sec"] == round(bars * 4 * beat, 3)
+    harmony, rhythm = read_midi(chords["midi"]), read_midi(drums["midi"])
+    assert harmony.tempo_bpm == rhythm.tempo_bpm == bpm
+    # Kick and bass both land on all four beats in every bar of the demo pattern.
+    for notes in (
+        [n for n in rhythm.notes if n.channel == DRUM_CHANNEL and n.pitch == 36],
+        [n for n in rhythm.notes if n.channel != DRUM_CHANNEL],
+    ):
+        assert [n.start_sec for n in notes] == pytest.approx(
+            [i * beat for i in range(4 * bars)], abs=0.002
+        )
+    assert max(n.start_sec for n in harmony.notes) == pytest.approx(
+        (4 * bars - 0.5) * beat, abs=0.002
+    )
 
 
 def test_step_sequencer_and_midi_merge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

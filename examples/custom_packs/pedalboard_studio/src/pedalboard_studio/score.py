@@ -229,6 +229,8 @@ class ChordProgressionScore(Op):
 
     class Outputs(TypedDict):
         midi: MidiFile
+        bpm: int
+        bars: int
         note_count: int
         duration_sec: float
 
@@ -252,7 +254,7 @@ class ChordProgressionScore(Op):
             octave: Base octave for chord voicings (bass plays one octave below).
 
         Returns:
-            Dictionary containing `midi`, `note_count`, and `duration_sec`.
+            MIDI file, tempo in BPM, bar count, note count, and duration in seconds.
         """
         tokens = _parse_progression_tokens(progression)
         key_root, is_minor_key = _parse_key(key)
@@ -387,6 +389,8 @@ class ChordProgressionScore(Op):
         write_midi(out_path, score)
         return {
             "midi": out_path,
+            "bpm": bpm,
+            "bars": bars,
             "note_count": len(notes),
             "duration_sec": round(bar_sec * bars, 3),
         }
@@ -434,8 +438,8 @@ class StepSequencer(Op):
             "clap:  ....X.......X...\n"
             "bass:  C2..C2..G1..A1.."
         ),
-        bpm: Annotated[int, Range(50, 220)] = 110,
-        bars: Annotated[int, Range(1, 16)] = 4,
+        bpm: Annotated[int, Range(40, 220)] = 110,
+        bars: Annotated[int, Range(1, 32)] = 4,
         swing: Annotated[float, Range(0.0, 0.5)] = 0.0,
     ) -> Outputs:
         """Compile an ASCII step-sequencer grid into a multi-channel MIDI file.
