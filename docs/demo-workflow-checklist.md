@@ -27,8 +27,9 @@ Work in phase order on `feat/demo-workflow-usability`. Each prompt refers to thi
 
 ## 4. Give the podcast one script · Medium effort
 
-- [ ] Expose script text and voice. Use the existing `WriteText` op to materialize the script once. Wire its file to both `TextToSpeech.script` and `ShowNotesGenerator.script`. Remove the duplicate narration, transcript and hard-coded chapter times. Feature the mixed WAV in mixing and the Markdown notes in publishing.
-- [ ] Test with an edited script. Assert that both operations consume the same artifact and the generated transcript matches its contents. Keep transcript verification runnable on Linux. Verify native audio on macOS and report separately if that environment is unavailable.
+- [x] Expose script text and voice. Use the existing `WriteText` op to materialize the script once. Wire its file to both `TextToSpeech.script` and `ShowNotesGenerator.script`. Remove the duplicate narration, transcript and hard-coded chapter times. Feature the mixed WAV in mixing and the Markdown notes in publishing.
+- [x] Test with an edited script. Assert that both operations consume the same artifact and the generated transcript matches its contents. Keep transcript verification runnable on Linux.
+- [ ] Verify native audio on macOS. The native test was skipped on the Linux verification host because it requires macOS `say`.
 
 **Prompt** — Implement phase 4 of `docs/demo-workflow-checklist.md`. Verify script wiring and generated notes with changed text. Report the native macOS test result or its availability, then mark the verified items.
 

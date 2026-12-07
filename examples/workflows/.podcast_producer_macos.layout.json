@@ -1,8 +1,12 @@
 {
   "schema": 1,
   "nodes": {
-    "voiceover": {
+    "write_script": {
       "x": 32.0,
+      "y": 48.0
+    },
+    "voiceover": {
+      "x": 364.0,
       "y": 48.0
     },
     "bgm_score": {

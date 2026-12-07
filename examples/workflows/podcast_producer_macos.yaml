@@ -1,20 +1,41 @@
 version: 1
 name: podcast_producer_macos
-description: "Automated podcast producer composing macOS native voiceover (say), MIDI chord progression + Rhodes PolySynth BGM, automatic audio ducking mixer, waveform visualizer, and Markdown show notes. (macOS only: requires native 'say' command)"
+description: "Turn one script into macOS voiceover and a Markdown transcript. Mix the voiceover with generated Rhodes backing music and render a waveform. Requires macOS with say."
 stages:
   voiceover_bgm:
-    title: "1. Voiceover & BGM (macOS only)"
+    title: "1. Script, Voiceover & Music"
+    inputs:
+      - ref: $write_script.text
+        label: Script text
+      - ref: $voiceover.voice
+        label: Voice
   mixing:
     title: "2. Studio Audio Ducking & Mixing"
+    outputs:
+      - ref: $mixer.mixed_audio
+        label: Mixed WAV
   publishing:
     title: "3. Visuals & Publishing"
+    outputs:
+      - ref: $show_notes.show_notes
+        label: Show notes
 nodes:
+  write_script:
+    op: standard_io/demo:WriteText
+    title: Write Podcast Script
+    stage: voiceover_bgm
+    inputs:
+      filename: script.txt
+      text: |-
+        Welcome to PLynx Studio! Today we explore reproducible graph automation and macOS voice synthesis.
+
+        We'll mix the narration with generated background music and lower the music while the voice is speaking.
   voiceover:
     op: podcast_studio/voice:TextToSpeech
     title: "macOS Native Voiceover (macOS only)"
     stage: voiceover_bgm
     inputs:
-      text: "Welcome to Plynx Studio! In today's episode, we explore reproducible graph automation, macOS native voice synthesis, and dynamic audio ducking with zero cloud API keys. Pure local magic."
+      script: $write_script.file
       voice: "Samantha"
       rate: 175
   bgm_score:
@@ -67,13 +88,7 @@ nodes:
       title: "Episode 1: Pure Local Magic with macOS Voice"
       podcast_name: "Plynx Audio Labs"
       host: "Plynx Studio"
-      summary: "In this episode, we demonstrate how macOS native voice synthesis pairs with procedural lo-fi background music, automatic audio ducking, and atomic reproducibility. Zero API keys, pure local magic."
-      chapters: |-
-        00:00 - Introduction & Welcome
-        00:01 - macOS Native Speech & Zero API Keys
-        00:06 - Dynamic Audio Ducking & Mixing
-        00:11 - Atomic Reproducibility & Outro
-      transcript: "Welcome to Plynx Studio! In today's episode, we demonstrate how macOS native voice synthesis pairs with procedural lo-fi background music, automatic audio ducking, and atomic reproducibility. Zero API keys, pure local magic."
+      script: $write_script.file
       production_notes: |-
         - **Speech Engine:** macOS Native TTS (`say` with PCM 16-bit 44.1 kHz LEI16).
         - **BGM:** Procedural lo-fi chord synthesis with Rhodes electric piano harmonics.
