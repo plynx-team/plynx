@@ -27,6 +27,7 @@ import { LogsPanel } from "./LogsPanel";
 export type RunViewMode = "stepper" | "graph";
 
 export interface RunInspectorProps {
+  header?: ReactNode;
   runState: RunState;
   viewMode: RunViewMode;
   ops: ReadonlyArray<OpEntry>;
@@ -68,6 +69,7 @@ function RunActionDraftProvider({ children }: { children: ReactNode }) {
 }
 
 function RunInspection({
+  header,
   runState,
   viewMode,
   ops,
@@ -191,6 +193,7 @@ function RunInspection({
         className="flex flex-1 min-w-[360px] flex-col overflow-hidden relative"
         style={{ backgroundColor: "var(--bg-canvas)" }}
       >
+        {header}
         {/* Visually present view mode title for accessibility and tests */}
         <h2 className="sr-only">
           {viewMode === "stepper"

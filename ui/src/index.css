@@ -1140,6 +1140,8 @@ textarea:read-only {
 
 .run-mode-hud {
   display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -1149,18 +1151,6 @@ textarea:read-only {
   font-size: 12px;
   color: var(--text-primary);
   transition: background-color 180ms ease-out;
-}
-
-.run-mode-hud.is-graph-overlay {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  z-index: 20;
-  background-color: rgba(19, 24, 32, 0.94);
-  backdrop-filter: blur(6px);
-  -webkit-backdrop-filter: blur(6px);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.45);
 }
 
 .node-diff-badge {
