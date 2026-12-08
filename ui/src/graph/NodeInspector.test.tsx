@@ -276,13 +276,18 @@ describe("NodeInspector component (Task 6.11)", () => {
   });
 
   it("shows recorded values and artifact availability in a read-only run", () => {
+    const recordedText = "First line\n\nSecond line with a literal \\n";
     render(<NodeInspector nodeId="rich" workflow={WORKFLOW} opsMap={OPS_MAP} readOnly
       runState={{...RUN_STATE, recorded_ports: [
         {node_id: "rich", direction: "input", port: "mode", status: "consumed", value: {kind: "scalar", value: "original"}},
+        {node_id: "rich", direction: "input", port: "text", status: "consumed", value: {kind: "scalar", value: recordedText}},
         {node_id: "rich", direction: "input", port: "old_port", status: "submitted", value: false},
         {node_id: "rich", direction: "output", port: "report", status: "cleaned_up", value: {kind: "file", sha256: "saved-digest"}},
       ]}} />);
-    expect(screen.getByTestId("inspector-port-mode")).toHaveTextContent('consumed · "original"');
+    expect(screen.getByTestId("inspector-port-mode")).toHaveTextContent("consumed · original");
+    const value = screen.getByText("consumed · First line Second line with a literal \\n");
+    expect(value).toHaveClass("whitespace-pre-wrap");
+    expect(value.textContent).toContain(`consumed · ${recordedText}`);
     expect(screen.getByTestId("inspector-port-old_port")).toHaveTextContent("submitted · false");
     expect(screen.getByTestId("inspector-output-report")).toHaveTextContent("cleaned up ·");
     expect(screen.queryByTestId("inspector-preview-output-report")).toBeNull();

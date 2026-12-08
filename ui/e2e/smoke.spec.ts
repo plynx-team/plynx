@@ -222,6 +222,56 @@ test.describe("PLynx UI Smoke Test", () => {
     expect(state.input_sources).toEqual({ "join.a": "stage", "join.b": "default", "end.b": "stage" });
   });
 
+  test("preserves checkpoint line breaks in Stepper and Properties", async ({ page }) => {
+    const runId = "multiline_checkpoint";
+    const workflowPath = "examples/workflows/foo_or_woo.yaml";
+    const question = "Review the proposal.\n\nApprove <draft> or suggest changes.\nKeep the literal \\n in the draft.";
+    const option = "Approve\nContinue to the next stage";
+    const run: RunState = {
+      ...createInitialRunState(runId, workflowPath),
+      status: "WAITING_FOR_USER",
+      nodes: {
+        pick: { node_id: "pick", status: "WAITING_FOR_USER", cache_hit: false, attempt: 1, warnings: [] },
+      },
+      checkpoints: [{
+        occurrence_id: "pick.cp_0",
+        node_id: "pick",
+        checkpoint_id: "cp_0",
+        question,
+        questions: [],
+        options: [option, "Suggest changes"],
+        allow_freeform: false,
+        created_at: 1,
+      }],
+      workflow_snapshot: {
+        stages: { ask: { title: "Ask" } },
+        nodes: { pick: { op: "standard_io/interactive:AskChoice", stage: "ask" } },
+      },
+    };
+    await page.route(`**/api/v1/runs/${runId}`, route => route.fulfill({ json: run }));
+    await page.route(`**/api/v1/runs/${runId}/stream*`, route => route.fulfill({ contentType: "text/event-stream", body: ": idle\n\n" }));
+    await page.route("**/checkpoints/pick/cp_0/answer", route => route.fulfill({ status: 204 }));
+    await page.goto(`/#/runs/${runId}`);
+
+    const card = page.getByTestId("checkpoint-card-cp_0");
+    const prompt = card.getByText(question, { exact: true });
+    const choice = card.getByText(option, { exact: true });
+    await expect(prompt).toHaveJSProperty("innerText", question);
+    await expect(choice).toHaveJSProperty("innerText", option);
+
+    await page.getByTestId("view-toggle-graph").click();
+    const properties = page.getByRole("complementary", { name: "Stage properties" });
+    await expect(properties.locator("p").filter({ hasText: question })).toHaveJSProperty("innerText", question);
+    const review = properties.getByRole("button", { name: /^Review questions/ });
+    await expect(review).toHaveJSProperty("innerText", `Review questions · ${question}`);
+    await expect(review).toHaveCSS("max-height", "none");
+
+    await choice.click();
+    const answer = page.waitForRequest("**/checkpoints/pick/cp_0/answer");
+    await card.getByRole("button", { name: "Submit Answers" }).click();
+    expect((await answer).postDataJSON()).toMatchObject({ answer: option });
+  });
+
   test("aligns stage fields and stacks them when the inspector narrows a running card", async ({ page }) => {
     const runId = "stepper_layout";
     const workflowPath = "examples/workflows/stage_example.yaml";

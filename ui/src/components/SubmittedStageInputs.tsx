@@ -1,13 +1,7 @@
 import { useId } from "react";
 import type { RunState } from "../api/types.gen";
+import { displayValue } from "../utils/displayValue";
 import type { RunStage } from "./runStages";
-
-export function displayValue(value: unknown): string {
-  if (value === "") return "Empty text";
-  if (typeof value === "string" && /^ +$/.test(value)) return `${value.length} ${value.length === 1 ? "space" : "spaces"}`;
-  if (typeof value === "string") return value.trim() ? value : JSON.stringify(value);
-  return JSON.stringify(value) ?? "Unavailable";
-}
 
 export function SubmittedStageInputs({ run, stage }: { run: RunState; stage: RunStage }) {
   const id = useId();

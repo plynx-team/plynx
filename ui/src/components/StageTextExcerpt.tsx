@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { displayValue } from "./SubmittedStageInputs";
+import { displayValue } from "../utils/displayValue";
 
 export const excerpt = (text: string) => text.length > 320 ? text.slice(0, 320) + "…" : text;
 

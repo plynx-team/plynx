@@ -3,9 +3,10 @@ import type { RecordedPort, RunState } from "../api/types.gen";
 import { buildOutputPreviewTarget, type ArtifactPreviewTarget } from "../graph/NodeInspector";
 import { describeRecordedPort } from "../graph/recordedPorts";
 import { canPreviewArtifact, detectPreviewKind } from "../previewers/ArtifactPreviewDialog";
+import { displayValue } from "../utils/displayValue";
 import { extractSafeHttpUrl } from "../utils/url";
 import { StageTextExcerpt, excerpt } from "./StageTextExcerpt";
-import { SubmittedStageInputs, displayValue } from "./SubmittedStageInputs";
+import { SubmittedStageInputs } from "./SubmittedStageInputs";
 import { stageActionId } from "./runStages";
 import { CheckpointCard } from "../stepper/CheckpointCard";
 import { StageApprovalCard } from "../stepper/StageApprovalCard";
@@ -174,7 +175,7 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
               {actions}
             </div>
           )
-        ) : <p className="text-[var(--text-secondary)]">{describeRecordedPort(record)}</p>}
+        ) : <p className="whitespace-pre-wrap text-[var(--text-secondary)]">{describeRecordedPort(record)}</p>}
       </div>
     </li>
   );

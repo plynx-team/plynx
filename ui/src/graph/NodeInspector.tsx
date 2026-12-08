@@ -1026,7 +1026,7 @@ export function NodeInspector({
               {nodeRunState.warnings.map((msg, idx) => (
                 <div
                   key={idx}
-                  className="rounded p-1.5 text-xs font-mono"
+                  className="rounded p-1.5 text-xs font-mono whitespace-pre-wrap [overflow-wrap:anywhere]"
                   style={{
                     backgroundColor: "rgba(255, 193, 7, 0.1)",
                     border: "1px solid rgba(255, 193, 7, 0.35)",
@@ -1553,7 +1553,7 @@ export function NodeInspector({
 
                         <div className="ParameterValueCell">
                           {records ? (
-                            <span className="break-all font-mono text-xs">
+                            <span className="break-all font-mono text-xs whitespace-pre-wrap">
                               {describeRecordedPort(record)}
                               {source && <small className="block">Source · {source}</small>}
                             </span>
@@ -1817,7 +1817,7 @@ export function NodeInspector({
                           )
                         ) : (
                           <span
-                            className="text-[11px]"
+                            className="text-[11px] whitespace-pre-wrap [overflow-wrap:anywhere]"
                             style={{ color: "var(--text-tertiary)" }}
                           >
                             {records ? describeRecordedPort(recorded) : runState

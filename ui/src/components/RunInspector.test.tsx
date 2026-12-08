@@ -215,6 +215,28 @@ describe("Shared stage inspection", () => {
     expect(within(history).getByText("Second batch question?")).toBeVisible();
   });
 
+  it("preserves line breaks in saved batch questions and answers", () => {
+    const prompt = "Choose the repair.\nReview the evidence first.";
+    const choice = "Keep the source.\nAdd an adapter.";
+    const resolved: DecisionOccurrence = {
+      ...decisions[1],
+      outcome: "answered",
+      questions: [{ ...question("one", prompt), multi_select: true, options: [choice, "Run again"] }],
+      answer: { one: [choice, "Run again"] },
+    };
+    render(<RunInspector {...props} runState={{
+      ...run, checkpoints: [first], decisions: [decisions[0], resolved],
+    }} viewMode="stepper" />);
+    fireEvent.click(screen.getByText("Technical details"));
+    const history = within(screen.getByRole("region", { name: "Activity" }));
+    const savedQuestion = history.getByRole("term");
+    const savedAnswer = history.getByRole("definition");
+    expect(savedQuestion).toHaveClass("whitespace-pre-wrap");
+    expect(savedQuestion.textContent).toBe(prompt);
+    expect(savedAnswer).toHaveClass("whitespace-pre-wrap");
+    expect(savedAnswer.textContent).toBe(`${choice}, Run again`);
+  });
+
   it("shows cleaned-up featured artifacts without controls and lists other recorded outputs", () => {
     const savedWorkflow: Workflow = {
       ...workflow,

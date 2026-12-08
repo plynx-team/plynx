@@ -131,6 +131,8 @@ When a fallback becomes the featured result, include `retarget_stage_outputs` in
 
 In Stepper, open **Technical details → Activity** on the validator’s stage to read its report. **Repair approved** records the answer and **Change applied** records the successful application. Select the operation on either entry to inspect it. Graph shows the same records in **History**.
 
+Checkpoint questions and choices, decision answers, warnings, and proposed text inputs retain their line breaks in the run views. Operation properties also show multiline recorded text, and **Logs → Agent turns** preserves line breaks in questions and answers.
+
 ## 5. Offline Testing with `provider: mock`
 
 For CI or fast local testing without calling external LLMs, set `--agent-provider mock` and supply scripted JSON envelopes via `PLYNX_MOCK_AGENT_RESPONSES` (either an inline JSON string or a path to a JSON file):

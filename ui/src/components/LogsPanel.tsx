@@ -513,11 +513,11 @@ export function LogsPanel({ runId, nodeId, onClose, initialTab = "all" }: LogsPa
                                   <span className="font-mono font-semibold">
                                     {q.id}:
                                   </span>{" "}
-                                  <span>{q.question}</span>
+                                  <span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{q.question}</span>
                                 </div>
                                 {ans !== undefined && (
                                   <div
-                                    className="font-mono text-[11px] pl-2"
+                                    className="font-mono text-[11px] pl-2 whitespace-pre-wrap [overflow-wrap:anywhere]"
                                     style={{ color: "var(--color-primary)" }}
                                   >
                                     Answer:{" "}
