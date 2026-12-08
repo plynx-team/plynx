@@ -24,7 +24,7 @@ function DecisionAnswer({ decision }: { decision: DecisionOccurrence }) {
   if (typeof answer === "string") return <p className="whitespace-pre-wrap">{answer}</p>;
   return <dl>{Object.entries(answers).map(([id, value]) => (
     <div key={id}>
-      <dt className="whitespace-pre-wrap">{questions.find(question => question.id === id)?.question ?? id}</dt>
+      <dt>{questions.find(question => question.id === id)?.question ?? id}</dt>
       <dd className="font-mono">{formatValue(value)}</dd>
     </div>
   ))}</dl>;
@@ -73,7 +73,7 @@ export function StageActivity({ run, stage, onSelectNode, collapsibleHistory }: 
         const reason = decision.kind === "dag_changed" ? decision.label
           : decision.label?.startsWith("Proposed graph patch:") ? decision.label.slice("Proposed graph patch:".length).trim() : null;
         return <li key={decision.sequence} id={`${id}-${decision.sequence}`} tabIndex={-1}>
-          <strong className="whitespace-pre-wrap">{decisionTitle(decision)}</strong> {operation(decision.node_id)}
+          <strong>{decisionTitle(decision)}</strong> {operation(decision.node_id)}
           {decision.source && <small> · {decision.source}</small>}
           {reason && <MarkdownPreviewer content={reason} allowLinks={false} />}
           {decision.historical_detail === "partial" && <p>Some historical detail is unavailable.</p>}
@@ -106,7 +106,7 @@ export function StageActivity({ run, stage, onSelectNode, collapsibleHistory }: 
         const label = cp?.graph_patch ? "Review repair decision" : cp ? `Review questions${questions ? ` · ${questions}` : ""}`
           : action.kind === "input" ? "Review stage inputs" : "Review stage approval";
         return <li key={stageActionId(run.id, stage.id, action)}>
-          <button type="button" className={cp ? "control-button checkpoint-review" : "control-button"} onClick={() => document.getElementById(stageActionId(run.id, stage.id, action))?.focus()}>
+          <button type="button" className="control-button" onClick={() => document.getElementById(stageActionId(run.id, stage.id, action))?.focus()}>
             {label}
           </button> {operation(cp?.node_id)}
         </li>;
