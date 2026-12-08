@@ -15,7 +15,9 @@ nodes:
     title: Pick one
     stage: ask
     inputs:
-      question: foo or woo?
+      question: |
+        Please answer:
+        foo or woo?
       options_csv: "foo, woo"
   echo:
     op: standard_io/demo:Echo

@@ -54,7 +54,10 @@ def test_example_workflow_parses() -> None:
     assert wf.nodes["pick"].op == "standard_io/interactive:AskChoice"
     assert wf.nodes["pick"].title == "Pick one"
     assert wf.nodes["pick"].stage == "ask"
-    assert wf.nodes["pick"].inputs == {"question": "foo or woo?", "options_csv": "foo, woo"}
+    assert wf.nodes["pick"].inputs == {
+        "question": "Please answer:\nfoo or woo?\n",
+        "options_csv": "foo, woo",
+    }
 
     assert wf.nodes["echo"].op == "standard_io/demo:Echo"
     assert wf.nodes["echo"].stage == "print"
