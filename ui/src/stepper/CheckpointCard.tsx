@@ -355,7 +355,7 @@ export function CheckpointCard({
                 {q.header}
               </legend>
             )}
-            <p className="text-sm font-semibold">{q.question}</p>
+            <p className="whitespace-pre-wrap [overflow-wrap:anywhere] text-sm font-semibold">{q.question}</p>
 
             {hasOptions &&
               q.options.map((opt) => (

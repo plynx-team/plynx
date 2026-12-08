@@ -284,6 +284,15 @@ textarea:read-only {
   transition: all 0.1s ease-in;
 }
 
+.control-button.checkpoint-review {
+  height: auto;
+  max-height: none;
+  max-width: 100%;
+  white-space: pre-wrap;
+  text-align: left;
+  line-height: 1.4;
+}
+
 .control-button:hover:not(:disabled):not(.disabled):not(.selected) {
   background-color: var(--bg-button-hover);
   border-color: var(--border-strong);
