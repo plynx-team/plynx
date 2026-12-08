@@ -7,6 +7,7 @@ import type {
 import { useRunActionDraft, type CheckpointDraft } from "../components/runActionDrafts";
 import { FeatherIcon } from "../components/FeatherIcon";
 import { MarkdownPreviewer } from "../previewers/MarkdownPreviewer";
+import { displayValue } from "../utils/displayValue";
 
 export type CheckpointAnswers = Record<string, string | string[]>;
 
@@ -67,7 +68,7 @@ function inputSource(value: unknown): string {
     return `Output $${value.from_node}.${value.output}`;
   }
   const literal = typeof value === "string" && value.startsWith("$$") ? value.slice(1) : value;
-  return `Literal ${JSON.stringify(literal)}`;
+  return `Literal ${displayValue(literal)}`;
 }
 
 export function CheckpointCard({
@@ -222,7 +223,7 @@ export function CheckpointCard({
                   >
                     <span className="font-bold">+ {nid}</span> {String(op ?? "")}
                     {inputs && typeof inputs === "object" ? Object.entries(inputs).map(([port, value]) => (
-                      <div key={port}>{nid}.{port} ← {inputSource(value)}</div>
+                      <div key={port} className="whitespace-pre-wrap">{nid}.{port} ← {inputSource(value)}</div>
                     )) : null}
                     <pre className="whitespace-pre-wrap text-[var(--text-secondary)]">
                       {JSON.stringify(spec, null, 2)}
@@ -247,7 +248,7 @@ export function CheckpointCard({
                 {rewiredInputs.map(({ target, value }) => (
                   <div
                     key={target}
-                    className="pl-2 py-0.5 rounded"
+                    className="pl-2 py-0.5 rounded whitespace-pre-wrap"
                     style={{ backgroundColor: "rgba(255, 167, 38, 0.1)" }}
                   >
                     <span className="font-bold">~ {target}</span> &larr;{" "}
@@ -351,11 +352,11 @@ export function CheckpointCard({
             disabled={submitting}
           >
             {q.header && (
-              <legend className="text-xs font-bold uppercase tracking-wide">
+              <legend className="text-xs font-bold uppercase tracking-wide whitespace-pre-wrap [overflow-wrap:anywhere]">
                 {q.header}
               </legend>
             )}
-            <p className="text-sm font-semibold">{q.question}</p>
+            <p className="text-sm font-semibold whitespace-pre-wrap [overflow-wrap:anywhere]">{q.question}</p>
 
             {hasOptions &&
               q.options.map((opt) => (
@@ -381,7 +382,7 @@ export function CheckpointCard({
                       }
                     }}
                   />
-                  <span>{opt}</span>
+                  <span className="min-w-0 whitespace-pre-wrap [overflow-wrap:anywhere]">{opt}</span>
                 </label>
               ))}
 

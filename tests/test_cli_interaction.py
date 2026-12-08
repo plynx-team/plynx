@@ -133,7 +133,7 @@ def test_piped_stdin_drives_numbered_interactive_prompt(tmp_path: Path) -> None:
     # First enter invalid selection '9', then '2' (woo).
     res = _run_cli(tmp_path, "run", str(wf_path), stdin_text="9\n2\n")
     assert res.returncode == 0, f"stdout={res.stdout}\nstderr={res.stderr}"
-    assert "[pick.cp_0] foo or woo?" in res.stdout
+    assert "[pick.cp_0] Please answer:\nfoo or woo?" in res.stdout
     assert "[1-2]" in res.stdout
     assert "Invalid selection" in res.stderr
 

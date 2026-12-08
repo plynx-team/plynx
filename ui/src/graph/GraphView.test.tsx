@@ -684,8 +684,8 @@ describe("graph input widgets", () => {
       ],
     };
     render(<GraphView workflowDoc={doc} runState={run} ops={[op]} readOnly />);
-    expect(screen.getByText('submitted · "Override"')).toBeInTheDocument();
-    expect(screen.getByText('consumed · "Ask"')).toBeInTheDocument();
+    expect(screen.getByText("submitted · Override")).toBeInTheDocument();
+    expect(screen.getByText("consumed · Ask")).toBeInTheDocument();
     expect(screen.queryByText("consumed · 0")).not.toBeInTheDocument();
     const toggle = screen.getByTestId("node-toggle-defaults-pick");
     expect(toggle).toHaveTextContent("+ 1 default");

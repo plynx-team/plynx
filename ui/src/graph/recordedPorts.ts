@@ -1,4 +1,5 @@
 import type { InputPortSpec, OutputPortSpec, RecordedPort, RunState } from "../api/types.gen";
+import { displayValue } from "../utils/displayValue";
 import { extractNodeRef } from "./types";
 
 export function describeRecordedPort(record?: RecordedPort): string {
@@ -12,7 +13,7 @@ export function describeRecordedPort(record?: RecordedPort): string {
     else if ("sha256" in value) value = value.sha256;
     else if ("tree_sha256" in value) value = value.tree_sha256;
   }
-  return `${status} · ${JSON.stringify(value)}`;
+  return `${status} · ${displayValue(value)}`;
 }
 
 export function recordedInputSource(run: RunState, record: RecordedPort, binding: unknown, agentConfig: boolean): string | undefined {

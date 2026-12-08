@@ -2,7 +2,7 @@ import { useEffect, useId, useState, type ReactNode, type FormEvent } from "reac
 import type { StageInputField } from "../api/types.gen";
 import { StageFormError } from "../api/client";
 import { PortInput } from "./PortInput";
-import { displayValue } from "./SubmittedStageInputs";
+import { displayValue } from "../utils/displayValue";
 
 import { useRunActionDraft, type StageFormDraft } from "./runActionDrafts";
 

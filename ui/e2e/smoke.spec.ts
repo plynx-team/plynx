@@ -105,7 +105,7 @@ test.describe("PLynx UI Smoke Test", () => {
     // Task 6.5: Wait for Checkpoint card to appear when node pauses at AskFooOrWoo
     const checkpointCard = page.getByTestId("checkpoint-card-cp_0");
     await expect(checkpointCard).toBeVisible({ timeout: 10000 });
-    await expect(checkpointCard.getByText("foo or woo?", {exact:true})).toBeVisible();
+    await expect(checkpointCard.getByText("Please answer: foo or woo?", { exact: true })).toBeVisible();
 
     // Select option "foo" and submit to answer the checkpoint
     const fooRadio = checkpointCard.getByRole("radio", { name: "foo", exact: true });
@@ -220,6 +220,56 @@ test.describe("PLynx UI Smoke Test", () => {
     const state = await response.json();
     expect(state.run_inputs).toEqual({ "join.a": "Hello", "join.b": " ", "end.b": "!" });
     expect(state.input_sources).toEqual({ "join.a": "stage", "join.b": "default", "end.b": "stage" });
+  });
+
+  test("preserves checkpoint line breaks in Stepper and Properties", async ({ page }) => {
+    const runId = "multiline_checkpoint";
+    const workflowPath = "examples/workflows/foo_or_woo.yaml";
+    const question = "Review the proposal.\n\nApprove <draft> or suggest changes.\nKeep the literal \\n in the draft.";
+    const option = "Approve\nContinue to the next stage";
+    const run: RunState = {
+      ...createInitialRunState(runId, workflowPath),
+      status: "WAITING_FOR_USER",
+      nodes: {
+        pick: { node_id: "pick", status: "WAITING_FOR_USER", cache_hit: false, attempt: 1, warnings: [] },
+      },
+      checkpoints: [{
+        occurrence_id: "pick.cp_0",
+        node_id: "pick",
+        checkpoint_id: "cp_0",
+        question,
+        questions: [],
+        options: [option, "Suggest changes"],
+        allow_freeform: false,
+        created_at: 1,
+      }],
+      workflow_snapshot: {
+        stages: { ask: { title: "Ask" } },
+        nodes: { pick: { op: "standard_io/interactive:AskChoice", stage: "ask" } },
+      },
+    };
+    await page.route(`**/api/v1/runs/${runId}`, route => route.fulfill({ json: run }));
+    await page.route(`**/api/v1/runs/${runId}/stream*`, route => route.fulfill({ contentType: "text/event-stream", body: ": idle\n\n" }));
+    await page.route("**/checkpoints/pick/cp_0/answer", route => route.fulfill({ status: 204 }));
+    await page.goto(`/#/runs/${runId}`);
+
+    const card = page.getByTestId("checkpoint-card-cp_0");
+    const prompt = card.getByText(question, { exact: true });
+    const choice = card.getByText(option, { exact: true });
+    await expect(prompt).toHaveJSProperty("innerText", question);
+    await expect(choice).toHaveJSProperty("innerText", option);
+
+    await page.getByTestId("view-toggle-graph").click();
+    const properties = page.getByRole("complementary", { name: "Stage properties" });
+    await expect(properties.locator("p").filter({ hasText: question })).toHaveJSProperty("innerText", question);
+    const review = properties.getByRole("button", { name: /^Review questions/ });
+    await expect(review).toHaveJSProperty("innerText", `Review questions · ${question}`);
+    await expect(review).toHaveCSS("max-height", "none");
+
+    await choice.click();
+    const answer = page.waitForRequest("**/checkpoints/pick/cp_0/answer");
+    await card.getByRole("button", { name: "Submit Answers" }).click();
+    expect((await answer).postDataJSON()).toMatchObject({ answer: option });
   });
 
   test("aligns stage fields and stacks them when the inspector narrows a running card", async ({ page }) => {
@@ -660,7 +710,7 @@ nodes:
     await expect(page.getByTestId("graph-node-status-pick")).toHaveText("WAITING_FOR_USER");
 
     await expect(page.getByRole("complementary", { name: "Stage properties" }).getByTestId("checkpoint-card-cp_0")).toBeVisible();
-    await page.getByTestId("graph-node-pick").click();
+    await page.getByTestId("graph-node-pick").getByTitle("Pick one", { exact: true }).click();
     await expect(page.getByTestId("node-inspector").getByTestId("checkpoint-card-cp_0")).toBeVisible();
     await expect(checkpointCard).toHaveCount(1);
 
@@ -777,9 +827,9 @@ nodes:
     await expect(page.getByTestId("graph-node-echo")).toBeVisible();
 
     // 1. Select 'pick' and edit its literal 'question' input
-    await page.getByTestId("graph-node-pick").click();
+    await page.getByTestId("graph-node-pick").getByTitle("Pick one", { exact: true }).click();
     const questionInput = page.getByTestId("inspector-input-question");
-    await expect(questionInput).toHaveValue("foo or woo?");
+    await expect(questionInput).toHaveValue("Please answer:\nfoo or woo?\n");
     await questionInput.fill("choose wisely?");
     await expect(questionInput).toHaveValue("choose wisely?");
 
@@ -941,6 +991,24 @@ nodes:
     }
   });
 
+  test("renders multiline checkpoint questions with blank lines and indentation", async ({ page, request }) => {
+    const question = "Choose a value.\n\n  foo or woo?";
+    const response = await request.post("/api/v1/runs", { data: {
+      workflow_path: "examples/workflows/foo_or_woo.yaml",
+      inputs: { "pick.question": question },
+    } });
+    expect(response.ok()).toBe(true);
+    const { run_id } = await response.json();
+    await page.goto(`/#/runs/${run_id}`);
+    const card = page.getByTestId("checkpoint-card-cp_0");
+    const prompt = card.getByTestId("checkpoint-question-default").locator("p");
+    await expect(prompt).toBeVisible();
+    expect(await prompt.innerText()).toBe(question);
+    await card.getByRole("radio", { name: "foo", exact: true }).check();
+    await card.getByRole("button", { name: "Submit Answers" }).click();
+    await expect(page.getByTestId("run-status-badge")).toHaveText("SUCCESS");
+  });
+
   test("canceling with an open draft rejects that occurrence after resume", async ({page, request}) => {
     const response = await request.post("/api/v1/runs", {data: {workflow_path: "examples/workflows/foo_or_woo.yaml"}});
     const {run_id} = await response.json();
@@ -1046,7 +1114,7 @@ nodes:
     await expect(page.getByTestId("graph-view")).toBeVisible();
     await expect(page.getByTestId("run-status-badge")).toHaveText("WAITING_FOR_USER");
     await expect(page.getByTestId("checkpoint-card-cp_0")).toBeVisible({ timeout: 10000 });
-    await expect(checkpointCard.getByText("foo or woo?", {exact:true})).toBeVisible();
+    await expect(checkpointCard.getByText("Please answer: foo or woo?", { exact: true })).toBeVisible();
 
     // Answer after reload -> run completes to SUCCESS, and reloading again restores SUCCESS from SQLite
     const reloadedCard = page.getByTestId("checkpoint-card-cp_0");
