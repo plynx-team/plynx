@@ -45,8 +45,8 @@ from ruamel.yaml import YAML
 from plynx.api_models import (
     CheckpointQuestionState,
     CheckpointResolvedData,
-    CheckpointResolvedEvent,
     CheckpointState,
+    EventType,
     GraphPatchModel,
     InputPortSpec,
     InputReviewMode,
@@ -64,7 +64,6 @@ from plynx.api_models import (
     StageGateStatus,
     StageInputField,
     StageResolvedData,
-    StageResolvedEvent,
     is_batch_checkpoint,
 )
 from plynx.cas import (
@@ -299,8 +298,7 @@ class _RunExecution:
         self.approved_input_gates: set[str] = set()
         self.opened_approval_gates: set[str] = set()
         self.approved_approval_gates: set[str] = set()
-        self.emitted_cp_resolutions: set[tuple[str, str]] = set()
-        self.emitted_gate_resolutions: set[tuple[str, StageGateKind]] = set()
+        self.emitted_occurrences: set[tuple[EventType, str]] = set()
 
         self.cancel_event = opts.cancel_event if opts.cancel_event is not None else asyncio.Event()
         self.poll_sleep = max(opts.poll_interval, 0.005)
@@ -458,10 +456,17 @@ class _RunExecution:
 
         prior_events = await asyncio.to_thread(self.event_log.read_after, 0)
         for ev in prior_events:
-            if isinstance(ev, CheckpointResolvedEvent):
-                self.emitted_cp_resolutions.add((ev.data.node_id, ev.data.checkpoint_id))
-            elif isinstance(ev, StageResolvedEvent):
-                self.emitted_gate_resolutions.add((ev.data.stage_id, ev.data.kind))
+            if isinstance(
+                ev.data,
+                (NodeCheckpointData, CheckpointResolvedData, StageApprovalData, StageResolvedData),
+            ):
+                occurrence = ev.data.occurrence_id
+                if occurrence is None and isinstance(
+                    ev.data, (NodeCheckpointData, CheckpointResolvedData)
+                ):
+                    occurrence = f"{ev.data.node_id}.{ev.data.checkpoint_id}"
+                if occurrence is not None:
+                    self.emitted_occurrences.add((ev.type, occurrence))
 
         cps_by_node: dict[str, list[CheckpointState]] = {}
         for cp_state in existing_state.checkpoints:
@@ -578,6 +583,7 @@ class _RunExecution:
                 continue
             gate_key = (sid, gate.kind)
             if gate.status == StageGateStatus.APPROVED:
+                await self._emit_stage_resolution(gate)
                 if gate.kind == StageGateKind.INPUT and sid in self.reset_fields:
                     continue
                 if gate.kind == StageGateKind.INPUT:
@@ -586,21 +592,8 @@ class _RunExecution:
                 else:
                     self.opened_approval_gates.add(sid)
                     self.approved_approval_gates.add(sid)
-                if gate_key not in self.emitted_gate_resolutions:
-                    self.emitted_gate_resolutions.add(gate_key)
-                    await asyncio.to_thread(
-                        self.event_log.append,
-                        "stage_resolved",
-                        StageResolvedData(
-                            run_id=self.active_run_id,
-                            stage_id=sid,
-                            kind=gate.kind,
-                            occurrence_id=gate.occurrence_id,
-                        ),
-                    )
             else:
-                await asyncio.to_thread(
-                    self.event_log.append,
+                await self._emit_occurrence(
                     "stage_approval",
                     StageApprovalData(
                         run_id=self.active_run_id,
@@ -734,6 +727,8 @@ class _RunExecution:
         finished_at: float | None = None,
     ) -> None:
         self.node_statuses[nid] = status
+        if status == NodeStatus.SUCCESS:
+            self.bypass_cache.discard(nid)
         self.node_cache_hits[nid] = cache_hit
         self.node_errors[nid] = error
         warnings_list = list(warnings) if warnings is not None else None
@@ -779,10 +774,26 @@ class _RunExecution:
         cp: CheckpointManifest,
         *,
         already_passed: bool,
-        occurrence_id: str | None,
+        saved: CheckpointState,
         attempt: int,
+        graph_patch: GraphPatchModel | None = None,
     ) -> tuple[bool, bool]:
         """Wait for a checkpoint answer. Returns ``(answered, mark_done_if_not_answered)``."""
+        occurrence_id = saved.occurrence_id
+        await self._emit_occurrence(
+            "node_checkpoint",
+            NodeCheckpointData(
+                run_id=self.active_run_id,
+                node_id=nid,
+                checkpoint_id=cp.checkpoint_id,
+                occurrence_id=occurrence_id,
+                question=saved.question,
+                options=saved.options,
+                allow_freeform=saved.allow_freeform,
+                questions=saved.questions,
+                graph_patch=graph_patch or saved.graph_patch,
+            ),
+        )
         self.runnable_nodes.discard(nid)
         self.waiting_nodes.add(nid)
         await self._sync_run_status()
@@ -810,19 +821,15 @@ class _RunExecution:
                 return False, True
             return False, False
 
-        cp_key = (nid, cp.checkpoint_id)
-        if cp_key not in self.emitted_cp_resolutions:
-            self.emitted_cp_resolutions.add(cp_key)
-            await asyncio.to_thread(
-                self.event_log.append,
-                "checkpoint_resolved",
-                CheckpointResolvedData(
-                    run_id=self.active_run_id,
-                    node_id=nid,
-                    checkpoint_id=cp.checkpoint_id,
-                    occurrence_id=occurrence_id,
-                ),
-            )
+        await self._emit_occurrence(
+            "checkpoint_resolved",
+            CheckpointResolvedData(
+                run_id=self.active_run_id,
+                node_id=nid,
+                checkpoint_id=cp.checkpoint_id,
+                occurrence_id=occurrence_id,
+            ),
+        )
         self.resolved_answers[f"{nid}.{cp.checkpoint_id}"] = (
             json.loads(answer) if cp.is_batch else answer
         )
@@ -873,7 +880,13 @@ class _RunExecution:
 
         # Rule 1: 100% CAS cache hit across all stage nodes with zero warnings -> skip as cache hit
         if (
-            active_regular
+            val_nid not in self.bypass_cache
+            and active_regular
+            and all(
+                self.node_cache_hits.get(value.from_node, False)
+                for value in val_spec.inputs.values()
+                if isinstance(value, NodeRef)
+            )
             and all(self.node_statuses.get(n) == NodeStatus.SUCCESS for n in active_regular)
             and all(self.node_cache_hits.get(n, False) for n in active_regular)
             and all(not self.node_warnings.get(n) for n in active_regular)
@@ -1251,24 +1264,10 @@ class _RunExecution:
             started_at=result.started_at,
             finished_at=result.finished_at,
         )
-        await asyncio.to_thread(
-            self.event_log.append,
-            "node_checkpoint",
-            NodeCheckpointData(
-                run_id=self.active_run_id,
-                node_id=nid,
-                checkpoint_id=cp.checkpoint_id,
-                occurrence_id=saved.occurrence_id,
-                question=saved.question,
-                options=cp.options,
-                allow_freeform=cp.allow_freeform,
-                questions=question_states,
-            ),
-        )
         answered, mark_done = await self._await_checkpoint_resolution(
             nid,
             cp,
-            occurrence_id=saved.occurrence_id,
+            saved=saved,
             already_passed=cp.checkpoint_id in inputs_manifest.checkpoint_answers,
             attempt=attempt,
         )
@@ -1326,7 +1325,7 @@ class _RunExecution:
                 cp_manifest,
                 already_passed=False,
                 attempt=self.node_attempts[nid],
-                occurrence_id=pending_cp.occurrence_id,
+                saved=pending_cp,
             )
             if not answered:
                 return nid, mark_done
@@ -1349,11 +1348,7 @@ class _RunExecution:
         state = await asyncio.to_thread(self.store.get_run_state, self.active_run_id)
         if state is None:
             return "cp_0"
-        indices = (
-            int(d.checkpoint_id[3:])
-            for d in state.decisions
-            if d.node_id == nid and d.checkpoint_id
-        )
+        indices = (int(cp.checkpoint_id[3:]) for cp in state.checkpoints if cp.node_id == nid)
         return f"cp_{max(indices, default=-1) + 1}"
 
     async def _archive_patch_file(self, node_dir: Path, suffix: str) -> None:
@@ -1497,30 +1492,16 @@ class _RunExecution:
                     started_at=pending.result.started_at,
                     finished_at=pending.result.finished_at,
                 )
-                await asyncio.to_thread(
-                    self.event_log.append,
-                    "node_checkpoint",
-                    NodeCheckpointData(
-                        run_id=self.active_run_id,
-                        node_id=patch_nid,
-                        checkpoint_id=cp_id,
-                        occurrence_id=saved.occurrence_id,
-                        question=saved.question,
-                        options=cp_manifest.options,
-                        allow_freeform=False,
-                        questions=question_states,
-                        graph_patch=GraphPatchModel.model_validate(
-                            pending.patch.to_dict(include_schema=False)
-                        ),
-                    ),
-                )
 
             answered, mark_done = await self._await_checkpoint_resolution(
                 patch_nid,
                 cp_manifest,
                 already_passed=False,
                 attempt=pending.attempt,
-                occurrence_id=saved.occurrence_id,
+                saved=saved,
+                graph_patch=GraphPatchModel.model_validate(
+                    pending.patch.to_dict(include_schema=False)
+                ),
             )
             if not answered:
                 self.runnable_nodes.discard(patch_nid)
@@ -1678,7 +1659,7 @@ class _RunExecution:
             node_id=patch_nid,
             stage_id=stage_id,
             attempt=pending.attempt,
-            occurrence_id=approval_id or f"{patch_nid}.attempt_{pending.attempt}",
+            occurrence_id=approval_id or secrets.token_hex(16),
             source="approval" if approval_id else "auto",
             reason=pending.patch.reason,
             before_sha256=before_sha256,
@@ -1701,6 +1682,7 @@ class _RunExecution:
         )
         await asyncio.to_thread(self.store.reconcile_patch_application, self.active_run_id)
 
+        self.bypass_cache.discard(patch_nid)
         self._rebuild_dag_topology(candidate_wf)
         if patch_nid not in reset_nodes:
             await self._emit_node_status(
@@ -1757,20 +1739,31 @@ class _RunExecution:
         if latest_state is not None:
             self.opts.run_inputs.update(latest_state.run_inputs)
 
-        gate_key = (stage_id, kind)
-        if gate_key not in self.emitted_gate_resolutions:
-            self.emitted_gate_resolutions.add(gate_key)
-            await asyncio.to_thread(
-                self.event_log.append,
-                "stage_resolved",
-                StageResolvedData(
-                    run_id=self.active_run_id,
-                    stage_id=stage_id,
-                    kind=kind,
-                    occurrence_id=gate.occurrence_id,
-                ),
-            )
+        await self._emit_stage_resolution(gate)
         return stage_id, kind, True
+
+    async def _emit_occurrence(
+        self,
+        event_type: EventType,
+        data: NodeCheckpointData | CheckpointResolvedData | StageApprovalData | StageResolvedData,
+    ) -> None:
+        if data.occurrence_id is not None:
+            key = (event_type, data.occurrence_id)
+            if key in self.emitted_occurrences:
+                return
+            self.emitted_occurrences.add(key)
+        await asyncio.to_thread(self.event_log.append, event_type, data)
+
+    async def _emit_stage_resolution(self, gate: StageGateState) -> None:
+        await self._emit_occurrence(
+            "stage_resolved",
+            StageResolvedData(
+                run_id=self.active_run_id,
+                stage_id=gate.stage_id,
+                kind=gate.kind,
+                occurrence_id=gate.occurrence_id,
+            ),
+        )
 
     async def _open_stage_gate(self, sid: str, kind: StageGateKind, title: str) -> None:
         gate = await asyncio.to_thread(
@@ -1781,8 +1774,7 @@ class _RunExecution:
             label=title,
             fields=self._stage_review_fields(sid) if kind == StageGateKind.INPUT else [],
         )
-        await asyncio.to_thread(
-            self.event_log.append,
+        await self._emit_occurrence(
             "stage_approval",
             StageApprovalData(
                 run_id=self.active_run_id,

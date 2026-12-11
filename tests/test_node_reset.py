@@ -17,11 +17,11 @@ from plynx.registry import PackRegistry
 from plynx.store import RunOwnershipError, RunStore
 from plynx.store.node_reset import JOURNAL, ResetApplication
 from plynx.store.recorded_ports import recorded_ports
-from plynx.workflow.models import parse_workflow_yaml
+from plynx.workflow.models import parse_workflow_yaml, stage_validator_node_id
 from plynx.workflow.validator import get_stage_fields
 from plynx_sdk.protocol import InputsManifest, ResultManifest, ScalarValue
 
-from tests.fakes.fake_executor import FakeExecutor
+from tests.fakes.fake_executor import FakeExecutor, FakeNodeScript
 
 FLOW = b"""
 stages:
@@ -388,3 +388,68 @@ def test_retry_after_explicit_resume_preserves_live_owner(tmp_path: Path) -> Non
     current = store.get_run_state(rid, owner_token=token)
     assert current and current.status == RunStatus.RUNNING
     store.release_ownership(rid, token)
+
+
+@pytest.mark.parametrize("mode", ["always", "on_anomaly", "on_failure"])
+def test_reset_validator_uses_current_stage_results(tmp_path: Path, mode: str) -> None:
+    store, registry = RunStore(tmp_path), PackRegistry(tmp_path)
+    executor = FakeExecutor()
+    scheduler = Scheduler(store, executor, registry)
+    options = SchedulerOptions(non_interactive=True)
+    flow = parse_workflow_yaml(f"""
+stages:
+  prepare:
+    validator: {{op: 'standard_io/agent:StageSupervisor', mode: {mode}}}
+nodes:
+  root: {{op: 'standard_io/text:Concat', stage: prepare, inputs: {{a: literal}}}}
+""")
+    first = asyncio.run(scheduler.run(flow, options=options))
+    assert first.status == RunStatus.SUCCESS
+    validator = stage_validator_node_id("prepare")
+    assert first.nodes[validator].attempt == int(mode == "always")
+    directory = store.node_dir(first.id, validator)
+    (directory / "repair_replay.json").write_text(
+        '{"next_turn":3,"next_checkpoint":2,"handled":["root"]}', encoding="utf-8"
+    )
+    (directory / "graph_patch.json").write_bytes(b"stale proposal")
+    plan = plan_reset(store, registry, first.id, ["root"])
+    apply_reset(store, registry, first.id, plan.roots, plan.plan_id)
+    executor.scripts["root"] = FakeNodeScript(fail=True)
+    executor.executions.clear()
+    final = asyncio.run(scheduler.resume(first.id, options=options))
+    assert final.nodes["root"].status == NodeStatus.FAILED
+    assert [r.node_id for r in executor.executions] == ["root", validator]
+    assert final.nodes[validator].status == NodeStatus.SUCCESS
+    assert not [d for d in final.decisions if d.kind == "dag_changed"]
+
+
+@pytest.mark.parametrize("selected", ["validator", "producer"])
+def test_reset_rechecks_validator_with_cached_stage_nodes(tmp_path: Path, selected: str) -> None:
+    store, registry = RunStore(tmp_path), PackRegistry(tmp_path)
+    executor = FakeExecutor()
+    scheduler = Scheduler(store, executor, registry)
+    options = SchedulerOptions(non_interactive=True)
+    flow = parse_workflow_yaml("""
+stages:
+  source: {}
+  prepare:
+    validator:
+      op: standard_io/agent:StageSupervisor
+      mode: always
+      inputs: {source: $producer.text}
+nodes:
+  producer: {op: 'standard_io/text:Concat', stage: source, inputs: {a: upstream}}
+  n: {op: 'standard_io/text:Concat', stage: prepare, inputs: {a: literal}}
+""")
+    asyncio.run(scheduler.run(flow, options=options))
+    cached = asyncio.run(scheduler.run(flow, options=options))
+    validator = stage_validator_node_id("prepare")
+    assert cached.nodes["n"].cache_hit and cached.nodes[validator].cache_hit
+    root = validator if selected == "validator" else "producer"
+    plan = plan_reset(store, registry, cached.id, [root])
+    apply_reset(store, registry, cached.id, plan.roots, plan.plan_id)
+    executor.executions.clear()
+    done = asyncio.run(scheduler.resume(cached.id, options=options))
+    assert done.status == RunStatus.SUCCESS and done.nodes["n"] == cached.nodes["n"]
+    expected = [validator] if root == validator else [root, validator]
+    assert [record.node_id for record in executor.executions] == expected

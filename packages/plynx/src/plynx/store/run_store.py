@@ -567,7 +567,7 @@ class RunStore:
                 (run_id, patch.occurrence_id),
             ).fetchone()
             conn.execute(
-                """UPDATE node_runs SET status='SUCCESS', attempt=?, cache_key=?, exit_code=0,
+                """UPDATE node_runs SET status='SUCCESS', bypass_cache=0, attempt=?, cache_key=?, exit_code=0,
                 error=NULL, warnings_json=?, started_at=?, finished_at=? WHERE run_id=? AND node_id=?""",
                 (
                     patch.attempt,

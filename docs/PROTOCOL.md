@@ -363,7 +363,7 @@ When a child exits `0` with `graph_patch.json` present:
 - `GraphEditPolicy.FORBIDDEN`: the engine rejects the attempt (`FAILED`).
 - `GraphEditPolicy.CONFIRM` / `AUTO`: the engine quiesces all active worker subprocesses, validates the candidate `workflow.snapshot.yaml` against all 4 mutation guardrails (`plynx validate`, `PENDING`-only / immutable `SUCCESS` nodes, Lineage Preservation `U -> [New Subgraph] -> V`, and cumulative `max_injected_nodes`), opens a `["Approve Patch", "Reject"]` checkpoint when policy is `CONFIRM` (or when `AUTO` attempts to inject any `SideEffect.WRITE` node), writes the updated `workflow.snapshot.yaml` (leaving `workflows/<name>.yaml` untouched), archives `graph_patch.applied.json` (or `graph_patch.rejected.json`), and reloads `graphlib.TopologicalSorter`.
 
-The run owner writes the validated candidate and its original snapshot digest to `.patch-application.json` before replacing the snapshot. Resume finishes an interrupted application when the snapshot matches either version. Each applied patch commits a `dag_changed` occurrence with outcome `applied` and source `approval` or `auto`. A confirmed patch shares the approval's occurrence ID. Automatic applications use the proposing node and attempt. The receipt is unique per run, kind and occurrence. Rejected proposals and failed applications retain their decisions. Only a completed application produces a receipt. Older runs retain the history originally recorded.
+The run owner writes the validated candidate and its original snapshot digest to `.patch-application.json` before replacing the snapshot. Resume finishes an interrupted application when the snapshot matches either version. Each applied patch commits a `dag_changed` occurrence with outcome `applied` and source `approval` or `auto`. A confirmed patch shares the approval's occurrence ID. Automatic applications receive a fresh occurrence ID in the patch journal. The receipt is unique per run, kind and occurrence. Rejected proposals and failed applications retain their decisions. Only a completed application produces a receipt. Older runs retain the history originally recorded.
 
 The node's `repair_replay.json` stores the next turn and checkpoint indices and the completed nodes its validator has handled. A subsequent repair can ask a new question and propose a separate patch. Stepper and Graph show **DAG changed** from the committed receipt.
 
@@ -406,7 +406,7 @@ cache_key = sha256("\n".join([
 
 - `inputs_hash` = sha256 of canonical JSON (sorted keys, separators `,` `:`, no ASCII escaping) of `{port: sha256 | tree_sha256}` for every file and directory port (from a reference or a literal path).
 - `params_hash` = same canonical JSON of `{port: value}` for every scalar port, plus `"__checkpoint_answers__": {...}` when answers exist and `"__allow_graph_edits__": "<policy>"` when `allow_graph_edits` is non-`forbidden`.
-- Stage Validators (`__stage_validator__<stage_id>`) are never stored in `cache_index`, but are skipped in 0ms (`cache_hit = true`, `attempt = 0`) when 100% of active nodes in the stage hit CAS cache with zero warnings, or skipped (`cache_hit = false`, `attempt = 0`) when `ValidatorMode` trigger rules (`on_anomaly` / `on_failure`) are not met.
+- Stage Validators (`__stage_validator__<stage_id>`) are never stored in `cache_index`, but are skipped in 0ms (`cache_hit = true`, `attempt = 0`) when every active stage node and every explicit input producer hit the cache and the stage has zero warnings, or skipped (`cache_hit = false`, `attempt = 0`) when `ValidatorMode` trigger rules (`on_anomaly` / `on_failure`) are not met.
 - Not covered, by design: other files in the pack (shared helpers), environment variables, time, network. Rule in `guides/author_pack.md`. Escape hatch: `plynx run --no-cache`.
 - A pending node can use cache lookup when its op is `CACHEABLE = True`. Selected reset roots bypass lookup across checkpoint interruptions until they succeed. A missing blob turns a lookup into a miss.
 - Early cutoff falls out of the formula: downstream keys depend on output hashes, not on upstream keys.
@@ -515,6 +515,10 @@ The SQLite commit clears affected node results, attempt counters and active chec
 
 A reset leaves the same run `PENDING`, with its terminal time, error and cancellation cleared. Only explicit resume starts execution. Unrelated pending requests keep their occurrence IDs.
 
+On explicit resume, selected roots bypass cache lookup through checkpoint pauses and retries until success. Downstream nodes use their normal cache keys. Reset agents start a new provider session in a fresh work directory. Affected validators evaluate the new stage results using their configured mode. Selecting a validator also bypasses its all-cache-hit shortcut.
+
+Cleanup and cache budget eviction protect file blobs and every directory-entry blob named in a retained attempt’s `inputs.json` or `result.json`. Cleanup preserves runs claimed for reset. A blob shared across attempts or runs remains reachable until its last manifest reference is gone.
+
 ## 9. Events and SSE
 
 `events.jsonl`, one JSON object per line: `{ "seq": 1, "ts": 1731800000.1, "type": "node_status", "data": { … } }`. `seq` starts at 1 per run, strictly increasing, written by the run owner.
@@ -528,6 +532,8 @@ A reset leaves the same run `PENDING`, with its terminal time, error and cancell
 | `stage_approval` | `run_id`, `stage_id`, `title`, `occurrence_id`, `fields`, `kind` (`input`/`approval`) |
 | `stage_resolved` | `run_id`, `stage_id`, `occurrence_id`, `kind` (`input`/`approval`) |
 | `node_log` | `run_id`, `node_id`, `stream` (`stdout`/`stderr`), `offset`, `lines` |
+
+Checkpoint and stage notifications identify each request by occurrence. Resume emits each opening and resolution once per occurrence, including when reset reuses a checkpoint key or stage.
 
 `node_log` is not stored in `events.jsonl`. The server creates it by tailing the log files and batches at most one event per 50 ms per node.
 

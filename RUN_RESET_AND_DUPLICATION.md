@@ -44,7 +44,7 @@ The table gives suggested coding models, reasoning settings, and relative engine
 
 ### 4. Resume and retain artifacts
 
-- [ ] In the [scheduler](packages/plynx/src/plynx/engine/scheduler.py), honor the durable bypass for a selected root’s next execution, including checkpoint interruptions within that execution. Keep downstream cache lookup and early cutoff. Restore stage gates from current occurrences. Deduplicate notifications by occurrence so the UI receives the second answer or approval.
+- [x] In the [scheduler](packages/plynx/src/plynx/engine/scheduler.py), honor the durable bypass for a selected root’s next execution, including checkpoint interruptions within that execution. Keep downstream cache lookup and early cutoff. Restore stage gates from current occurrences. Deduplicate notifications by occurrence so the UI receives the second answer or approval.
 - Reset agents begin with clean work files and fresh provider sessions. An unaffected completed branch keeps its result. For affected stage validators, apply their configured trigger mode to the new results. Prevent old repair state from suppressing validation or reapplying a patch.
 - Extend the manifest reader shared by [cleanup](packages/plynx/src/plynx/cas/clean.py) and [budget eviction](packages/plynx/src/plynx/cas/budget.py) to mark input and result hashes in retained attempt archives. Keep file and directory-entry blobs reachable throughout the archive move. Manifests can share a hash across attempts and runs.
 
