@@ -27,7 +27,7 @@ The table gives suggested coding models, reasoning settings, and relative engine
 
 ### 2. Claim and release a run
 
-- [ ] Accept `WAITING_FOR_USER`, `FAILED`, `CANCELED`, and `SUCCESS` once the run is idle. Check ownership and active work, including environment builds and unrelated operations. A waiting scheduler must stop dispatching and release its claim before reset. Preserve unrelated pending requests during this handoff.
+- [x] Accept `WAITING_FOR_USER`, `FAILED`, `CANCELED`, and `SUCCESS` once the run is idle. Check ownership and active work, including environment builds and unrelated operations. A waiting scheduler must stop dispatching and release its claim before reset. Preserve unrelated pending requests during this handoff.
 - Give reset, CLI resume, API resume, and automatic resume one atomic per-run claim. Use a distinct owner per operation, even inside one server PID. Pass the acquired claim from a route into its scheduler and release only that claim. Reuse SQLite transaction and dead-owner recovery patterns in [RunStore](packages/plynx/src/plynx/store/run_store.py).
 - Revalidate the confirmed plan under the claim. Reject changed plans or busy runs with HTTP 409 and a corresponding CLI error. Keep the claim through recovery or commit. Coordinate checkpoint and stage submissions so an old form cannot write into the new occurrence.
 

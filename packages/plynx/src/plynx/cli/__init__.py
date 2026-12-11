@@ -527,15 +527,6 @@ def resume_cmd(
         cli_inputs = _parse_run_inputs(
             stored_state.workflow_snapshot, registry, workspace_root, set_pairs, input_pairs
         )
-        for key, value in cli_inputs.items():
-            node = stored_state.nodes.get(key.partition(".")[0])
-            if (
-                node
-                and node.status == NodeStatus.SUCCESS
-                and (key not in stored_state.run_inputs or stored_state.run_inputs[key] != value)
-            ):
-                raise click.ClickException(f"Cannot change {key!r} on a completed node")
-
     gates = []
     for sid in dict.fromkeys(approve_stages):
         gate = stored_state.stage_gates.get(sid)
@@ -612,7 +603,15 @@ def resume_cmd(
             on_node_status=_print_node_status,
         )
         return await scheduler.resume(
-            resolved_id, options=opts, gates=gates, patch_answers=patch_answers
+            resolved_id,
+            options=opts,
+            gates=gates,
+            patch_answers=patch_answers,
+            observed_answers={
+                key: cp.occurrence_id or key
+                for cp in stored_state.checkpoints
+                if (key := f"{cp.node_id}.{cp.checkpoint_id}") in answers
+            },
         )
 
     try:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import secrets
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -52,7 +53,7 @@ from plynx.server.state import (
     ServerStateDep,
     error_response,
 )
-from plynx.store import StoreError
+from plynx.store import RunOwnershipError, StoreError
 from plynx.store.decisions import fingerprint
 from plynx.store.recorded_ports import recorded_ports
 from plynx.store.run_store import StageOccurrenceConflict
@@ -444,9 +445,11 @@ async def create_run_endpoint(
     if body.max_injected_nodes is not None:
         initial_inputs["__max_injected_nodes__"] = body.max_injected_nodes
 
+    claim = secrets.token_hex(16)
     try:
         run_id = await asyncio.to_thread(
             state.store.create_run,
+            owner_token=claim,
             input_review_mode=body.input_review_mode,
             reviewed_stage=stages[0] if body.reviewed_stage is not None else None,
             occurrence_id=body.occurrence_id,
@@ -488,10 +491,11 @@ async def create_run_endpoint(
             workflow_bytes=workflow_bytes,
             layout_bytes=layout_bytes,
             run_id=run_id,
+            claim=claim,
             options=opts,
         )
     )
-    state.track_run_task(run_id, task)
+    state.track_run_task(run_id, task, claim)
     return CreateRunResponse(run_id=run_id)
 
 
@@ -521,38 +525,12 @@ async def resume_run_endpoint(
         return err
     assert resolved_id is not None
 
-    run_state = await asyncio.to_thread(state.store.get_run_state, resolved_id)
-    if run_state is None:
-        return error_response(404, "run_not_found", f"Run {run_id!r} not found")
-    if run_state.status == RunStatus.SUCCESS:
-        return error_response(
-            409,
-            "run_not_resumable",
-            f"Run {resolved_id!r} already succeeded and cannot be resumed",
-        )
-    if run_state.status == RunStatus.RUNNING:
-        return error_response(
-            409,
-            "run_not_resumable",
-            f"Run {resolved_id!r} is currently running",
-        )
-
     try:
-        await asyncio.to_thread(state.store.claim_run_for_resume, resolved_id)
-    except StoreError as exc:
+        await state.start_resume(resolved_id)
+    except RunOwnershipError as exc:
         return error_response(409, "run_not_resumable", str(exc))
-
-    executor = state.executor_factory(state.workspace_root)
-    scheduler = Scheduler(state.store, executor, state.registry)
-    try:
-        await scheduler.validate_and_prepare_resume_snapshot(resolved_id, run_state)
     except StoreError as exc:
-        await asyncio.to_thread(state.store.release_ownership, resolved_id)
-        await asyncio.to_thread(state.store.update_run_status, resolved_id, run_state.status)
         return error_response(422, "invalid_snapshot_mutation", str(exc))
-
-    task = asyncio.create_task(scheduler.resume(resolved_id, options=SchedulerOptions()))
-    state.track_run_task(resolved_id, task)
     return CreateRunResponse(run_id=resolved_id)
 
 

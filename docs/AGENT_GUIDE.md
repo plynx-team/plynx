@@ -158,4 +158,4 @@ def count_files(folder: Directory) -> int:
 | Approval gate | Show the stage outputs and what will run next. Obtain explicit user confirmation before `--approve-stage <stage_id>`. |
 | Validator patch | Show the `graph_patch` reason, nodes and wiring. Obtain explicit user confirmation before `--approve-patch <stage_id>`. Use `--reject-patch <stage_id>` to decline it. |
 
-Repeat inspection on each pause. Obtain explicit confirmation before replaying external writes with `run-node --allow-side-effects`. Report `[DRIFT]` alerts from `plynx runs` or `plynx runs --stats` and ask whether to promote the repair before editing the baseline YAML.
+A busy resume exits 1 before applying inputs or decisions. Inspect the run again after the active operation finishes. Repeat inspection on each pause. Obtain explicit confirmation before replaying external writes with `run-node --allow-side-effects`. Report `[DRIFT]` alerts from `plynx runs` or `plynx runs --stats` and ask whether to promote the repair before editing the baseline YAML.

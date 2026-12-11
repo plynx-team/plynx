@@ -129,11 +129,12 @@ The engine talks to a node through the `Executor` protocol in `plynx/engine/exec
 
 ## Who owns a run
 
-One process owns a run at a time (`RUNS.owner_pid`). Other processes (browser, second CLI) interact only through SQLite and the run directory:
+One operation owns a run at a time. A SQLite write transaction checks eligibility and records a fresh token and PID. The API passes the token from the request to its background scheduler. CLI resume and automatic resume use the same claim. Only the matching token can release it.
 
 - **Watching:** the server tails `.plynx/runs/<run_id>/events.jsonl` and the log files and emits SSE. A run started from the CLI is visible in the UI.
 - **Answering and cancelling:** a client writes the answer or `cancel_requested` row. The owner polls SQLite every 200 ms. First answer wins (`UPDATE ... WHERE answer IS NULL`).
-- **Dead owner:** a run whose `owner_pid` is gone is marked `FAILED` (`engine_died`) on server start or `plynx runs`. `plynx resume` takes ownership.
+- **Reset handoff.** Reset can reserve a waiting scheduler's next release. The reservation blocks new dispatch and form submissions while the scheduler exits its checkpoint and stage waiters. Their unanswered occurrences stay open. Reset checks eligibility again on acquisition and recomputes the confirmed plan while holding the claim.
+- **Dead owner.** Server startup and `plynx runs` mark an active run with a dead scheduler `FAILED` (`engine_died`). They clear abandoned reset reservations and preparation claims while preserving decisions.
 
 ## Statuses (single source)
 

@@ -161,7 +161,7 @@ nodes:
     assert failed_state.nodes["flaky"].attempt == 1
     assert failed_state.nodes["downstream"].status == NodeStatus.BLOCKED
     assert failed_state.nodes["downstream"].attempt == 0
-    old_owner_pid = failed_state.owner_pid
+    assert failed_state.owner_pid is None
 
     exec_lines_before = sorted(counter_file.read_text(encoding="utf-8").splitlines())
     assert exec_lines_before == ["side", "up"]
@@ -185,8 +185,7 @@ nodes:
     assert final_state is not None
     assert final_state.status == RunStatus.SUCCESS
     assert final_state.error is None
-    assert final_state.owner_pid is not None
-    assert final_state.owner_pid != old_owner_pid
+    assert final_state.owner_pid is None
     assert final_state.nodes["upstream"].attempt == 1
     assert final_state.nodes["side"].attempt == 1
     assert final_state.nodes["flaky"].attempt == 2
@@ -310,7 +309,7 @@ def test_claim_run_rejects_live_other_owner_and_succeeded_run(tmp_path: Path) ->
             status=RunStatus.RUNNING,
         )
         with pytest.raises(RunOwnershipError):
-            store.claim_run_for_resume(running_id, owner_pid=os.getpid())
+            store.claim_run(running_id, "resume")
     finally:
         sleeper.kill()
         sleeper.wait()
@@ -322,7 +321,7 @@ def test_claim_run_rejects_live_other_owner_and_succeeded_run(tmp_path: Path) ->
         status=RunStatus.SUCCESS,
     )
     with pytest.raises(StoreError):
-        store.claim_run_for_resume(done_id)
+        store.claim_run(done_id, "resume")
 
 
 def test_resume_non_interactive_stage_input_gate_with_set_and_input(
@@ -542,12 +541,12 @@ nodes:
     assert gate is not None
     flags = ["resume", run_id, "--non-interactive", "--approve-stage", "review"]
     # The owner can observe a gate resolution immediately, even when another CLI cannot resume.
-    store.claim_run_for_resume(run_id, owner_pid=os.getpid())
+    claim = store.claim_run(run_id, "resume")
     busy = _run_cli(tmp_path, *flags)
     assert busy.returncode == 1 and "owned by live process" in busy.stderr
     assert store.get_stage_gate(run_id, "review") == gate
     store.update_run_status(run_id, RunStatus.WAITING_FOR_USER)
-    store.release_ownership(run_id, expected_pid=os.getpid())
+    store.release_ownership(run_id, claim)
 
     snapshot = store.run_dir(run_id) / "workflow.snapshot.yaml"
     original = snapshot.read_bytes()

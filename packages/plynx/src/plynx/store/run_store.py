@@ -12,7 +12,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from pydantic import BaseModel
 
@@ -50,7 +50,7 @@ from plynx.workflow.models import (
     parse_workflow_yaml,
 )
 
-USER_VERSION: Final[int] = 4
+USER_VERSION: Final[int] = 5
 PLYNX_VERSION: Final[str] = __version__
 
 
@@ -93,7 +93,8 @@ CREATE TABLE runs (
   id TEXT PRIMARY KEY, workflow_path TEXT NOT NULL, workflow_sha256 TEXT NOT NULL,
   status TEXT NOT NULL, run_inputs_json TEXT NOT NULL DEFAULT '{}',
   input_review_mode TEXT NOT NULL DEFAULT 'missing', input_sources_json TEXT NOT NULL DEFAULT '{}',
-  launch_hash TEXT, owner_pid INTEGER, cancel_requested INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0,
+  launch_hash TEXT, owner_pid INTEGER, owner_token TEXT, owner_kind TEXT, handoff_token TEXT, handoff_pid INTEGER,
+  cancel_requested INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0,
   created_at REAL NOT NULL, started_at REAL, finished_at REAL, error TEXT
 );
 CREATE TABLE node_runs (
@@ -215,7 +216,7 @@ class RunNotFoundError(StoreError):
 
 
 class RunOwnershipError(StoreError):
-    """Raised when attempting to resume a run owned by another live process."""
+    """The run cannot be claimed for the requested operation."""
 
 
 class AmbiguousRunIdError(StoreError):
@@ -264,6 +265,9 @@ class RunStore:
     def _ensure_initialized(self) -> None:
         with self._connect() as conn:
             conn.execute("PRAGMA journal_mode=WAL;")
+            if conn.execute("PRAGMA user_version").fetchone()[0] == USER_VERSION:
+                return
+            # Initialization and migration must recheck the version under the write lock.
             conn.execute("BEGIN IMMEDIATE;")
             try:
                 row = conn.execute("PRAGMA user_version;").fetchone()
@@ -282,12 +286,22 @@ class RunStore:
                         if cleaned:
                             conn.execute(cleaned)
                     conn.execute(f"PRAGMA user_version = {USER_VERSION};")
-                elif version not in (1, 2, 3, USER_VERSION):
+                elif version not in (1, 2, 3, 4, USER_VERSION):
                     raise StoreVersionError(
                         f"Unknown database version {version}: delete `.plynx/plynx.db`"
                     )
                 elif version < USER_VERSION:
-                    _upgrade_store(conn, self.runs_dir)
+                    if version < 4:
+                        _upgrade_store(conn, self.runs_dir)
+                    columns = {row["name"] for row in conn.execute("PRAGMA table_info(runs)")}
+                    for name, sql_type in (
+                        ("owner_token", "TEXT"),
+                        ("owner_kind", "TEXT"),
+                        ("handoff_token", "TEXT"),
+                        ("handoff_pid", "INTEGER"),
+                    ):
+                        if name not in columns:
+                            conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {sql_type}")
                     conn.execute(f"PRAGMA user_version = {USER_VERSION}")
                 conn.execute("COMMIT;")
             except BaseException:
@@ -320,6 +334,7 @@ class RunStore:
         launch_hash: str | None = None,
         occurrence_id: str | None = None,
         owner_pid: int | None = None,
+        owner_token: str | None = None,
         run_id: str | None = None,
         layout_bytes: bytes | None = None,
         created_at: float | None = None,
@@ -328,7 +343,7 @@ class RunStore:
         """Create a run directory on disk and insert initial ``runs`` and ``node_runs`` rows."""
         resolved_run_id = run_id or generate_run_id(created_at)
         now = time.time() if created_at is None else created_at
-        pid = os.getpid() if owner_pid is None else owner_pid
+        pid = os.getpid() if owner_token else owner_pid
         workflow_sha256 = hashlib.sha256(workflow_bytes).hexdigest()
         inputs_dict = dict(run_inputs) if run_inputs is not None else {}
         inputs_json = json.dumps(inputs_dict, ensure_ascii=False, sort_keys=True)
@@ -341,8 +356,8 @@ class RunStore:
                     """
                     INSERT INTO runs (
                       id, workflow_path, workflow_sha256, status, run_inputs_json,
-                      input_review_mode, input_sources_json, owner_pid, cancel_requested, pinned, created_at, started_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
+                      input_review_mode, input_sources_json, owner_pid, owner_token, owner_kind, cancel_requested, pinned, created_at, started_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
                     """,
                     (
                         resolved_run_id,
@@ -353,6 +368,8 @@ class RunStore:
                         input_review_mode,
                         json.dumps(input_sources or {}),
                         pid,
+                        owner_token,
+                        "scheduler" if owner_token else None,
                         now,
                         started_at,
                     ),
@@ -667,52 +684,131 @@ class RunStore:
                 (run_id, node_id),
             )
 
-    def release_ownership(self, run_id: str, *, expected_pid: int | None = None) -> None:
-        """Clear ``owner_pid`` when a run exits cleanly without an active owner (e.g. paused)."""
+    def release_ownership(self, run_id: str, token: str) -> None:
+        """Release only the operation identified by token."""
         with self._connect() as conn:
-            if expected_pid is None:
-                conn.execute("UPDATE runs SET owner_pid = NULL WHERE id = ?", (run_id,))
-            else:
-                conn.execute(
-                    "UPDATE runs SET owner_pid = NULL WHERE id = ? AND owner_pid = ?",
-                    (run_id, expected_pid),
+            conn.execute("BEGIN IMMEDIATE")
+            # A task may be canceled after run creation or activation and before dispatch.
+            abandoned = conn.execute(
+                "UPDATE runs SET status='FAILED', error='engine_died', finished_at=? "
+                "WHERE id=? AND owner_token=? AND status='RUNNING'",
+                (time.time(), run_id, token),
+            )
+            if abandoned.rowcount:
+                self.event_log(run_id).append(
+                    "run_status",
+                    RunStatusData(run_id=run_id, status=RunStatus.FAILED, error="engine_died"),
+                )
+            conn.execute(
+                "UPDATE runs SET owner_pid=NULL, owner_token=NULL, owner_kind=NULL "
+                "WHERE id=? AND owner_token=?",
+                (run_id, token),
+            )
+            conn.commit()
+
+    def claim_run(self, run_id: str, operation: Literal["resume", "auto_resume", "reset"]) -> str:
+        """Claim an eligible run. A reset can reserve a handoff from a waiting scheduler."""
+        token = secrets.token_hex(16)
+        try:
+            while not self._try_claim(run_id, operation, token):
+                time.sleep(0.05)
+        except BaseException:
+            if operation == "reset":
+                with self._connect() as conn:
+                    conn.execute(
+                        "UPDATE runs SET handoff_token=NULL, handoff_pid=NULL "
+                        "WHERE id=? AND handoff_token=?",
+                        (run_id, token),
+                    )
+            raise
+        return token
+
+    def _try_claim(self, run_id: str, operation: str, token: str) -> bool:
+        from plynx.engine.procgroup import is_pid_alive
+
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
+            if row is None:
+                raise RunNotFoundError(f"No run matching {run_id!r}")
+            if row["handoff_token"] not in (None, token) and is_pid_alive(row["handoff_pid"]):
+                raise RunOwnershipError(f"Run {run_id!r} has a reset in progress")
+
+            status = RunStatus(row["status"])
+            pid = row["owner_pid"]
+            # Before schema 5, terminal rows retained their last scheduler PID.
+            live_owner = (
+                (row["owner_token"] or status in (RunStatus.WAITING_FOR_USER, RunStatus.RUNNING))
+                and pid is not None
+                and is_pid_alive(pid)
+            )
+            if live_owner and not (
+                operation == "reset"
+                and row["owner_kind"] == "scheduler"
+                and status == RunStatus.WAITING_FOR_USER
+                and not row["cancel_requested"]
+            ):
+                raise RunOwnershipError(
+                    f"Run {run_id!r} is currently owned by live process PID {pid}"
                 )
 
-    def claim_run_for_resume(
-        self,
-        run_id: str,
-        *,
-        owner_pid: int | None = None,
-    ) -> RunState:
-        """Take ownership of a failed, waiting, canceled, or orphaned run for resume."""
-        pid = os.getpid() if owner_pid is None else owner_pid
+            if operation != "reset" and status == RunStatus.SUCCESS:
+                raise RunOwnershipError(f"Run {run_id!r} already succeeded and cannot be resumed")
+            if status == RunStatus.RUNNING or (
+                operation == "auto_resume" and status != RunStatus.WAITING_FOR_USER
+            ):
+                raise RunOwnershipError(f"Run {run_id!r} is {status}")
+            active = conn.execute(
+                "SELECT node_id FROM node_runs WHERE run_id=? "
+                "AND status IN ('RUNNING','BUILDING_ENVIRONMENT') LIMIT 1",
+                (run_id,),
+            ).fetchone()
+            if active:
+                raise RunOwnershipError(f"Run {run_id!r} has active node {active['node_id']!r}")
+            if live_owner:
+                conn.execute(
+                    "UPDATE runs SET handoff_token=?, handoff_pid=? WHERE id=?",
+                    (token, os.getpid(), run_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE runs SET owner_token=?, owner_pid=?, owner_kind=?, "
+                    "handoff_token=NULL, handoff_pid=NULL WHERE id=?",
+                    (token, os.getpid(), operation, run_id),
+                )
+            conn.commit()
+            return not live_owner
+
+    def continue_waiting_scheduler(self, run_id: str) -> bool:
+        """Serialize the next dispatch with a reset reservation."""
+        with self._connect() as conn:
+            return bool(
+                conn.execute(
+                    "UPDATE runs SET status='RUNNING' WHERE id=? AND owner_kind='scheduler' "
+                    "AND status='WAITING_FOR_USER' AND handoff_token IS NULL",
+                    (run_id,),
+                ).rowcount
+            )
+
+    def handoff_requested(self, run_id: str) -> bool:
+        with self._connect() as conn:
+            row = conn.execute("SELECT handoff_token FROM runs WHERE id=?", (run_id,)).fetchone()
+            return row is not None and row[0] is not None
+
+    def begin_resume(self, run_id: str, token: str) -> RunState:
+        """Reopen canceled requests and start execution under the prepared resume claim."""
         now = time.time()
         with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE;")
+            conn.execute("BEGIN IMMEDIATE")
             try:
                 row = conn.execute(
-                    "SELECT status, owner_pid, cancel_requested FROM runs WHERE id = ?",
-                    (run_id,),
+                    "SELECT status, cancel_requested FROM runs WHERE id=? AND owner_token=? "
+                    "AND owner_kind IN ('resume','auto_resume')",
+                    (run_id, token),
                 ).fetchone()
                 if row is None:
-                    raise RunNotFoundError(f"No run matching {run_id!r}")
-                current_status = RunStatus(str(row["status"]))
-                existing_pid = row["owner_pid"]
-
-                if current_status == RunStatus.SUCCESS:
-                    raise StoreError(f"Run {run_id!r} already succeeded and cannot be resumed")
-                if (
-                    current_status in (RunStatus.RUNNING, RunStatus.WAITING_FOR_USER)
-                    and existing_pid is not None
-                    and int(existing_pid) != pid
-                ):
-                    from plynx.engine.procgroup import is_pid_alive
-
-                    if is_pid_alive(int(existing_pid)):
-                        raise RunOwnershipError(
-                            f"Run {run_id!r} is currently owned by live process PID {existing_pid}"
-                        )
-
+                    raise RunOwnershipError(f"Run {run_id!r} has no matching resume claim")
+                current_status = RunStatus(row["status"])
                 if current_status == RunStatus.CANCELED or row["cancel_requested"]:
                     canceled = conn.execute(
                         """SELECT * FROM decisions WHERE run_id=?
@@ -737,14 +833,14 @@ class RunStore:
                     """
                     UPDATE runs
                     SET status = 'RUNNING',
-                        owner_pid = ?,
+                        owner_kind = 'scheduler',
                         cancel_requested = 0,
                         finished_at = NULL,
                         error = NULL,
                         started_at = COALESCE(started_at, ?)
                     WHERE id = ?
                     """,
-                    (pid, now, run_id),
+                    (now, run_id),
                 )
                 conn.execute("COMMIT;")
             except BaseException:
@@ -771,9 +867,10 @@ class RunStore:
         with self._connect() as conn:
             candidates = conn.execute(
                 """
-                SELECT id, owner_pid
+                SELECT id, owner_pid, owner_token, owner_kind, handoff_token, handoff_pid
                 FROM runs
-                WHERE status IN ('RUNNING', 'WAITING_FOR_USER') AND owner_pid IS NOT NULL
+                WHERE owner_token IS NOT NULL OR handoff_token IS NOT NULL OR
+                    (status IN ('RUNNING', 'WAITING_FOR_USER') AND owner_pid IS NOT NULL)
                 """
             ).fetchall()
 
@@ -781,8 +878,19 @@ class RunStore:
         now = time.time()
         for cand in candidates:
             run_id = str(cand["id"])
-            owner_pid = int(cand["owner_pid"])
-            if check_alive(owner_pid):
+            if cand["handoff_token"] is not None and not check_alive(cand["handoff_pid"]):
+                with self._connect() as conn:
+                    conn.execute(
+                        "UPDATE runs SET handoff_token=NULL, handoff_pid=NULL "
+                        "WHERE id=? AND handoff_token=?",
+                        (run_id, cand["handoff_token"]),
+                    )
+            owner_pid = cand["owner_pid"]
+            if owner_pid is None or check_alive(owner_pid):
+                continue
+
+            if cand["owner_kind"] not in (None, "scheduler"):
+                self.release_ownership(run_id, cand["owner_token"])
                 continue
 
             orphaned_nodes: list[tuple[str, int]] = []
@@ -796,10 +904,10 @@ class RunStore:
                         SET status = 'FAILED',
                             error = 'engine_died',
                             finished_at = ?,
-                            owner_pid = NULL
-                        WHERE id = ? AND owner_pid = ? AND status IN ('RUNNING', 'WAITING_FOR_USER')
+                            owner_pid = NULL, owner_token = NULL, owner_kind = NULL
+                        WHERE id = ? AND owner_pid = ? AND owner_token IS ? AND status IN ('RUNNING', 'WAITING_FOR_USER')
                         """,
-                        (now, run_id, owner_pid),
+                        (now, run_id, owner_pid, cand["owner_token"]),
                     )
                     if cursor.rowcount == 1:
                         transitioned = True
@@ -860,7 +968,13 @@ class RunStore:
         """Set ``cancel_requested = 1`` on a run."""
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            conn.execute("UPDATE runs SET cancel_requested = 1 WHERE id = ?", (run_id,))
+            changed = conn.execute(
+                "UPDATE runs SET cancel_requested=1 WHERE id=? AND owner_kind IS NOT 'reset' "
+                "AND handoff_token IS NULL",
+                (run_id,),
+            )
+            if not changed.rowcount:
+                raise RunOwnershipError(f"Run {run_id!r} is unavailable for cancellation")
             self._cancel_decisions(conn, run_id, time.time())
             conn.commit()
 
@@ -957,6 +1071,7 @@ class RunStore:
                 JOIN runs r ON r.id=c.run_id JOIN decisions d ON d.run_id=c.run_id
                     AND d.kind='checkpoint' AND d.occurrence_id=c.occurrence_id
                 WHERE c.run_id=? AND c.node_id=? AND c.checkpoint_id=? AND c.occurrence_id=?
+                    AND r.owner_kind IS NOT 'reset' AND r.handoff_token IS NULL
                     AND d.outcome IN ('open','answered')""",
                 (run_id, node_id, checkpoint_id, occurrence_id),
             ).fetchone()
@@ -1067,6 +1182,7 @@ class RunStore:
                 and not conn.execute(
                     """SELECT 1 FROM stage_gates g JOIN runs r ON r.id=g.run_id
                 WHERE g.run_id=? AND g.occurrence_id=? AND g.status='WAITING'
+                AND r.owner_kind IS NOT 'reset' AND r.handoff_token IS NULL
                 AND r.cancel_requested=0 AND r.status IN ('RUNNING','WAITING_FOR_USER')""",
                     (run_id, waiting_gate.occurrence_id),
                 ).fetchone()
@@ -1129,6 +1245,7 @@ class RunStore:
                 WHERE run_id = ? AND stage_id = ? AND kind = ? AND occurrence_id = ?
                   AND status = 'WAITING' AND EXISTS (
                     SELECT 1 FROM runs WHERE id = ? AND cancel_requested = 0
+                      AND owner_kind IS NOT 'reset' AND handoff_token IS NULL
                       AND status IN ('RUNNING', 'WAITING_FOR_USER'))
             """,
                 (now, run_id, stage_id, kind.value, occurrence_id, run_id),
@@ -1250,13 +1367,17 @@ class RunStore:
             return None
         return RunStatus(str(row["status"]))
 
-    def get_run_state(self, run_id: str, *, accepted_snapshot: bool = False) -> RunState | None:
+    def get_run_state(
+        self, run_id: str, *, accepted_snapshot: bool = False, owner_token: str | None = None
+    ) -> RunState | None:
         """Read the run state, optionally requiring the committed workflow snapshot."""
         with self._connect() as conn:
             conn.execute("BEGIN")
             run_row = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
             if run_row is None:
                 return None
+            if owner_token is not None and run_row["owner_token"] != owner_token:
+                raise RunOwnershipError(f"Run {run_id!r} has no matching operation claim")
             node_rows = conn.execute(
                 "SELECT * FROM node_runs WHERE run_id = ? ORDER BY rowid", (run_id,)
             ).fetchall()

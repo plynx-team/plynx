@@ -1,15 +1,16 @@
-"""Read-only planning for resetting a run's active nodes."""
+"""Plan a node reset and claim the run for a confirmed plan."""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 
 from plynx_sdk.protocol import SideEffect
 from pydantic import BaseModel
 
 from plynx.api_models import StageInputField
 from plynx.registry import OpRegistry
-from plynx.store import RunNotFoundError, RunStore
+from plynx.store import RunNotFoundError, RunOwnershipError, RunStore
 from plynx.store.decisions import fingerprint
 from plynx.workflow.models import NodeRef, stage_validator_node_id
 from plynx.workflow.mutation import compute_ancestors
@@ -121,8 +122,36 @@ def plan_reset(
             "plan": plan.model_dump(mode="json", exclude={"plan_id"}),
             "run": state.model_dump(
                 mode="json",
-                exclude={"workflow_snapshot", "layout_snapshot", "recorded_ports", "pinned"},
+                exclude={
+                    "workflow_snapshot",
+                    "layout_snapshot",
+                    "recorded_ports",
+                    "pinned",
+                    "owner_pid",
+                },
             ),
         }
     )
     return plan
+
+
+@contextmanager
+def claim_reset(
+    store: RunStore, registry: OpRegistry, run_id: str, node_ids: Sequence[str], plan_id: str
+) -> Iterator[ResetPlan]:
+    """Hold the run for recovery or commit after checking the confirmed preview.
+
+    Async callers run the entire operation in a worker thread so a local scheduler
+    can drain its waiters while acquisition waits for the reserved handoff.
+    """
+    token = store.claim_run(run_id, "reset")
+    try:
+        try:
+            plan = plan_reset(store, registry, run_id, node_ids)
+        except ResetPlanError as exc:
+            raise RunOwnershipError(f"Reset plan changed: {exc}") from exc
+        if plan.plan_id != plan_id:
+            raise RunOwnershipError("Reset plan changed; preview the run again")
+        yield plan
+    finally:
+        store.release_ownership(run_id, token)
