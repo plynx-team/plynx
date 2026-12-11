@@ -492,6 +492,14 @@ The run-state response also includes `recorded_ports`. Each entry names a node, 
 
 Blob store: `.plynx/cache/blobs/<first 2 hex>/<sha256>`, mode read-only. Link order: `os.link`, then `shutil.copy2` on any `OSError`.
 
+### Internal reset preview
+
+`plynx.engine.reset.plan_reset(store, registry, run_id, node_ids)` reads the run and returns a `ResetPlan`. It uses `.workflow.accepted.yaml` and checks its digest against `runs.workflow_sha256`. Older runs can use `workflow.snapshot.yaml` when the accepted file is absent and the digest matches. A pending patch application must finish before the run can be previewed.
+
+`roots` contains the unique selected IDs. `downstream_nodes` contains other active ordinary nodes reached through output references. `validators` contains runtime validators that are selected, own an affected stage, or reference an affected output. The plan groups affected editable fields in `stage_input_fields`, lists affected stages requiring approval in `stage_approvals`, and names each affected write in `external_writes` as `{node_id, op}`. The roots, downstream nodes, and writes are sorted by node ID. Validators, fields, and approvals follow workflow stage order, with fields in stage form order.
+
+`plan_id` hashes the plan and observed run state, including the accepted snapshot digest, node attempts, inputs, and decisions. Recompute the plan for the same run and selection and compare identifiers before using a preview. A changed identifier requires a fresh preview.
+
 ## 9. Events and SSE
 
 `events.jsonl`, one JSON object per line: `{ "seq": 1, "ts": 1731800000.1, "type": "node_status", "data": { … } }`. `seq` starts at 1 per run, strictly increasing, written by the run owner.

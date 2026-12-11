@@ -43,7 +43,12 @@ from plynx.api_models import (
 from plynx.config import load_workspace_config
 from plynx.store import decisions
 from plynx.store.event_log import EventLog
-from plynx.workflow.models import extract_validator_stage_id, load_workflow
+from plynx.workflow.models import (
+    Workflow,
+    extract_validator_stage_id,
+    load_workflow,
+    parse_workflow_yaml,
+)
 
 USER_VERSION: Final[int] = 4
 PLYNX_VERSION: Final[str] = __version__
@@ -1245,8 +1250,8 @@ class RunStore:
             return None
         return RunStatus(str(row["status"]))
 
-    def get_run_state(self, run_id: str) -> RunState | None:
-        """Return the complete ``RunState`` for ``run_id``, or ``None`` if not found."""
+    def get_run_state(self, run_id: str, *, accepted_snapshot: bool = False) -> RunState | None:
+        """Read the run state, optionally requiring the committed workflow snapshot."""
         with self._connect() as conn:
             conn.execute("BEGIN")
             run_row = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
@@ -1256,7 +1261,7 @@ class RunStore:
                 "SELECT * FROM node_runs WHERE run_id = ? ORDER BY rowid", (run_id,)
             ).fetchall()
             cp_rows = conn.execute(
-                "SELECT * FROM checkpoints WHERE run_id = ? ORDER BY created_at, checkpoint_id",
+                "SELECT * FROM checkpoints WHERE run_id = ? ORDER BY created_at, checkpoint_id, node_id",
                 (run_id,),
             ).fetchall()
             gate_rows = conn.execute(
@@ -1315,9 +1320,12 @@ class RunStore:
                 stage_gates[sid] = gate
         run_inputs = json.loads(str(run_row["run_inputs_json"] or "{}"))
         run_id_str = str(run_row["id"])
+        workflow_sha256 = str(run_row["workflow_sha256"])
         workflow_snapshot = None
         snapshot_path = self.run_dir(run_id_str) / "workflow.snapshot.yaml"
-        if snapshot_path.is_file():
+        if accepted_snapshot:
+            workflow_snapshot = self._load_accepted_snapshot(run_id_str, workflow_sha256)
+        elif snapshot_path.is_file():
             try:
                 workflow_snapshot = load_workflow(snapshot_path)
             except Exception:
@@ -1336,7 +1344,7 @@ class RunStore:
         return RunState(
             id=run_id_str,
             workflow_path=str(run_row["workflow_path"]),
-            workflow_sha256=str(run_row["workflow_sha256"]),
+            workflow_sha256=workflow_sha256,
             status=RunStatus(str(run_row["status"])),
             input_review_mode=run_row["input_review_mode"],
             input_sources=json.loads(run_row["input_sources_json"]),
@@ -1355,6 +1363,21 @@ class RunStore:
             workflow_snapshot=workflow_snapshot,
             layout_snapshot=layout_snapshot,
         )
+
+    def _load_accepted_snapshot(self, run_id: str, workflow_sha256: str) -> Workflow:
+        rdir = self.run_dir(run_id)
+        try:
+            try:
+                snapshot = (rdir / ".workflow.accepted.yaml").read_bytes()
+            except FileNotFoundError:
+                snapshot = (rdir / "workflow.snapshot.yaml").read_bytes()
+            if (rdir / ".patch-application.json").exists():
+                raise StoreError(f"Run {run_id!r} has an unfinished patch application")
+            if hashlib.sha256(snapshot).hexdigest() != workflow_sha256:
+                raise StoreError(f"Run {run_id!r} snapshot does not match the committed digest")
+            return parse_workflow_yaml(snapshot)
+        except (OSError, ValueError) as exc:
+            raise StoreError(f"Cannot read accepted snapshot for run {run_id!r}: {exc}") from exc
 
     def list_runs(
         self,
