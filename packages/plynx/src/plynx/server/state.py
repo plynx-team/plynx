@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,10 +17,8 @@ from plynx.api_models import (
     ApiErrorDetail,
     ApiErrorResponse,
     RunStatus,
-    RunStatusData,
 )
-from plynx.engine import Executor, Scheduler, SchedulerOptions
-from plynx.engine.procgroup import is_pid_alive
+from plynx.engine import Executor, Scheduler
 from plynx.registry import OpRegistry
 from plynx.store import (
     AmbiguousRunIdError,
@@ -55,7 +52,6 @@ class ServerState:
     background_tasks: set[asyncio.Task[Any]] = field(default_factory=set)
     active_run_tasks: dict[asyncio.Task[Any], str] = field(default_factory=dict)
 
-    resume_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     shutdown_event: asyncio.Event = field(default_factory=asyncio.Event)
 
     def request_shutdown(self) -> None:
@@ -63,7 +59,7 @@ class ServerState:
         self.shutdown_event.set()
 
     def track_run_task(self, run_id: str, task: asyncio.Task[Any]) -> None:
-        """Track a background run task and record crash state if it raises unexpectedly."""
+        """Track a background run task and log any unhandled exception."""
         self.background_tasks.add(task)
         self.active_run_tasks[task] = run_id
 
@@ -76,47 +72,22 @@ class ServerState:
             if exc is None:
                 return
             logger.exception("Background run task crashed for run %s", run_id, exc_info=exc)
-            try:
-                status = self.store.get_run_status(run_id)
-                if status not in TERMINAL_RUN_STATUSES:
-                    err_msg = f"Unexpected engine error: {type(exc).__name__}: {exc}"
-                    self.store.update_run_status(
-                        run_id,
-                        RunStatus.FAILED,
-                        finished_at=time.time(),
-                        error=err_msg,
-                    )
-                    self.store.release_ownership(run_id)
-                    if self.store.run_dir(run_id).is_dir():
-                        self.store.event_log(run_id).append(
-                            "run_status",
-                            RunStatusData(
-                                run_id=run_id,
-                                status=RunStatus.FAILED,
-                                error=err_msg,
-                            ),
-                        )
-            except Exception:
-                logger.exception("Failed to record crash status for run %s", run_id)
 
         task.add_done_callback(_on_done)
 
     async def auto_resume_if_unowned(self, resolved_id: str) -> None:
         """If a WAITING_FOR_USER run has no live owner process, resume it automatically."""
-        async with self.resume_lock:
-            state = await asyncio.to_thread(self.store.get_run_state, resolved_id)
-            if state is None or state.status != RunStatus.WAITING_FOR_USER:
-                return
-            if state.owner_pid is not None and is_pid_alive(int(state.owner_pid)):
-                return
-            try:
-                await asyncio.to_thread(self.store.claim_run_for_resume, resolved_id)
-            except StoreError:
-                return
-            executor = self.executor_factory(self.workspace_root)
-            scheduler = Scheduler(self.store, executor, self.registry)
-            task = asyncio.create_task(scheduler.resume(resolved_id, options=SchedulerOptions()))
-            self.track_run_task(resolved_id, task)
+        state = await asyncio.to_thread(self.store.get_run_state, resolved_id)
+        if state is None or state.status != RunStatus.WAITING_FOR_USER:
+            return
+        executor = self.executor_factory(self.workspace_root)
+        scheduler = Scheduler(self.store, executor, self.registry)
+        try:
+            prepared = await scheduler.prepare_resume(resolved_id, waiting_only=True)
+        except StoreError:
+            return
+        task = asyncio.create_task(scheduler.resume(resolved_id, prepared=prepared))
+        self.track_run_task(resolved_id, task)
 
     async def shutdown_active_runs(self) -> None:
         """Request cancellation and await all active background run tasks during shutdown."""

@@ -8,7 +8,11 @@ function DecisionAnswer({ decision }: { decision: DecisionOccurrence }) {
   const { answer, kind, outcome, questions, fields } = decision;
   const answers = answer !== null && typeof answer === "object" ? answer as Record<string, unknown> : {};
   if (kind === "dag_changed") return null;
-  if (outcome !== "answered") return <p>{outcome}</p>;
+  if (kind === "node_reset" && decision.reset) {
+    const plan = decision.reset;
+    return <p>{[...plan.roots, ...plan.downstream, ...plan.validators].join(", ")}</p>;
+  }
+  if (outcome !== "answered" && answer == null) return <p>{outcome}</p>;
   if (kind === "approval") return <p>Approved</p>;
   if (kind === "input") {
     return <dl>{Object.entries(answers).map(([key, value]) => (
@@ -32,6 +36,7 @@ function DecisionAnswer({ decision }: { decision: DecisionOccurrence }) {
 function decisionTitle(decision: DecisionOccurrence) {
   switch (decision.kind) {
     case "dag_changed": return "Change applied";
+    case "node_reset": return "Nodes reset";
     case "input": return decision.outcome === "answered" ? "Stage inputs submitted" : "Stage inputs";
     case "approval": return "Stage approval";
     case "checkpoint":
@@ -74,6 +79,7 @@ export function StageActivity({ run, stage, onSelectNode, collapsibleHistory }: 
         return <li key={decision.sequence} id={`${id}-${decision.sequence}`} tabIndex={-1}>
           <strong className="whitespace-pre-wrap">{decisionTitle(decision)}</strong> {operation(decision.node_id)}
           {decision.source && <small> · {decision.source}</small>}
+          {decision.outcome === "superseded" && decision.answer != null && <small> · superseded</small>}
           {reason && <MarkdownPreviewer content={reason} allowLinks={false} />}
           {decision.historical_detail === "partial" && <p>Some historical detail is unavailable.</p>}
           <DecisionAnswer decision={decision} />

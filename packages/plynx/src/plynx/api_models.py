@@ -47,6 +47,8 @@ class NodeStatus(StrEnum):
 class RunStatus(StrEnum):
     """Run execution statuses (ARCHITECTURE.md section 'Statuses')."""
 
+    PENDING = "PENDING"
+
     RUNNING = "RUNNING"
     WAITING_FOR_USER = "WAITING_FOR_USER"
     SUCCESS = "SUCCESS"
@@ -247,12 +249,51 @@ class WorkflowLayout(BaseModel):
     viewport: Viewport | None = None
 
 
+class ResetSelection(BaseModel):
+    """Nodes selected for a reset preview."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    nodes: list[str] = Field(min_length=1)
+
+
+class ResetRequest(ResetSelection):
+    """Confirmation of one observed reset plan."""
+
+    plan_id: str
+    acknowledge_writes: bool = Field(default=False, strict=True)
+
+
+class ResetWrite(BaseModel):
+    node_id: str
+    op: str
+
+
+class ResetPlan(BaseModel):
+    """Affected nodes and forms in the accepted run graph."""
+
+    plan_id: str
+    roots: list[str]
+    downstream: list[str]
+    validators: list[str]
+    stage_inputs: dict[str, list[StageInputField]]
+    approvals: list[str]
+    writes: list[ResetWrite]
+
+
+class ResetReceipt(BaseModel):
+    run_id: str
+    reset_id: str
+    status: Literal[RunStatus.PENDING] = RunStatus.PENDING
+    plan: ResetPlan
+
+
 class DecisionOccurrence(BaseModel):
     """Frozen request and its committed resolution in run-local arrival order."""
 
     sequence: int
     occurrence_id: str
-    kind: Literal["input", "approval", "checkpoint", "dag_changed"]
+    kind: Literal["input", "approval", "checkpoint", "dag_changed", "node_reset"]
     stage_id: str | None = None
     node_id: str | None = None
     checkpoint_id: str | None = None
@@ -266,6 +307,7 @@ class DecisionOccurrence(BaseModel):
     decided_at: float | None = None
     outcome: Literal["open", "answered", "canceled", "superseded", "applied"] = "open"
     historical_detail: Literal["recorded", "partial"] = "recorded"
+    reset: ResetPlan | None = None
 
 
 class RecordedPort(BaseModel):
@@ -303,6 +345,7 @@ class RunState(BaseModel):
     checkpoints: list[CheckpointState] = Field(default_factory=list)
     decisions: list[DecisionOccurrence] = Field(default_factory=list)
     recorded_ports: list[RecordedPort] = Field(default_factory=list)
+    event_seq: int | None = None
     stage_gates: dict[str, StageGateState] = Field(default_factory=dict)
     workflow_snapshot: Workflow | None = None
     layout_snapshot: WorkflowLayout | None = None
@@ -321,6 +364,7 @@ class RunStatusData(BaseModel):
     run_id: str
     status: RunStatus
     error: str | None = None
+    reset_id: str | None = None
 
 
 class NodeStatusData(BaseModel):

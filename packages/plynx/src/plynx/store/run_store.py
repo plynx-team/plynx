@@ -11,6 +11,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from enum import IntEnum
 from pathlib import Path
 from typing import Any, Final
 
@@ -42,10 +43,10 @@ from plynx.api_models import (
 )
 from plynx.config import load_workspace_config
 from plynx.store import decisions
-from plynx.store.event_log import EventLog
+from plynx.store.event_log import EventLog, _file_lock
 from plynx.workflow.models import extract_validator_stage_id, load_workflow
 
-USER_VERSION: Final[int] = 4
+USER_VERSION: Final[int] = 5
 PLYNX_VERSION: Final[str] = __version__
 
 
@@ -78,7 +79,8 @@ CREATE TABLE stage_gates (
   occurrence_id TEXT NOT NULL, fields_json TEXT NOT NULL DEFAULT '[]',
   kind TEXT NOT NULL DEFAULT 'approval' CHECK (kind IN ('input','approval')),
   status TEXT NOT NULL CHECK (status IN ('WAITING','APPROVED')),
-  created_at REAL NOT NULL, decided_at REAL, PRIMARY KEY (run_id, stage_id, kind)
+  created_at REAL NOT NULL, decided_at REAL, next_fields_json TEXT NOT NULL DEFAULT '[]',
+  PRIMARY KEY (run_id, stage_id, kind)
 );
 """
 
@@ -89,14 +91,16 @@ CREATE TABLE runs (
   status TEXT NOT NULL, run_inputs_json TEXT NOT NULL DEFAULT '{}',
   input_review_mode TEXT NOT NULL DEFAULT 'missing', input_sources_json TEXT NOT NULL DEFAULT '{}',
   launch_hash TEXT, owner_pid INTEGER, cancel_requested INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0,
-  created_at REAL NOT NULL, started_at REAL, finished_at REAL, error TEXT
+  created_at REAL NOT NULL, started_at REAL, finished_at REAL, error TEXT,
+  owner_token TEXT, reset_waiter TEXT, reset_waiter_pid INTEGER
 );
 CREATE TABLE node_runs (
   run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, node_id TEXT NOT NULL,
   status TEXT NOT NULL, cache_hit INTEGER NOT NULL DEFAULT 0, cache_key TEXT,
   attempt INTEGER NOT NULL DEFAULT 0, exit_code INTEGER, error TEXT,
   warnings_json TEXT,
-  started_at REAL, finished_at REAL, PRIMARY KEY (run_id, node_id)
+  started_at REAL, finished_at REAL, reset_cache_mode INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (run_id, node_id)
 );
 CREATE TABLE checkpoints (
   run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, node_id TEXT NOT NULL,
@@ -193,6 +197,11 @@ def _upgrade_store(conn: sqlite3.Connection, runs_dir: Path) -> None:
             decisions.record(conn, rid, request)
 
 
+class ResetCacheMode(IntEnum):
+    BYPASS = 1
+    LOOKUP = 2
+
+
 class StoreError(RuntimeError):
     """Base error raised by ``RunStore``."""
 
@@ -277,12 +286,29 @@ class RunStore:
                         if cleaned:
                             conn.execute(cleaned)
                     conn.execute(f"PRAGMA user_version = {USER_VERSION};")
-                elif version not in (1, 2, 3, USER_VERSION):
+                elif version not in (1, 2, 3, 4, USER_VERSION):
                     raise StoreVersionError(
                         f"Unknown database version {version}: delete `.plynx/plynx.db`"
                     )
                 elif version < USER_VERSION:
-                    _upgrade_store(conn, self.runs_dir)
+                    if version < 4:
+                        _upgrade_store(conn, self.runs_dir)
+                    additions = {
+                        "runs": (
+                            "owner_token TEXT",
+                            "reset_waiter TEXT",
+                            "reset_waiter_pid INTEGER",
+                        ),
+                        "node_runs": ("reset_cache_mode INTEGER NOT NULL DEFAULT 0",),
+                        "stage_gates": ("next_fields_json TEXT NOT NULL DEFAULT '[]'",),
+                    }
+                    for table, definitions in additions.items():
+                        columns = {
+                            row["name"] for row in conn.execute(f"PRAGMA table_info({table})")
+                        }
+                        for definition in definitions:
+                            if definition.split()[0] not in columns:
+                                conn.execute(f"ALTER TABLE {table} ADD COLUMN {definition}")
                     conn.execute(f"PRAGMA user_version = {USER_VERSION}")
                 conn.execute("COMMIT;")
             except BaseException:
@@ -301,6 +327,26 @@ class RunStore:
         """Return the ``EventLog`` for ``run_id``."""
         return EventLog(self.run_dir(run_id) / "events.jsonl")
 
+    @contextmanager
+    def attempt_files(self) -> Iterator[None]:
+        """Serialize reset archive moves with manifest reads and CAS sweeps."""
+        with _file_lock(self.plynx_dir / "attempt-files.lock"):
+            yield
+
+    @contextmanager
+    def read_attempt_files(self, run_id: str) -> Iterator[None]:
+        """Read a coherent active attempt, finishing a journal left by an interrupted reset."""
+        from plynx.store.reset import recover_reset
+
+        with self.attempt_files():
+            recover_reset(self, run_id)
+            yield
+
+    def read_node_manifest(self, run_id: str, node_id: str, name: str) -> bytes | None:
+        with self.read_attempt_files(run_id):
+            path = self.node_dir(run_id, node_id) / name
+            return path.read_bytes() if path.is_file() else None
+
     def create_run(
         self,
         *,
@@ -315,6 +361,7 @@ class RunStore:
         launch_hash: str | None = None,
         occurrence_id: str | None = None,
         owner_pid: int | None = None,
+        owner_token: str | None = None,
         run_id: str | None = None,
         layout_bytes: bytes | None = None,
         created_at: float | None = None,
@@ -336,8 +383,9 @@ class RunStore:
                     """
                     INSERT INTO runs (
                       id, workflow_path, workflow_sha256, status, run_inputs_json,
-                      input_review_mode, input_sources_json, owner_pid, cancel_requested, pinned, created_at, started_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
+                      input_review_mode, input_sources_json, owner_pid, owner_token,
+                      cancel_requested, pinned, created_at, started_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, ?)
                     """,
                     (
                         resolved_run_id,
@@ -348,6 +396,7 @@ class RunStore:
                         input_review_mode,
                         json.dumps(input_sources or {}),
                         pid,
+                        owner_token,
                         now,
                         started_at,
                     ),
@@ -533,7 +582,8 @@ class RunStore:
             ).fetchone()
             conn.execute(
                 """UPDATE node_runs SET status='SUCCESS', attempt=?, cache_key=?, exit_code=0,
-                error=NULL, warnings_json=?, started_at=?, finished_at=? WHERE run_id=? AND node_id=?""",
+                error=NULL, warnings_json=?, started_at=?, finished_at=?, reset_cache_mode=0
+                WHERE run_id=? AND node_id=?""",
                 (
                     patch.attempt,
                     patch.cache_key,
@@ -644,6 +694,8 @@ class RunStore:
         if finished_at is not None:
             sets.append("finished_at = ?")
             params.append(finished_at)
+        if status == NodeStatus.SUCCESS:
+            sets.append("reset_cache_mode = 0")
         params.extend([run_id, node_id])
         sql = f"UPDATE node_runs SET {', '.join(sets)} WHERE run_id = ? AND node_id = ?"
         with self._connect() as conn:
@@ -663,92 +715,221 @@ class RunStore:
             )
 
     def release_ownership(self, run_id: str, *, expected_pid: int | None = None) -> None:
-        """Clear ``owner_pid`` when a run exits cleanly without an active owner (e.g. paused)."""
+        """Clear ownership for legacy callers that manage their own run state."""
         with self._connect() as conn:
-            if expected_pid is None:
-                conn.execute("UPDATE runs SET owner_pid = NULL WHERE id = ?", (run_id,))
-            else:
+            conn.execute(
+                """UPDATE runs SET owner_pid=NULL, owner_token=NULL
+                   WHERE id=? AND (? IS NULL OR owner_pid=?)""",
+                (run_id, expected_pid, expected_pid),
+            )
+
+    def release_claim(self, run_id: str, token: str) -> None:
+        """Release only this operation's claim and any outstanding handoff it requested."""
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """UPDATE runs SET owner_token=NULL,
+                   owner_pid=CASE WHEN status IN ('SUCCESS','FAILED','CANCELED')
+                                  THEN owner_pid ELSE NULL END
+                   WHERE id=? AND owner_token=?""",
+                (run_id, token),
+            )
+            conn.execute(
+                "UPDATE runs SET reset_waiter=NULL, reset_waiter_pid=NULL WHERE id=? AND reset_waiter=?",
+                (run_id, token),
+            )
+            conn.commit()
+
+    def fail_claimed_run(self, run_id: str, token: str, error: str) -> None:
+        """Commit an engine crash and release the matching claim after its tasks have drained."""
+        now = time.time()
+        with self.attempt_files(), self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            changed = conn.execute(
+                """UPDATE runs SET status='FAILED', owner_pid=NULL, owner_token=NULL,
+                           error=?, finished_at=? WHERE id=? AND owner_token=?
+                   AND status IN ('RUNNING','WAITING_FOR_USER')""",
+                (error, now, run_id, token),
+            )
+            if changed.rowcount:
                 conn.execute(
-                    "UPDATE runs SET owner_pid = NULL WHERE id = ? AND owner_pid = ?",
-                    (run_id, expected_pid),
+                    """UPDATE node_runs SET status='FAILED', error=?, finished_at=?
+                       WHERE run_id=? AND status IN ('RUNNING','BUILDING_ENVIRONMENT')""",
+                    (error, now, run_id),
+                )
+                self.event_log(run_id).append(
+                    "run_status", RunStatusData(run_id=run_id, status=RunStatus.FAILED, error=error)
+                )
+            conn.commit()
+
+    def reset_handoff_requested(self, run_id: str) -> bool:
+        """Tell a waiting scheduler that a live reset caller is requesting its claim."""
+        from plynx.engine.procgroup import is_pid_alive
+
+        with self._connect() as conn:
+            row = conn.execute("SELECT reset_waiter_pid FROM runs WHERE id=?", (run_id,)).fetchone()
+            return bool(row and row[0] is not None and is_pid_alive(row[0]))
+
+    def acquire_claim(
+        self, run_id: str, token: str, *, owner_pid: int | None = None, waiting_only: bool = False
+    ) -> bool:
+        """Acquire a resume or reset claim, or reserve a handoff from a waiting scheduler."""
+        from plynx.engine.procgroup import is_pid_alive
+
+        pid = os.getpid() if owner_pid is None else owner_pid
+        reset = token.startswith("reset:")
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
+            if row is None:
+                raise RunNotFoundError(f"No run matching {run_id!r}")
+            status = RunStatus(row["status"])
+            if waiting_only and status != RunStatus.WAITING_FOR_USER:
+                raise RunOwnershipError(f"Run {run_id!r} is no longer waiting")
+            existing_pid = row["owner_pid"]
+            existing_token = row["owner_token"]
+            waiter = row["reset_waiter"]
+            waiter_pid = row["reset_waiter_pid"]
+            if waiter not in (None, token) and is_pid_alive(waiter_pid):
+                raise RunOwnershipError(f"Run {run_id!r} has a reset in progress")
+            owned = (
+                existing_pid is not None
+                and is_pid_alive(existing_pid)
+                and (
+                    existing_token is not None
+                    or (
+                        existing_pid != pid
+                        and status in (RunStatus.RUNNING, RunStatus.WAITING_FOR_USER)
+                    )
+                )
+            )
+            if existing_token == token:
+                return True
+            if reset:
+                if (
+                    status
+                    not in (
+                        RunStatus.WAITING_FOR_USER,
+                        RunStatus.FAILED,
+                        RunStatus.CANCELED,
+                        RunStatus.SUCCESS,
+                        RunStatus.PENDING,
+                    )
+                    or conn.execute(
+                        """SELECT 1 FROM node_runs WHERE run_id=?
+                       AND status IN ('RUNNING','BUILDING_ENVIRONMENT')""",
+                        (run_id,),
+                    ).fetchone()
+                ):
+                    raise RunOwnershipError(f"Run {run_id!r} has active work")
+                if (
+                    owned
+                    and status == RunStatus.WAITING_FOR_USER
+                    and (existing_token is not None and not existing_token.startswith("reset:"))
+                ):
+                    conn.execute(
+                        "UPDATE runs SET reset_waiter=?, reset_waiter_pid=? WHERE id=?",
+                        (token, pid, run_id),
+                    )
+                    conn.commit()
+                    return False
+            else:
+                from plynx.store.reset import journal_path
+
+                if journal_path(self, run_id).exists():
+                    raise RunOwnershipError(f"Run {run_id!r} has an unfinished reset")
+                if status == RunStatus.SUCCESS:
+                    raise StoreError(f"Run {run_id!r} already succeeded and cannot be resumed")
+            if owned:
+                raise RunOwnershipError(
+                    f"Run {run_id!r} is currently owned by live process PID {existing_pid}"
+                )
+            conn.execute(
+                """UPDATE runs SET owner_pid=?, owner_token=?, reset_waiter=NULL,
+                   reset_waiter_pid=NULL WHERE id=?""",
+                (pid, token, run_id),
+            )
+            conn.commit()
+            return True
+
+    def require_unowned(self, run_id: str) -> None:
+        """Reject a live claim before waiting on a reset's file lock."""
+        from plynx.engine.procgroup import is_pid_alive
+
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT owner_token, owner_pid FROM runs WHERE id=?", (run_id,)
+            ).fetchone()
+            if row and row["owner_token"] and is_pid_alive(row["owner_pid"]):
+                raise RunOwnershipError(
+                    f"Run {run_id!r} is currently owned by live process PID {row['owner_pid']}"
                 )
 
-    def claim_run_for_resume(
-        self,
-        run_id: str,
-        *,
-        owner_pid: int | None = None,
-    ) -> RunState:
-        """Take ownership of a failed, waiting, canceled, or orphaned run for resume."""
-        pid = os.getpid() if owner_pid is None else owner_pid
+    def acquire_resume(self, run_id: str, token: str, *, waiting_only: bool = False) -> None:
+        from plynx.store.reset import journal_path
+
+        self.require_unowned(run_id)
+        if journal_path(self, run_id).exists():
+            with self.read_attempt_files(run_id):
+                self.acquire_claim(run_id, token, waiting_only=waiting_only)
+        else:
+            self.acquire_claim(run_id, token, waiting_only=waiting_only)
+
+    def activate_resume(self, run_id: str, token: str) -> RunState:
+        """Start execution under the acquired claim and reissue canceled forms."""
         now = time.time()
         with self._connect() as conn:
-            conn.execute("BEGIN IMMEDIATE;")
-            try:
-                row = conn.execute(
-                    "SELECT status, owner_pid, cancel_requested FROM runs WHERE id = ?",
-                    (run_id,),
-                ).fetchone()
-                if row is None:
-                    raise RunNotFoundError(f"No run matching {run_id!r}")
-                current_status = RunStatus(str(row["status"]))
-                existing_pid = row["owner_pid"]
-
-                if current_status == RunStatus.SUCCESS:
-                    raise StoreError(f"Run {run_id!r} already succeeded and cannot be resumed")
-                if (
-                    current_status in (RunStatus.RUNNING, RunStatus.WAITING_FOR_USER)
-                    and existing_pid is not None
-                    and int(existing_pid) != pid
-                ):
-                    from plynx.engine.procgroup import is_pid_alive
-
-                    if is_pid_alive(int(existing_pid)):
-                        raise RunOwnershipError(
-                            f"Run {run_id!r} is currently owned by live process PID {existing_pid}"
-                        )
-
-                if current_status == RunStatus.CANCELED or row["cancel_requested"]:
-                    canceled = conn.execute(
-                        """SELECT * FROM decisions WHERE run_id=?
-                        AND outcome='canceled' ORDER BY sequence""",
-                        (run_id,),
-                    ).fetchall()
-                    for old in canceled:
-                        request = decisions.from_row(old)
-                        new_id = secrets.token_hex(16)
-                        table = "checkpoints" if request.kind == "checkpoint" else "stage_gates"
-                        changed = conn.execute(
-                            f"UPDATE {table} SET occurrence_id=?, created_at=? WHERE run_id=? AND occurrence_id=?",
-                            (new_id, now, run_id, request.occurrence_id),
-                        )
-                        if changed.rowcount:
-                            request.occurrence_id = new_id
-                            request.created_at = now
-                            request.decided_at = None
-                            request.outcome = "open"
-                            decisions.record(conn, run_id, request)
-                conn.execute(
-                    """
-                    UPDATE runs
-                    SET status = 'RUNNING',
-                        owner_pid = ?,
-                        cancel_requested = 0,
-                        finished_at = NULL,
-                        error = NULL,
-                        started_at = COALESCE(started_at, ?)
-                    WHERE id = ?
-                    """,
-                    (pid, now, run_id),
+            conn.execute("BEGIN IMMEDIATE")
+            if not conn.execute(
+                "SELECT 1 FROM runs WHERE id=? AND owner_token=?", (run_id, token)
+            ).fetchone():
+                raise RunOwnershipError(f"Lost claim for run {run_id!r}")
+            canceled = conn.execute(
+                """SELECT * FROM decisions WHERE run_id=?
+                AND outcome='canceled' ORDER BY sequence""",
+                (run_id,),
+            ).fetchall()
+            for old in canceled:
+                request = decisions.from_row(old)
+                new_id = secrets.token_hex(16)
+                table = "checkpoints" if request.kind == "checkpoint" else "stage_gates"
+                changed = conn.execute(
+                    f"""UPDATE {table} SET occurrence_id=?, created_at=?
+                    WHERE run_id=? AND occurrence_id=?""",
+                    (new_id, now, run_id, request.occurrence_id),
                 )
-                conn.execute("COMMIT;")
-            except BaseException:
-                conn.execute("ROLLBACK;")
-                raise
+                if changed.rowcount:
+                    request.occurrence_id = new_id
+                    request.created_at = now
+                    request.decided_at = None
+                    request.outcome = "open"
+                    decisions.record(conn, run_id, request)
+            conn.execute(
+                """UPDATE runs SET status='RUNNING', cancel_requested=0, finished_at=NULL,
+                   error=NULL, started_at=COALESCE(started_at, ?) WHERE id=?""",
+                (now, run_id),
+            )
+            conn.commit()
 
         state = self.get_run_state(run_id)
         assert state is not None
         return state
+
+    def claim_run_for_resume(self, run_id: str, *, owner_pid: int | None = None) -> RunState:
+        """Acquire a resume claim and activate an existing run."""
+        token = f"resume:{secrets.token_hex(16)}"
+        self.acquire_claim(run_id, token, owner_pid=owner_pid)
+        return self.activate_resume(run_id, token)
+
+    def reset_cache_modes(self, run_id: str) -> dict[str, ResetCacheMode]:
+        with self._connect() as conn:
+            return {
+                str(row[0]): ResetCacheMode(row[1])
+                for row in conn.execute(
+                    "SELECT node_id, reset_cache_mode FROM node_runs WHERE run_id=? AND reset_cache_mode!=0",
+                    (run_id,),
+                )
+            }
 
     def reconcile_dead_owners(
         self,
@@ -766,9 +947,10 @@ class RunStore:
         with self._connect() as conn:
             candidates = conn.execute(
                 """
-                SELECT id, owner_pid
+                SELECT id, owner_pid, owner_token
                 FROM runs
                 WHERE status IN ('RUNNING', 'WAITING_FOR_USER') AND owner_pid IS NOT NULL
+                  AND COALESCE(owner_token, '') NOT LIKE 'reset:%'
                 """
             ).fetchall()
 
@@ -791,10 +973,11 @@ class RunStore:
                         SET status = 'FAILED',
                             error = 'engine_died',
                             finished_at = ?,
-                            owner_pid = NULL
-                        WHERE id = ? AND owner_pid = ? AND status IN ('RUNNING', 'WAITING_FOR_USER')
+                            owner_pid = NULL, owner_token = NULL
+                        WHERE id = ? AND owner_pid = ? AND owner_token IS ?
+                          AND status IN ('RUNNING', 'WAITING_FOR_USER')
                         """,
-                        (now, run_id, owner_pid),
+                        (now, run_id, owner_pid, cand["owner_token"]),
                     )
                     if cursor.rowcount == 1:
                         transitioned = True
@@ -851,13 +1034,19 @@ class RunStore:
 
         return reaped
 
-    def request_cancel(self, run_id: str) -> None:
+    def request_cancel(self, run_id: str) -> bool:
         """Set ``cancel_requested = 1`` on a run."""
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
-            conn.execute("UPDATE runs SET cancel_requested = 1 WHERE id = ?", (run_id,))
+            if not conn.execute(
+                """UPDATE runs SET cancel_requested=1 WHERE id=?
+                   AND COALESCE(owner_token, '') NOT LIKE 'reset:%'""",
+                (run_id,),
+            ).rowcount:
+                return False
             self._cancel_decisions(conn, run_id, time.time())
             conn.commit()
+        return True
 
     @staticmethod
     def _cancel_decisions(conn: sqlite3.Connection, run_id: str, now: float) -> None:
@@ -902,6 +1091,11 @@ class RunStore:
         now = time.time() if created_at is None else created_at
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            sdk_key = f"{node_id}.{checkpoint_id}"
+            previously_asked = conn.execute(
+                "SELECT 1 FROM decisions WHERE run_id=? AND kind='checkpoint' AND occurrence_id=?",
+                (run_id, sdk_key),
+            ).fetchone()
             inserted = conn.execute(
                 """
                 INSERT INTO checkpoints (run_id,node_id,checkpoint_id,occurrence_id,question,options_json,
@@ -911,7 +1105,7 @@ class RunStore:
                     run_id,
                     node_id,
                     checkpoint_id,
-                    f"{node_id}.{checkpoint_id}",
+                    secrets.token_hex(16) if previously_asked else sdk_key,
                     question,
                     json.dumps(options) if options is not None else None,
                     allow_freeform,
@@ -952,7 +1146,8 @@ class RunStore:
                 JOIN runs r ON r.id=c.run_id JOIN decisions d ON d.run_id=c.run_id
                     AND d.kind='checkpoint' AND d.occurrence_id=c.occurrence_id
                 WHERE c.run_id=? AND c.node_id=? AND c.checkpoint_id=? AND c.occurrence_id=?
-                    AND d.outcome IN ('open','answered')""",
+                    AND d.outcome IN ('open','answered')
+                    AND COALESCE(r.owner_token, '') NOT LIKE 'reset:%'""",
                 (run_id, node_id, checkpoint_id, occurrence_id),
             ).fetchone()
             if row is None:
@@ -966,7 +1161,11 @@ class RunStore:
                 return allow_retry and decoded == (
                     cp.answers if cp.answers is not None else cp.answer
                 )
-            if row["cancel_requested"] or row["status"] not in ("RUNNING", "WAITING_FOR_USER"):
+            if row["cancel_requested"] or row["status"] not in (
+                "RUNNING",
+                "WAITING_FOR_USER",
+                "PENDING",
+            ):
                 return False
             conn.execute(
                 """UPDATE checkpoints SET answer=?, answered_at=?
@@ -986,6 +1185,21 @@ class RunStore:
             )
             conn.commit()
             return True
+
+    def checkpoint_was_superseded(
+        self, run_id: str, node_id: str, checkpoint_id: str, occurrence_id: str | None
+    ) -> bool:
+        with self._connect() as conn:
+            return (
+                conn.execute(
+                    """SELECT 1 FROM decisions WHERE run_id=? AND kind='checkpoint'
+                   AND outcome='superseded' AND occurrence_id=?
+                   AND json_extract(request_json, '$.node_id')=?
+                   AND json_extract(request_json, '$.checkpoint_id')=?""",
+                    (run_id, occurrence_id or f"{node_id}.{checkpoint_id}", node_id, checkpoint_id),
+                ).fetchone()
+                is not None
+            )
 
     def get_checkpoint(
         self,
@@ -1046,6 +1260,83 @@ class RunStore:
             conn.commit()
             return gate
 
+    @staticmethod
+    def _retire_gate(
+        conn: sqlite3.Connection, run_id: str, sid: str, kind: StageGateKind, now: float
+    ) -> None:
+        conn.execute(
+            """UPDATE decisions SET outcome='superseded', decided_at=COALESCE(decided_at, ?)
+               WHERE run_id=? AND kind=? AND outcome IN ('open','answered')
+               AND occurrence_id=(SELECT occurrence_id FROM stage_gates
+                                  WHERE run_id=? AND stage_id=? AND kind=?)""",
+            (now, run_id, kind, run_id, sid, kind),
+        )
+        conn.execute(
+            "DELETE FROM stage_gates WHERE run_id=? AND stage_id=? AND kind=?", (run_id, sid, kind)
+        )
+
+    @staticmethod
+    def _insert_reset_input_gate(
+        conn: sqlite3.Connection,
+        run_id: str,
+        sid: str,
+        fields: Sequence[StageInputField],
+        now: float,
+        label: str | None = None,
+    ) -> None:
+        gate = StageGateState(
+            stage_id=sid,
+            kind=StageGateKind.INPUT,
+            occurrence_id=secrets.token_hex(16),
+            fields=list(fields),
+            status=StageGateStatus.WAITING,
+            created_at=now,
+        )
+        conn.execute(
+            """INSERT INTO stage_gates (run_id, stage_id, kind, occurrence_id, fields_json,
+                   status, created_at) VALUES (?, ?, 'input', ?, ?, 'WAITING', ?)""",
+            (run_id, sid, gate.occurrence_id, json.dumps([f.model_dump() for f in fields]), now),
+        )
+        decisions.record(conn, run_id, decisions.gate_request(gate, label or sid))
+
+    def _reset_stage_input_gate(
+        self,
+        conn: sqlite3.Connection,
+        run_id: str,
+        sid: str,
+        fields: Sequence[StageInputField],
+        now: float,
+        legacy_fields: Sequence[StageInputField],
+    ) -> None:
+        row = conn.execute(
+            """SELECT g.*, d.outcome, d.request_json FROM stage_gates g JOIN decisions d
+               USING (run_id, kind, occurrence_id)
+               WHERE g.run_id=? AND g.stage_id=? AND g.kind='input'""",
+            (run_id, sid),
+        ).fetchone()
+        label = json.loads(row["request_json"]).get("label") if row else None
+        requested = {f.ref: f for f in fields}
+        if row and row["status"] == StageGateStatus.WAITING:
+            gate = _row_to_gate(row)
+            open_fields = gate.fields or legacy_fields
+            queued = {
+                f.ref: f
+                for f in map(StageInputField.model_validate, json.loads(row["next_fields_json"]))
+            }
+            if row["outcome"] == "open" and not requested.keys() & {f.ref for f in open_fields}:
+                conn.execute(
+                    "UPDATE stage_gates SET next_fields_json=? WHERE run_id=? AND occurrence_id=?",
+                    (
+                        json.dumps([f.model_dump() for f in (queued | requested).values()]),
+                        run_id,
+                        gate.occurrence_id,
+                    ),
+                )
+                return
+            requested = {f.ref: f for f in open_fields} | queued | requested
+        self._retire_gate(conn, run_id, sid, StageGateKind.INPUT, now)
+        self._insert_reset_input_gate(conn, run_id, sid, list(requested.values()), now, label)
+
     def update_run_inputs(
         self,
         run_id: str,
@@ -1062,7 +1353,8 @@ class RunStore:
                 and not conn.execute(
                     """SELECT 1 FROM stage_gates g JOIN runs r ON r.id=g.run_id
                 WHERE g.run_id=? AND g.occurrence_id=? AND g.status='WAITING'
-                AND r.cancel_requested=0 AND r.status IN ('RUNNING','WAITING_FOR_USER')""",
+                AND r.cancel_requested=0 AND r.status IN ('RUNNING','WAITING_FOR_USER','PENDING')
+                AND COALESCE(r.owner_token, '') NOT LIKE 'reset:%'""",
                     (run_id, waiting_gate.occurrence_id),
                 ).fetchone()
             ):
@@ -1091,6 +1383,12 @@ class RunStore:
             "UPDATE runs SET run_inputs_json = ?, input_sources_json = ? WHERE id = ?",
             (json.dumps(values), json.dumps(origins), run_id),
         )
+        self._write_run_manifest_inputs(run_id, values, origins)
+        return values
+
+    def _write_run_manifest_inputs(
+        self, run_id: str, values: Mapping[str, Any], origins: Mapping[str, InputSource]
+    ) -> None:
         manifest_path = self.run_dir(run_id) / "run_manifest.json"
         if manifest_path.is_file():
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -1098,7 +1396,6 @@ class RunStore:
             atomic_write_text(
                 manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
             )
-        return values
 
     def approve_stage_gate(
         self,
@@ -1124,7 +1421,8 @@ class RunStore:
                 WHERE run_id = ? AND stage_id = ? AND kind = ? AND occurrence_id = ?
                   AND status = 'WAITING' AND EXISTS (
                     SELECT 1 FROM runs WHERE id = ? AND cancel_requested = 0
-                      AND status IN ('RUNNING', 'WAITING_FOR_USER'))
+                      AND status IN ('RUNNING', 'WAITING_FOR_USER', 'PENDING')
+                      AND COALESCE(owner_token, '') NOT LIKE 'reset:%')
             """,
                 (now, run_id, stage_id, kind.value, occurrence_id, run_id),
             )
@@ -1150,6 +1448,23 @@ class RunStore:
                 source,
                 merged_sources,
             )
+            if kind == StageGateKind.INPUT:
+                queued = conn.execute(
+                    "SELECT next_fields_json FROM stage_gates WHERE run_id=? AND occurrence_id=?",
+                    (run_id, occurrence_id),
+                ).fetchone()[0]
+                if queued != "[]":
+                    conn.execute(
+                        "DELETE FROM stage_gates WHERE run_id=? AND occurrence_id=?",
+                        (run_id, occurrence_id),
+                    )
+                    self._insert_reset_input_gate(
+                        conn,
+                        run_id,
+                        stage_id,
+                        [StageInputField.model_validate(f) for f in json.loads(queued)],
+                        now,
+                    )
             conn.commit()
         return True
 
@@ -1163,9 +1478,7 @@ class RunStore:
         submitted: Mapping[str, Any],
     ) -> bool:
         row = conn.execute(
-            """SELECT d.submission_hash FROM decisions d JOIN stage_gates g
-                ON g.run_id=d.run_id AND g.kind=d.kind AND g.occurrence_id=d.occurrence_id
-                WHERE d.run_id=? AND g.stage_id=? AND d.kind=? AND d.occurrence_id=? AND d.outcome='answered'""",
+            """SELECT d.submission_hash FROM decisions d WHERE d.run_id=? AND json_extract(d.request_json, '$.stage_id')=? AND d.kind=? AND d.occurrence_id=? AND d.outcome='answered'""",
             (run_id, stage_id, kind, occurrence_id),
         ).fetchone()
         if row is None:
@@ -1246,7 +1559,12 @@ class RunStore:
         return RunStatus(str(row["status"]))
 
     def get_run_state(self, run_id: str) -> RunState | None:
-        """Return the complete ``RunState`` for ``run_id``, or ``None`` if not found."""
+        """Return the complete run state, recovering an interrupted reset first."""
+        with self.read_attempt_files(run_id):
+            return self.get_run_state_from_disk(run_id)
+
+    def get_run_state_from_disk(self, run_id: str) -> RunState | None:
+        """Read the snapshot while the caller holds the attempt-files lock."""
         with self._connect() as conn:
             conn.execute("BEGIN")
             run_row = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()

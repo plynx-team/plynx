@@ -113,6 +113,7 @@ export function RunList() {
         >
           <option value="ALL">All Statuses</option>
           <option value="RUNNING">RUNNING</option>
+          <option value="PENDING">PENDING</option>
           <option value="WAITING_FOR_USER">WAITING_FOR_USER</option>
           <option value="SUCCESS">SUCCESS</option>
           <option value="FAILED">FAILED</option>

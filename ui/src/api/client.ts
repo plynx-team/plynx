@@ -7,6 +7,9 @@ import type {
   EventType,
   LogStream,
   OpEntry,
+  ResetPlan,
+  ResetReceipt,
+  ResetRequest,
   RunEvent,
   RunListResponse,
   RunState,
@@ -203,6 +206,26 @@ export async function resumeRun(runId: string): Promise<CreateRunResponse> {
   return (await response.json()) as CreateRunResponse;
 }
 
+export async function previewReset(runId: string, nodes: string[]): Promise<ResetPlan> {
+  const response = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}/reset/preview`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ nodes }),
+  });
+  if (!response.ok) throw await stageError(response);
+  return await response.json() as ResetPlan;
+}
+
+export async function resetRun(runId: string, request: ResetRequest): Promise<ResetReceipt> {
+  const response = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}/reset`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(request),
+  });
+  if (!response.ok) throw await stageError(response);
+  return await response.json() as ResetReceipt;
+}
+
 export async function answerCheckpoint(
   runId: string,
   nodeId: string,
@@ -305,6 +328,8 @@ export async function uploadFile(file: File): Promise<UploadResponse> {
 
 export interface SubscribeRunEventsOptions {
   logOffset?: number;
+  after?: number | null;
+  watch?: boolean;
 }
 
 interface SharedSubscription {
@@ -322,6 +347,8 @@ export function subscribeRunEvents(
   options?: SubscribeRunEventsOptions,
 ): () => void {
   const params = new URLSearchParams();
+  if (options?.watch) params.set("watch", "true");
+  if (options?.after != null) params.set("last_event_id", String(options.after));
   if (options?.logOffset !== undefined) {
     params.set("log_offset", String(options.logOffset));
   }

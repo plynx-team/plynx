@@ -54,7 +54,7 @@ export function getRunStages(workflow: Workflow, run?: RunState | null): RunStag
   }
   for (const id of Object.keys(run?.stage_gates ?? {})) stageIds.add(id);
 
-  const active = run && !run.cancel_requested && ["RUNNING", "WAITING_FOR_USER"].includes(run.status);
+  const active = run && !run.cancel_requested && ["PENDING", "RUNNING", "WAITING_FOR_USER"].includes(run.status);
   const decisions = run?.decisions ?? [];
   const occurrences = new Map(decisions.map(d => [`${d.kind}:${d.occurrence_id}`, d]));
   const actions = new Map<string, StageAction[]>();
@@ -142,7 +142,9 @@ export function getRunStages(workflow: Workflow, run?: RunState | null): RunStag
 
     return {
       id, title, definition, nodes, validator, actions: ready, status, blocker, completed, total, running, failedNode,
-      decisions: decisions.filter(d => (d.stage_id ?? (d.node_id ? stageOfNode(workflow, d.node_id) : null)) === id)
+      decisions: decisions.filter(d => d.reset
+        ? [...d.reset.roots, ...d.reset.downstream, ...d.reset.validators].some(node => stageOfNode(workflow, node) === id)
+        : (d.stage_id ?? (d.node_id ? stageOfNode(workflow, d.node_id) : null)) === id)
         .sort((a, b) => a.sequence - b.sequence),
     };
   });

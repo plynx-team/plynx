@@ -3,7 +3,7 @@
 
 export type NodeStatus = "PENDING" | "BUILDING_ENVIRONMENT" | "RUNNING" | "WAITING_FOR_USER" | "SUCCESS" | "FAILED" | "CANCELED" | "BLOCKED";
 
-export type RunStatus = "RUNNING" | "WAITING_FOR_USER" | "SUCCESS" | "FAILED" | "CANCELED";
+export type RunStatus = "PENDING" | "RUNNING" | "WAITING_FOR_USER" | "SUCCESS" | "FAILED" | "CANCELED";
 
 export type StageGateStatus = "WAITING" | "APPROVED";
 
@@ -157,6 +157,25 @@ export interface RunSummary {
   error?: string | null;
 }
 
+export interface ResetReceipt {
+  run_id: string;
+  reset_id: string;
+  status: "PENDING";
+  plan: ResetPlan;
+}
+
+/** Confirmation of one observed reset plan. */
+export interface ResetRequest {
+  nodes: Array<string>;
+  plan_id: string;
+  acknowledge_writes?: boolean;
+}
+
+/** Nodes selected for a reset preview. */
+export interface ResetSelection {
+  nodes: Array<string>;
+}
+
 /** Full state of a run returned by ``GET /runs/{id}``. */
 export interface RunState {
   id: string;
@@ -177,6 +196,7 @@ export interface RunState {
   checkpoints: Array<CheckpointState>;
   decisions: Array<DecisionOccurrence>;
   recorded_ports: Array<RecordedPort>;
+  event_seq?: number | null;
   stage_gates: Record<string, StageGateState>;
   workflow_snapshot?: Workflow | null;
   layout_snapshot?: WorkflowLayout | null;
@@ -187,6 +207,7 @@ export interface RunStatusData {
   run_id: string;
   status: RunStatus;
   error?: string | null;
+  reset_id?: string | null;
 }
 
 /** Payload for ``node_status`` events. */
@@ -612,7 +633,7 @@ export interface ApiErrorResponse {
 export interface DecisionOccurrence {
   sequence: number;
   occurrence_id: string;
-  kind: "input" | "approval" | "checkpoint" | "dag_changed";
+  kind: "input" | "approval" | "checkpoint" | "dag_changed" | "node_reset";
   stage_id?: string | null;
   node_id?: string | null;
   checkpoint_id?: string | null;
@@ -626,6 +647,7 @@ export interface DecisionOccurrence {
   decided_at?: number | null;
   outcome: "open" | "answered" | "canceled" | "superseded" | "applied";
   historical_detail: "recorded" | "partial";
+  reset?: ResetPlan | null;
 }
 
 /** A submitted, materialized or produced port in the selected run. */
@@ -635,6 +657,22 @@ export interface RecordedPort {
   direction: "input" | "output";
   status: "submitted" | "consumed" | "produced" | "never_produced" | "cleaned_up" | "unavailable";
   value: unknown;
+}
+
+/** Affected nodes and forms in the accepted run graph. */
+export interface ResetPlan {
+  plan_id: string;
+  roots: Array<string>;
+  downstream: Array<string>;
+  validators: Array<string>;
+  stage_inputs: Record<string, Array<StageInputField>>;
+  approvals: Array<string>;
+  writes: Array<ResetWrite>;
+}
+
+export interface ResetWrite {
+  node_id: string;
+  op: string;
 }
 
 export type StageGateKind = "input" | "approval";

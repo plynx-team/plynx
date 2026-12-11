@@ -8,9 +8,10 @@ import {
 } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { applyRunEvent } from "../api/reducer";
+import { applyRunEvent, createInitialRunState } from "../api/reducer";
 import type {
   OpEntry,
+  ResetPlan,
   RunEvent,
   RunState,
   WorkflowDocument,
@@ -25,6 +26,8 @@ vi.mock("../api/client", () => ({
   subscribeRunEvents: vi.fn(),
   cancelRun: vi.fn(),
   resumeRun: vi.fn(),
+  previewReset: vi.fn(),
+  resetRun: vi.fn(),
   answerCheckpoint: vi.fn(),
   approveStage: vi.fn(),
   fetchNodeLogs: vi.fn(),
@@ -403,8 +406,8 @@ describe("RunDetail reload behavior (Task 6.13)", () => {
       );
     });
 
-    // Terminal FAILED run must NOT open SSE or render dead interactive checkpoint cards
-    expect(client.subscribeRunEvents).not.toHaveBeenCalled();
+    // A failed run stays subscribed for reset and hides closed checkpoint forms.
+    expect(client.subscribeRunEvents).toHaveBeenCalledTimes(1);
     expect(screen.queryByTestId("checkpoint-card-cp_0")).not.toBeInTheDocument();
 
     // Clicking Resume Run claims ownership, re-fetches SQLite state, and connects SSE
@@ -413,7 +416,87 @@ describe("RunDetail reload behavior (Task 6.13)", () => {
     await waitFor(() => {
       expect(client.resumeRun).toHaveBeenCalledWith(runId);
       expect(screen.getByTestId("run-status-badge")).toHaveTextContent("RUNNING");
-      expect(client.subscribeRunEvents).toHaveBeenCalledTimes(1);
+      expect(client.subscribeRunEvents).toHaveBeenCalledTimes(2);
     });
   });
+});
+
+it("previews a reset, requires separate write confirmation, and resumes the same run", async () => {
+  const runId = "20261211_012000_reset";
+  const plan: ResetPlan = {
+    plan_id: "plan",
+    roots: ["pick"],
+    downstream: ["echo"],
+    validators: [],
+    stage_inputs: {},
+    approvals: [],
+    writes: [{ node_id: "echo", op: "example/delivery:Write" }],
+  };
+  const completed: RunState = {
+    ...createInitialRunState(runId),
+    status: "SUCCESS",
+    workflow_snapshot: MOCK_DOC.workflow,
+    nodes: {
+      pick: { node_id: "pick", status: "SUCCESS", cache_hit: false, attempt: 1, warnings: [] },
+      echo: { node_id: "echo", status: "SUCCESS", cache_hit: false, attempt: 1, warnings: [] },
+    },
+  };
+  const idle: RunState = {
+    ...completed,
+    status: "PENDING",
+    nodes: {
+      pick: { ...completed.nodes.pick, status: "PENDING" },
+      echo: { ...completed.nodes.echo, status: "PENDING" },
+    },
+    decisions: [{
+      sequence: 1, occurrence_id: "reset", kind: "node_reset", outcome: "applied",
+      created_at: 2, fields: [], questions: [], input_sources: {}, answer: null, reset: plan, historical_detail: "recorded",
+    }],
+  };
+
+  vi.mocked(client.fetchOps).mockResolvedValue(MOCK_OPS);
+  vi.mocked(client.fetchRunState).mockResolvedValue(completed);
+  vi.mocked(client.subscribeRunEvents).mockReturnValue(() => {});
+  vi.mocked(client.previewReset).mockResolvedValue(plan);
+  vi.mocked(client.resetRun).mockImplementation(async () => {
+    vi.mocked(client.fetchRunState).mockResolvedValue(idle);
+    return { run_id: runId, reset_id: "reset", plan, status: "PENDING" };
+  });
+  vi.mocked(client.resumeRun).mockImplementation(async () => {
+    vi.mocked(client.fetchRunState).mockResolvedValue({ ...idle, status: "RUNNING" });
+    return { run_id: runId };
+  });
+
+  render(<RouterProvider><RunDetail runId={runId} /></RouterProvider>);
+
+  const preview = async () => {
+    fireEvent.click(await screen.findByRole("button", { name: "Reset nodes" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "pick" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview reset" }));
+    const affected = await screen.findByRole("list", { name: "Affected nodes" });
+    expect(affected).toHaveTextContent("pick");
+    expect(affected).toHaveTextContent("echo");
+  };
+
+  await preview();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel reset" }));
+  expect(client.resetRun).not.toHaveBeenCalled();
+  await preview();
+  fireEvent.click(screen.getByRole("button", { name: "Confirm reset" }));
+  expect(screen.getByText("echo · example/delivery:Write")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Cancel reset" }));
+  expect(client.resetRun).not.toHaveBeenCalled();
+
+  await preview();
+  fireEvent.click(screen.getByRole("button", { name: "Confirm reset" }));
+  fireEvent.click(screen.getByRole("button", { name: "Acknowledge writes and reset" }));
+  const resume = await screen.findByRole("button", { name: "Resume Run" });
+  expect(client.resetRun).toHaveBeenCalledWith(runId, {
+    nodes: ["pick"], plan_id: plan.plan_id, acknowledge_writes: true,
+  });
+  expect(client.resumeRun).not.toHaveBeenCalled();
+  expect(screen.getByTestId("run-status-badge")).toHaveTextContent("PENDING");
+  fireEvent.click(resume);
+  await waitFor(() => expect(screen.getByTestId("run-status-badge")).toHaveTextContent("RUNNING"));
+  expect(client.resumeRun).toHaveBeenCalledWith(runId);
 });

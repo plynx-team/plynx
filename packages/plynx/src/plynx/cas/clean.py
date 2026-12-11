@@ -19,6 +19,7 @@ from plynx_sdk.protocol import (
 
 from plynx.cas.blob_store import BlobStore, make_writable
 from plynx.cas.materialize import safe_rmtree
+from plynx.store.reset import ARCHIVES
 from plynx.store.run_store import RunStore
 
 if TYPE_CHECKING:
@@ -72,6 +73,24 @@ def _collect_node_dir_referenced_shas(node_dir: Path) -> set[str]:
     return referenced
 
 
+def _collect_run_manifest_shas(run_dir: Path) -> set[str]:
+    """Collect active and archived references while the attempt-files lock is held."""
+    nodes_dir = run_dir / "nodes"
+    if not nodes_dir.is_dir():
+        return set()
+    referenced: set[str] = set()
+    for node_dir in nodes_dir.iterdir():
+        if not node_dir.is_dir():
+            continue
+        referenced.update(_collect_node_dir_referenced_shas(node_dir))
+        archives = node_dir / ARCHIVES
+        if archives.is_dir():
+            for archive in archives.iterdir():
+                if archive.is_dir():
+                    referenced.update(_collect_node_dir_referenced_shas(archive))
+    return referenced
+
+
 def clean(
     workspace_root: Path,
     *,
@@ -86,29 +105,29 @@ def clean(
 
     active_store = store or RunStore(workspace_root)
     active_blob_store = blob_store or BlobStore.from_workspace(workspace_root)
-    cutoff_ts = time.time() - (days * 86400.0)
+    with active_store.attempt_files():
+        return _clean(active_store, active_blob_store, days, dry_run)
 
-    # 1. Identify old unpinned runs (excluding active runs: RUNNING, WAITING_FOR_USER, PENDING)
-    old_unpinned_runs: list[str] = []
+
+def _clean(
+    active_store: RunStore, active_blob_store: BlobStore, days: int, dry_run: bool
+) -> CleanResult:
+    cutoff_ts = time.time() - (days * 86400.0)
     with active_store._connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         rows = conn.execute(
-            """
-            SELECT id FROM runs
-            WHERE pinned = 0
-              AND status NOT IN ('RUNNING', 'WAITING_FOR_USER', 'PENDING')
-              AND created_at < ?
-            """,
+            """SELECT id FROM runs WHERE pinned=0 AND owner_token IS NULL
+               AND status NOT IN ('RUNNING','WAITING_FOR_USER','PENDING') AND created_at < ?""",
             (cutoff_ts,),
         ).fetchall()
-        old_unpinned_runs = [str(r["id"]) for r in rows]
-
-    runs_deleted = len(old_unpinned_runs)
-    if not dry_run:
-        for run_id in old_unpinned_runs:
-            run_dir = active_store.run_dir(run_id)
-            if run_dir.exists():
-                safe_rmtree(run_dir)
-            active_store.delete_run(run_id)
+        old_unpinned_runs = {str(r["id"]) for r in rows}
+        if not dry_run:
+            for run_id in old_unpinned_runs:
+                run_dir = active_store.run_dir(run_id)
+                if run_dir.exists():
+                    safe_rmtree(run_dir)
+                conn.execute("DELETE FROM runs WHERE id=?", (run_id,))
+        conn.commit()
 
     # 2. Identify stale cache_index rows (older than cutoff_ts)
     stale_cache_keys: list[str] = []
@@ -137,33 +156,10 @@ def clean(
             for sha in _extract_shas_from_result_json(str(r["result_json"])):
                 referenced_shas.add(sha)
 
-    # Mark from surviving runs (pinned OR created_at >= cutoff_ts OR active status)
-    surviving_run_ids: set[str] = set()
     with active_store._connect() as conn:
-        surv_rows = conn.execute(
-            """
-            SELECT id FROM runs
-            WHERE pinned = 1
-               OR created_at >= ?
-               OR status IN ('RUNNING', 'WAITING_FOR_USER', 'PENDING')
-            """,
-            (cutoff_ts,),
-        ).fetchall()
-        surviving_run_ids = {str(r["id"]) for r in surv_rows}
-
-    if active_store.runs_dir.is_dir():
-        for run_dir in active_store.runs_dir.iterdir():
-            if not run_dir.is_dir():
-                continue
-            if run_dir.name not in surviving_run_ids:
-                continue
-            nodes_dir = run_dir / "nodes"
-            if not nodes_dir.is_dir():
-                continue
-            for node_dir in nodes_dir.iterdir():
-                if not node_dir.is_dir():
-                    continue
-                referenced_shas.update(_collect_node_dir_referenced_shas(node_dir))
+        surviving = {row["id"] for row in conn.execute("SELECT id FROM runs")} - old_unpinned_runs
+    for run_id in surviving:
+        referenced_shas.update(_collect_run_manifest_shas(active_store.run_dir(run_id)))
 
     # 4. Sweep phase: delete unreferenced blobs
     blobs_deleted = 0
@@ -190,7 +186,7 @@ def clean(
                     prefix_dir.rmdir()
 
     return CleanResult(
-        runs_deleted=runs_deleted,
+        runs_deleted=len(old_unpinned_runs),
         cache_entries_deleted=cache_entries_deleted,
         blobs_deleted=blobs_deleted,
         bytes_reclaimed=bytes_reclaimed,

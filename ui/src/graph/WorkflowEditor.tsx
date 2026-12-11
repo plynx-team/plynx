@@ -83,7 +83,6 @@ import { WorkflowEditorToolbar } from "./WorkflowEditorToolbar";
 
 export type EditorViewMode = "graph" | "stepper";
 
-const TERMINAL_RUN_STATUSES = new Set(["SUCCESS", "FAILED", "CANCELED"]);
 
 function serializeSnapshot(
   workflow: Workflow | null,
@@ -907,6 +906,10 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     let unsubscribe: (() => void) | undefined;
     let snapshot: RunState;
     const triggerResync = snapshotRefresh(() => fetchRunState(selectedRunId), (latest) => {
+      if (latest.decisions?.some(d => d.kind === "node_reset" &&
+        !snapshot.decisions?.some(previous => previous.sequence === d.sequence))) {
+        setPreviewTarget(null);
+      }
       snapshot = latest;
       setSelectedRun(latest);
       setWorkflowRuns((prev) =>
@@ -922,10 +925,6 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
             : item,
         ),
       );
-      if (TERMINAL_RUN_STATUSES.has(latest.status)) {
-        unsubscribe?.();
-        unsubscribe = undefined;
-      }
     }, () => active);
 
     fetchRunState(selectedRunId)
@@ -947,10 +946,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
           ),
         );
 
-        if (
-          !TERMINAL_RUN_STATUSES.has(initial.status) &&
-          typeof subscribeRunEvents === "function"
-        ) {
+        if (typeof subscribeRunEvents === "function") {
           unsubscribe = subscribeRunEvents(
             selectedRunId,
             (event) => {
@@ -968,6 +964,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
               }
             },
             triggerResync,
+            { watch: true, after: initial.event_seq },
           );
         }
       })
@@ -1378,7 +1375,8 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
               />
             )}
           {selectedRun &&
-            (selectedRun.status === "FAILED" ||
+            ((selectedRun.status === "PENDING" && !selectedRun.owner_pid) ||
+              selectedRun.status === "FAILED" ||
               selectedRun.status === "CANCELED" ||
               (selectedRun.status === "WAITING_FOR_USER" &&
                 !selectedRun.owner_pid)) && (
@@ -1612,6 +1610,10 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
                 onPreviewArtifact={setPreviewTarget}
                 onApproved={handleStageApproved}
                 onCheckpointAnswered={() => void handleStageApproved()}
+                onReset={() => {
+                  setPreviewTarget(null);
+                  void handleStageApproved();
+                }}
                 runLayoutMode={runLayoutMode}
                 onChangeRunLayoutMode={setRunLayoutMode}
                 showLayoutToggle={false}

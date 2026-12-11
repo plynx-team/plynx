@@ -22,6 +22,7 @@ from plynx.api_models import (
     InputPortSpec,
     NodeStatus,
     OpEntry,
+    ResetRequest,
     RunListResponse,
     RunStatus,
     StageGateKind,
@@ -37,6 +38,7 @@ from plynx.cli.interaction import (
     run_with_cancel_signals,
 )
 from plynx.engine import LocalExecutor, Scheduler, SchedulerOptions, create_executor
+from plynx.engine.reset import preview_reset, reset_run
 from plynx.registry import (
     OpRegistry,
     PackRegistry,
@@ -515,7 +517,11 @@ def resume_cmd(
     def _print_node_status(node_id: str, status: NodeStatus, _attempt: int) -> None:
         click.echo(f"{node_id} {status.value}")
 
-    stored_state = store.get_run_state(resolved_id)
+    try:
+        store.require_unowned(resolved_id)
+        stored_state = store.get_run_state(resolved_id)
+    except StoreError as exc:
+        raise click.ClickException(str(exc)) from exc
     if stored_state is None:
         click.echo(f"error: run {resolved_id!r} not found", err=True)
         sys.exit(1)
@@ -628,6 +634,84 @@ def resume_cmd(
     if final_state.status == RunStatus.CANCELED:
         sys.exit(130)
     sys.exit(1)
+
+
+@main.command("reset")
+@click.argument("run_id")
+@click.argument("nodes", nargs=-1, required=True)
+@click.option("--preview", is_flag=True, help="Show the plan without applying it.")
+@click.option("--plan-id", help="Use the identifier from an earlier preview.")
+@click.option("--yes", is_flag=True, help="Confirm the reset without prompting.")
+@click.option(
+    "--acknowledge-writes", is_flag=True, help="Confirm that rerunning can repeat external writes."
+)
+@click.option("--json", "as_json", is_flag=True, help="Print the plan or receipt as JSON.")
+def reset_cmd(
+    run_id: str,
+    nodes: tuple[str, ...],
+    preview: bool,
+    plan_id: str | None,
+    yes: bool,
+    acknowledge_writes: bool,
+    as_json: bool,
+) -> None:
+    """Reset selected nodes and their consumers in an idle run."""
+    workspace_root = find_workspace_root()
+    store = RunStore(workspace_root)
+    resolved_id = _resolve_run_id_or_exit(store, run_id)
+    registry = PackRegistry(workspace_root)
+    try:
+        if preview or plan_id is None or not yes:
+            plan = preview_reset(store, registry, resolved_id, nodes)
+            if not as_json or not preview:
+                click.echo(f"Reset roots: {', '.join(plan.roots)}", err=as_json)
+                for label, ids in (
+                    ("Downstream", plan.downstream),
+                    ("Validators", plan.validators),
+                    ("Approvals", plan.approvals),
+                ):
+                    if ids:
+                        click.echo(f"{label}: {', '.join(ids)}", err=as_json)
+                fields = [
+                    field.ref
+                    for stage_fields in plan.stage_inputs.values()
+                    for field in stage_fields
+                ]
+                if fields:
+                    click.echo(f"Stage inputs: {', '.join(fields)}", err=as_json)
+                if plan.writes:
+                    click.echo("Rerunning can repeat external writes:", err=as_json)
+                    for write in plan.writes:
+                        click.echo(f"  {write.node_id} ({write.op})", err=as_json)
+                click.echo(f"Plan: {plan.plan_id}", err=as_json)
+            if preview:
+                if as_json:
+                    click.echo(plan.model_dump_json())
+                return
+            if plan_id is not None and plan_id != plan.plan_id:
+                raise click.ClickException("Reset preview is stale. Preview again.")
+            plan_id = plan.plan_id
+            if not yes and not click.confirm(f"Reset nodes in run {resolved_id}?"):
+                return
+            if plan.writes and not acknowledge_writes and not yes:
+                acknowledge_writes = click.confirm("Acknowledge the external writes and reset?")
+                if not acknowledge_writes:
+                    return
+        assert plan_id is not None
+        receipt = reset_run(
+            store,
+            registry,
+            resolved_id,
+            ResetRequest(nodes=list(nodes), plan_id=plan_id, acknowledge_writes=acknowledge_writes),
+            source="cli",
+        )
+    except StoreError as exc:
+        raise click.ClickException(str(exc)) from exc
+    if as_json:
+        click.echo(receipt.model_dump_json())
+    else:
+        click.echo(f"{receipt.run_id} {receipt.status.value} · reset {receipt.reset_id}")
+        click.echo(f"Resume with plynx resume {receipt.run_id}")
 
 
 @main.command("run-node")

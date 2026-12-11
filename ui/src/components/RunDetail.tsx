@@ -29,7 +29,6 @@ import {
 
 export type { RunViewMode };
 
-const TERMINAL_RUN_STATUSES = new Set(["SUCCESS", "FAILED", "CANCELED"]);
 
 function readSavedViewMode(runId: string): RunViewMode {
   try {
@@ -91,9 +90,12 @@ export function RunDetail({ runId }: { runId: string }) {
     let unsubscribe: (() => void) | undefined;
     let snapshot: RunState;
     const triggerResync = snapshotRefresh(() => fetchRunState(runId), (latest) => {
+      if (latest.decisions?.some(d => d.kind === "node_reset" &&
+        !snapshot.decisions?.some(previous => previous.sequence === d.sequence))) {
+        setPreviewTarget(null);
+      }
       snapshot = latest;
       setRunState(latest);
-      if (TERMINAL_RUN_STATUSES.has(latest.status)) unsubscribe?.();
     }, () => active);
     setLoading(true);
     setError(null);
@@ -123,7 +125,7 @@ export function RunDetail({ runId }: { runId: string }) {
             .catch(() => {});
         }
 
-        if (!TERMINAL_RUN_STATUSES.has(initial.status)) {
+        if (typeof subscribeRunEvents === "function") {
           unsubscribe = subscribeRunEvents(
             runId,
             (event) => {
@@ -132,6 +134,7 @@ export function RunDetail({ runId }: { runId: string }) {
               if (needsRunSnapshot(event, snapshot)) void triggerResync();
             },
             triggerResync,
+            { watch: true, after: initial.event_seq },
           );
         }
       })
@@ -179,14 +182,12 @@ export function RunDetail({ runId }: { runId: string }) {
     }
   };
 
-  const isTerminal =
-    runState?.status === "SUCCESS" ||
-    runState?.status === "FAILED" ||
-    runState?.status === "CANCELED";
-  const canCancel = runState && !isTerminal && !runState.cancel_requested;
+  const canCancel = runState && ["RUNNING", "WAITING_FOR_USER"].includes(runState.status)
+    && !runState.cancel_requested;
   const canResume =
     runState &&
-    (runState.status === "FAILED" ||
+    ((runState.status === "PENDING" && !runState.owner_pid) ||
+      runState.status === "FAILED" ||
       runState.status === "CANCELED" ||
       (runState.status === "WAITING_FOR_USER" && !runState.owner_pid));
 
@@ -366,6 +367,10 @@ export function RunDetail({ runId }: { runId: string }) {
           onPreviewArtifact={setPreviewTarget}
           onApproved={() => setReloadSeq((s) => s + 1)}
           onCheckpointAnswered={() => setReloadSeq((s) => s + 1)}
+          onReset={() => {
+            setPreviewTarget(null);
+            setReloadSeq((s) => s + 1);
+          }}
           showLogsHeader={true}
         />
       ) : null}

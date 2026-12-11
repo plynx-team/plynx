@@ -8,6 +8,7 @@ import graphlib
 import hashlib
 import json
 import os
+import secrets
 import sqlite3
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
@@ -84,6 +85,7 @@ from plynx.store.event_log import EventLog
 from plynx.store.run_store import (
     PATCH_APPROVAL_OPTIONS,
     PatchApplication,
+    ResetCacheMode,
     RunNotFoundError,
     RunStore,
     StoreError,
@@ -295,8 +297,11 @@ class _RunExecution:
         self.approved_input_gates: set[str] = set()
         self.opened_approval_gates: set[str] = set()
         self.approved_approval_gates: set[str] = set()
-        self.emitted_cp_resolutions: set[tuple[str, str]] = set()
-        self.emitted_gate_resolutions: set[tuple[str, StageGateKind]] = set()
+        self.emitted_cp_resolutions: set[str | None] = set()
+        self.emitted_gate_resolutions: set[str] = set()
+        self.reset_cache_modes: dict[str, ResetCacheMode] = {}
+        self.pause_requested = asyncio.Event()
+        self.stop_waiting = asyncio.Event()
 
         self.cancel_event = opts.cancel_event if opts.cancel_event is not None else asyncio.Event()
         self.poll_sleep = max(opts.poll_interval, 0.005)
@@ -405,14 +410,25 @@ class _RunExecution:
         if existing_state is not None:
             await self._restore_stage_gates()
 
-        cancel_poller_task: asyncio.Task[None] = asyncio.create_task(self._poll_cancel_requested())
+        cancel_poller_task: asyncio.Task[None] = asyncio.create_task(self._poll_run_control())
         try:
             await self._run_main_loop()
+        except BaseException:
+            self.cancel_event.set()
+            self.stop_waiting.set()
+            await asyncio.gather(*self.running_tasks, *self.gate_tasks, return_exceptions=True)
+            raise
         finally:
             if not cancel_poller_task.done():
                 cancel_poller_task.cancel()
                 with contextlib.suppress(asyncio.CancelledError):
                     await cancel_poller_task
+
+        if self.pause_requested.is_set() and not self.cancel_event.is_set():
+            await asyncio.gather(*self.running_tasks, *self.gate_tasks)
+            state = await asyncio.to_thread(self.store.get_run_state, self.active_run_id)
+            assert state is not None
+            return state
 
         for done_nid in self.pending_discard:
             self.runnable_nodes.discard(done_nid)
@@ -444,6 +460,9 @@ class _RunExecution:
                     self.opts.on_node_status(nid, NodeStatus.PENDING, 0)
             return
 
+        self.reset_cache_modes = await asyncio.to_thread(
+            self.store.reset_cache_modes, self.active_run_id
+        )
         for val_id, sid in self.validator_stage_by_nid.items():
             cursor = self.store.node_dir(self.active_run_id, val_id) / "repair_replay.json"
             if cursor.is_file():
@@ -452,9 +471,13 @@ class _RunExecution:
         prior_events = await asyncio.to_thread(self.event_log.read_after, 0)
         for ev in prior_events:
             if isinstance(ev, CheckpointResolvedEvent):
-                self.emitted_cp_resolutions.add((ev.data.node_id, ev.data.checkpoint_id))
+                self.emitted_cp_resolutions.add(
+                    ev.data.occurrence_id or f"{ev.data.node_id}.{ev.data.checkpoint_id}"
+                )
             elif isinstance(ev, StageResolvedEvent):
-                self.emitted_gate_resolutions.add((ev.data.stage_id, ev.data.kind))
+                self.emitted_gate_resolutions.add(
+                    ev.data.occurrence_id or f"{ev.data.stage_id}.{ev.data.kind}"
+                )
 
         cps_by_node: dict[str, list[CheckpointState]] = {}
         for cp_state in existing_state.checkpoints:
@@ -577,8 +600,8 @@ class _RunExecution:
                 else:
                     self.opened_approval_gates.add(sid)
                     self.approved_approval_gates.add(sid)
-                if gate_key not in self.emitted_gate_resolutions:
-                    self.emitted_gate_resolutions.add(gate_key)
+                if gate.occurrence_id not in self.emitted_gate_resolutions:
+                    self.emitted_gate_resolutions.add(gate.occurrence_id)
                     await asyncio.to_thread(
                         self.event_log.append,
                         "stage_resolved",
@@ -666,15 +689,24 @@ class _RunExecution:
             self._stage_review_fields(node_stage) and node_stage not in self.approved_input_gates
         )
 
-    async def _poll_cancel_requested(self) -> None:
+    async def _poll_run_control(self) -> None:
         while not self.cancel_event.is_set():
             if await asyncio.to_thread(self.store.is_cancel_requested, self.active_run_id):
                 self.cancel_event.set()
-                return
-            await asyncio.sleep(self.poll_sleep)
+                break
+            if self.current_run_status == RunStatus.WAITING_FOR_USER and not self.runnable_nodes:
+                handoff = await asyncio.to_thread(
+                    self.store.reset_handoff_requested, self.active_run_id
+                )
+                if handoff and not self.runnable_nodes:
+                    self.pause_requested.set()
+                    break
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(self.cancel_event.wait(), timeout=self.poll_sleep)
+        self.stop_waiting.set()
 
     async def _sync_run_status(self) -> None:
-        if self.opts.non_interactive or self.cancel_event.is_set():
+        if self.opts.non_interactive or self.cancel_event.is_set() or self.pause_requested.is_set():
             return
         async with self.run_status_lock:
             desired: RunStatus | None = None
@@ -771,9 +803,9 @@ class _RunExecution:
             self.resolved_answers,
             already_passed=already_passed,
             occurrence_id=occurrence_id,
-            cancel_event=self.cancel_event,
+            cancel_event=self.stop_waiting,
         )
-        if answer is None:
+        if answer is None or self.pause_requested.is_set():
             if self.cancel_event.is_set():
                 self.waiting_nodes.discard(nid)
                 await self._emit_node_status(
@@ -786,7 +818,7 @@ class _RunExecution:
                 return False, True
             return False, False
 
-        cp_key = (nid, cp.checkpoint_id)
+        cp_key = occurrence_id or f"{nid}.{cp.checkpoint_id}"
         if cp_key not in self.emitted_cp_resolutions:
             self.emitted_cp_resolutions.add(cp_key)
             await asyncio.to_thread(
@@ -846,7 +878,8 @@ class _RunExecution:
 
         # Rule 1: 100% CAS cache hit across all stage nodes with zero warnings -> skip as cache hit
         if (
-            active_regular
+            self.reset_cache_modes.get(val_nid) != ResetCacheMode.BYPASS
+            and active_regular
             and all(self.node_statuses.get(n) == NodeStatus.SUCCESS for n in active_regular)
             and all(self.node_cache_hits.get(n, False) for n in active_regular)
             and all(not self.node_warnings.get(n) for n in active_regular)
@@ -1068,7 +1101,11 @@ class _RunExecution:
             cache_key = self.scheduler._compute_node_cache_key(nid, spec, inputs_manifest)
 
             if (
-                not self.opts.no_cache
+                self.reset_cache_modes.get(nid) != ResetCacheMode.BYPASS
+                and (
+                    not self.opts.no_cache
+                    or self.reset_cache_modes.get(nid) == ResetCacheMode.LOOKUP
+                )
                 and is_cacheable
                 and await self._try_cache_hit(nid, node_dir, cache_key)
             ):
@@ -1711,7 +1748,7 @@ class _RunExecution:
                 gate.occurrence_id,
                 gate.fields or self._stage_review_fields(stage_id),
                 self.opts,
-                cancel_event=self.cancel_event,
+                cancel_event=self.stop_waiting,
             )
         else:
             approved = await self.scheduler._resolve_stage_approval(
@@ -1720,18 +1757,27 @@ class _RunExecution:
                 title,
                 gate.occurrence_id,
                 self.opts,
-                cancel_event=self.cancel_event,
+                cancel_event=self.stop_waiting,
             )
-        if not approved:
+        if self.pause_requested.is_set() or self.cancel_event.is_set():
+            return stage_id, kind, False
+        current_gate = await asyncio.to_thread(
+            self.store.get_stage_gate, self.active_run_id, stage_id, kind=kind
+        )
+        replacement = (
+            current_gate
+            if current_gate and current_gate.occurrence_id != gate.occurrence_id
+            else None
+        )
+        if not approved and replacement is None:
             return stage_id, kind, False
 
         latest_state = await asyncio.to_thread(self.store.get_run_state, self.active_run_id)
         if latest_state is not None:
             self.opts.run_inputs.update(latest_state.run_inputs)
 
-        gate_key = (stage_id, kind)
-        if gate_key not in self.emitted_gate_resolutions:
-            self.emitted_gate_resolutions.add(gate_key)
+        if gate.occurrence_id not in self.emitted_gate_resolutions:
+            self.emitted_gate_resolutions.add(gate.occurrence_id)
             await asyncio.to_thread(
                 self.event_log.append,
                 "stage_resolved",
@@ -1742,6 +1788,9 @@ class _RunExecution:
                     occurrence_id=gate.occurrence_id,
                 ),
             )
+        if replacement is not None:
+            await self._open_stage_gate(stage_id, kind, title)
+            return stage_id, kind, False
         return stage_id, kind, True
 
     async def _open_stage_gate(self, sid: str, kind: StageGateKind, title: str) -> None:
@@ -1893,7 +1942,7 @@ class _RunExecution:
             self.runnable_nodes.discard(done_nid)
         self.pending_discard.clear()
 
-        if to_launch and not self.cancel_event.is_set():
+        if to_launch and not self.cancel_event.is_set() and not self.pause_requested.is_set():
             await self._sync_run_status()
             for nid in to_launch:
                 task = asyncio.create_task(self._execute_node(nid))
@@ -1902,7 +1951,7 @@ class _RunExecution:
         return progressed_immediately
 
     async def _run_main_loop(self) -> None:
-        while not self.patch_application_failed:
+        while not self.patch_application_failed and not self.pause_requested.is_set():
             if self.cancel_event.is_set():
                 if await self._drain_on_cancel():
                     break
@@ -2011,12 +2060,6 @@ class _RunExecution:
             finished_at=finished_ts,
             error=run_error,
         )
-        if final_status == RunStatus.WAITING_FOR_USER:
-            await asyncio.to_thread(
-                self.store.release_ownership,
-                self.active_run_id,
-                expected_pid=os.getpid(),
-            )
         if final_status != self.current_run_status or final_status in (
             RunStatus.SUCCESS,
             RunStatus.FAILED,
@@ -2267,6 +2310,36 @@ class Scheduler:
                 )
         return remaining
 
+    async def prepare_resume(
+        self, run_id: str, *, max_injected_nodes: int | None = None, waiting_only: bool = False
+    ) -> tuple[str, Workflow, bytes]:
+        """Claim a run and validate its snapshot before handing it to a scheduler."""
+        await asyncio.to_thread(self.store.reconcile_dead_owners)
+        claim = f"resume:{secrets.token_hex(16)}"
+        acquiring = asyncio.create_task(
+            asyncio.to_thread(self.store.acquire_resume, run_id, claim, waiting_only=waiting_only)
+        )
+        try:
+            await asyncio.shield(acquiring)
+        except asyncio.CancelledError:
+            result = await asyncio.gather(acquiring, return_exceptions=True)
+            if result[0] is None:
+                await asyncio.to_thread(self.store.release_claim, run_id, claim)
+            raise
+        try:
+            existing_state = await asyncio.to_thread(self.store.get_run_state, run_id)
+            assert existing_state is not None
+            refresh_fn = getattr(self.registry, "refresh", None)
+            if callable(refresh_fn):
+                await asyncio.to_thread(refresh_fn)
+            workflow, raw = await self.validate_and_prepare_resume_snapshot(
+                run_id, existing_state, max_injected_nodes=max_injected_nodes
+            )
+        except BaseException:
+            await asyncio.to_thread(self.store.release_claim, run_id, claim)
+            raise
+        return claim, workflow, raw
+
     async def resume(
         self,
         run_id: str,
@@ -2274,87 +2347,92 @@ class Scheduler:
         options: SchedulerOptions | None = None,
         gates: Sequence[StageGateState] = (),
         patch_answers: Sequence[tuple[CheckpointState, str]] = (),
+        prepared: tuple[str, Workflow, bytes] | None = None,
     ) -> RunState:
         """Resume an existing failed, canceled, or waiting run, taking ownership."""
-        await asyncio.to_thread(self.store.reconcile_dead_owners)
         resolved_id = await asyncio.to_thread(self.store.resolve_run_id, run_id)
-        pre_claim = await asyncio.to_thread(self.store.get_run_state, resolved_id)
-        prev_status = pre_claim.status if pre_claim is not None else RunStatus.WAITING_FOR_USER
-        existing_state = await asyncio.to_thread(self.store.claim_run_for_resume, resolved_id)
-
-        refresh_fn = getattr(self.registry, "refresh", None)
-        if callable(refresh_fn):
-            await asyncio.to_thread(refresh_fn)
-
         base_opts = options or SchedulerOptions()
-        try:
-            workflow, wf_bytes = await self.validate_and_prepare_resume_snapshot(
-                resolved_id,
-                existing_state,
-                max_injected_nodes=base_opts.max_injected_nodes,
+        if prepared is None:
+            claim, workflow, wf_bytes = await self.prepare_resume(
+                resolved_id, max_injected_nodes=base_opts.max_injected_nodes
             )
+        else:
+            claim, workflow, wf_bytes = prepared
+        try:
+            previous = await asyncio.to_thread(self.store.get_run_state, resolved_id)
+            assert previous is not None
+            existing_state = await asyncio.to_thread(self.store.activate_resume, resolved_id, claim)
             if gates or patch_answers:
-                remaining = await asyncio.to_thread(
-                    self._resolve_resume_decisions,
-                    workflow,
-                    existing_state,
-                    base_opts.run_inputs,
-                    gates,
-                    patch_answers,
-                )
+                try:
+                    remaining = await asyncio.to_thread(
+                        self._resolve_resume_decisions,
+                        workflow,
+                        existing_state,
+                        base_opts.run_inputs,
+                        gates,
+                        patch_answers,
+                    )
+                except (StoreError, StageInputError):
+                    await asyncio.to_thread(
+                        self.store.update_run_status,
+                        resolved_id,
+                        previous.status,
+                        finished_at=previous.finished_at,
+                        error=previous.error,
+                    )
+                    raise
                 base_opts = replace(base_opts, run_inputs=remaining)
                 refreshed = await asyncio.to_thread(self.store.get_run_state, resolved_id)
                 assert refreshed is not None
                 existing_state = refreshed
-        except (StoreError, StageInputError):
-            await asyncio.to_thread(
-                self.store.update_run_status,
-                resolved_id,
-                prev_status,
-                finished_at=pre_claim.finished_at if pre_claim else None,
-                error=pre_claim.error if pre_claim else None,
-            )
-            await asyncio.to_thread(
-                self.store.release_ownership, resolved_id, expected_pid=os.getpid()
-            )
-            raise
 
-        merged_inputs = dict(existing_state.run_inputs)
-        merged_inputs.update(base_opts.run_inputs)
-        if base_opts.agent_provider is not None:
-            prov_str = (
-                base_opts.agent_provider.value
-                if isinstance(base_opts.agent_provider, AgentProvider)
-                else str(base_opts.agent_provider)
+            merged_inputs = dict(existing_state.run_inputs)
+            merged_inputs.update(base_opts.run_inputs)
+            if base_opts.agent_provider is not None:
+                prov_str = (
+                    base_opts.agent_provider.value
+                    if isinstance(base_opts.agent_provider, AgentProvider)
+                    else str(base_opts.agent_provider)
+                )
+                merged_inputs["__agent_provider__"] = prov_str
+            if base_opts.agent_model is not None:
+                merged_inputs["__agent_model__"] = base_opts.agent_model
+            if base_opts.max_injected_nodes is not None:
+                merged_inputs["__max_injected_nodes__"] = base_opts.max_injected_nodes
+            origins: dict[str, InputSource] = {
+                key: "cli" for key in base_opts.run_inputs if "." in key
+            }
+            changed_inputs = {
+                key: value
+                for key, value in merged_inputs.items()
+                if key in base_opts.run_inputs
+                or key not in existing_state.run_inputs
+                or value != existing_state.run_inputs[key]
+            }
+            if changed_inputs:
+                merged_inputs = await asyncio.to_thread(
+                    self.store.update_run_inputs, resolved_id, changed_inputs, sources=origins
+                )
+            merged_opts = replace(
+                base_opts,
+                input_review_mode=existing_state.input_review_mode,
+                run_inputs=merged_inputs,
             )
-            merged_inputs["__agent_provider__"] = prov_str
-        if base_opts.agent_model is not None:
-            merged_inputs["__agent_model__"] = base_opts.agent_model
-        if base_opts.max_injected_nodes is not None:
-            merged_inputs["__max_injected_nodes__"] = base_opts.max_injected_nodes
-        origins: dict[str, InputSource] = {key: "cli" for key in base_opts.run_inputs if "." in key}
-        changed_inputs = {
-            key: value
-            for key, value in merged_inputs.items()
-            if key in base_opts.run_inputs
-            or key not in existing_state.run_inputs
-            or value != existing_state.run_inputs[key]
-        }
-        if changed_inputs:
-            merged_inputs = await asyncio.to_thread(
-                self.store.update_run_inputs, resolved_id, changed_inputs, sources=origins
+            await self.run(
+                workflow,
+                workflow_path=existing_state.workflow_path,
+                workflow_bytes=wf_bytes,
+                run_id=resolved_id,
+                resume=True,
+                options=merged_opts,
+                claim=claim,
             )
-        merged_opts = replace(
-            base_opts, input_review_mode=existing_state.input_review_mode, run_inputs=merged_inputs
-        )
-        return await self.run(
-            workflow,
-            workflow_path=existing_state.workflow_path,
-            workflow_bytes=wf_bytes,
-            run_id=resolved_id,
-            resume=True,
-            options=merged_opts,
-        )
+
+        finally:
+            await asyncio.to_thread(self.store.release_claim, resolved_id, claim)
+        final_state = await asyncio.to_thread(self.store.get_run_state, resolved_id)
+        assert final_state is not None
+        return final_state
 
     async def run(
         self,
@@ -2366,6 +2444,7 @@ class Scheduler:
         run_id: str | None = None,
         resume: bool = False,
         options: SchedulerOptions | None = None,
+        claim: str | None = None,
     ) -> RunState:
         """Schedule and run ``workflow``, writing statuses and events to ``self.store``."""
         opts = options or SchedulerOptions()
@@ -2401,16 +2480,11 @@ class Scheduler:
         existing_state: RunState | None = None
 
         if resume:
-            if run_id is None:
-                raise ValueError("run_id is required when resume=True")
+            if run_id is None or claim is None:
+                raise ValueError("run_id and claim are required when resume=True")
             existing_state = await asyncio.to_thread(self.store.get_run_state, run_id)
             if existing_state is None:
                 raise RunNotFoundError(f"No run matching {run_id!r}")
-            if (
-                existing_state.status != RunStatus.RUNNING
-                or existing_state.owner_pid != os.getpid()
-            ):
-                existing_state = await asyncio.to_thread(self.store.claim_run_for_resume, run_id)
             active_run_id = run_id
         else:
             existing_state = (
@@ -2419,6 +2493,8 @@ class Scheduler:
                 else None
             )
             if existing_state is not None and run_id is not None:
+                if claim is None:
+                    raise ValueError("claim is required for a pre-created run")
                 active_run_id = run_id
                 await asyncio.to_thread(self.store.add_node_runs, active_run_id, node_ids)
             else:
@@ -2431,6 +2507,7 @@ class Scheduler:
                     opts.input_review_mode,
                 )
                 opts = replace(opts, run_inputs=values)
+                claim = f"launch:{secrets.token_hex(16)}"
                 active_run_id = await asyncio.to_thread(
                     self.store.create_run,
                     input_review_mode=opts.input_review_mode,
@@ -2443,15 +2520,22 @@ class Scheduler:
                     node_ids=node_ids,
                     run_inputs=opts.run_inputs,
                     run_id=run_id,
+                    owner_token=claim,
                 )
-        execution = _RunExecution(
-            self,
-            workflow,
-            active_run_id,
-            concurrency,
-            opts,
-        )
-        return await execution.execute(resume=resume, existing_state=existing_state)
+        assert claim is not None
+        try:
+            execution = _RunExecution(self, workflow, active_run_id, concurrency, opts)
+            await execution.execute(resume=resume, existing_state=existing_state)
+        except Exception as exc:
+            error = f"Unexpected engine error: {type(exc).__name__}: {exc}"
+            await asyncio.to_thread(self.store.fail_claimed_run, active_run_id, claim, error)
+            raise
+        finally:
+            if not resume:
+                await asyncio.to_thread(self.store.release_claim, active_run_id, claim)
+        final_state = await asyncio.to_thread(self.store.get_run_state, active_run_id)
+        assert final_state is not None
+        return final_state
 
     def _build_inputs_manifest(
         self,

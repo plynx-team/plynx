@@ -10,6 +10,7 @@
 - **Stage inputs**: The browser and interactive CLI review editable inputs before each stage. Unattended runs use the supplied value, then the authored preset, then the Python default. [Stage declarations and input review](docs/guides/create_workflow.md)
 - **Human-in-the-Loop**: `checkpoint()` prompts and stage approval gates (`require_approval: true`) pause runs for terminal or web UI input. Each run retains its questions, answers and stage decisions in arrival order. Retrying the same submission returns its recorded result. [Decision history](docs/PROTOCOL.md#7-sqlite-plynxplynxdb)
 - **Web UI**: Answer requests and review stage results in Stepper cards or the Graph properties bar. Both views retain drafts while you inspect the run. Graph also provides an editable React Flow canvas for authoring workflows.
+- **In-place Run Reset**: Preview a node reset in the run inspector or with `plynx reset <run_id> <node>... --preview`. Confirm to archive affected attempts, then resume the same run. The preview lists any external writes that rerunning can repeat. [Reset protocol](docs/PROTOCOL.md#10-rest-api)
 - **Scratch Debugging**: Reproduce and fix any failed node in an isolated scratch copy with `plynx run-node <node_dir>`, then resume with `plynx resume <run_id>`.
 
 ## Installation

@@ -44,7 +44,7 @@ def recorded_ports(run: RunState, run_dir: Path, blobs: BlobStore) -> list[Recor
                 entry = RecordedPort(
                     node_id=nid, port=port, direction="input", status="submitted", value=value
                 )
-                if node.attempt or node.cache_hit:
+                if node.status != NodeStatus.PENDING and (node.attempt or node.cache_hit):
                     if inputs_known and value is None and run.input_sources.get(key) == "default":
                         entry.status = "consumed"
                         entry.value = {"kind": "scalar", "value": None}

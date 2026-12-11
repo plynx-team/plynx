@@ -23,6 +23,7 @@ import { getRunStages, stageOfNode } from "./runStages";
 import { StageActivity } from "./StageActivity";
 import { StageRunContent } from "./StageRunContent";
 import { LogsPanel } from "./LogsPanel";
+import { ResetNodes } from "./ResetNodes";
 
 export type RunViewMode = "stepper" | "graph";
 
@@ -43,6 +44,7 @@ export interface RunInspectorProps {
   onPreviewArtifact: (target: ArtifactPreviewTarget) => void;
   onApproved?: (stageId: string) => void;
   onCheckpointAnswered?: () => void;
+  onReset?: () => void;
   /** Optional header strip above LogsPanel showing selected node id + status. */
   showLogsHeader?: boolean;
   /** Optional controlled run DAG layout mode (when hosted in an external toolbar). */
@@ -82,6 +84,7 @@ function RunInspection({
   onPreviewArtifact,
   onApproved,
   onCheckpointAnswered,
+  onReset,
   showLogsHeader = false,
   runLayoutMode: controlledLayoutMode,
   onChangeRunLayoutMode,
@@ -105,6 +108,8 @@ function RunInspection({
   const logsNodeId = logsRevision ? selectedNodeId : undefined;
   const snapshotWorkflow = runState.workflow_snapshot ?? editorWorkflow ?? { version: 1 };
   const snapshotLayout = runState.layout_snapshot ?? fallbackLayout ?? null;
+  const latestLogReset = runState.decisions?.filter(({ reset }) => reset && logsNodeId &&
+    [...reset.roots, ...reset.downstream, ...reset.validators].includes(logsNodeId)).at(-1);
 
   const computedDiff = useMemo(
     () =>
@@ -194,6 +199,10 @@ function RunInspection({
         style={{ backgroundColor: "var(--bg-canvas)" }}
       >
         {header}
+        {onReset && (
+          <ResetNodes run={runState} selectedNodeId={selectedNodeId} onRefresh={onReset}
+            nodeIds={Object.keys(runState.nodes).filter(id => !snapshotWorkflow.nodes?.[id]?.meta?.superseded_by)} />
+        )}
         {/* Visually present view mode title for accessibility and tests */}
         <h2 className="sr-only">
           {viewMode === "stepper"
@@ -299,7 +308,7 @@ function RunInspection({
                 </span>
               </div>
             )}
-            <LogsPanel key={`${logsNodeId}-${logsRevision}`}
+            <LogsPanel key={`${logsNodeId}-${logsRevision}-${latestLogReset?.occurrence_id ?? ""}`}
               initialTab={runState.nodes[logsNodeId]?.status === "FAILED" ? "stderr" : "stdout"}
               runId={runState.id}
               nodeId={logsNodeId}

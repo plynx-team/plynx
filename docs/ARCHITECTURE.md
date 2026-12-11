@@ -34,7 +34,7 @@ packages/
   plynx/                  engine, CLI, server
     pyproject.toml
     src/plynx/
-      cli/                click commands: run, validate, resume, run-node, runs, ops, clean, ui, init, agent-guide; update_check.py
+      cli/                click commands: run, validate, resume, reset, run-node, runs, ops, clean, ui, init, agent-guide; update_check.py
       skills/             bundled thin agent shims (plynx-create-workflow, plynx-run-workflow)
       workflow/           workflow.yaml models (pydantic), loader, writer, validator, snapshot mutation guardrails (mutation.py)
       registry/           static AST extraction, registry cache, workspace discovery
@@ -104,8 +104,8 @@ custom_packs/                   user packs (searched after the packs shipped ins
 2. `workflow.yaml` holds logic only. No coordinates, no sizes. Layout lives in the sidecar.
 3. Every node runs in its own process. Only files and JSON cross a process boundary. No in-memory objects.
 4. SQLite and files on disk are the ground truth. SSE events are push notifications that can be lost.
-5. Within one run, a node's completed outputs never change, even when `CACHEABLE = False`.
-6. A fresh run starts with empty node directories. Cache lookup applies only to fresh runs. `plynx resume` reuses the run's own outputs.
+5. Within one run, completed outputs are immutable until an explicit node reset. Reset archives those outputs before replacing the active attempt.
+6. A fresh run starts with empty node directories. Resume reuses completed outputs. After reset, the selected roots bypass cache lookup and downstream nodes can hit the cache.
 7. Paths in node manifests are relative to the node directory, use `/`, and never contain `..`.
 8. Times are UTC float seconds (`time.time()`).
 9. Files shared between processes are written atomically (write temp, then `os.replace`).
@@ -129,20 +129,21 @@ The engine talks to a node through the `Executor` protocol in `plynx/engine/exec
 
 ## Who owns a run
 
-One process owns a run at a time (`RUNS.owner_pid`). Other processes (browser, second CLI) interact only through SQLite and the run directory:
+SQLite grants one claim per run. Each launch, resume, or reset has a unique token even when two tasks share a PID. The PID supports dead-owner recovery. Other clients interact through SQLite and the run directory.
 
 - **Watching:** the server tails `.plynx/runs/<run_id>/events.jsonl` and the log files and emits SSE. A run started from the CLI is visible in the UI.
 - **Answering and cancelling:** a client writes the answer or `cancel_requested` row. The owner polls SQLite every 200 ms. First answer wins (`UPDATE ... WHERE answer IS NULL`).
-- **Dead owner:** a run whose `owner_pid` is gone is marked `FAILED` (`engine_died`) on server start or `plynx runs`. `plynx resume` takes ownership.
+- **Dead owner:** a run whose execution owner is gone is marked `FAILED` (`engine_died`) on server start or `plynx runs`. A reset journal is recovered under a new claim before the run's active attempts are read or resumed.
+- **Reset handoff:** a waiting scheduler releases its claim at an idle point and leaves outstanding forms in SQLite. Reset acquires the run, checks the confirmed plan, archives affected attempts, and commits the new active state. Run manifest reads and CAS sweeps are serialized with the moves.
 
 ## Statuses (single source)
 
 | Entity | Values |
 |---|---|
 | Node | `PENDING`, `BUILDING_ENVIRONMENT`, `RUNNING`, `WAITING_FOR_USER`, `SUCCESS`, `FAILED`, `CANCELED`, `BLOCKED` |
-| Run | `RUNNING`, `WAITING_FOR_USER`, `SUCCESS`, `FAILED`, `CANCELED` |
+| Run | `PENDING`, `RUNNING`, `WAITING_FOR_USER`, `SUCCESS`, `FAILED`, `CANCELED` |
 
-`BLOCKED` means a dependency is `FAILED` or `CANCELED`. A run is `WAITING_FOR_USER` when nothing is running and at least one checkpoint or stage approval is open. A cache hit is `SUCCESS` with `cache_hit = true`.
+`BLOCKED` means a dependency is `FAILED` or `CANCELED`. A run is `WAITING_FOR_USER` when nothing is running and at least one checkpoint or stage approval is open. Reset leaves the run `PENDING` until an explicit resume. A cache hit is `SUCCESS` with `cache_hit = true`.
 
 ## Non-goals (do not build)
 

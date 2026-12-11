@@ -21,6 +21,7 @@ plynx run --non-interactive workflows/my_flow.yaml
 | `run <workflow>` | Start a new run. Use `--set node.port=value` for scalars and `--input node.port=path` for files or directories. |
 | `runs <id> --json` | Inspect the snapshot, decisions and recorded ports. |
 | `resume <id>` | Continue with completed outputs. See `plynx agent-guide --section run` for gate decisions. |
+| `reset <id> <node>... --preview` | Inspect which nodes and forms an in-place reset will reopen. |
 | `run-node <node_dir>` | Replay a node in a scratch directory. |
 | `runs --stats` | Inspect cache hits, durations and recurring repairs. |
 | `ui` / `clean --dry-run` | Open the inspector / preview garbage collection. |
@@ -159,3 +160,11 @@ def count_files(folder: Directory) -> int:
 | Validator patch | Show the `graph_patch` reason, nodes and wiring. Obtain explicit user confirmation before `--approve-patch <stage_id>`. Use `--reject-patch <stage_id>` to decline it. |
 
 Repeat inspection on each pause. Obtain explicit confirmation before replaying external writes with `run-node --allow-side-effects`. Report `[DRIFT]` alerts from `plynx runs` or `plynx runs --stats` and ask whether to promote the repair before editing the baseline YAML.
+
+### Revisit a completed or waiting attempt
+
+Run `plynx reset <run_id> <node>... --preview --json`. Show the affected operations and reopened forms before applying the plan. If the preview lists external writes, obtain a separate acknowledgement that rerunning can repeat them.
+
+Apply with `plynx reset <run_id> <node>... --plan-id <plan_id> --yes`. Include `--acknowledge-writes` when the user has acknowledged the listed writes. The reset receipt keeps the original run ID. Use `plynx resume <run_id>` to execute and answer the new checkpoint or stage occurrences. The run inspector offers the same preview, confirmation, and resume actions.
+
+Use `plynx runs <run_id> --json` to inspect the `node_reset` decision and earlier answers. Prior attempts are under `.plynx/runs/<run_id>/nodes/<node_id>/.attempts/<reset_id>/`. Their input and result manifests reference retained blobs by hash.

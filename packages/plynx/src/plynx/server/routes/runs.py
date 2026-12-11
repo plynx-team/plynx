@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import secrets
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -32,6 +33,10 @@ from plynx.api_models import (
     InputSource,
     NodeLogData,
     NodeLogEvent,
+    ResetPlan,
+    ResetReceipt,
+    ResetRequest,
+    ResetSelection,
     RunListResponse,
     RunState,
     RunStatsResponse,
@@ -45,6 +50,7 @@ from plynx.api_models import (
 )
 from plynx.cas import BlobStore
 from plynx.engine import Scheduler, SchedulerOptions
+from plynx.engine.reset import ResetSelectionError, preview_reset, reset_run
 from plynx.server.routes.workflows import dump_workflow_yaml
 from plynx.server.state import (
     TERMINAL_RUN_STATUSES,
@@ -55,7 +61,7 @@ from plynx.server.state import (
 from plynx.store import StoreError
 from plynx.store.decisions import fingerprint
 from plynx.store.recorded_ports import recorded_ports
-from plynx.store.run_store import StageOccurrenceConflict
+from plynx.store.run_store import RunOwnershipError, StageOccurrenceConflict
 from plynx.store.telemetry import compute_run_stats, detect_baseline_drift
 from plynx.workflow.models import (
     RUNTIME_NODE_ID_PATTERN,
@@ -203,6 +209,7 @@ async def _stream_run_events_generator(
     *,
     after_seq: int,
     tailer: _LogTailer,
+    watch: bool = False,
 ) -> AsyncIterator[str]:
     event_log = state.store.event_log(resolved_id)
     event_byte_offset = 0
@@ -253,7 +260,12 @@ async def _stream_run_events_generator(
         for frame in log_frames:
             yield frame
 
-        if is_terminal or state.shutdown_event.is_set() or await request.is_disconnected():
+        if (
+            (is_terminal and not watch)
+            or run_status is None
+            or state.shutdown_event.is_set()
+            or await request.is_disconnected()
+        ):
             break
         try:
             await asyncio.wait_for(state.shutdown_event.wait(), timeout=SSE_POLL_INTERVAL_SECONDS)
@@ -323,15 +335,25 @@ async def get_run(
         return err
     assert resolved_id is not None
 
-    run_state = await asyncio.to_thread(state.store.get_run_state, resolved_id)
+    def snapshot() -> RunState | None:
+        with state.store.read_attempt_files(resolved_id):
+            event_seq = state.store.event_log(resolved_id).last_sequence()
+            run = state.store.get_run_state_from_disk(resolved_id)
+            if run is not None:
+                run.event_seq = event_seq
+                run.recorded_ports = recorded_ports(
+                    run,
+                    state.store.run_dir(resolved_id),
+                    BlobStore.from_workspace(state.workspace_root),
+                )
+            return run
+
+    try:
+        run_state = await asyncio.to_thread(snapshot)
+    except RunOwnershipError as exc:
+        return error_response(409, "run_busy", str(exc))
     if run_state is None:
         return error_response(404, "run_not_found", f"Run {run_id!r} not found")
-    run_state.recorded_ports = await asyncio.to_thread(
-        recorded_ports,
-        run_state,
-        state.store.run_dir(resolved_id),
-        BlobStore.from_workspace(state.workspace_root),
-    )
     _restore_legacy_gate_fields(run_state, state)
     return run_state
 
@@ -444,9 +466,11 @@ async def create_run_endpoint(
     if body.max_injected_nodes is not None:
         initial_inputs["__max_injected_nodes__"] = body.max_injected_nodes
 
+    claim = f"launch:{secrets.token_hex(16)}"
     try:
         run_id = await asyncio.to_thread(
             state.store.create_run,
+            owner_token=claim,
             input_review_mode=body.input_review_mode,
             reviewed_stage=stages[0] if body.reviewed_stage is not None else None,
             occurrence_id=body.occurrence_id,
@@ -489,6 +513,7 @@ async def create_run_endpoint(
             layout_bytes=layout_bytes,
             run_id=run_id,
             options=opts,
+            claim=claim,
         )
     )
     state.track_run_task(run_id, task)
@@ -506,7 +531,8 @@ async def cancel_run_endpoint(
         return err
     assert resolved_id is not None
 
-    await asyncio.to_thread(state.store.request_cancel, resolved_id)
+    if not await asyncio.to_thread(state.store.request_cancel, resolved_id):
+        return error_response(409, "run_busy", "A reset is in progress")
     return {"status": "ok", "run_id": resolved_id}
 
 
@@ -521,39 +547,56 @@ async def resume_run_endpoint(
         return err
     assert resolved_id is not None
 
-    run_state = await asyncio.to_thread(state.store.get_run_state, resolved_id)
-    if run_state is None:
-        return error_response(404, "run_not_found", f"Run {run_id!r} not found")
-    if run_state.status == RunStatus.SUCCESS:
-        return error_response(
-            409,
-            "run_not_resumable",
-            f"Run {resolved_id!r} already succeeded and cannot be resumed",
-        )
-    if run_state.status == RunStatus.RUNNING:
-        return error_response(
-            409,
-            "run_not_resumable",
-            f"Run {resolved_id!r} is currently running",
-        )
-
-    try:
-        await asyncio.to_thread(state.store.claim_run_for_resume, resolved_id)
-    except StoreError as exc:
-        return error_response(409, "run_not_resumable", str(exc))
-
     executor = state.executor_factory(state.workspace_root)
     scheduler = Scheduler(state.store, executor, state.registry)
     try:
-        await scheduler.validate_and_prepare_resume_snapshot(resolved_id, run_state)
+        prepared = await scheduler.prepare_resume(resolved_id)
+    except RunOwnershipError as exc:
+        return error_response(409, "run_not_resumable", str(exc))
     except StoreError as exc:
-        await asyncio.to_thread(state.store.release_ownership, resolved_id)
-        await asyncio.to_thread(state.store.update_run_status, resolved_id, run_state.status)
+        if await asyncio.to_thread(state.store.get_run_status, resolved_id) == RunStatus.SUCCESS:
+            return error_response(409, "run_not_resumable", str(exc))
         return error_response(422, "invalid_snapshot_mutation", str(exc))
 
-    task = asyncio.create_task(scheduler.resume(resolved_id, options=SchedulerOptions()))
+    task = asyncio.create_task(scheduler.resume(resolved_id, prepared=prepared))
     state.track_run_task(resolved_id, task)
     return CreateRunResponse(run_id=resolved_id)
+
+
+@router.post("/runs/{run_id}/reset/preview", response_model=ResetPlan)
+async def preview_reset_endpoint(run_id: str, body: ResetSelection, state: ServerStateDep) -> Any:
+    resolved_id, err = await state.resolve_run_id_or_error(run_id)
+    if err is not None:
+        return err
+    assert resolved_id is not None
+    try:
+        refresh = getattr(state.registry, "refresh", None)
+        if callable(refresh):
+            await asyncio.to_thread(refresh)
+        return await asyncio.to_thread(
+            preview_reset, state.store, state.registry, resolved_id, body.nodes
+        )
+    except ResetSelectionError as exc:
+        return error_response(422, "invalid_reset_selection", str(exc))
+    except StoreError as exc:
+        return error_response(409, "reset_conflict", str(exc))
+
+
+@router.post("/runs/{run_id}/reset", response_model=ResetReceipt)
+async def reset_run_endpoint(run_id: str, body: ResetRequest, state: ServerStateDep) -> Any:
+    resolved_id, err = await state.resolve_run_id_or_error(run_id)
+    if err is not None:
+        return err
+    assert resolved_id is not None
+    try:
+        refresh = getattr(state.registry, "refresh", None)
+        if callable(refresh):
+            await asyncio.to_thread(refresh)
+        return await asyncio.to_thread(
+            reset_run, state.store, state.registry, resolved_id, body, source="api"
+        )
+    except StoreError as exc:
+        return error_response(409, "reset_conflict", str(exc))
 
 
 def _encode_request_answer(
@@ -603,6 +646,16 @@ async def answer_checkpoint_endpoint(
 
     cp = await asyncio.to_thread(state.store.get_checkpoint, resolved_id, node_id, checkpoint_id)
     if cp is None:
+        if await asyncio.to_thread(
+            state.store.checkpoint_was_superseded,
+            resolved_id,
+            node_id,
+            checkpoint_id,
+            body.occurrence_id,
+        ):
+            return error_response(
+                409, "checkpoint_already_answered", "This checkpoint occurrence is no longer open"
+            )
         return error_response(
             404,
             "checkpoint_not_found",
@@ -835,8 +888,13 @@ async def get_node_output(
             "Node path must stay inside the run directory",
         )
 
-    result_path = node_dir / "result.json"
-    if not result_path.is_file():
+    try:
+        raw_bytes = await asyncio.to_thread(
+            state.store.read_node_manifest, resolved_id, node_id, "result.json"
+        )
+    except RunOwnershipError as exc:
+        return error_response(409, "run_busy", str(exc))
+    if raw_bytes is None:
         return error_response(
             404,
             "output_not_found",
@@ -844,7 +902,6 @@ async def get_node_output(
         )
 
     try:
-        raw_bytes = await asyncio.to_thread(result_path.read_bytes)
         manifest = ResultManifest.from_json(raw_bytes)
     except Exception as exc:
         return error_response(500, "result_parse_error", str(exc))
@@ -907,12 +964,16 @@ async def get_node_agent_turns(
             "Node path must stay inside the run directory",
         )
 
-    turns_path = node_dir / "agent_turns.json"
-    if not turns_path.is_file():
+    try:
+        raw_bytes = await asyncio.to_thread(
+            state.store.read_node_manifest, resolved_id, node_id, "agent_turns.json"
+        )
+    except RunOwnershipError as exc:
+        return error_response(409, "run_busy", str(exc))
+    if raw_bytes is None:
         return AgentTurnsResponse(turns=[])
 
     try:
-        raw_bytes = await asyncio.to_thread(turns_path.read_bytes)
         manifest = AgentTurnsManifest.from_json(raw_bytes)
     except Exception as exc:
         return error_response(500, "agent_turns_parse_error", str(exc))
@@ -925,6 +986,7 @@ async def stream_run_events(
     run_id: str,
     request: Request,
     state: ServerStateDep,
+    watch: bool = Query(default=False),
 ) -> Any:
     """Tail ``events.jsonl`` and log files for ``run_id`` as Server-Sent Events (SSE)."""
     resolved_id, err = await state.resolve_run_id_or_error(run_id)
@@ -954,6 +1016,7 @@ async def stream_run_events(
             request,
             after_seq=after_seq,
             tailer=tailer,
+            watch=watch,
         ),
         media_type="text/event-stream",
         headers={

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from plynx.cas.blob_store import BlobStore, make_writable
-from plynx.cas.clean import _collect_node_dir_referenced_shas, _extract_shas_from_result_json
+from plynx.cas.clean import _collect_run_manifest_shas, _extract_shas_from_result_json
 from plynx.config import load_workspace_config, parse_size_bytes
 from plynx.store.run_store import RunStore
 
@@ -40,15 +40,8 @@ def _collect_run_referenced_shas(store: RunStore) -> set[str]:
         return referenced
 
     for run_dir in store.runs_dir.iterdir():
-        if not run_dir.is_dir():
-            continue
-        nodes_dir = run_dir / "nodes"
-        if not nodes_dir.is_dir():
-            continue
-        for node_dir in nodes_dir.iterdir():
-            if not node_dir.is_dir():
-                continue
-            referenced.update(_collect_node_dir_referenced_shas(node_dir))
+        if run_dir.is_dir():
+            referenced.update(_collect_run_manifest_shas(run_dir))
     return referenced
 
 
@@ -72,6 +65,13 @@ def enforce_cache_budget(
     active_store = store or RunStore(workspace_root)
     active_blob_store = blob_store or BlobStore.from_workspace(workspace_root)
 
+    with active_store.attempt_files():
+        return _enforce(active_store, active_blob_store, effective_max_size, dry_run)
+
+
+def _enforce(
+    active_store: RunStore, active_blob_store: BlobStore, effective_max_size: int, dry_run: bool
+) -> BudgetResult:
     # 1. Measure all blobs on disk
     disk_blobs: dict[str, tuple[Path, int]] = {}
     total_size = 0
