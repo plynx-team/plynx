@@ -408,12 +408,12 @@ cache_key = sha256("\n".join([
 - `params_hash` = same canonical JSON of `{port: value}` for every scalar port, plus `"__checkpoint_answers__": {...}` when answers exist and `"__allow_graph_edits__": "<policy>"` when `allow_graph_edits` is non-`forbidden`.
 - Stage Validators (`__stage_validator__<stage_id>`) are never stored in `cache_index`, but are skipped in 0ms (`cache_hit = true`, `attempt = 0`) when 100% of active nodes in the stage hit CAS cache with zero warnings, or skipped (`cache_hit = false`, `attempt = 0`) when `ValidatorMode` trigger rules (`on_anomaly` / `on_failure`) are not met.
 - Not covered, by design: other files in the pack (shared helpers), environment variables, time, network. Rule in `guides/author_pack.md`. Escape hatch: `plynx run --no-cache`.
-- Lookup happens only in fresh runs and only for `CACHEABLE = True` ops. A miss with a missing blob is a miss, never an error.
+- A pending node can use cache lookup when its op is `CACHEABLE = True`. Selected reset roots bypass lookup across checkpoint interruptions until they succeed. A missing blob turns a lookup into a miss.
 - Early cutoff falls out of the formula: downstream keys depend on output hashes, not on upstream keys.
 
 ## 7. SQLite (`.plynx/plynx.db`)
 
-Pragmas on every connection: `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`. The current schema has `PRAGMA user_version = 5`. Versions 1 through 4 upgrade in place. Runs that predate review mode use `missing`. Migration preserves existing gate IDs and assigns IDs to older gates.
+Pragmas on every connection: `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`. The current schema has `PRAGMA user_version = 6`. Versions 1 through 5 upgrade in place. Runs that predate review mode use `missing`. Migration preserves existing gate IDs and assigns IDs to older gates.
 
 ```sql
 CREATE TABLE runs (
@@ -428,7 +428,7 @@ CREATE TABLE node_runs (
   run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, node_id TEXT NOT NULL,
   status TEXT NOT NULL, cache_hit INTEGER NOT NULL DEFAULT 0, cache_key TEXT,
   attempt INTEGER NOT NULL DEFAULT 0, exit_code INTEGER, error TEXT,
-  warnings_json TEXT,
+  bypass_cache INTEGER NOT NULL DEFAULT 0, warnings_json TEXT,
   started_at REAL, finished_at REAL, PRIMARY KEY (run_id, node_id)
 );
 CREATE TABLE checkpoints (
@@ -453,6 +453,10 @@ CREATE TABLE decisions (
   source TEXT, input_sources_json TEXT, decided_at REAL, submission_hash TEXT,
   PRIMARY KEY (run_id, sequence), UNIQUE (run_id, kind, occurrence_id)
 );
+CREATE TABLE reset_input_fields (
+  run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, stage_id TEXT NOT NULL,
+  ref TEXT NOT NULL, PRIMARY KEY (run_id, stage_id, ref)
+);
 CREATE TABLE cache_index (
   cache_key TEXT PRIMARY KEY, result_json TEXT NOT NULL, created_at REAL NOT NULL, last_accessed_at REAL NOT NULL
 );
@@ -471,7 +475,7 @@ The web UI places open requests under **Needs your attention** in their owning s
 
 Schema 5 adds nullable operation and handoff fields to `runs`. An active operation has an `owner_token` and `owner_pid`. Its `owner_kind` is `resume`, `auto_resume`, `scheduler` or `reset`. Release clears the matching claim. Migrated running and waiting rows with only a live PID retain ownership until that scheduler exits.
 
-A reset requires an idle waiting, failed, canceled or successful run. Any running node or environment build prevents acquisition. A live waiting scheduler can reserve the handoff for one reset caller (`handoff_token`, `handoff_pid`). Checkpoint answers, stage submissions and cancellation cannot change the run during reset or the handoff. The engine recomputes the plan under the claim and rejects a stale confirmation before applying changes.
+A reset requires an idle pending, waiting, failed, canceled or successful run. Any running node or environment build prevents acquisition. A live waiting scheduler can reserve the handoff for one reset caller (`handoff_token`, `handoff_pid`). Checkpoint answers, stage submissions and cancellation cannot change the run during reset or the handoff. The engine recomputes the plan under the claim and rejects a stale confirmation before applying changes.
 
 Decision history is backfilled when upgrading from SQLite schema versions 1 through 3. Migrated entries have `historical_detail: "partial"`. Migration orders surviving rows by their recorded creation time and breaks ties by kind and occurrence ID. It recovers fields, answers, and ownership from the stored rows and run snapshot where available. Unknown details are null or empty. A legacy approval can be retried when its recorded decision proves the same answer. Legacy input submissions without an original payload fingerprint cannot be verified as identical.
 
@@ -497,13 +501,19 @@ The run-state response also includes `recorded_ports`. Each entry names a node, 
 
 Blob store: `.plynx/cache/blobs/<first 2 hex>/<sha256>`, mode read-only. Link order: `os.link`, then `shutil.copy2` on any `OSError`.
 
-### Internal reset preview
+### Internal node reset
 
 `plynx.engine.reset.plan_reset(store, registry, run_id, node_ids)` reads the run and returns a `ResetPlan`. It uses `.workflow.accepted.yaml` and checks its digest against `runs.workflow_sha256`. Older runs can use `workflow.snapshot.yaml` when the accepted file is absent and the digest matches. A pending patch application must finish before the run can be previewed.
 
 `roots` contains the unique selected IDs. `downstream_nodes` contains other active ordinary nodes reached through output references. `validators` contains runtime validators that are selected, own an affected stage, or reference an affected output. The plan groups affected editable fields in `stage_input_fields`, lists affected stages requiring approval in `stage_approvals`, and names each affected write in `external_writes` as `{node_id, op}`. The roots, downstream nodes, and writes are sorted by node ID. Validators, fields, and approvals follow workflow stage order, with fields in stage form order.
 
 `plan_id` hashes the plan and observed run state, including the accepted snapshot digest, node attempts, inputs, and decisions. Recompute the plan for the same run and selection and compare identifiers before using a preview. A changed identifier requires a fresh preview.
+
+`apply_reset(store, registry, run_id, node_ids, plan_id)` uses the confirmed plan ID as its reset ID. Under the reset claim, it writes `.node-reset.json` with the archive inventory before moving any entries. Each prior node directory's active contents move into `nodes/<node_id>/attempts/<reset_id>/`. Run logs remain append-only. Recovery finishes outstanding moves and recognizes a committed reset by its unique `node_reset` decision. Retrying the same confirmation returns that decision.
+
+The SQLite commit clears affected node results, attempt counters and active checkpoints, marks the nodes `PENDING`, and sets `bypass_cache` on selected roots. The decision stores `reset.roots`, `reset.affected_nodes` and `reset.cleared_inputs`, with provenance in `input_sources`. Superseded occurrences retain their frozen questions, answers, provenance and original answer times. A re-asked SDK checkpoint key receives a fresh occurrence ID. The reset clears affected input values and sources in SQLite and the run manifest. Queued field refs in `reset_input_fields` require review, including defaults. A migrated open form without recorded fields uses `*` to restore its full stage form. Affected approvals open again after stage completion.
+
+A reset leaves the same run `PENDING`, with its terminal time, error and cancellation cleared. Only explicit resume starts execution. Unrelated pending requests keep their occurrence IDs.
 
 ## 9. Events and SSE
 
@@ -578,7 +588,7 @@ For the example in section 2, `compose.inputs` contains `Suffix` (`$join.b`, def
 | `plynx init [target_dir]` | create `.plynx/`, `workflows/.gitkeep`, `custom_packs/.gitkeep`, `plynx.yaml`, `.gitignore` entries, always write/refresh bundled `plynx-*` skills (`plynx-create-workflow`, `plynx-run-workflow`) under `.agents/skills/`, and mirror them into `.claude/skills/` only when `.claude/` or `CLAUDE.md` exists at the destination. A linked skill file is replaced atomically. A skill directory redirected outside the bundled destinations is refused |
 | `plynx validate <workflow>` | static check, no code executed. Exit 0 ok (including non-blocking `warning` issues), 1 on `error` issues |
 | `plynx run <workflow> [options]` | run in-process with `LocalExecutor` |
-| `plynx resume <run_id> [options]` | continue a failed, canceled, or waiting run, reusing completed node outputs |
+| `plynx resume <run_id> [options]` | continue a pending, failed, canceled, or waiting run, reusing completed node outputs |
 | `plynx run-node <node_dir> [--op <op>] [--allow-side-effects]` | re-run one node attempt from `node_dir` in a scratch copy without touching SQLite (reads op from snapshot if omitted; blocks `side_effects='write'` ops unless `--allow-side-effects` is set) |
 | `plynx runs [run_id] [--limit N] [--workflow PATH] [--stats] [--json]` | list recent runs (with `[DRIFT]` alerts), inspect one run by full ID or unique prefix, or compute per-node execution & drift stats (`--stats`). The plain list with `--json` uses the `RunListResponse` shape |
 | `plynx ops [OP_IDS...] [--packs] [--pack P] [--json]` | progressively discover packs (`--packs`) or registered operations filtered by `--pack` and/or `<pack>/<module>:<Name>` (or unique bare `<Name>`); `--packs` accepts pack filters. Positional IDs select operations and require omitting `--packs`. Operation tables truncate summaries to 100 characters. JSON contains full schemas for operations and summaries for packs |

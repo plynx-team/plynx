@@ -1,17 +1,19 @@
-"""Plan a node reset and claim the run for a confirmed plan."""
+"""Plan and apply a durable reset to an idle run."""
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 
 from plynx_sdk.protocol import SideEffect
 from pydantic import BaseModel
 
-from plynx.api_models import StageInputField
+from plynx.api_models import DecisionOccurrence, NodeResetDetail, StageInputField
 from plynx.registry import OpRegistry
 from plynx.store import RunNotFoundError, RunOwnershipError, RunStore
 from plynx.store.decisions import fingerprint
+from plynx.store.node_reset import ResetApplication
 from plynx.workflow.models import NodeRef, stage_validator_node_id
 from plynx.workflow.mutation import compute_ancestors
 from plynx.workflow.validator import get_stage_fields
@@ -135,23 +137,66 @@ def plan_reset(
     return plan
 
 
+def _confirmed_plan(
+    store: RunStore, registry: OpRegistry, run_id: str, node_ids: Sequence[str], plan_id: str
+) -> ResetPlan:
+    try:
+        plan = plan_reset(store, registry, run_id, node_ids)
+    except ResetPlanError as exc:
+        raise RunOwnershipError(f"Reset plan changed: {exc}") from exc
+    if plan.plan_id != plan_id:
+        raise RunOwnershipError("Reset plan changed; preview the run again")
+    return plan
+
+
+@contextmanager
+def _reset_claim(store: RunStore, run_id: str) -> Iterator[str]:
+    token = store.claim_run(run_id, "reset")
+    try:
+        yield token
+    finally:
+        store.release_ownership(run_id, token)
+
+
 @contextmanager
 def claim_reset(
     store: RunStore, registry: OpRegistry, run_id: str, node_ids: Sequence[str], plan_id: str
 ) -> Iterator[ResetPlan]:
-    """Hold the run for recovery or commit after checking the confirmed preview.
+    """Hold the run for a confirmed plan. Async callers acquire in a worker thread."""
+    with _reset_claim(store, run_id):
+        yield _confirmed_plan(store, registry, run_id, node_ids, plan_id)
 
-    Async callers run the entire operation in a worker thread so a local scheduler
-    can drain its waiters while acquisition waits for the reserved handoff.
-    """
-    token = store.claim_run(run_id, "reset")
-    try:
-        try:
-            plan = plan_reset(store, registry, run_id, node_ids)
-        except ResetPlanError as exc:
-            raise RunOwnershipError(f"Reset plan changed: {exc}") from exc
-        if plan.plan_id != plan_id:
-            raise RunOwnershipError("Reset plan changed; preview the run again")
-        yield plan
-    finally:
-        store.release_ownership(run_id, token)
+
+def apply_reset(
+    store: RunStore, registry: OpRegistry, run_id: str, node_ids: Sequence[str], plan_id: str
+) -> DecisionOccurrence:
+    """Apply a confirmed plan once, returning its committed decision on retries."""
+
+    def prior_receipt() -> DecisionOccurrence | None:
+        receipt = store.reset_receipt(run_id, plan_id)
+        if receipt and (receipt.reset is None or receipt.reset.roots != sorted(set(node_ids))):
+            raise RunOwnershipError("Reset confirmation belongs to a different selection")
+        return receipt
+
+    # A delayed retry must not drain a scheduler that has since resumed.
+    if receipt := prior_receipt():
+        store.recover_reset(run_id)
+        return receipt
+    with _reset_claim(store, run_id) as token:
+        if receipt := prior_receipt():
+            return receipt
+        plan = _confirmed_plan(store, registry, run_id, node_ids, plan_id)
+        affected = sorted(set(plan.roots + plan.downstream_nodes + plan.validators))
+        application = ResetApplication(
+            reset_id=plan_id,
+            detail=NodeResetDetail(roots=plan.roots, affected_nodes=affected),
+            input_fields={
+                sid: [f.ref for f in fields] for sid, fields in plan.stage_input_fields.items()
+            },
+            approvals=plan.stage_approvals,
+            created_at=time.time(),
+        )
+        store.apply_node_reset(run_id, token, application)
+        receipt = store.reset_receipt(run_id, plan_id)
+        assert receipt is not None
+        return receipt

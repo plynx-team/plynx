@@ -293,6 +293,8 @@ class _RunExecution:
         self.runnable_nodes: set[str] = set()
         self.waiting_nodes: set[str] = set()
         self.waiting_gates: set[tuple[str, StageGateKind]] = set()
+        self.bypass_cache: set[str] = set()
+        self.reset_fields: dict[str, set[str]] = {}
         self.opened_input_gates: set[str] = set()
         self.approved_input_gates: set[str] = set()
         self.opened_approval_gates: set[str] = set()
@@ -405,6 +407,9 @@ class _RunExecution:
         )
         await self._init_nodes_state(resume=resume, existing_state=existing_state)
         if existing_state is not None:
+            self.bypass_cache, self.reset_fields = await asyncio.to_thread(
+                self.store.reset_execution_state, self.active_run_id
+            )
             await self._restore_stage_gates()
 
         cancel_poller_task: asyncio.Task[None] = asyncio.create_task(self._poll_cancel_requested())
@@ -573,6 +578,8 @@ class _RunExecution:
                 continue
             gate_key = (sid, gate.kind)
             if gate.status == StageGateStatus.APPROVED:
+                if gate.kind == StageGateKind.INPUT and sid in self.reset_fields:
+                    continue
                 if gate.kind == StageGateKind.INPUT:
                     self.opened_input_gates.add(sid)
                     self.approved_input_gates.add(sid)
@@ -623,6 +630,15 @@ class _RunExecution:
 
     def _stage_review_fields(self, sid: str) -> list[StageInputField]:
         fields = [f for f in self.stage_fields[sid] if f.node_id not in self.superseded_nodes]
+        if sid in self.reset_fields:
+            if "*" in self.reset_fields[sid]:
+                return fields
+            return [
+                f
+                for f in fields
+                if f.ref in self.reset_fields[sid]
+                or (f.required and not f.has_preset and f.ref[1:] not in self.opts.run_inputs)
+            ]
         if self.opts.input_review_mode == "review" or any(
             f.required and not f.has_preset and f.ref[1:] not in self.opts.run_inputs
             for f in fields
@@ -1080,6 +1096,7 @@ class _RunExecution:
 
             if (
                 not self.opts.no_cache
+                and nid not in self.bypass_cache
                 and is_cacheable
                 and await self._try_cache_hit(nid, node_dir, cache_key)
             ):
@@ -1777,6 +1794,7 @@ class _RunExecution:
             ),
         )
         if kind == StageGateKind.INPUT:
+            self.reset_fields.pop(sid, None)
             self.opened_input_gates.add(sid)
         else:
             self.opened_approval_gates.add(sid)
@@ -1958,7 +1976,9 @@ class _RunExecution:
                     gate_sid, gate_kind, approved = await completed_task
                     if approved:
                         self.waiting_gates.discard((gate_sid, gate_kind))
-                        if gate_kind == StageGateKind.INPUT:
+                        if gate_kind == StageGateKind.INPUT and gate_sid in self.reset_fields:
+                            self.opened_input_gates.discard(gate_sid)
+                        elif gate_kind == StageGateKind.INPUT:
                             self.approved_input_gates.add(gate_sid)
                         else:
                             self.approved_approval_gates.add(gate_sid)

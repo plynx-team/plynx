@@ -47,6 +47,7 @@ class NodeStatus(StrEnum):
 class RunStatus(StrEnum):
     """Run execution statuses (ARCHITECTURE.md section 'Statuses')."""
 
+    PENDING = "PENDING"
     RUNNING = "RUNNING"
     WAITING_FOR_USER = "WAITING_FOR_USER"
     SUCCESS = "SUCCESS"
@@ -247,12 +248,19 @@ class WorkflowLayout(BaseModel):
     viewport: Viewport | None = None
 
 
+class NodeResetDetail(BaseModel):
+    roots: list[str]
+    affected_nodes: list[str]
+    cleared_inputs: dict[str, Any] = Field(default_factory=dict)
+
+
 class DecisionOccurrence(BaseModel):
     """Frozen request and its committed resolution in run-local arrival order."""
 
     sequence: int
     occurrence_id: str
-    kind: Literal["input", "approval", "checkpoint", "dag_changed"]
+    kind: Literal["input", "approval", "checkpoint", "dag_changed", "node_reset"]
+    reset: NodeResetDetail | None = None
     stage_id: str | None = None
     node_id: str | None = None
     checkpoint_id: str | None = None

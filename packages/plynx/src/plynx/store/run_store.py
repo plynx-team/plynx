@@ -9,7 +9,7 @@ import secrets
 import sqlite3
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -41,7 +41,7 @@ from plynx.api_models import (
     is_batch_checkpoint,
 )
 from plynx.config import load_workspace_config
-from plynx.store import decisions
+from plynx.store import decisions, node_reset
 from plynx.store.event_log import EventLog
 from plynx.workflow.models import (
     Workflow,
@@ -50,7 +50,7 @@ from plynx.workflow.models import (
     parse_workflow_yaml,
 )
 
-USER_VERSION: Final[int] = 5
+USER_VERSION: Final[int] = 6
 PLYNX_VERSION: Final[str] = __version__
 
 
@@ -101,7 +101,7 @@ CREATE TABLE node_runs (
   run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, node_id TEXT NOT NULL,
   status TEXT NOT NULL, cache_hit INTEGER NOT NULL DEFAULT 0, cache_key TEXT,
   attempt INTEGER NOT NULL DEFAULT 0, exit_code INTEGER, error TEXT,
-  warnings_json TEXT,
+  bypass_cache INTEGER NOT NULL DEFAULT 0, warnings_json TEXT,
   started_at REAL, finished_at REAL, PRIMARY KEY (run_id, node_id)
 );
 CREATE TABLE checkpoints (
@@ -114,6 +114,8 @@ CREATE TABLE checkpoints (
 );
 """
     + decisions.DECISIONS_SQL
+    + ";"
+    + node_reset.FIELDS_SQL
     + ";"
     + STAGE_GATES_SQL
     + """
@@ -286,7 +288,7 @@ class RunStore:
                         if cleaned:
                             conn.execute(cleaned)
                     conn.execute(f"PRAGMA user_version = {USER_VERSION};")
-                elif version not in (1, 2, 3, 4, USER_VERSION):
+                elif version not in (1, 2, 3, 4, 5, USER_VERSION):
                     raise StoreVersionError(
                         f"Unknown database version {version}: delete `.plynx/plynx.db`"
                     )
@@ -302,6 +304,12 @@ class RunStore:
                     ):
                         if name not in columns:
                             conn.execute(f"ALTER TABLE runs ADD COLUMN {name} {sql_type}")
+                    node_columns = {r["name"] for r in conn.execute("PRAGMA table_info(node_runs)")}
+                    if "bypass_cache" not in node_columns:
+                        conn.execute(
+                            "ALTER TABLE node_runs ADD COLUMN bypass_cache INTEGER NOT NULL DEFAULT 0"
+                        )
+                    conn.execute(node_reset.FIELDS_SQL)
                     conn.execute(f"PRAGMA user_version = {USER_VERSION}")
                 conn.execute("COMMIT;")
             except BaseException:
@@ -375,6 +383,11 @@ class RunStore:
                     ),
                 )
                 if reviewed_stage is not None:
+                    if conn.execute(
+                        "SELECT 1 FROM decisions WHERE kind='input' AND occurrence_id=?",
+                        (occurrence_id,),
+                    ).fetchone():
+                        raise StageOccurrenceConflict("This launch form has already started a run")
                     receipt = conn.execute(
                         """
                         INSERT INTO stage_gates (run_id, stage_id, kind, occurrence_id, fields_json, status, created_at, decided_at)
@@ -458,8 +471,8 @@ class RunStore:
     def launch_receipt(self, occurrence_id: str, launch_hash: str) -> str | None:
         with self._connect() as conn:
             row = conn.execute(
-                """SELECT r.id, r.launch_hash FROM runs r JOIN stage_gates g
-                            ON g.run_id=r.id WHERE g.occurrence_id=?""",
+                """SELECT r.id, r.launch_hash FROM runs r JOIN decisions d
+                            ON d.run_id=r.id WHERE d.kind='input' AND d.occurrence_id=?""",
                 (occurrence_id,),
             ).fetchone()
         if row is None:
@@ -592,6 +605,81 @@ class RunStore:
             conn.commit()
         journal.unlink()
 
+    def recover_reset(self, run_id: str) -> None:
+        """Finish an interrupted reset under exclusive ownership before inspecting the run."""
+        if not (self.run_dir(run_id) / node_reset.JOURNAL).is_file():
+            return
+        token = secrets.token_hex(16)
+        if self._try_claim(run_id, "reset", token, recovery_only=True):
+            try:
+                self._reconcile_reset(run_id, token)
+            finally:
+                self.release_ownership(run_id, token)
+
+    def reset_receipt(self, run_id: str, reset_id: str) -> DecisionOccurrence | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT * FROM decisions WHERE run_id=? AND kind='node_reset' AND occurrence_id=?",
+                (run_id, reset_id),
+            ).fetchone()
+            return decisions.from_row(row) if row else None
+
+    def apply_node_reset(
+        self, run_id: str, token: str, application: node_reset.ResetApplication
+    ) -> None:
+        rdir = self.run_dir(run_id)
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            self._require_reset_owner(conn, run_id, token)
+            application.inventory(conn, run_id, rdir)
+            atomic_write_text(rdir / node_reset.JOURNAL, application.model_dump_json())
+        self._reconcile_reset(run_id, token)
+
+    @staticmethod
+    def _require_reset_owner(conn: sqlite3.Connection, run_id: str, token: str) -> None:
+        if not conn.execute(
+            "SELECT 1 FROM runs WHERE id=? AND owner_token=? AND owner_kind='reset'",
+            (run_id, token),
+        ).fetchone():
+            raise RunOwnershipError(f"Run {run_id!r} has no matching reset claim")
+
+    def _reconcile_reset(self, run_id: str, token: str) -> None:
+        rdir = self.run_dir(run_id)
+        journal = rdir / node_reset.JOURNAL
+        if not journal.is_file():
+            return
+        application = node_reset.ResetApplication.model_validate_json(journal.read_bytes())
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            self._require_reset_owner(conn, run_id, token)
+            if not conn.execute(
+                "SELECT 1 FROM decisions WHERE run_id=? AND kind='node_reset' AND occurrence_id=?",
+                (run_id, application.reset_id),
+            ).fetchone():
+                application.archive(rdir)
+                application.commit_state(conn, run_id)
+            row = conn.execute(
+                "SELECT run_inputs_json, input_sources_json FROM runs WHERE id=?", (run_id,)
+            ).fetchone()
+            conn.commit()
+        self._write_manifest_inputs(run_id, json.loads(row[0]), json.loads(row[1]))
+        journal.unlink()
+
+    def reset_execution_state(self, run_id: str) -> tuple[set[str], dict[str, set[str]]]:
+        with self._connect() as conn:
+            bypass = {
+                row[0]
+                for row in conn.execute(
+                    "SELECT node_id FROM node_runs WHERE run_id=? AND bypass_cache=1", (run_id,)
+                )
+            }
+            fields: dict[str, set[str]] = {}
+            for sid, ref in conn.execute(
+                "SELECT stage_id, ref FROM reset_input_fields WHERE run_id=?", (run_id,)
+            ):
+                fields.setdefault(sid, set()).add(ref)
+            return bypass, fields
+
     def update_run_status(
         self,
         run_id: str,
@@ -641,6 +729,8 @@ class RunStore:
     ) -> None:
         """Update a ``node_runs`` row."""
         sets = ["status = ?"]
+        if status == NodeStatus.SUCCESS:
+            sets.append("bypass_cache = 0")
         params: list[Any] = [status.value]
         if cache_hit is not None:
             sets.append("cache_hit = ?")
@@ -700,9 +790,13 @@ class RunStore:
                     RunStatusData(run_id=run_id, status=RunStatus.FAILED, error="engine_died"),
                 )
             conn.execute(
-                "UPDATE runs SET owner_pid=NULL, owner_token=NULL, owner_kind=NULL "
+                "UPDATE runs SET owner_pid=NULL, owner_token=NULL, owner_kind=? "
                 "WHERE id=? AND owner_token=?",
-                (run_id, token),
+                (
+                    "reset" if (self.run_dir(run_id) / node_reset.JOURNAL).exists() else None,
+                    run_id,
+                    token,
+                ),
             )
             conn.commit()
 
@@ -710,8 +804,18 @@ class RunStore:
         """Claim an eligible run. A reset can reserve a handoff from a waiting scheduler."""
         token = secrets.token_hex(16)
         try:
-            while not self._try_claim(run_id, operation, token):
+            while True:
+                if operation != "reset":
+                    self.recover_reset(run_id)
+                if self._try_claim(run_id, operation, token):
+                    break
                 time.sleep(0.05)
+            if operation == "reset":
+                try:
+                    self._reconcile_reset(run_id, token)
+                except BaseException:
+                    self.release_ownership(run_id, token)
+                    raise
         except BaseException:
             if operation == "reset":
                 with self._connect() as conn:
@@ -723,11 +827,15 @@ class RunStore:
             raise
         return token
 
-    def _try_claim(self, run_id: str, operation: str, token: str) -> bool:
+    def _try_claim(
+        self, run_id: str, operation: str, token: str, *, recovery_only: bool = False
+    ) -> bool:
         from plynx.engine.procgroup import is_pid_alive
 
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            if recovery_only and not (self.run_dir(run_id) / node_reset.JOURNAL).exists():
+                return False
             row = conn.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone()
             if row is None:
                 raise RunNotFoundError(f"No run matching {run_id!r}")
@@ -744,6 +852,7 @@ class RunStore:
             )
             if live_owner and not (
                 operation == "reset"
+                and not recovery_only
                 and row["owner_kind"] == "scheduler"
                 and status == RunStatus.WAITING_FOR_USER
                 and not row["cancel_requested"]
@@ -752,6 +861,8 @@ class RunStore:
                     f"Run {run_id!r} is currently owned by live process PID {pid}"
                 )
 
+            if operation != "reset" and (self.run_dir(run_id) / node_reset.JOURNAL).exists():
+                return False
             if operation != "reset" and status == RunStatus.SUCCESS:
                 raise RunOwnershipError(f"Run {run_id!r} already succeeded and cannot be resumed")
             if status == RunStatus.RUNNING or (
@@ -809,7 +920,10 @@ class RunStore:
                 if row is None:
                     raise RunOwnershipError(f"Run {run_id!r} has no matching resume claim")
                 current_status = RunStatus(row["status"])
-                if current_status == RunStatus.CANCELED or row["cancel_requested"]:
+                if (
+                    current_status in (RunStatus.CANCELED, RunStatus.PENDING)
+                    or row["cancel_requested"]
+                ):
                     canceled = conn.execute(
                         """SELECT * FROM decisions WHERE run_id=?
                         AND outcome='canceled' ORDER BY sequence""",
@@ -869,7 +983,7 @@ class RunStore:
                 """
                 SELECT id, owner_pid, owner_token, owner_kind, handoff_token, handoff_pid
                 FROM runs
-                WHERE owner_token IS NOT NULL OR handoff_token IS NOT NULL OR
+                WHERE owner_kind='reset' OR owner_token IS NOT NULL OR handoff_token IS NOT NULL OR
                     (status IN ('RUNNING', 'WAITING_FOR_USER') AND owner_pid IS NOT NULL)
                 """
             ).fetchall()
@@ -886,6 +1000,13 @@ class RunStore:
                         (run_id, cand["handoff_token"]),
                     )
             owner_pid = cand["owner_pid"]
+            if cand["owner_kind"] == "reset" and (owner_pid is None or not check_alive(owner_pid)):
+                if owner_pid is not None:
+                    self.release_ownership(run_id, cand["owner_token"])
+                # Another process may already be finishing the same journal.
+                with suppress(RunOwnershipError):
+                    self.recover_reset(run_id)
+                continue
             if owner_pid is None or check_alive(owner_pid):
                 continue
 
@@ -1021,6 +1142,12 @@ class RunStore:
         now = time.time() if created_at is None else created_at
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            occurrence_id = f"{node_id}.{checkpoint_id}"
+            if conn.execute(
+                "SELECT 1 FROM decisions WHERE run_id=? AND kind='checkpoint' AND occurrence_id=?",
+                (run_id, occurrence_id),
+            ).fetchone():
+                occurrence_id = secrets.token_hex(16)
             inserted = conn.execute(
                 """
                 INSERT INTO checkpoints (run_id,node_id,checkpoint_id,occurrence_id,question,options_json,
@@ -1030,7 +1157,7 @@ class RunStore:
                     run_id,
                     node_id,
                     checkpoint_id,
-                    f"{node_id}.{checkpoint_id}",
+                    occurrence_id,
                     question,
                     json.dumps(options) if options is not None else None,
                     allow_freeform,
@@ -1086,7 +1213,11 @@ class RunStore:
                 return allow_retry and decoded == (
                     cp.answers if cp.answers is not None else cp.answer
                 )
-            if row["cancel_requested"] or row["status"] not in ("RUNNING", "WAITING_FOR_USER"):
+            if row["cancel_requested"] or row["status"] not in (
+                "RUNNING",
+                "WAITING_FOR_USER",
+                "PENDING",
+            ):
                 return False
             conn.execute(
                 """UPDATE checkpoints SET answer=?, answered_at=?
@@ -1114,6 +1245,7 @@ class RunStore:
         checkpoint_id: str,
     ) -> CheckpointState | None:
         """Fetch a single checkpoint state."""
+        self.recover_reset(run_id)
         with self._connect() as conn:
             row = conn.execute(
                 """
@@ -1141,6 +1273,19 @@ class RunStore:
         now = time.time() if created_at is None else created_at
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            if (
+                kind == StageGateKind.INPUT
+                and conn.execute(
+                    "SELECT 1 FROM reset_input_fields WHERE run_id=? AND stage_id=?",
+                    (run_id, stage_id),
+                ).fetchone()
+            ):
+                # A disjoint open form can finish before the queued reset form.
+                conn.execute(
+                    """DELETE FROM stage_gates WHERE run_id=? AND stage_id=?
+                    AND kind='input' AND status='APPROVED'""",
+                    (run_id, stage_id),
+                )
             inserted = conn.execute(
                 """
                 INSERT INTO stage_gates (run_id, stage_id, kind, occurrence_id, fields_json, status, created_at)
@@ -1163,6 +1308,11 @@ class RunStore:
             gate = _row_to_gate(row)
             if inserted.rowcount:
                 self._record_open(conn, run_id, decisions.gate_request(gate, label or stage_id))
+                if kind == StageGateKind.INPUT:
+                    conn.execute(
+                        "DELETE FROM reset_input_fields WHERE run_id=? AND stage_id=?",
+                        (run_id, stage_id),
+                    )
             conn.commit()
             return gate
 
@@ -1177,13 +1327,19 @@ class RunStore:
         """Merge ``new_inputs`` into the run's ``run_inputs_json`` and update the manifest."""
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            if conn.execute(
+                "SELECT 1 FROM runs WHERE id=? AND (owner_kind='reset' OR handoff_token IS NOT NULL)",
+                (run_id,),
+            ).fetchone():
+                raise RunOwnershipError(f"Run {run_id!r} has a reset in progress")
             if (
                 waiting_gate is not None
                 and not conn.execute(
                     """SELECT 1 FROM stage_gates g JOIN runs r ON r.id=g.run_id
-                WHERE g.run_id=? AND g.occurrence_id=? AND g.status='WAITING'
+                JOIN decisions d ON d.run_id=g.run_id AND d.occurrence_id=g.occurrence_id AND d.kind=g.kind
+                WHERE g.run_id=? AND g.occurrence_id=? AND g.status='WAITING' AND d.outcome='open'
                 AND r.owner_kind IS NOT 'reset' AND r.handoff_token IS NULL
-                AND r.cancel_requested=0 AND r.status IN ('RUNNING','WAITING_FOR_USER')""",
+                AND r.cancel_requested=0 AND r.status IN ('RUNNING','WAITING_FOR_USER','PENDING')""",
                     (run_id, waiting_gate.occurrence_id),
                 ).fetchone()
             ):
@@ -1212,6 +1368,12 @@ class RunStore:
             "UPDATE runs SET run_inputs_json = ?, input_sources_json = ? WHERE id = ?",
             (json.dumps(values), json.dumps(origins), run_id),
         )
+        self._write_manifest_inputs(run_id, values, origins)
+        return values
+
+    def _write_manifest_inputs(
+        self, run_id: str, values: Mapping[str, Any], origins: Mapping[str, str]
+    ) -> None:
         manifest_path = self.run_dir(run_id) / "run_manifest.json"
         if manifest_path.is_file():
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -1219,7 +1381,6 @@ class RunStore:
             atomic_write_text(
                 manifest_path, json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
             )
-        return values
 
     def approve_stage_gate(
         self,
@@ -1244,9 +1405,12 @@ class RunStore:
                 UPDATE stage_gates SET status = 'APPROVED', decided_at = ?
                 WHERE run_id = ? AND stage_id = ? AND kind = ? AND occurrence_id = ?
                   AND status = 'WAITING' AND EXISTS (
+                    SELECT 1 FROM decisions d WHERE d.run_id=stage_gates.run_id
+                      AND d.occurrence_id=stage_gates.occurrence_id AND d.kind=stage_gates.kind
+                      AND d.outcome='open') AND EXISTS (
                     SELECT 1 FROM runs WHERE id = ? AND cancel_requested = 0
                       AND owner_kind IS NOT 'reset' AND handoff_token IS NULL
-                      AND status IN ('RUNNING', 'WAITING_FOR_USER'))
+                      AND status IN ('RUNNING', 'WAITING_FOR_USER', 'PENDING'))
             """,
                 (now, run_id, stage_id, kind.value, occurrence_id, run_id),
             )
@@ -1317,6 +1481,7 @@ class RunStore:
         kind: StageGateKind | None = None,
     ) -> StageGateState | None:
         """Fetch a single stage gate state (active ``WAITING`` gate first when ``kind`` is None)."""
+        self.recover_reset(run_id)
         with self._connect() as conn:
             if kind is not None:
                 row = conn.execute(
@@ -1347,6 +1512,7 @@ class RunStore:
 
     def list_stage_gates(self, run_id: str) -> list[StageGateState]:
         """Return all stage gate rows (both ``input`` and ``approval``) for ``run_id``."""
+        self.recover_reset(run_id)
         with self._connect() as conn:
             rows = conn.execute(
                 """
@@ -1361,6 +1527,7 @@ class RunStore:
 
     def get_run_status(self, run_id: str) -> RunStatus | None:
         """Return the current ``RunStatus`` for ``run_id`` without loading snapshots."""
+        self.recover_reset(run_id)
         with self._connect() as conn:
             row = conn.execute("SELECT status FROM runs WHERE id = ?", (run_id,)).fetchone()
         if row is None:
@@ -1368,9 +1535,43 @@ class RunStore:
         return RunStatus(str(row["status"]))
 
     def get_run_state(
-        self, run_id: str, *, accepted_snapshot: bool = False, owner_token: str | None = None
+        self,
+        run_id: str,
+        *,
+        accepted_snapshot: bool = False,
+        owner_token: str | None = None,
+        include_recorded_ports: bool = False,
     ) -> RunState | None:
-        """Read the run state, optionally requiring the committed workflow snapshot."""
+        """Read SQLite and active manifests from the same reset generation."""
+        while True:
+            self.recover_reset(run_id)
+            state = self._read_run_state(run_id, accepted_snapshot, owner_token)
+            if state is None:
+                return None
+            if include_recorded_ports:
+                from plynx.cas.blob_store import BlobStore
+                from plynx.store.recorded_ports import recorded_ports
+
+                state.recorded_ports = recorded_ports(
+                    state, self.run_dir(run_id), BlobStore.from_workspace(self.workspace_root)
+                )
+            # A reset can start, or even finish, while the projection reads node files.
+            observed = next(
+                (d.sequence for d in reversed(state.decisions) if d.kind == "node_reset"), 0
+            )
+            if (self.run_dir(run_id) / node_reset.JOURNAL).exists():
+                continue
+            with self._connect() as conn:
+                latest = conn.execute(
+                    "SELECT COALESCE(MAX(sequence), 0) FROM decisions WHERE run_id=? AND kind='node_reset'",
+                    (run_id,),
+                ).fetchone()[0]
+            if observed == latest:
+                return state
+
+    def _read_run_state(
+        self, run_id: str, accepted_snapshot: bool, owner_token: str | None
+    ) -> RunState | None:
         with self._connect() as conn:
             conn.execute("BEGIN")
             run_row = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
@@ -1564,11 +1765,11 @@ class RunStore:
         matches = [str(r["id"]) for r in rows]
         if not matches:
             raise RunNotFoundError(f"No run matching {prefix!r}")
-        if cleaned in matches:
-            return cleaned
-        if len(matches) > 1:
+        if cleaned not in matches and len(matches) > 1:
             raise AmbiguousRunIdError(cleaned, matches)
-        return matches[0]
+        resolved = cleaned if cleaned in matches else matches[0]
+        self.recover_reset(resolved)
+        return resolved
 
     def get_cache_entry(self, cache_key: str) -> str | None:
         """Look up result_json by cache_key. Updates last_accessed_at on hit."""

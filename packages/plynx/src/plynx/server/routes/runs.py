@@ -55,7 +55,6 @@ from plynx.server.state import (
 )
 from plynx.store import RunOwnershipError, StoreError
 from plynx.store.decisions import fingerprint
-from plynx.store.recorded_ports import recorded_ports
 from plynx.store.run_store import StageOccurrenceConflict
 from plynx.store.telemetry import compute_run_stats, detect_baseline_drift
 from plynx.workflow.models import (
@@ -324,15 +323,11 @@ async def get_run(
         return err
     assert resolved_id is not None
 
-    run_state = await asyncio.to_thread(state.store.get_run_state, resolved_id)
+    run_state = await asyncio.to_thread(
+        state.store.get_run_state, resolved_id, include_recorded_ports=True
+    )
     if run_state is None:
         return error_response(404, "run_not_found", f"Run {run_id!r} not found")
-    run_state.recorded_ports = await asyncio.to_thread(
-        recorded_ports,
-        run_state,
-        state.store.run_dir(resolved_id),
-        BlobStore.from_workspace(state.workspace_root),
-    )
     _restore_legacy_gate_fields(run_state, state)
     return run_state
 

@@ -149,7 +149,8 @@ def count_files(folder: Directory) -> int:
 
 1. Locate the target YAML in the `workflows:` directories in `plynx.yaml` (default `workflows/`). Read it and inspect only its referenced ops with `plynx ops <op_id> ... --json`. Check required inputs, port types and `side_effects`.
 2. Start with `plynx run --non-interactive workflows/<name>.yaml`. Supply known values with `--set node.port=value` or `--input node.port=path`. Run and resume exit `0` on success, `1` on failure, `2` when waiting for input or approval, and `130` on cancellation.
-3. On exit `2`, inspect `plynx runs <run_id> --json`. Use the open entries in `checkpoints` (`answer` is null) and `stage_gates` (status `WAITING`) to choose flags for `plynx resume <run_id> --non-interactive`.
+3. After a node reset, the existing run shows `PENDING`. Use `plynx resume <run_id>` to start it. Prior answers remain in decision history.
+4. On exit `2`, inspect `plynx runs <run_id> --json`. Use the open entries in `checkpoints` (`answer` is null) and `stage_gates` (status `WAITING`) to choose flags for `plynx resume <run_id> --non-interactive`.
 
 | Open request | Response |
 | --- | --- |

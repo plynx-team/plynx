@@ -1378,7 +1378,8 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
               />
             )}
           {selectedRun &&
-            (selectedRun.status === "FAILED" ||
+            (selectedRun.status === "PENDING" ||
+              selectedRun.status === "FAILED" ||
               selectedRun.status === "CANCELED" ||
               (selectedRun.status === "WAITING_FOR_USER" &&
                 !selectedRun.owner_pid)) && (

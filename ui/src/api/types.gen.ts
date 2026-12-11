@@ -3,7 +3,7 @@
 
 export type NodeStatus = "PENDING" | "BUILDING_ENVIRONMENT" | "RUNNING" | "WAITING_FOR_USER" | "SUCCESS" | "FAILED" | "CANCELED" | "BLOCKED";
 
-export type RunStatus = "RUNNING" | "WAITING_FOR_USER" | "SUCCESS" | "FAILED" | "CANCELED";
+export type RunStatus = "PENDING" | "RUNNING" | "WAITING_FOR_USER" | "SUCCESS" | "FAILED" | "CANCELED";
 
 export type StageGateStatus = "WAITING" | "APPROVED";
 
@@ -612,7 +612,8 @@ export interface ApiErrorResponse {
 export interface DecisionOccurrence {
   sequence: number;
   occurrence_id: string;
-  kind: "input" | "approval" | "checkpoint" | "dag_changed";
+  kind: "input" | "approval" | "checkpoint" | "dag_changed" | "node_reset";
+  reset?: NodeResetDetail | null;
   stage_id?: string | null;
   node_id?: string | null;
   checkpoint_id?: string | null;
@@ -626,6 +627,12 @@ export interface DecisionOccurrence {
   decided_at?: number | null;
   outcome: "open" | "answered" | "canceled" | "superseded" | "applied";
   historical_detail: "recorded" | "partial";
+}
+
+export interface NodeResetDetail {
+  roots: Array<string>;
+  affected_nodes: Array<string>;
+  cleared_inputs: Record<string, unknown>;
 }
 
 /** A submitted, materialized or produced port in the selected run. */

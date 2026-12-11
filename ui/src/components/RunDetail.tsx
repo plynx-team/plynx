@@ -186,7 +186,8 @@ export function RunDetail({ runId }: { runId: string }) {
   const canCancel = runState && !isTerminal && !runState.cancel_requested;
   const canResume =
     runState &&
-    (runState.status === "FAILED" ||
+    (runState.status === "PENDING" ||
+      runState.status === "FAILED" ||
       runState.status === "CANCELED" ||
       (runState.status === "WAITING_FOR_USER" && !runState.owner_pid));
 

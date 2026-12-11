@@ -104,8 +104,8 @@ custom_packs/                   user packs (searched after the packs shipped ins
 2. `workflow.yaml` holds logic only. No coordinates, no sizes. Layout lives in the sidecar.
 3. Every node runs in its own process. Only files and JSON cross a process boundary. No in-memory objects.
 4. SQLite and files on disk are the ground truth. SSE events are push notifications that can be lost.
-5. Within one run, a node's completed outputs never change, even when `CACHEABLE = False`.
-6. A fresh run starts with empty node directories. Cache lookup applies only to fresh runs. `plynx resume` reuses the run's own outputs.
+5. Resume reuses completed outputs within a run. An explicit node reset archives and invalidates the affected attempts.
+6. A fresh run starts with empty node directories. Pending cacheable nodes can use the shared cache. Selected reset roots bypass lookup until their next success.
 7. Paths in node manifests are relative to the node directory, use `/`, and never contain `..`.
 8. Times are UTC float seconds (`time.time()`).
 9. Files shared between processes are written atomically (write temp, then `os.replace`).
@@ -141,7 +141,7 @@ One operation owns a run at a time. A SQLite write transaction checks eligibilit
 | Entity | Values |
 |---|---|
 | Node | `PENDING`, `BUILDING_ENVIRONMENT`, `RUNNING`, `WAITING_FOR_USER`, `SUCCESS`, `FAILED`, `CANCELED`, `BLOCKED` |
-| Run | `RUNNING`, `WAITING_FOR_USER`, `SUCCESS`, `FAILED`, `CANCELED` |
+| Run | `PENDING`, `RUNNING`, `WAITING_FOR_USER`, `SUCCESS`, `FAILED`, `CANCELED` |
 
 `BLOCKED` means a dependency is `FAILED` or `CANCELED`. A run is `WAITING_FOR_USER` when nothing is running and at least one checkpoint or stage approval is open. A cache hit is `SUCCESS` with `cache_hit = true`.
 
@@ -172,6 +172,7 @@ One operation owns a run at a time. A SQLite write transaction checks eligibilit
 - **Stage input review:** The registry-backed stage descriptor drives the launch form, terminal prompt and waiting gate. SQLite stores the run review mode, effective input sources and gate occurrence ID. A conditional transaction accepts the values and resolves the matching open gate before dispatch.
 - **Decision history.** SQLite orders occurrences across parallel nodes and both gate kinds. The store commits each answer with its resolution. Graph and Stepper use SSE to refresh the selected run. They share stage content for actions, recorded ports, activity and history. The run inspector keeps form drafts in memory by request occurrence across stage and view changes. The store upgrades older v2 databases in place and reconstructs partial history from surviving checkpoint and gate rows. Recorded inputs and results come from execution manifests, including cache hits.
 - **CLI resume decisions.** The CLI captures the open occurrence. After acquiring ownership and validating the snapshot, the scheduler resolves the matching gate or patch checkpoint. Partial input submissions and their sources are stored in SQLite and the run manifest.
+- **Reset recovery.** The run owner journals the affected attempts before archiving their files. A single SQLite transaction supersedes their requests, queues stage input review, clears the active results and records the reset. The run stays idle in `PENDING` until explicit resume.
 - **Reset planning.** The shared engine planner reads the accepted snapshot and current run state. It traces active data dependencies and includes stage validators when their stage or an explicit input is affected. The CLI and API can compare the plan identifier with a fresh preview to detect state changes.
 - **Stage gates:** `require_approval: true` pauses the run after all nodes of the stage reach `SUCCESS`, before any node of a later stage starts.
 - **Stage validators & bounded dynamic snapshot reload:** `stages.<id>.validator` schedules a reserved stage-end node `__stage_validator__<id>`. On 100% CAS cache hit (no warnings) or when `ValidatorMode` (`on_anomaly`, `on_failure`) is not triggered, the validator skips in 0ms without spawning a subprocess. When triggered (including intercepting a stage `FAILED` node before downstream stages block), the engine writes `stage_context.json` and runs the validator. Proposed `graph_patch.json` splices—as well as outer-agent edits to `.plynx/runs/<run_id>/workflow.snapshot.yaml` before `plynx resume`—are validated after worker quiescence against 4 guardrails (`plynx validate`, `PENDING`-only / immutable `SUCCESS` nodes, Lineage Preservation `U -> [New Subgraph] -> V`, and cumulative `max_injected_nodes`), written only to `workflow.snapshot.yaml` (never modifying `workflows/<name>.yaml` or layout sidecars), and dynamically reloaded into `TopologicalSorter`.

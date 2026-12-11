@@ -44,7 +44,7 @@ from plynx.registry import (
     find_workspace_root,
     summarize_op_description,
 )
-from plynx.store import AmbiguousRunIdError, RunNotFoundError, RunStore, StoreError
+from plynx.store import AmbiguousRunIdError, RunStore, StoreError
 from plynx.store.run_store import PATCH_APPROVAL_OPTIONS, atomic_write_text
 from plynx.store.telemetry import compute_run_stats, detect_baseline_drift
 from plynx.workflow.models import (
@@ -124,7 +124,7 @@ def _resolve_run_id_or_exit(store: RunStore, prefix: str) -> str:
         for candidate in exc.candidates:
             click.echo(f"  {candidate}", err=True)
         sys.exit(1)
-    except RunNotFoundError as exc:
+    except StoreError as exc:
         click.echo(f"error: {exc}", err=True)
         sys.exit(1)
 
