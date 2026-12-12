@@ -846,6 +846,18 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     [viewMode, syncUrlParams],
   );
 
+  const refreshWorkflowRuns = () => {
+    if (typeof fetchRuns !== "function") return;
+    void fetchRuns({ workflowPath, limit: 50 }).then((list) => {
+      const matches = list.runs.filter((run) => run.workflow_path === workflowPath);
+      if (matches.length > 0) {
+        setWorkflowRuns(matches);
+        setRunsNextCursor(list.next_cursor ?? null);
+      }
+      setDriftAlerts((list.drift_alerts ?? []).filter((alert) => alert.workflow_path === workflowPath));
+    }).catch(() => {});
+  };
+
   const handleLoadMoreRuns = useCallback(async () => {
     if (!runsNextCursor || runsLoadingMore || typeof fetchRuns !== "function") {
       return;
@@ -1594,6 +1606,12 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
               <RunInspector
                 header={runHeader}
                 runState={selectedRun}
+                onRunDuplicated={childId => {
+                  setSelectedRun(null);
+                  setSelectedNodeId(undefined);
+                  handleSelectRun(childId);
+                  refreshWorkflowRuns();
+                }}
                 onRunUpdated={updated => setSelectedRun(prior => prior?.id === updated.id ? updated : prior)}
                 viewMode={viewMode}
                 ops={ops}
@@ -1729,24 +1747,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
             ...prev.filter((r) => r.id !== newRunId),
           ]);
           handleSelectRun(newRunId);
-          if (typeof fetchRuns === "function") {
-            fetchRuns({ workflowPath, limit: 50 })
-              .then((list) => {
-                const matches = list.runs.filter(
-                  (r) => r.workflow_path === workflowPath,
-                );
-                if (matches.length > 0) {
-                  setWorkflowRuns(matches);
-                  setRunsNextCursor(list.next_cursor ?? null);
-                }
-                setDriftAlerts(
-                  (list.drift_alerts ?? []).filter(
-                    (a) => a.workflow_path === workflowPath,
-                  ),
-                );
-              })
-              .catch(() => {});
-          }
+          refreshWorkflowRuns();
         }}
         previewTarget={previewTarget}
         onClosePreview={() => setPreviewTarget(null)}

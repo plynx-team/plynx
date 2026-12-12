@@ -405,6 +405,19 @@ def run_cmd(
     sys.exit(1)
 
 
+@main.command("duplicate")
+@click.argument("run_id")
+def duplicate_cmd(run_id: str) -> None:
+    """Copy a paused run and print the child run ID."""
+    store = RunStore(find_workspace_root())
+    source_id = _resolve_run_id_or_exit(store, run_id)
+    try:
+        child_id = store.duplicate_run(source_id)
+    except (StoreError, OSError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(child_id)
+
+
 @main.command("reset")
 @click.argument("run_id")
 @click.argument("nodes", nargs=-1, required=True)

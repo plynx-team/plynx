@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { duplicateRun } from "../api/client";
 import type {
   OpEntry,
   OutputPortSpec,
@@ -16,6 +17,7 @@ import {
 import { computeWorkflowRunDiff, type WorkflowRunDiff } from "../graph/runDiff";
 import { StageStatus } from "../stepper/StageCard";
 import { StepperView } from "../stepper/StepperView";
+import { ControlButton } from "./ControlPanel";
 import { FeatherIcon } from "./FeatherIcon";
 import { PropertiesBarAside } from "./PropertiesBarAside";
 import { RunActionDraftContext, type RunActionDrafts } from "./runActionDrafts";
@@ -30,6 +32,7 @@ export type RunViewMode = "stepper" | "graph";
 export interface RunInspectorProps {
   header?: ReactNode;
   onRunUpdated?: (run: RunState) => void;
+  onRunDuplicated?: (childId: string) => void;
   runState: RunState;
   viewMode: RunViewMode;
   ops: ReadonlyArray<OpEntry>;
@@ -73,6 +76,7 @@ function RunActionDraftProvider({ children }: { children: ReactNode }) {
 function RunInspection({
   header,
   onRunUpdated,
+  onRunDuplicated,
   runState,
   viewMode,
   ops,
@@ -105,6 +109,12 @@ function RunInspection({
 
   const [selectedStageId, setSelectedStageId] = useState<string>();
   const [logsRevision, setLogsRevision] = useState(0);
+  const [duplicating, setDuplicating] = useState(false);
+  const [duplicateError, setDuplicateError] = useState("");
+  const canDuplicate = onRunDuplicated && runState.status === "WAITING_FOR_USER" &&
+    !runState.cancel_requested && !Object.values(runState.nodes).some(
+      node => node.status === "RUNNING" || node.status === "BUILDING_ENVIRONMENT",
+    );
   const logsNodeId = logsRevision ? selectedNodeId : undefined;
   const snapshotWorkflow = runState.workflow_snapshot ?? editorWorkflow ?? { version: 1 };
   const snapshotLayout = runState.layout_snapshot ?? fallbackLayout ?? null;
@@ -162,6 +172,20 @@ function RunInspection({
     setLogsRevision(0);
   }
 
+  async function handleDuplicate() {
+    if (!onRunDuplicated || duplicating) return;
+    setDuplicating(true);
+    setDuplicateError("");
+    try {
+      const child = await duplicateRun(runState.id);
+      onRunDuplicated(child.run_id);
+    } catch (err) {
+      setDuplicateError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDuplicating(false);
+    }
+  }
+
   const stagePicker = stage && (
     <label className="flex flex-col gap-1 text-xs font-semibold">
       Stage
@@ -197,6 +221,14 @@ function RunInspection({
         style={{ backgroundColor: "var(--bg-canvas)" }}
       >
         {header}
+        {(canDuplicate || duplicateError || runState.parent_run_id) && (
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2 text-xs">
+            {canDuplicate && <ControlButton icon="copy" text={duplicating ? "Duplicating…" : "Duplicate run"}
+              disabled={duplicating} onClick={() => void handleDuplicate()} />}
+            {runState.parent_run_id && <span>Duplicated from <code>{runState.parent_run_id}</code></span>}
+            {duplicateError && <p role="alert">{duplicateError}</p>}
+          </div>
+        )}
         {onRunUpdated && <RunReset key={runState.decisions.filter(d => d.kind === "node_reset").at(-1)?.occurrence_id} run={runState} onRunUpdated={onRunUpdated} />}
         {/* Visually present view mode title for accessibility and tests */}
         <h2 className="sr-only">

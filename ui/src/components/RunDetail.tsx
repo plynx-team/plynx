@@ -351,6 +351,7 @@ export function RunDetail({ runId }: { runId: string }) {
         </div>
       ) : runState ? (
         <RunInspector
+          onRunDuplicated={childId => navigate(`/runs/${childId}`)}
           onRunUpdated={updated => setRunState(prior => prior?.id === updated.id ? updated : prior)}
           runState={runState}
           viewMode={viewMode}

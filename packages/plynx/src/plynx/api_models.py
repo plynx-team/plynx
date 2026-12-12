@@ -695,6 +695,15 @@ class CreateRunResponse(BaseModel):
     run_id: str
 
 
+class DuplicateRunResponse(BaseModel):
+    """Child and source IDs returned by ``POST /runs/{run_id}/duplicate``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    parent_run_id: str
+
+
 class BaselineDriftAlert(BaseModel):
     """Recurring dynamic splice detected across recent runs of a workflow."""
 

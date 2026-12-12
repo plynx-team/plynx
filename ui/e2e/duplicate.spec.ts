@@ -1,0 +1,73 @@
+import { expect as baseExpect, test } from "@playwright/test";
+import type { RunState } from "../src/api/types.gen";
+
+const expect = baseExpect.configure({ timeout: 15000 });
+
+for (const host of ["runs", "editor"]) {
+  test(`duplicate and reset a paused run in the ${host} inspector`, async ({ page }) => {
+    test.setTimeout(60000);
+    const workflowPath = "examples/workflows/foo_or_woo.yaml";
+    const create = await page.request.post("/api/v1/runs", { data: {
+      workflow_path: workflowPath,
+      workflow: { nodes: {
+        pick: { op: "standard_io/interactive:AskChoice", inputs: { question: "Color?", options_csv: "red,blue" } },
+        finish: { op: "standard_io/interactive:AskChoice", inputs: { question: "$pick.choice", options_csv: "small,large" } },
+      } },
+    } });
+    expect(create.status()).toBe(201);
+    const { run_id: parent } = await create.json();
+    const path = (id: string) => host === "runs"
+      ? `/#/runs/${id}` : `/#/editor/${workflowPath}?view=stepper&run_id=${id}`;
+    const state = async (id: string): Promise<RunState> => (await page.request.get(`/api/v1/runs/${id}`)).json();
+    const answer = async (value: string) => {
+      const form = page.getByTestId("checkpoint-card-cp_0");
+      await form.getByRole("radio", { name: value, exact: true }).check();
+      await form.getByRole("button", { name: "Submit Answers" }).click();
+    };
+    await page.goto(path(parent));
+    await answer("red");
+    await expect(page.getByRole("radio", { name: "large" })).toBeVisible();
+    const before = await state(parent);
+
+    const duplication = page.waitForResponse(response => response.url().endsWith(`/runs/${parent}/duplicate`));
+    await page.getByRole("button", { name: "Duplicate run", exact: true }).click();
+    const response = await duplication;
+    expect(response.status()).toBe(201);
+    const child = await response.json();
+    expect(child.parent_run_id).toBe(parent);
+    expect(child.run_id).not.toBe(parent);
+    await expect(page).toHaveURL(url => `${url.pathname}${url.hash}` === path(child.run_id));
+    await expect(page.getByText(`Duplicated from ${parent}`)).toBeVisible();
+    await expect(page.getByRole("radio", { name: "small" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Reset nodes" }).click();
+    await page.getByRole("checkbox", { name: "pick", exact: true }).check();
+    await page.getByRole("button", { name: "Preview reset" }).click();
+    const reset = page.waitForResponse(response => response.url().endsWith(`/runs/${child.run_id}/reset/apply`));
+    await page.getByRole("button", { name: "Confirm reset" }).click();
+    expect((await reset).status()).toBe(200);
+    await expect(page.getByText(/Reset applied · decision/)).toBeVisible();
+    await page.getByRole("button", { name: "Resume Run" }).click();
+    await answer("blue");
+    await answer("small");
+    await expect.poll(async () => (await state(child.run_id)).status).toBe("SUCCESS");
+    const unchanged = await state(parent);
+    expect(unchanged.decisions).toEqual(before.decisions);
+    expect(unchanged.checkpoints).toEqual(before.checkpoints);
+    expect(unchanged.recorded_ports).toEqual(before.recorded_ports);
+
+    await page.goto(path(parent));
+    await answer("large");
+    await expect.poll(async () => (await state(parent)).status).toBe("SUCCESS");
+    const finalParent = await state(parent);
+    const finalChild = await state(child.run_id);
+    expect(finalParent.checkpoints.map(cp => cp.answer)).toEqual(["red", "large"]);
+    expect(finalChild.checkpoints.map(cp => cp.answer)).toEqual(["blue", "small"]);
+    expect(finalChild.decisions[0].kind).toBe("duplicated_from");
+    expect(finalChild.decisions.filter(d => d.kind === "node_reset")).toHaveLength(1);
+    await expect(page.getByRole("button", { name: "Duplicate run", exact: true })).toHaveCount(0);
+    const ineligible = await page.request.post(`/api/v1/runs/${parent}/duplicate`);
+    expect(ineligible.status()).toBe(409);
+    expect((await ineligible.json()).error.code).toBe("duplication_conflict");
+  });
+}

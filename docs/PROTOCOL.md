@@ -532,6 +532,8 @@ The child starts idle at the source pause. It inherits the accepted snapshot, la
 
 Decision sequence 1 is `duplicated_from`. Current checkpoints and gates have new occurrences and retain their effective answers. Applied patch receipts retain their association with copied approvals. The child has its own event log starting at sequence 1. Drift detection compares each injected node's signatures with its signatures at duplication.
 
+The inspector’s **Duplicate run** action opens the child and shows its parent ID. To change an earlier answer, reset the node that asked it in the child and resume the child. The reset plan and write acknowledgements apply as usual. The child’s manifests keep shared outputs reachable during cleanup after the source is removed.
+
 While copying, the source row reserves `duplicating_child_id`. Files are staged under `.plynx/duplicate-<child_id>/`. A single SQLite transaction installs the child rows, renames the staged directory into `runs/` and clears the reservation. Readers discover the child at commit. Releasing or recovering an interrupted claim discards the unpublished copy.
 
 ## 9. Events and SSE
@@ -575,6 +577,7 @@ JSON over loopback, with no auth. Routes are mounted at `/api/v1` and root `/`.
 | `GET /runs/stats` | aggregated per-node execution stats & baseline drift alerts (`?workflow_path=...`), returns `{ total_runs, nodes: [...], drift_alerts: [...] }` (`RunStatsResponse`) |
 | `GET /runs/{id}` | full state: run, nodes, open checkpoints (including `graph_patch` when applicable), stage gates, run inputs, ordered decisions and recorded ports (`RunState`) |
 | `POST /runs/{id}/cancel` | request cancel |
+| `POST /runs/{id}/duplicate` | copy a paused run by full ID or unique prefix. No request body. Returns 201 with `{ run_id, parent_run_id }` (`DuplicateRunResponse`). Missing runs return `404 run_not_found`. Ambiguous prefixes return `409 ambiguous_run_id`. Busy or ineligible sources and unavailable copy data return `409 duplication_conflict` |
 | `POST /runs/{id}/reset/preview` | send `{roots: [node_id, ...]}` to read the reset plan described in section 8 |
 | `POST /runs/{id}/reset/apply` | send the preview’s `roots`, `plan_id` and `acknowledged_writes`. Returns `{receipt, run}` with the decision and full run state. The list must match every previewed `{node_id, op}` pair and can be omitted for an empty list. A mismatch returns 422. A stale plan or busy run returns 409 |
 | `POST /runs/{id}/resume` | claim a pending, waiting, failed or canceled run and continue it, returns `{ run_id }` or HTTP 409 when busy or ineligible |
@@ -612,6 +615,7 @@ For the example in section 2, `compose.inputs` contains `Suffix` (`$join.b`, def
 | `plynx validate <workflow>` | static check, no code executed. Exit 0 ok (including non-blocking `warning` issues), 1 on `error` issues |
 | `plynx run <workflow> [options]` | run in-process with `LocalExecutor` |
 | `plynx reset <run_id> <node>... [--preview]` | preview selected roots, consumers, validators, stage fields, approvals and external writes. Without `--preview`, confirm the plan and separately acknowledge the listed writes to apply it and print the receipt |
+| `plynx duplicate <run_id>` | copy a paused run by full ID or unique prefix. Print the child ID on stdout and exit 0. Exit 1 if the source cannot be copied |
 | `plynx resume <run_id> [options]` | continue a pending, failed, canceled, or waiting run, reusing completed node outputs |
 | `plynx run-node <node_dir> [--op <op>] [--allow-side-effects]` | re-run one node attempt from `node_dir` in a scratch copy without touching SQLite (reads op from snapshot if omitted; blocks `side_effects='write'` ops unless `--allow-side-effects` is set) |
 | `plynx runs [run_id] [--limit N] [--workflow PATH] [--stats] [--json]` | list recent runs (with `[DRIFT]` alerts), inspect one run by full ID or unique prefix, or compute per-node execution & drift stats (`--stats`). The plain list with `--json` uses the `RunListResponse` shape |

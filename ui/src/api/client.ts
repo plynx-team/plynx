@@ -4,6 +4,7 @@ import type {
   ApiErrorDetail,
   CreateRunRequest,
   CreateRunResponse,
+  DuplicateRunResponse,
   EventType,
   LogStream,
   OpEntry,
@@ -195,6 +196,14 @@ export async function cancelRun(runId: string): Promise<void> {
   if (!response.ok) {
     throw new Error(`Failed to cancel run ${runId} (${response.status})`);
   }
+}
+
+export async function duplicateRun(runId: string): Promise<DuplicateRunResponse> {
+  const response = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}/duplicate`, {
+    method: "POST",
+  });
+  if (!response.ok) throw await stageError(response);
+  return response.json();
 }
 
 export function previewReset(runId: string, body: ResetPreviewRequest): Promise<ResetPlan> {

@@ -495,6 +495,12 @@ export interface CreateRunResponse {
   run_id: string;
 }
 
+/** Child and source IDs returned by ``POST /runs/{run_id}/duplicate``. */
+export interface DuplicateRunResponse {
+  run_id: string;
+  parent_run_id: string;
+}
+
 /** Recurring dynamic splice detected across recent runs of a workflow. */
 export interface BaselineDriftAlert {
   workflow_path: string;

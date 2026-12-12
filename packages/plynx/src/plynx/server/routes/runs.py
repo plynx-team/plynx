@@ -30,6 +30,7 @@ from plynx.api_models import (
     CheckpointState,
     CreateRunRequest,
     CreateRunResponse,
+    DuplicateRunResponse,
     InputSource,
     NodeLogData,
     NodeLogEvent,
@@ -58,7 +59,7 @@ from plynx.server.state import (
     ServerStateDep,
     error_response,
 )
-from plynx.store import RunOwnershipError, StoreError
+from plynx.store import RunNotFoundError, RunOwnershipError, StoreError
 from plynx.store.decisions import fingerprint
 from plynx.store.run_store import StageOccurrenceConflict
 from plynx.store.telemetry import compute_run_stats, detect_baseline_drift
@@ -528,6 +529,22 @@ async def cancel_run_endpoint(
 
     await asyncio.to_thread(state.store.request_cancel, resolved_id)
     return {"status": "ok", "run_id": resolved_id}
+
+
+@router.post("/runs/{run_id}/duplicate", response_model=DuplicateRunResponse, status_code=201)
+async def duplicate_run_endpoint(run_id: str, state: ServerStateDep) -> Any:
+    """Copy a paused run without scheduling the child."""
+    source_id, err = await state.resolve_run_id_or_error(run_id)
+    if err is not None:
+        return err
+    assert source_id is not None
+    try:
+        child_id = await asyncio.to_thread(state.store.duplicate_run, source_id)
+    except RunNotFoundError as exc:
+        return error_response(404, "run_not_found", str(exc))
+    except (StoreError, ValueError, FileNotFoundError) as exc:
+        return error_response(409, "duplication_conflict", str(exc))
+    return DuplicateRunResponse(run_id=child_id, parent_run_id=source_id)
 
 
 @router.post("/runs/{run_id}/reset/preview", response_model=ResetPlan)

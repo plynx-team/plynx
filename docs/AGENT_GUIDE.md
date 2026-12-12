@@ -21,6 +21,7 @@ plynx run --non-interactive workflows/my_flow.yaml
 | `run <workflow>` | Start a new run. Use `--set node.port=value` for scalars and `--input node.port=path` for files or directories. |
 | `runs <id> --json` | Inspect the snapshot, decisions and recorded ports. |
 | `reset <id> <node>... --preview` | Inspect which consumers, gates and external writes a reset affects. |
+| `duplicate <id>` | Copy a paused run and print the child ID. |
 | `resume <id>` | Continue with completed outputs. See `plynx agent-guide --section run` for gate decisions. |
 | `run-node <node_dir>` | Replay a node in a scratch directory. |
 | `runs --stats` | Inspect cache hits, durations and recurring repairs. |
@@ -161,5 +162,7 @@ def count_files(folder: Directory) -> int:
 | Validator patch | Show the `graph_patch` reason, nodes and wiring. Obtain explicit user confirmation before `--approve-patch <stage_id>`. Use `--reject-patch <stage_id>` to decline it. |
 
 A busy resume exits 1 before applying inputs or decisions. Inspect the run again after the active operation finishes. Repeat inspection on each pause. Obtain explicit confirmation before replaying external writes with `run-node --allow-side-effects`. Report `[DRIFT]` alerts from `plynx runs` or `plynx runs --stats` and ask whether to promote the repair before editing the baseline YAML.
+
+Use `plynx duplicate <run_id>` or **Duplicate run** in the inspector to try another answer while preserving the source run. The child inherits completed results and pending requests. Duplication executes no operations. Answer a pending request in the child to continue from the pause. To revise an earlier answer, use `plynx reset <child_id> <node_id>` or **Reset nodes** in the child, then resume it. The original run can resume independently. Inspect `parent_run_id` and the first `duplicated_from` decision with `plynx runs <child_id> --json`.
 
 To inspect a prior result, find the `node_reset` decision in `plynx runs <run_id> --json` or open **Reset receipts** in the inspector. Its occurrence ID is the directory name under `.plynx/runs/<run_id>/nodes/<node_id>/attempts/`. Read the archived `result.json` for scalar values and file hashes. A file’s bytes are in `.plynx/cache/blobs/<first-two-hex>/<sha256>`. Decision history preserves the superseded checkpoint answer alongside the new occurrence.

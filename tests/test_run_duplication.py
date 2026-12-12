@@ -5,12 +5,14 @@ import json
 import multiprocessing
 import os
 import sqlite3
+import time
 from pathlib import Path
 from typing import Any, Never
 
 import pytest
 from plynx.api_models import NodeStatus, RunState, RunStatus
 from plynx.cas.blob_store import BlobStore
+from plynx.cas.clean import clean
 from plynx.engine import LocalExecutor, Scheduler, SchedulerOptions
 from plynx.engine.executor import ExecutionRequest, NodeResult
 from plynx.registry import PackRegistry
@@ -18,9 +20,9 @@ from plynx.store import RunOwnershipError, RunStore, StoreError, duplication
 from plynx.store.telemetry import detect_baseline_drift
 from plynx.workflow.models import parse_workflow_yaml
 from plynx_sdk.agent import load_agent_turns
-from plynx_sdk.protocol import ResultFileValue, ResultManifest
+from plynx_sdk.protocol import ResultFileValue, ResultManifest, ScalarValue
 
-from tests.test_resume import _create_resume_pack
+from tests.test_resume import _create_resume_pack, _run_cli
 
 FLOW = b"""
 max_injected_nodes: 1
@@ -31,7 +33,7 @@ stages:
   finish: {}
 nodes:
   write: {op: 'resume_pack/receipt:Publish', stage: prepare}
-  ask: {op: 'standard_io/agent:AgentText', stage: finish, inputs: {prompt: $write.text}}
+  ask: {op: 'resume_pack/questions:Ask', stage: finish, inputs: {prompt: $write.text, provider: mock}}
 """
 
 
@@ -60,6 +62,35 @@ class Publish(Op):
 """,
         encoding="utf-8",
     )
+    ops_file.with_name("questions.py").write_text(
+        """import json
+import os
+from pathlib import Path
+from typing import TypedDict
+from plynx_sdk import AgentOp
+from plynx_sdk.agent import load_agent_turns
+
+def provider_turn(*, turn_index, workdir, resume_session_id, user_answers, **kwargs):
+    node_dir = workdir.parent
+    with Path(os.environ["TEST_PROVIDER_CALLS"]).open("a", encoding="utf-8") as log:
+        log.write(json.dumps([node_dir.parents[1].name, turn_index, resume_session_id]) + "\\n")
+    if turn_index == 2:
+        color = load_agent_turns(node_dir).turns[0].user_answers["color"]
+        return {"status": "completed", "outputs": {"text": f"{color} {user_answers['size']}"}}
+    return json.loads(os.environ["PLYNX_MOCK_AGENT_RESPONSES"])["ask"][turn_index]
+
+class Ask(AgentOp):
+    TITLE = "Ask for a color and size"
+    ALLOW_EXTRA_INPUTS = False
+
+    class Outputs(TypedDict):
+        text: str
+
+    def run(self, prompt: str, provider: str = "mock", model: str = "") -> Outputs:
+        return self.run_agent(prompt=prompt, provider=provider, model=model, mock_responses=provider_turn)
+""",
+        encoding="utf-8",
+    )
     validator = "__stage_validator__prepare"
     mock = {
         validator: {
@@ -80,7 +111,6 @@ class Publish(Op):
         "ask": [
             {
                 "status": "needs_input",
-                "session_id": "source-session",
                 "questions": [{"id": "color", "question": "Which color?"}],
             },
             {
@@ -88,10 +118,10 @@ class Publish(Op):
                 "_files": {"notes.txt": "saved context"},
                 "questions": [{"id": "size", "question": "Which size?"}],
             },
-            {"status": "completed", "outputs": {"text": "Finished"}},
         ],
     }
     monkeypatch.setenv("PLYNX_MOCK_AGENT_RESPONSES", json.dumps(mock))
+    monkeypatch.setenv("TEST_PROVIDER_CALLS", str(tmp_path / "provider_calls.jsonl"))
     store = RunStore(tmp_path)
     scheduler = Scheduler(store, LocalExecutor(tmp_path), PackRegistry(tmp_path))
     opts = SchedulerOptions(non_interactive=True, agent_provider="mock")
@@ -200,6 +230,8 @@ def test_duplicate_paused_agent(
 
     monkeypatch.setattr(LocalExecutor, "run", count)
     parent = paused.id
+    parent_session = load_agent_turns(store.node_dir(parent, "ask")).turns[0].session_id
+    assert parent_session
     events = store.event_log(parent).read_after()
     source_path = store.run_dir(parent) / "workflow.snapshot.yaml"
     accepted = source_path.read_bytes()
@@ -247,14 +279,121 @@ def test_duplicate_paused_agent(
         turns = load_agent_turns(store.node_dir(rid, "ask")).turns
         assert turns[-2].user_answers == {"size": size}
         if rid == child.id:
-            assert turns[-1].session_id and turns[-1].session_id != "source-session"
+            assert turns[-1].session_id and turns[-1].session_id != parent_session
             prompt = (store.node_dir(rid, "ask") / "workdir" / "turn_prompt.md").read_text()
             assert all(term in prompt for term in ("Which color?", "red", "Which size?", size))
             assert store.get_run_state(parent) == paused
         else:
-            assert turns[-1].session_id == "source-session"
+            assert turns[-1].session_id == parent_session
     assert executions == [(child.id, "ask"), (parent, "ask")]
     assert (tmp_path / "writes").read_text().splitlines() == ["Choose"]
+    assert _provider_calls(tmp_path) == [
+        [parent, 0, None],
+        [parent, 1, parent_session],
+        [child.id, 2, None],
+        [parent, 2, parent_session],
+    ]
+
+
+def _provider_calls(root: Path) -> list[list[Any]]:
+    return [json.loads(line) for line in (root / "provider_calls.jsonl").read_text().splitlines()]
+
+
+def test_cli_duplicate_reset_resume_and_clean(tmp_path: Path, paused: RunState) -> None:
+    store = RunStore(tmp_path)
+    parent = paused.id
+    parent_turns = load_agent_turns(store.node_dir(parent, "ask"))
+    parent_session = parent_turns.turns[0].session_id
+    assert parent_session
+    receipt_bytes = (store.node_dir(parent, "write") / "result.json").read_bytes()
+    writes = tmp_path / "writes"
+    initial_calls = _provider_calls(tmp_path)
+    assert writes.read_text().splitlines() == ["Choose"]
+
+    duplicate = _run_cli(tmp_path, "duplicate", parent[:-2])
+    assert duplicate.returncode == 0, duplicate.stderr
+    child = _assert_child(store, paused, duplicate.stdout.strip())
+    assert writes.read_text().splitlines() == ["Choose"]
+    assert _provider_calls(tmp_path) == initial_calls
+
+    reset = _run_cli(tmp_path, "reset", child.id, "ask", stdin_text="y\n")
+    assert reset.returncode == 0, reset.stderr
+    pending = store.get_run_state(child.id)
+    assert pending and pending.status == RunStatus.PENDING
+    (receipt,) = [decision for decision in pending.decisions if decision.kind == "node_reset"]
+    assert receipt.reset and receipt.reset.roots == ["ask"] and not receipt.reset.external_writes
+    assert (store.node_dir(child.id, "ask") / "attempts" / receipt.occurrence_id).is_dir()
+
+    resumed = _run_cli(tmp_path, "resume", child.id, "--non-interactive")
+    assert resumed.returncode == 2, resumed.stderr
+    waiting = store.get_run_state(child.id)
+    assert waiting and waiting.status == RunStatus.WAITING_FOR_USER
+    assert waiting.checkpoints[-1].checkpoint_id == "cp_0"
+    assert waiting.checkpoints[-1].occurrence_id != child.checkpoints[-2].occurrence_id
+    child_resume = ("resume", child.id, "--non-interactive")
+    child_answered = _run_cli(tmp_path, *child_resume, "--answer", "ask.cp_0.color=blue")
+    assert child_answered.returncode == 2, child_answered.stdout + child_answered.stderr
+    child_resumed = _run_cli(tmp_path, *child_resume, "--answer", "ask.cp_1.size=small")
+    assert child_resumed.returncode == 0, child_resumed.stdout + child_resumed.stderr
+    assert store.get_run_state(parent) == paused
+    assert load_agent_turns(store.node_dir(parent, "ask")) == parent_turns
+
+    parent_resumed = _run_cli(
+        tmp_path, "resume", parent, "--non-interactive", "--answer", "ask.cp_1.size=large"
+    )
+    assert parent_resumed.returncode == 0, parent_resumed.stdout + parent_resumed.stderr
+    for run_id, color, size in ((parent, "red", "large"), (child.id, "blue", "small")):
+        final = store.get_run_state(run_id)
+        assert final and final.status == RunStatus.SUCCESS
+        assert [cp.answers for cp in final.checkpoints if cp.node_id == "ask"] == [
+            {"color": color},
+            {"size": size},
+        ]
+        color_history = [
+            (d.outcome, d.answer)
+            for d in final.decisions
+            if d.node_id == "ask" and d.checkpoint_id == "cp_0"
+        ]
+        expected_history = [("answered", {"color": color})]
+        if run_id == child.id:
+            expected_history.insert(0, ("superseded", {"color": "red"}))
+            assert final.parent_run_id == parent
+            assert final.decisions[0].kind == "duplicated_from"
+            assert receipt in final.decisions
+        else:
+            assert final.parent_run_id is None
+            assert not any(d.kind in ("duplicated_from", "node_reset") for d in final.decisions)
+        assert color_history == expected_history
+        result = ResultManifest.from_json(
+            (store.node_dir(run_id, "ask") / "result.json").read_bytes()
+        )
+        assert result.outputs["text"] == ScalarValue(value=f"{color} {size}")
+        assert (store.node_dir(run_id, "write") / "result.json").read_bytes() == receipt_bytes
+    child_session = load_agent_turns(store.node_dir(child.id, "ask")).turns[0].session_id
+    assert child_session and child_session != parent_session
+    assert _provider_calls(tmp_path)[len(initial_calls) :] == [
+        [child.id, 0, None],
+        [child.id, 1, child_session],
+        [child.id, 2, child_session],
+        [parent, 2, parent_session],
+    ]
+    assert writes.read_text().splitlines() == ["Choose"]
+
+    # Expire only the source. The write receipt has no cache entry to keep it alive.
+    with sqlite3.connect(store.db_path) as conn:
+        conn.execute("UPDATE runs SET created_at=? WHERE id=?", (time.time() - 2 * 86400, parent))
+    blobs = BlobStore.from_workspace(tmp_path)
+    orphan, _ = blobs.put_bytes(b"unreferenced")
+    assert clean(tmp_path, days=1).runs_deleted == 1
+    assert store.get_run_state(parent) is None and not store.run_dir(parent).exists()
+    assert not blobs.blob_path(orphan).exists()
+    (retained,) = store.list_runs()
+    assert retained.id == child.id and retained.parent_run_id == parent
+    child_receipt = ResultManifest.from_json(
+        (store.node_dir(child.id, "write") / "result.json").read_bytes()
+    ).outputs["receipt"]
+    assert isinstance(child_receipt, ResultFileValue)
+    assert blobs.read_bytes(child_receipt.sha256) == b"Choose"
 
 
 def _crash_copy(root: Path, parent: str, when: str) -> None:

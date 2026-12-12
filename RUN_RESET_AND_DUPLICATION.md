@@ -82,8 +82,10 @@ Run `uv run pytest tests/test_run_duplication.py` to reproduce checkpoint 7. The
 
 ### 8. Verify and ship duplication
 
-- [ ] Suggested interface: `plynx duplicate <run>` and a **Duplicate run** action in the inspector. Return or open the child ID. Reuse phase 1 reset inside the child when the user wants to change earlier answers.
+- [x] Expose `plynx duplicate <run>` and a **Duplicate run** action in the inspector. Print the child ID in the CLI and open the child in the inspector. Reuse phase 1 reset inside the child when the user wants to change earlier answers.
 - Test the full fork workflow with the checkpoint 7 fixture. Answer differently in the child, inspect both histories, and assert a fake provider never receives the parent session ID from the child. Remove the source in a disposable fixture and verify the child’s shared outputs survive cleanup.
 - Update the protocol, CLI and user documentation, regenerate changed API types, and run the repository checks.
 
 **Pass** — Both runs resume independently. The child records its parent and its own decisions. The parent retains its original answers and results, and duplication leaves the external write count unchanged.
+
+Run `uv run pytest tests/test_run_duplication.py::test_cli_duplicate_reset_resume_and_clean` to reproduce the CLI acceptance case. The child resets `ask` and finishes with `blue small`. The parent keeps its earlier `red` answer and finishes with `red large`. The provider log shows separate sessions, the external write count stays at one, and the child’s receipt survives source removal during cleanup. Run the browser acceptance cases with `npm run test:e2e -- duplicate.spec.ts` from `ui/` against the built UI.

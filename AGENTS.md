@@ -26,7 +26,7 @@ Instructions for AI coding agents working on the PLynx codebase.
   - `cas/` — content-addressed blob store, cache keys, input materialization, output ingestion, GC.
   - `store/` — SQLite run/node/checkpoint/cache store and append-only `events.jsonl`.
   - `server/` — FastAPI REST + SSE server and bundled static UI.
-  - `cli/` — Click CLI (`validate`, `run`, `reset`, `resume`, `run-node`, `runs`, `ops`, `clean`, `ui`, `init`, `agent-guide`) and cached PyPI update notifier (`update_check.py`).
+  - `cli/` — Click CLI (`validate`, `run`, `reset`, `duplicate`, `resume`, `run-node`, `runs`, `ops`, `clean`, `ui`, `init`, `agent-guide`) and cached PyPI update notifier (`update_check.py`).
   - `skills/` — bundled agent skills (`plynx-create-workflow`, `plynx-run-workflow`).
   - `api_models.py` — Pydantic models that generate `ui/src/api/types.gen.ts`.
 - `builtin_packs/` — core domain-agnostic packs shipped in the `plynx` wheel (`standard_io` only).
