@@ -6,7 +6,7 @@ import type { RunState } from "../src/api/types.gen";
 async function preview(page: Page, downstream: string) {
   await page.getByRole("tab", { name: "Graph" }).click();
   await page.getByTestId("graph-node-pick").click();
-  await page.getByTestId("node-inspector").getByRole("button", { name: "Reset Operation" }).click();
+  await page.getByRole("group", { name: "Run actions" }).getByRole("button", { name: "Reset Operation" }).click();
   const affected = page.getByRole("dialog", { name: "Reset pick?" }).getByRole("list", { name: "Operations to reset" });
   await expect(affected.getByRole("listitem")).toHaveText(["pick", downstream]);
 }
@@ -143,6 +143,7 @@ for (const initialStatus of ["FAILED", "CANCELED"] as const) {
     await expect(keepPreview.getByRole("listitem")).toHaveText(["keep"]);
     await keepPreview.press("Escape");
     await expect(keepPreview).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Reset Operation" })).toBeFocused();
 
     await preview(page, "write");
     await page.getByRole("button", { name: "Confirm reset" }).click();

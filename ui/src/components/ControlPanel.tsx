@@ -41,6 +41,12 @@ export function ControlButton({
   );
 }
 
+export function ToolbarButton({ available = true, ...props }: Omit<ControlButtonProps, "disabled"> & {
+  available?: boolean;
+}) {
+  return available ? <ControlButton {...props} /> : null;
+}
+
 export function ControlSeparator() {
   return <span className="control-separator" aria-hidden="true" />;
 }
@@ -91,10 +97,12 @@ export function SearchBar({
 
 export function ControlPanel({
   children,
+  label,
   className = "",
 }: {
   children: ReactNode;
+  label?: string;
   className?: string;
 }) {
-  return <div className={`control-panel ${className}`.trim()}>{children}</div>;
+  return <div role={label ? "group" : undefined} aria-label={label} className={`control-panel ${className}`.trim()}>{children}</div>;
 }

@@ -28,6 +28,7 @@ import type {
 } from "../api/types.gen";
 import { ControlButton } from "../components/ControlPanel";
 import { FeatherIcon } from "../components/FeatherIcon";
+import { OperationReset } from "../components/OperationReset";
 import { RunInspector } from "../components/RunInspector";
 import { runStatusBadgeClasses } from "../components/RunList";
 import { RunsHistoryPane } from "../components/RunsHistoryPane";
@@ -832,6 +833,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
   const handleSelectRun = useCallback(
     (nextRunId: string | null) => {
       setSelectedRunId(nextRunId);
+      setSelectedNodeId(undefined);
       setSelectedEdgeId(undefined);
       setSelectedStageId(undefined);
       if (nextRunId !== null) {
@@ -895,6 +897,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     const targetRunId = queryParams?.run_id || null;
     setSelectedRunId((prev) => {
       if (prev !== targetRunId) {
+        setSelectedNodeId(undefined);
         if (targetRunId !== null) {
           setOpsCollapsed(true);
         } else {
@@ -1427,6 +1430,10 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     >
       {/* Top Control Panel Toolbar */}
       <WorkflowEditorToolbar
+        operationAction={selectedRun?.id === selectedRunId && selectedNodeId && (
+          <OperationReset run={selectedRun} nodeId={selectedNodeId}
+            onRunUpdated={updated => setSelectedRun(prior => prior?.id === updated.id ? updated : prior)} />
+        )}
         viewMode={viewMode}
         onToggleViewMode={handleToggleViewMode}
         workflow={workflow}
@@ -1612,7 +1619,6 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
                   handleSelectRun(childId);
                   refreshWorkflowRuns();
                 }}
-                onRunUpdated={updated => setSelectedRun(prior => prior?.id === updated.id ? updated : prior)}
                 viewMode={viewMode}
                 ops={ops}
                 opsMap={opsMap}

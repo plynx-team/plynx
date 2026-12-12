@@ -14,7 +14,7 @@ import {
   getPortIconColor,
   getPortIconName,
 } from "../components/FeatherIcon";
-import { OperationReset } from "../components/OperationReset";
+import { ResetReceipts } from "../components/OperationReset";
 import { PropertiesBarAside } from "../components/PropertiesBarAside";
 import {
   MAX_TEXT_PREVIEW_BYTES,
@@ -70,7 +70,6 @@ export interface NodeInspectorProps extends StageFieldActions {
   workflow: Workflow;
   opsMap: Record<string, OpEntry>;
   runState?: RunState | null;
-  onRunUpdated?: (run: RunState) => void;
   nodeDiff?: NodeDiff;
   readOnly?: boolean;
   onUpdateNodeSpec?: (
@@ -453,7 +452,6 @@ export function NodeInspector({
   workflow,
   opsMap,
   runState,
-  onRunUpdated,
   nodeDiff,
   readOnly = false,
   onToggleStagePort,
@@ -945,9 +943,8 @@ export function NodeInspector({
         {onClose && <button type="button" aria-label="Close operation inspector" className="control-button" onClick={onClose}><FeatherIcon name="x" size={14} /></button>}
       </div>
 
-      {runState && nodeRunState && onRunUpdated && (
-        <OperationReset key={nodeId}
-          run={runState} nodeId={nodeId} onRunUpdated={onRunUpdated} />
+      {runState && nodeRunState && (
+        <ResetReceipts run={runState} nodeId={nodeId} />
       )}
       {operationTab && (
         <div role="group" aria-label="Operation properties" className="flex gap-1 py-2">

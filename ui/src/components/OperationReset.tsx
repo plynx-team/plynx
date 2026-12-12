@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { applyReset, fetchRunState, previewReset } from "../api/client";
 import type { ResetPlan, RunState } from "../api/types.gen";
-import { FeatherIcon } from "./FeatherIcon";
+import { ToolbarButton } from "./ControlPanel";
 
 interface OperationResetProps {
   run: RunState;
@@ -11,16 +11,20 @@ interface OperationResetProps {
 
 export function OperationReset({ run, nodeId, onRunUpdated }: OperationResetProps) {
   const resets = run.decisions.filter(d => d.kind === "node_reset");
-  const receipts = resets.filter(d => d.reset?.affected_nodes.includes(nodeId));
   const eligible = ["PENDING", "WAITING_FOR_USER", "SUCCESS", "FAILED", "CANCELED"].includes(run.status)
     && !run.workflow_snapshot?.nodes?.[nodeId]?.meta?.superseded_by
     && !Object.values(run.nodes).some(n => n.status === "RUNNING" || n.status === "BUILDING_ENVIRONMENT");
 
-  if (!eligible && !receipts.length) return null;
-  return <div className="space-y-2 py-2 text-xs [overflow-wrap:anywhere]">
-    {eligible && <ResetAction key={resets.at(-1)?.occurrence_id}
-      runId={run.id} nodeId={nodeId} onRunUpdated={onRunUpdated} />}
-    {receipts.length > 0 && <details open={run.status === "PENDING" || undefined}>
+  if (!eligible || !run.nodes[nodeId]) return null;
+  return <ResetAction key={JSON.stringify([run.id, nodeId, resets.at(-1)?.occurrence_id])}
+    runId={run.id} nodeId={nodeId} onRunUpdated={onRunUpdated} />;
+}
+
+export function ResetReceipts({ run, nodeId }: Pick<OperationResetProps, "run" | "nodeId">) {
+  const receipts = run.decisions.filter(d => d.reset?.affected_nodes.includes(nodeId));
+  if (!receipts.length) return null;
+  return <div className="py-2 text-xs [overflow-wrap:anywhere]">
+    <details open={run.status === "PENDING" || undefined}>
       <summary className="cursor-pointer">Reset receipts ({receipts.length})</summary>
       <ol className="space-y-2 py-2">{receipts.map(d => <li key={d.occurrence_id}>
         <strong>Reset applied · decision {d.sequence}</strong>
@@ -28,7 +32,7 @@ export function OperationReset({ run, nodeId, onRunUpdated }: OperationResetProp
         <p>Affected nodes: {d.reset?.affected_nodes.join(", ")}</p>
         <code>{d.occurrence_id}</code>
       </li>)}</ol>
-    </details>}
+    </details>
   </div>;
 }
 
@@ -49,7 +53,13 @@ function ResetAction({ runId, nodeId, onRunUpdated }: {
     return () => element.close();
   }, [plan]);
 
+  function dismiss() {
+    dialog.current?.close();
+    setPlan(undefined);
+  }
+
   async function submit() {
+    if (busy) return;
     setBusy(true);
     setError("");
     try {
@@ -79,13 +89,11 @@ function ResetAction({ runId, nodeId, onRunUpdated }: {
   const fields = Object.values(plan?.stage_input_fields ?? {}).flat();
   const title = reviewWrites ? "Acknowledge external writes" : `Reset ${nodeId}?`;
   return <>
-    <button type="button" className="control-button danger" aria-haspopup="dialog"
-      disabled={busy} onClick={() => void submit()}>
-      <FeatherIcon name="rotate-ccw" size={13} /> Reset Operation
-    </button>
+    <ToolbarButton icon="rotate-ccw" text={busy && !plan ? "Loading reset preview…" : "Reset Operation"}
+      variant="danger" aria-haspopup="dialog" aria-busy={busy} onClick={() => void submit()} />
     {error && <p role="alert">{error}</p>}
     {plan && <dialog ref={dialog} aria-label={title}
-      onCancel={event => { event.preventDefault(); if (!busy) setPlan(undefined); }}
+      onCancel={event => { event.preventDefault(); if (!busy) dismiss(); }}
       className="m-auto max-h-[85vh] w-96 max-w-[90vw] space-y-3 overflow-y-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 text-[var(--text-primary)] shadow-lg backdrop:bg-black/50">
       <h2 className="text-sm font-semibold">{title}</h2>
       {!reviewWrites && <>
@@ -101,7 +109,7 @@ function ResetAction({ runId, nodeId, onRunUpdated }: {
         <ul className="list-disc pl-5">{plan.external_writes.map(w => <li key={w.node_id}><code>{w.node_id} ({w.op})</code></li>)}</ul>
       </div>}
       <div className="flex flex-wrap justify-end gap-2">
-        <button type="button" className="control-button" disabled={busy} onClick={() => setPlan(undefined)}>Cancel reset</button>
+        <button type="button" className="control-button" disabled={busy} onClick={dismiss}>Cancel reset</button>
         <button type="button" className="control-button danger" disabled={busy} onClick={() => void submit()}>
           {reviewWrites ? "Acknowledge writes and reset" : "Confirm reset"}
         </button>

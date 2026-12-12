@@ -30,7 +30,6 @@ export type RunViewMode = "stepper" | "graph";
 
 export interface RunInspectorProps {
   header?: ReactNode;
-  onRunUpdated?: (run: RunState) => void;
   onRunDuplicated?: (childId: string) => void;
   runState: RunState;
   viewMode: RunViewMode;
@@ -74,7 +73,6 @@ function RunActionDraftProvider({ children }: { children: ReactNode }) {
 
 function RunInspection({
   header,
-  onRunUpdated,
   onRunDuplicated,
   runState,
   viewMode,
@@ -286,7 +284,6 @@ function RunInspection({
           {viewMode === "stepper" ? (
             <StepperView
               runState={runState}
-              onRunUpdated={onRunUpdated}
               stages={stages}
               runDiff={computedDiff}
               selectedNodeId={selectedNodeId}
@@ -371,7 +368,6 @@ function RunInspection({
           workflow={snapshotWorkflow}
           opsMap={opsMap}
           runState={runState}
-          onRunUpdated={onRunUpdated}
           nodeDiff={computedDiff?.nodes?.[selectedNodeId]}
           readOnly={true}
           onPreviewArtifact={onPreviewArtifact}

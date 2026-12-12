@@ -18,8 +18,9 @@ import type { ArtifactPreviewTarget } from "../graph/NodeInspector";
 import { computeWorkflowRunDiff } from "../graph/runDiff";
 import { ArtifactPreviewDialog } from "../previewers/ArtifactPreviewDialog";
 import { useRouter } from "../router/Router";
-import { ControlButton, ControlPanel, ControlSeparator } from "./ControlPanel";
+import { ToolbarButton, ControlPanel, ControlSeparator } from "./ControlPanel";
 import { FeatherIcon } from "./FeatherIcon";
+import { OperationReset } from "./OperationReset";
 import { RunInspector, type RunViewMode } from "./RunInspector";
 import {
   formatDuration,
@@ -73,6 +74,7 @@ export function RunDetail({ runId }: { runId: string }) {
   };
 
   useEffect(() => {
+    setSelectedNodeId(undefined);
     setViewModeState(readSavedViewMode(runId));
   }, [runId]);
 
@@ -198,7 +200,7 @@ export function RunDetail({ runId }: { runId: string }) {
   return (
     <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
       {/* Sub-header Control Panel Toolbar */}
-      <ControlPanel>
+      <ControlPanel label="Run actions">
         <div
           role="tablist"
           aria-label="Run view mode"
@@ -234,36 +236,41 @@ export function RunDetail({ runId }: { runId: string }) {
 
         <ControlSeparator />
 
-        <ControlButton
+        <ToolbarButton
           icon="list"
           text="All Runs"
           onClick={() => navigate("/runs")}
         />
 
         {runState?.workflow_path && (
-          <ControlButton
+          <ToolbarButton
             icon="edit-3"
             text="Edit Workflow"
             onClick={() => navigate(`/editor/${runState.workflow_path}`)}
           />
         )}
 
+        {runState?.id === runId && selectedNodeId && (
+          <OperationReset run={runState} nodeId={selectedNodeId}
+            onRunUpdated={updated => setRunState(prior => prior?.id === updated.id ? updated : prior)} />
+        )}
+
         {canCancel && (
-          <ControlButton
+          <ToolbarButton
             icon="x"
-            text={actionInProgress ? "Cancelling..." : "Cancel Run"}
+            text="Cancel Run"
             variant="danger"
-            disabled={actionInProgress}
+            available={!actionInProgress}
             onClick={() => void handleCancel()}
           />
         )}
 
         {canResume && (
-          <ControlButton
+          <ToolbarButton
             icon="rotate-ccw"
-            text={actionInProgress ? "Resuming..." : "Resume Run"}
+            text="Resume Run"
             variant="primary"
-            disabled={actionInProgress}
+            available={!actionInProgress}
             onClick={() => void handleResume()}
           />
         )}
@@ -352,7 +359,6 @@ export function RunDetail({ runId }: { runId: string }) {
       ) : runState ? (
         <RunInspector
           onRunDuplicated={childId => navigate(`/runs/${childId}`)}
-          onRunUpdated={updated => setRunState(prior => prior?.id === updated.id ? updated : prior)}
           runState={runState}
           viewMode={viewMode}
           ops={ops}

@@ -43,7 +43,13 @@ for (const host of ["runs", "editor"]) {
     await expect(page.getByRole("button", { name: "Reset Operation" })).toHaveCount(0);
     await page.getByText("Technical details", { exact: true }).click();
     await page.getByRole("button", { name: /^pick •/ }).click();
-    await page.getByTestId("node-inspector").getByRole("button", { name: "Reset Operation" }).click();
+    const resetButton = page.getByRole("group", { name: host === "runs" ? "Run actions" : "Workflow actions" })
+      .getByRole("button", { name: "Reset Operation" });
+    await expect(resetButton).toBeVisible();
+    await page.getByRole("button", { name: "Close operation inspector" }).click();
+    await expect(resetButton).toHaveCount(0);
+    await page.getByRole("button", { name: /^pick •/ }).click();
+    await resetButton.click();
     const affected = page.getByRole("dialog", { name: "Reset pick?" }).getByRole("list", { name: "Operations to reset" });
     await expect(affected.getByRole("listitem")).toHaveText(["pick", "finish"]);
     const reset = page.waitForResponse(response => response.url().endsWith(`/runs/${child.run_id}/reset/apply`));

@@ -1,6 +1,7 @@
+import type { ReactNode } from "react";
 import type { Workflow } from "../api/types.gen";
 import {
-  ControlButton,
+  ToolbarButton,
   ControlPanel,
   ControlSeparator,
 } from "../components/ControlPanel";
@@ -13,6 +14,7 @@ export interface WorkflowEditorToolbarProps {
   onToggleViewMode: (mode: EditorViewMode) => void;
   workflow: Workflow | null;
   workflowPath: string;
+  operationAction?: ReactNode;
   saving: boolean;
   isDirty: boolean;
   isInspectingRun: boolean;
@@ -42,6 +44,7 @@ export function WorkflowEditorToolbar({
   onToggleViewMode,
   workflow,
   workflowPath,
+  operationAction,
   saving,
   isDirty,
   isInspectingRun,
@@ -65,9 +68,11 @@ export function WorkflowEditorToolbar({
   runLayoutMode = "relayout",
   onChangeRunLayoutMode,
 }: WorkflowEditorToolbarProps) {
+  const canEdit = Boolean(workflow) && !isInspectingRun;
+  const canEditNode = canEdit && Boolean(selectedNodeId && workflow?.nodes?.[selectedNodeId]);
   return (
-    <ControlPanel>
-      <div className="control-toggle" role="tablist">
+    <ControlPanel label="Workflow actions">
+      <div className="control-toggle" role="tablist" aria-label="Workflow view mode">
         <button
           type="button"
           role="tab"
@@ -96,93 +101,94 @@ export function WorkflowEditorToolbar({
 
       <ControlSeparator />
 
-      <ControlButton
+      <ToolbarButton
         icon="save"
-        text={saving ? "Saving..." : "Save"}
+        text="Save"
         data-testid="btn-save-workflow"
         variant={isDirty ? "primary" : "default"}
-        disabled={!workflow || saving || isInspectingRun}
+        available={canEdit && !saving}
         onClick={onSave}
       />
 
-      <ControlButton
+      <ToolbarButton
         icon="rotate-ccw"
         text="Undo"
         data-testid="btn-undo"
-        disabled={!canUndo}
+        available={canUndo}
         onClick={onUndo}
         title="Undo (Ctrl+Z / ⌘Z)"
       />
 
-      <ControlButton
+      <ToolbarButton
         icon="rotate-cw"
         text="Redo"
         data-testid="btn-redo"
-        disabled={!canRedo}
+        available={canRedo}
         onClick={onRedo}
         title="Redo (Ctrl+Shift+Z / ⌘⇧Z)"
       />
 
-      <ControlButton
+      <ToolbarButton
         icon="play"
         text="Run Workflow"
         data-testid="btn-run-workflow"
         variant="primary"
+        available={Boolean(workflow)}
         onClick={onRunClick}
       />
 
-      <ControlButton
+      <ToolbarButton
         icon="layout"
         text="Auto Layout"
         data-testid="btn-auto-layout"
-        disabled={!workflow || isInspectingRun}
+        available={canEdit}
         onClick={onAutoLayout}
       />
 
-      <ControlButton
+      <ToolbarButton
         icon="layers"
         text="+ Stage"
         data-testid="btn-add-stage"
-        disabled={!workflow || isInspectingRun}
+        available={canEdit}
         onClick={onOpenAddStage}
       />
 
-      <ControlSeparator />
+      {operationAction}
 
-      <ControlButton
+      <ToolbarButton
         icon="copy"
         text="Duplicate Node"
         data-testid="btn-duplicate-node"
-        disabled={!selectedNodeId || isInspectingRun}
+        available={canEditNode}
         onClick={onDuplicateNode}
       />
 
-      <ControlButton
+      <ToolbarButton
         icon="trash-2"
         text="Delete Node"
         data-testid="btn-delete-node"
         variant="danger"
-        disabled={!selectedNodeId || isInspectingRun}
+        available={canEditNode}
         onClick={onDeleteNode}
       />
 
       {selectedStageId && (
-        <ControlButton
+        <ToolbarButton
           icon="trash-2"
           text="Delete Stage"
           data-testid="btn-delete-stage-toolbar"
           variant="danger"
-          disabled={stageCount <= 1 || isInspectingRun}
+          available={canEdit && stageCount > 1}
           onClick={() => onDeleteStage(selectedStageId)}
         />
       )}
 
       {selectedEdgeId && (
-        <ControlButton
+        <ToolbarButton
           icon="scissors"
           text="Disconnect Edge"
           data-testid="btn-delete-edge"
-          disabled={isInspectingRun}
+          available={canEdit}
           onClick={onDeleteEdge}
         />
       )}

@@ -10,7 +10,6 @@ import { StageCard } from "./StageCard";
 
 export interface StepperViewProps {
   runState?: RunState | null;
-  onRunUpdated?: (run: RunState) => void;
   workflowPath?: string;
   workflowDoc?: WorkflowDocument | null;
   stages?: RunStage[];
@@ -61,7 +60,6 @@ function stageHasProducedOutputs(stage: RunStage, runState?: RunState | null): b
 
 export function StepperView({
   runState,
-  onRunUpdated,
   workflowPath,
   workflowDoc,
   stages = getRunStages(runState?.workflow_snapshot ?? workflowDoc?.workflow ?? { version: 1 }, runState),
@@ -106,7 +104,7 @@ export function StepperView({
   const workflow = runState?.workflow_snapshot ?? workflowDoc?.workflow ?? { version: 1 };
   const inspector = selectedNodeId && (
     <NodeInspector key={`${selectedNodeId}-${selection.revision}`} nodeId={selectedNodeId}
-      inline={inline} onRunUpdated={onRunUpdated}
+      inline={inline}
       workflow={workflow} runState={runState} opsMap={opsMap ?? {}} readOnly={Boolean(runState) || !editControls}
       nodeDiff={runDiff?.nodes[selectedNodeId]} operationTab={tab}
       onChangeTab={tab => setSelection(previous => ({ ...previous, id: selectedNodeId, tab }))}
