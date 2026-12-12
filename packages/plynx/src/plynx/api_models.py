@@ -47,6 +47,7 @@ class NodeStatus(StrEnum):
 class RunStatus(StrEnum):
     """Run execution statuses (ARCHITECTURE.md section 'Statuses')."""
 
+    PENDING = "PENDING"
     RUNNING = "RUNNING"
     WAITING_FOR_USER = "WAITING_FOR_USER"
     SUCCESS = "SUCCESS"
@@ -206,6 +207,7 @@ class RunSummary(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
+    parent_run_id: str | None = None
     workflow_path: str
     workflow_sha256: str
     status: RunStatus
@@ -247,12 +249,25 @@ class WorkflowLayout(BaseModel):
     viewport: Viewport | None = None
 
 
+class ResetWrite(BaseModel):
+    node_id: str
+    op: str
+
+
+class NodeResetDetail(BaseModel):
+    roots: list[str]
+    affected_nodes: list[str]
+    external_writes: list[ResetWrite] = Field(default_factory=list)
+    cleared_inputs: dict[str, Any] = Field(default_factory=dict)
+
+
 class DecisionOccurrence(BaseModel):
     """Frozen request and its committed resolution in run-local arrival order."""
 
     sequence: int
     occurrence_id: str
-    kind: Literal["input", "approval", "checkpoint", "dag_changed"]
+    kind: Literal["input", "approval", "checkpoint", "dag_changed", "node_reset", "duplicated_from"]
+    reset: NodeResetDetail | None = None
     stage_id: str | None = None
     node_id: str | None = None
     checkpoint_id: str | None = None
@@ -286,6 +301,7 @@ class RunState(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
+    parent_run_id: str | None = None
     workflow_path: str
     workflow_sha256: str
     status: RunStatus
@@ -679,6 +695,15 @@ class CreateRunResponse(BaseModel):
     run_id: str
 
 
+class DuplicateRunResponse(BaseModel):
+    """Child and source IDs returned by ``POST /runs/{run_id}/duplicate``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    parent_run_id: str
+
+
 class BaselineDriftAlert(BaseModel):
     """Recurring dynamic splice detected across recent runs of a workflow."""
 
@@ -727,6 +752,35 @@ class RunListResponse(BaseModel):
     runs: list[RunSummary] = Field(default_factory=list)
     next_cursor: str | None = None
     drift_alerts: list[BaselineDriftAlert] | None = None
+
+
+class ResetPlan(BaseModel):
+    """Impact of a node reset and the identifier for the observed preview."""
+
+    run_id: str
+    roots: list[str]
+    downstream_nodes: list[str]
+    validators: list[str]
+    stage_input_fields: dict[str, list[StageInputField]]
+    stage_approvals: list[str]
+    external_writes: list[ResetWrite]
+    plan_id: str = ""
+
+
+class ResetPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    roots: list[str]
+
+
+class ResetApplyRequest(ResetPreviewRequest):
+    plan_id: str
+    acknowledged_writes: list[ResetWrite] = Field(default_factory=list)
+
+
+class ResetApplyResponse(BaseModel):
+    receipt: DecisionOccurrence
+    run: RunState
 
 
 class AnswerCheckpointRequest(BaseModel):

@@ -1275,7 +1275,6 @@ def test_answer_checkpoint_auto_resumes_unowned_waiting_run(tmp_path: Path) -> N
         allow_freeform=False,
     )
     store.update_run_status(run_id, RunStatus.WAITING_FOR_USER)
-    store.release_ownership(run_id)
 
     app = create_app(tmp_path)
 

@@ -3,7 +3,7 @@
 
 export type NodeStatus = "PENDING" | "BUILDING_ENVIRONMENT" | "RUNNING" | "WAITING_FOR_USER" | "SUCCESS" | "FAILED" | "CANCELED" | "BLOCKED";
 
-export type RunStatus = "RUNNING" | "WAITING_FOR_USER" | "SUCCESS" | "FAILED" | "CANCELED";
+export type RunStatus = "PENDING" | "RUNNING" | "WAITING_FOR_USER" | "SUCCESS" | "FAILED" | "CANCELED";
 
 export type StageGateStatus = "WAITING" | "APPROVED";
 
@@ -145,6 +145,7 @@ export interface StageGateState {
 /** Summary row for a run in ``GET /runs``. */
 export interface RunSummary {
   id: string;
+  parent_run_id?: string | null;
   workflow_path: string;
   workflow_sha256: string;
   status: RunStatus;
@@ -160,6 +161,7 @@ export interface RunSummary {
 /** Full state of a run returned by ``GET /runs/{id}``. */
 export interface RunState {
   id: string;
+  parent_run_id?: string | null;
   workflow_path: string;
   workflow_sha256: string;
   status: RunStatus;
@@ -493,6 +495,12 @@ export interface CreateRunResponse {
   run_id: string;
 }
 
+/** Child and source IDs returned by ``POST /runs/{run_id}/duplicate``. */
+export interface DuplicateRunResponse {
+  run_id: string;
+  parent_run_id: string;
+}
+
 /** Recurring dynamic splice detected across recent runs of a workflow. */
 export interface BaselineDriftAlert {
   workflow_path: string;
@@ -522,6 +530,33 @@ export interface RunStatsResponse {
   total_runs: number;
   nodes: Array<NodeExecutionStat>;
   drift_alerts: Array<BaselineDriftAlert>;
+}
+
+export interface ResetApplyRequest {
+  roots: Array<string>;
+  plan_id: string;
+  acknowledged_writes?: Array<ResetWrite>;
+}
+
+export interface ResetApplyResponse {
+  receipt: DecisionOccurrence;
+  run: RunState;
+}
+
+/** Impact of a node reset and the identifier for the observed preview. */
+export interface ResetPlan {
+  run_id: string;
+  roots: Array<string>;
+  downstream_nodes: Array<string>;
+  validators: Array<string>;
+  stage_input_fields: Record<string, Array<StageInputField>>;
+  stage_approvals: Array<string>;
+  external_writes: Array<ResetWrite>;
+  plan_id: string;
+}
+
+export interface ResetPreviewRequest {
+  roots: Array<string>;
 }
 
 /** Response body for ``GET /runs``. */
@@ -612,7 +647,8 @@ export interface ApiErrorResponse {
 export interface DecisionOccurrence {
   sequence: number;
   occurrence_id: string;
-  kind: "input" | "approval" | "checkpoint" | "dag_changed";
+  kind: "input" | "approval" | "checkpoint" | "dag_changed" | "node_reset" | "duplicated_from";
+  reset?: NodeResetDetail | null;
   stage_id?: string | null;
   node_id?: string | null;
   checkpoint_id?: string | null;
@@ -628,6 +664,13 @@ export interface DecisionOccurrence {
   historical_detail: "recorded" | "partial";
 }
 
+export interface NodeResetDetail {
+  roots: Array<string>;
+  affected_nodes: Array<string>;
+  external_writes: Array<ResetWrite>;
+  cleared_inputs: Record<string, unknown>;
+}
+
 /** A submitted, materialized or produced port in the selected run. */
 export interface RecordedPort {
   node_id: string;
@@ -635,6 +678,11 @@ export interface RecordedPort {
   direction: "input" | "output";
   status: "submitted" | "consumed" | "produced" | "never_produced" | "cleaned_up" | "unavailable";
   value: unknown;
+}
+
+export interface ResetWrite {
+  node_id: string;
+  op: string;
 }
 
 export type StageGateKind = "input" | "approval";

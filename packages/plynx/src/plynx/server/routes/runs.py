@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import secrets
 import time
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -29,9 +30,14 @@ from plynx.api_models import (
     CheckpointState,
     CreateRunRequest,
     CreateRunResponse,
+    DuplicateRunResponse,
     InputSource,
     NodeLogData,
     NodeLogEvent,
+    ResetApplyRequest,
+    ResetApplyResponse,
+    ResetPlan,
+    ResetPreviewRequest,
     RunListResponse,
     RunState,
     RunStatsResponse,
@@ -45,6 +51,7 @@ from plynx.api_models import (
 )
 from plynx.cas import BlobStore
 from plynx.engine import Scheduler, SchedulerOptions
+from plynx.engine.reset import ResetPlanError, apply_reset, plan_reset
 from plynx.server.routes.workflows import dump_workflow_yaml
 from plynx.server.state import (
     TERMINAL_RUN_STATUSES,
@@ -52,9 +59,8 @@ from plynx.server.state import (
     ServerStateDep,
     error_response,
 )
-from plynx.store import StoreError
+from plynx.store import RunNotFoundError, RunOwnershipError, StoreError
 from plynx.store.decisions import fingerprint
-from plynx.store.recorded_ports import recorded_ports
 from plynx.store.run_store import StageOccurrenceConflict
 from plynx.store.telemetry import compute_run_stats, detect_baseline_drift
 from plynx.workflow.models import (
@@ -203,15 +209,26 @@ async def _stream_run_events_generator(
     *,
     after_seq: int,
     tailer: _LogTailer,
+    follow: bool = False,
 ) -> AsyncIterator[str]:
     event_log = state.store.event_log(resolved_id)
     event_byte_offset = 0
     while True:
-        events, event_byte_offset = await asyncio.to_thread(
+        events, next_offset = await asyncio.to_thread(
             event_log.read_from_offset,
             event_byte_offset,
             after_seq=after_seq,
         )
+        # Publish reset notifications once their snapshot can be read. Retain the cursor
+        # while the reset owner is still finishing the journal.
+        try:
+            run_status = await asyncio.to_thread(state.store.get_run_status, resolved_id)
+        except RunOwnershipError:
+            if state.shutdown_event.is_set() or await request.is_disconnected():
+                break
+            await asyncio.sleep(SSE_POLL_INTERVAL_SECONDS)
+            continue
+        event_byte_offset = next_offset
         for ev in events:
             if ev.seq is not None:
                 after_seq = ev.seq
@@ -222,10 +239,9 @@ async def _stream_run_events_generator(
             )
             yield _format_sse_frame(event_type=ev.type, data_json=payload, seq=ev.seq)
 
-        run_status = await asyncio.to_thread(state.store.get_run_status, resolved_id)
         is_terminal = run_status is None or run_status in TERMINAL_RUN_STATUSES
 
-        if is_terminal:
+        if is_terminal and not follow:
             trailing, event_byte_offset = await asyncio.to_thread(
                 event_log.read_from_offset,
                 event_byte_offset,
@@ -253,10 +269,16 @@ async def _stream_run_events_generator(
         for frame in log_frames:
             yield frame
 
-        if is_terminal or state.shutdown_event.is_set() or await request.is_disconnected():
+        if (
+            run_status is None
+            or (is_terminal and not follow)
+            or state.shutdown_event.is_set()
+            or await request.is_disconnected()
+        ):
             break
         try:
-            await asyncio.wait_for(state.shutdown_event.wait(), timeout=SSE_POLL_INTERVAL_SECONDS)
+            interval = 1.0 if is_terminal else SSE_POLL_INTERVAL_SECONDS
+            await asyncio.wait_for(state.shutdown_event.wait(), timeout=interval)
             break
         except TimeoutError:
             pass
@@ -323,15 +345,11 @@ async def get_run(
         return err
     assert resolved_id is not None
 
-    run_state = await asyncio.to_thread(state.store.get_run_state, resolved_id)
+    run_state = await asyncio.to_thread(
+        state.store.get_run_state, resolved_id, include_recorded_ports=True
+    )
     if run_state is None:
         return error_response(404, "run_not_found", f"Run {run_id!r} not found")
-    run_state.recorded_ports = await asyncio.to_thread(
-        recorded_ports,
-        run_state,
-        state.store.run_dir(resolved_id),
-        BlobStore.from_workspace(state.workspace_root),
-    )
     _restore_legacy_gate_fields(run_state, state)
     return run_state
 
@@ -444,9 +462,11 @@ async def create_run_endpoint(
     if body.max_injected_nodes is not None:
         initial_inputs["__max_injected_nodes__"] = body.max_injected_nodes
 
+    claim = secrets.token_hex(16)
     try:
         run_id = await asyncio.to_thread(
             state.store.create_run,
+            owner_token=claim,
             input_review_mode=body.input_review_mode,
             reviewed_stage=stages[0] if body.reviewed_stage is not None else None,
             occurrence_id=body.occurrence_id,
@@ -488,10 +508,11 @@ async def create_run_endpoint(
             workflow_bytes=workflow_bytes,
             layout_bytes=layout_bytes,
             run_id=run_id,
+            claim=claim,
             options=opts,
         )
     )
-    state.track_run_task(run_id, task)
+    state.track_run_task(run_id, task, claim)
     return CreateRunResponse(run_id=run_id)
 
 
@@ -510,6 +531,66 @@ async def cancel_run_endpoint(
     return {"status": "ok", "run_id": resolved_id}
 
 
+@router.post("/runs/{run_id}/duplicate", response_model=DuplicateRunResponse, status_code=201)
+async def duplicate_run_endpoint(run_id: str, state: ServerStateDep) -> Any:
+    """Copy an idle run without scheduling the child."""
+    source_id, err = await state.resolve_run_id_or_error(run_id)
+    if err is not None:
+        return err
+    assert source_id is not None
+    try:
+        child_id = await asyncio.to_thread(state.store.duplicate_run, source_id)
+    except RunNotFoundError as exc:
+        return error_response(404, "run_not_found", str(exc))
+    except (StoreError, ValueError, FileNotFoundError) as exc:
+        return error_response(409, "duplication_conflict", str(exc))
+    return DuplicateRunResponse(run_id=child_id, parent_run_id=source_id)
+
+
+@router.post("/runs/{run_id}/reset/preview", response_model=ResetPlan)
+async def preview_run_reset(run_id: str, body: ResetPreviewRequest, state: ServerStateDep) -> Any:
+    resolved_id, err = await state.resolve_run_id_or_error(run_id)
+    if err is not None:
+        return err
+    assert resolved_id is not None
+    try:
+        return await asyncio.to_thread(
+            plan_reset, state.store, state.registry, resolved_id, body.roots
+        )
+    except ResetPlanError as exc:
+        return error_response(422, "invalid_reset_plan", str(exc))
+    except StoreError as exc:
+        return error_response(409, "reset_conflict", str(exc))
+
+
+@router.post("/runs/{run_id}/reset/apply", response_model=ResetApplyResponse)
+async def apply_run_reset(run_id: str, body: ResetApplyRequest, state: ServerStateDep) -> Any:
+    resolved_id, err = await state.resolve_run_id_or_error(run_id)
+    if err is not None:
+        return err
+    assert resolved_id is not None
+    try:
+        receipt = await asyncio.to_thread(
+            apply_reset,
+            state.store,
+            state.registry,
+            resolved_id,
+            body.roots,
+            body.plan_id,
+            acknowledged_writes=body.acknowledged_writes,
+        )
+    except ResetPlanError as exc:
+        return error_response(422, "invalid_write_acknowledgement", str(exc))
+    except StoreError as exc:
+        return error_response(409, "reset_conflict", str(exc))
+    run = await asyncio.to_thread(
+        state.store.get_run_state, resolved_id, include_recorded_ports=True
+    )
+    assert run is not None
+    _restore_legacy_gate_fields(run, state)
+    return ResetApplyResponse(receipt=receipt, run=run)
+
+
 @router.post("/runs/{run_id}/resume", response_model=CreateRunResponse)
 async def resume_run_endpoint(
     run_id: str,
@@ -521,38 +602,12 @@ async def resume_run_endpoint(
         return err
     assert resolved_id is not None
 
-    run_state = await asyncio.to_thread(state.store.get_run_state, resolved_id)
-    if run_state is None:
-        return error_response(404, "run_not_found", f"Run {run_id!r} not found")
-    if run_state.status == RunStatus.SUCCESS:
-        return error_response(
-            409,
-            "run_not_resumable",
-            f"Run {resolved_id!r} already succeeded and cannot be resumed",
-        )
-    if run_state.status == RunStatus.RUNNING:
-        return error_response(
-            409,
-            "run_not_resumable",
-            f"Run {resolved_id!r} is currently running",
-        )
-
     try:
-        await asyncio.to_thread(state.store.claim_run_for_resume, resolved_id)
-    except StoreError as exc:
+        await state.start_resume(resolved_id)
+    except RunOwnershipError as exc:
         return error_response(409, "run_not_resumable", str(exc))
-
-    executor = state.executor_factory(state.workspace_root)
-    scheduler = Scheduler(state.store, executor, state.registry)
-    try:
-        await scheduler.validate_and_prepare_resume_snapshot(resolved_id, run_state)
     except StoreError as exc:
-        await asyncio.to_thread(state.store.release_ownership, resolved_id)
-        await asyncio.to_thread(state.store.update_run_status, resolved_id, run_state.status)
         return error_response(422, "invalid_snapshot_mutation", str(exc))
-
-    task = asyncio.create_task(scheduler.resume(resolved_id, options=SchedulerOptions()))
-    state.track_run_task(resolved_id, task)
     return CreateRunResponse(run_id=resolved_id)
 
 
@@ -925,6 +980,7 @@ async def stream_run_events(
     run_id: str,
     request: Request,
     state: ServerStateDep,
+    follow: bool = False,
 ) -> Any:
     """Tail ``events.jsonl`` and log files for ``run_id`` as Server-Sent Events (SSE)."""
     resolved_id, err = await state.resolve_run_id_or_error(run_id)
@@ -954,6 +1010,7 @@ async def stream_run_events(
             request,
             after_seq=after_seq,
             tailer=tailer,
+            follow=follow,
         ),
         media_type="text/event-stream",
         headers={

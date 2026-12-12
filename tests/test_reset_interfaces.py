@@ -1,0 +1,131 @@
+"""Reset confirmation across CLI and HTTP boundaries."""
+
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+from fastapi.testclient import TestClient
+from plynx.api_models import NodeStatus, RunStatus
+from plynx.cli import main
+from plynx.server import create_app
+from plynx.store import RunOwnershipError, RunStore
+
+FLOW = b"""
+nodes:
+  pick: {op: 'standard_io/interactive:AskChoice'}
+  deliver: {op: 'standard_io/http:HttpPostJson', inputs: {url: $pick.choice, payload: {}}}
+"""
+
+
+@pytest.fixture
+def waiting(tmp_path: Path) -> tuple[RunStore, str]:
+    store = RunStore(tmp_path)
+    rid = store.create_run(
+        workflow_path="flow.yaml", workflow_bytes=FLOW, node_ids=["pick", "deliver"]
+    )
+    store.create_checkpoint(rid, "pick", "cp_0", "Destination?")
+    store.update_node_status(rid, "pick", NodeStatus.WAITING_FOR_USER, attempt=1)
+    store.update_run_status(rid, RunStatus.WAITING_FOR_USER)
+    (store.node_dir(rid, "pick") / "workdir" / "prior.txt").write_text("prior attempt")
+    return store, rid
+
+
+def files(store: RunStore, rid: str) -> dict[Path, bytes]:
+    return {p: p.read_bytes() for p in store.run_dir(rid).rglob("*") if p.is_file()}
+
+
+def test_cli_preview_decline_apply_and_explicit_resume(
+    tmp_path: Path, waiting: tuple[RunStore, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, rid = waiting
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+    cmd = ["reset", rid[:12], "pick"]
+    before = store.get_run_state(rid)
+    original = files(store, rid)
+    for args, answer in [([*cmd, "--preview"], ""), (cmd, "n\n"), (cmd, "y\nn\n")]:
+        result = runner.invoke(main, args, input=answer)
+        assert result.exit_code == 0, result.output
+        assert "Selected roots: pick" in result.output
+        assert "Affected consumers: deliver" in result.output
+        assert "deliver (standard_io/http:HttpPostJson)" in result.output
+        assert store.get_run_state(rid) == before
+        assert files(store, rid) == original
+    applied = runner.invoke(main, cmd, input="y\ny\n")
+    assert applied.exit_code == 0, applied.output
+    state = store.get_run_state(rid)
+    assert state and state.status == RunStatus.PENDING
+    assert state.decisions[-1].occurrence_id in applied.output
+    assert not state.checkpoints
+    resumed = runner.invoke(main, ["resume", rid, "--non-interactive"])
+    assert resumed.exit_code == 2, resumed.output
+    state = store.get_run_state(rid)
+    assert state and state.status == RunStatus.WAITING_FOR_USER
+    assert before and state.checkpoints[0].occurrence_id != before.checkpoints[0].occurrence_id
+
+
+def test_api_checks_exact_writes_and_preview_before_commit(
+    tmp_path: Path, waiting: tuple[RunStore, str]
+) -> None:
+    store, rid = waiting
+    base = f"/api/v1/runs/{rid}/reset"
+    with TestClient(create_app(tmp_path)) as client:
+
+        def preview() -> dict[str, str | list[str]]:
+            response = client.post(f"{base}/preview", json={"roots": ["pick"]})
+            assert response.status_code == 200
+            return {"roots": ["pick"], "plan_id": response.json()["plan_id"]}
+
+        body = preview()
+        store.update_node_status(rid, "pick", NodeStatus.WAITING_FOR_USER, attempt=2)
+        writes = [{"node_id": "deliver", "op": "standard_io/http:HttpPostJson"}]
+        assert (
+            client.post(f"{base}/apply", json={**body, "acknowledged_writes": writes}).status_code
+            == 409
+        )
+        body = preview()
+        original = files(store, rid)
+        before = store.get_run_state(rid)
+        invalid_acks: list[dict[str, object]] = [
+            {},
+            {"acknowledged_writes": []},
+            {"acknowledged_writes": [{**writes[0], "op": "other"}]},
+        ]
+        for ack in invalid_acks:
+            rejected = client.post(f"{base}/apply", json={**body, **ack})
+            assert rejected.status_code == 422
+            assert rejected.json()["error"]["code"] == "invalid_write_acknowledgement"
+        assert store.get_run_state(rid) == before
+        assert files(store, rid) == original
+        confirmed = {**body, "acknowledged_writes": writes}
+        applied = client.post(f"{base}/apply", json=confirmed)
+        assert applied.status_code == 200
+        data = applied.json()
+        assert data["run"]["status"] == "PENDING"
+        assert data["run"]["decisions"][-1] == data["receipt"]
+        assert data["receipt"]["reset"]["external_writes"] == writes
+        assert client.post(f"{base}/apply", json=body).status_code == 422
+        assert client.post(f"{base}/apply", json=confirmed).json() == data
+
+
+def test_stream_retries_unread_notifications_during_reset(
+    tmp_path: Path, waiting: tuple[RunStore, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, rid = waiting
+    store.update_run_status(rid, RunStatus.SUCCESS)
+    store.event_log(rid).append("run_status", {"run_id": rid, "status": "SUCCESS"})
+    app = create_app(tmp_path)
+    busy = True
+
+    def status(run_id: str) -> RunStatus | None:
+        nonlocal busy
+        if busy:
+            busy = False
+            raise RunOwnershipError("reset in progress")
+        return store.get_run_status(run_id)
+
+    monkeypatch.setattr(app.state.store, "get_run_status", status)
+    with TestClient(app) as client:
+        stream = client.get(f"/runs/{rid}/stream")
+    assert stream.status_code == 200
+    assert stream.text.count("event: run_status") == 1

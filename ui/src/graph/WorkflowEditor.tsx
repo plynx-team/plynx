@@ -26,8 +26,10 @@ import type {
   Workflow,
   WorkflowLayout,
 } from "../api/types.gen";
-import { ControlButton } from "../components/ControlPanel";
+import { DuplicateRunButton } from "../components/RunToolbarControls";
+import { ToolbarButton } from "../components/ControlPanel";
 import { FeatherIcon } from "../components/FeatherIcon";
+import { OperationReset } from "../components/OperationReset";
 import { RunInspector } from "../components/RunInspector";
 import { runStatusBadgeClasses } from "../components/RunList";
 import { RunsHistoryPane } from "../components/RunsHistoryPane";
@@ -82,8 +84,6 @@ import { WorkflowEditorModals } from "./WorkflowEditorModals";
 import { WorkflowEditorToolbar } from "./WorkflowEditorToolbar";
 
 export type EditorViewMode = "graph" | "stepper";
-
-const TERMINAL_RUN_STATUSES = new Set(["SUCCESS", "FAILED", "CANCELED"]);
 
 function serializeSnapshot(
   workflow: Workflow | null,
@@ -834,6 +834,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
   const handleSelectRun = useCallback(
     (nextRunId: string | null) => {
       setSelectedRunId(nextRunId);
+      setSelectedNodeId(undefined);
       setSelectedEdgeId(undefined);
       setSelectedStageId(undefined);
       if (nextRunId !== null) {
@@ -847,6 +848,18 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     },
     [viewMode, syncUrlParams],
   );
+
+  const refreshWorkflowRuns = () => {
+    if (typeof fetchRuns !== "function") return;
+    void fetchRuns({ workflowPath, limit: 50 }).then((list) => {
+      const matches = list.runs.filter((run) => run.workflow_path === workflowPath);
+      if (matches.length > 0) {
+        setWorkflowRuns(matches);
+        setRunsNextCursor(list.next_cursor ?? null);
+      }
+      setDriftAlerts((list.drift_alerts ?? []).filter((alert) => alert.workflow_path === workflowPath));
+    }).catch(() => {});
+  };
 
   const handleLoadMoreRuns = useCallback(async () => {
     if (!runsNextCursor || runsLoadingMore || typeof fetchRuns !== "function") {
@@ -885,6 +898,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     const targetRunId = queryParams?.run_id || null;
     setSelectedRunId((prev) => {
       if (prev !== targetRunId) {
+        setSelectedNodeId(undefined);
         if (targetRunId !== null) {
           setOpsCollapsed(true);
         } else {
@@ -922,10 +936,6 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
             : item,
         ),
       );
-      if (TERMINAL_RUN_STATUSES.has(latest.status)) {
-        unsubscribe?.();
-        unsubscribe = undefined;
-      }
     }, () => active);
 
     fetchRunState(selectedRunId)
@@ -947,10 +957,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
           ),
         );
 
-        if (
-          !TERMINAL_RUN_STATUSES.has(initial.status) &&
-          typeof subscribeRunEvents === "function"
-        ) {
+        if (typeof subscribeRunEvents === "function") {
           unsubscribe = subscribeRunEvents(
             selectedRunId,
             (event) => {
@@ -968,6 +975,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
               }
             },
             triggerResync,
+            { follow: true },
           );
         }
       })
@@ -1354,6 +1362,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
           >
             Read-only snapshot
           </span>
+          {selectedRun?.parent_run_id && <span>Duplicated from <code>{selectedRun.parent_run_id}</code></span>}
           {runDiff?.hasChanges && (
             <span
               data-testid="run-hud-diff-indicator"
@@ -1363,39 +1372,6 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
               <span>Editor modified since this run</span>
             </span>
           )}
-        </div>
-
-        <div className="flex items-center gap-1.5 shrink-0">
-          {selectedRun &&
-            (selectedRun.status === "RUNNING" ||
-              selectedRun.status === "WAITING_FOR_USER") && (
-              <ControlButton
-                icon="x"
-                text="Cancel Run"
-                variant="danger"
-                disabled={runActionBusy || selectedRun.cancel_requested}
-                onClick={() => void handleCancelActiveRun()}
-              />
-            )}
-          {selectedRun &&
-            (selectedRun.status === "FAILED" ||
-              selectedRun.status === "CANCELED" ||
-              (selectedRun.status === "WAITING_FOR_USER" &&
-                !selectedRun.owner_pid)) && (
-              <ControlButton
-                icon="rotate-ccw"
-                text="Resume Run"
-                disabled={runActionBusy}
-                onClick={() => void handleResumeActiveRun()}
-              />
-            )}
-          <ControlButton
-            icon="edit-3"
-            text="Return to Editor"
-            data-testid="btn-return-to-editor"
-            variant="primary"
-            onClick={() => handleSelectRun(null)}
-          />
         </div>
       </div>
       {selectedRun?.error && (
@@ -1422,6 +1398,48 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     >
       {/* Top Control Panel Toolbar */}
       <WorkflowEditorToolbar
+        runActions={isInspectingRun && <>
+          {selectedRun?.id === selectedRunId && <>
+            <DuplicateRunButton key={selectedRun.id} run={selectedRun} onDuplicated={childId => {
+              setSelectedRun(null);
+              handleSelectRun(childId);
+              refreshWorkflowRuns();
+            }} />
+            {selectedNodeId && <OperationReset run={selectedRun} nodeId={selectedNodeId}
+              onRunUpdated={updated => setSelectedRun(prior => prior?.id === updated.id ? updated : prior)} />}
+          </>}
+          {selectedRun &&
+            (selectedRun.status === "RUNNING" ||
+              selectedRun.status === "WAITING_FOR_USER") && (
+              <ToolbarButton
+                icon="x"
+                text="Cancel Run"
+                variant="danger"
+                available={!runActionBusy && !selectedRun.cancel_requested}
+                onClick={() => void handleCancelActiveRun()}
+              />
+            )}
+          {selectedRun &&
+            (selectedRun.status === "PENDING" ||
+              selectedRun.status === "FAILED" ||
+              selectedRun.status === "CANCELED" ||
+              (selectedRun.status === "WAITING_FOR_USER" &&
+                !selectedRun.owner_pid)) && (
+              <ToolbarButton
+                icon="rotate-ccw"
+                text="Resume Run"
+                available={!runActionBusy}
+                onClick={() => void handleResumeActiveRun()}
+              />
+            )}
+          <ToolbarButton
+            icon="edit-3"
+            text="Return to Editor"
+            data-testid="btn-return-to-editor"
+            variant="primary"
+            onClick={() => handleSelectRun(null)}
+          />
+        </>}
         viewMode={viewMode}
         onToggleViewMode={handleToggleViewMode}
         workflow={workflow}
@@ -1613,8 +1631,6 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
                 onApproved={handleStageApproved}
                 onCheckpointAnswered={() => void handleStageApproved()}
                 runLayoutMode={runLayoutMode}
-                onChangeRunLayoutMode={setRunLayoutMode}
-                showLayoutToggle={false}
               />
             ) : (
               <div
@@ -1735,24 +1751,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
             ...prev.filter((r) => r.id !== newRunId),
           ]);
           handleSelectRun(newRunId);
-          if (typeof fetchRuns === "function") {
-            fetchRuns({ workflowPath, limit: 50 })
-              .then((list) => {
-                const matches = list.runs.filter(
-                  (r) => r.workflow_path === workflowPath,
-                );
-                if (matches.length > 0) {
-                  setWorkflowRuns(matches);
-                  setRunsNextCursor(list.next_cursor ?? null);
-                }
-                setDriftAlerts(
-                  (list.drift_alerts ?? []).filter(
-                    (a) => a.workflow_path === workflowPath,
-                  ),
-                );
-              })
-              .catch(() => {});
-          }
+          refreshWorkflowRuns();
         }}
         previewTarget={previewTarget}
         onClosePreview={() => setPreviewTarget(null)}

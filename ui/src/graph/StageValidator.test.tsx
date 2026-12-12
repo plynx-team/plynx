@@ -437,7 +437,7 @@ describe("Phase 4 Stage Validator, Patch Diff, & Drift UI (FEAT-AGT-3)", () => {
     });
   });
 
-  it("renders ADDED BY AGENT badge, provenance box, AgentOp graph edits select, and RunInspector layout toggle", () => {
+  it("renders ADDED BY AGENT badge, provenance box, and AgentOp graph edits select", () => {
     const splicedSnapshot: Workflow = {
       ...BASE_WORKFLOW,
       nodes: {
@@ -527,14 +527,6 @@ describe("Phase 4 Stage Validator, Patch Diff, & Drift UI (FEAT-AGT-3)", () => {
       "French text detected in ingest output",
     );
     expect(screen.getByTestId("inspector-injected-meta").querySelector("code")).toHaveTextContent("ingest");
-
-    // Client-side layout toggle bar
-    expect(screen.getByTestId("run-layout-mode-toggle")).toBeInTheDocument();
-    const origBtn = screen.getByTestId("layout-mode-original");
-    const relayoutBtn = screen.getByTestId("layout-mode-relayout");
-    expect(relayoutBtn).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(origBtn);
-    expect(origBtn).toHaveAttribute("aria-pressed", "true");
 
     // Also verify regular AgentOp node allow_graph_edits selector in editor mode
     cleanup();

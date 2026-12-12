@@ -18,7 +18,7 @@ function AppShell() {
   } else {
     const runMatch = matchRoute("/runs/:id", currentPath);
     if (runMatch.matched && runMatch.params.id) {
-      content = <RunDetail runId={runMatch.params.id} />;
+      content = <RunDetail key={runMatch.params.id} runId={runMatch.params.id} />;
     } else {
       const workflowMatch = matchRoute("/workflows/:path*", currentPath);
       if (workflowMatch.matched && workflowMatch.params.path) {

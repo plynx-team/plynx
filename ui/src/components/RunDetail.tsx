@@ -1,3 +1,5 @@
+import { DuplicateRunButton, RunLayoutToggle } from "./RunToolbarControls";
+import type { RunLayoutMode } from "../graph/layout";
 import { needsRunSnapshot, snapshotRefresh } from "../api/runSnapshot";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -18,8 +20,9 @@ import type { ArtifactPreviewTarget } from "../graph/NodeInspector";
 import { computeWorkflowRunDiff } from "../graph/runDiff";
 import { ArtifactPreviewDialog } from "../previewers/ArtifactPreviewDialog";
 import { useRouter } from "../router/Router";
-import { ControlButton, ControlPanel, ControlSeparator } from "./ControlPanel";
+import { ToolbarButton, ControlPanel, ControlSeparator } from "./ControlPanel";
 import { FeatherIcon } from "./FeatherIcon";
+import { OperationReset } from "./OperationReset";
 import { RunInspector, type RunViewMode } from "./RunInspector";
 import {
   formatDuration,
@@ -28,8 +31,6 @@ import {
 } from "./RunList";
 
 export type { RunViewMode };
-
-const TERMINAL_RUN_STATUSES = new Set(["SUCCESS", "FAILED", "CANCELED"]);
 
 function readSavedViewMode(runId: string): RunViewMode {
   try {
@@ -58,6 +59,7 @@ export function RunDetail({ runId }: { runId: string }) {
   const [viewMode, setViewModeState] = useState<RunViewMode>(() =>
     readSavedViewMode(runId),
   );
+  const [runLayoutMode, setRunLayoutMode] = useState<RunLayoutMode>("relayout");
   const [reloadSeq, setReloadSeq] = useState<number>(0);
   const [selectedNodeId, setSelectedNodeId] = useState<string | undefined>(
     undefined,
@@ -75,6 +77,7 @@ export function RunDetail({ runId }: { runId: string }) {
   };
 
   useEffect(() => {
+    setSelectedNodeId(undefined);
     setViewModeState(readSavedViewMode(runId));
   }, [runId]);
 
@@ -93,7 +96,6 @@ export function RunDetail({ runId }: { runId: string }) {
     const triggerResync = snapshotRefresh(() => fetchRunState(runId), (latest) => {
       snapshot = latest;
       setRunState(latest);
-      if (TERMINAL_RUN_STATUSES.has(latest.status)) unsubscribe?.();
     }, () => active);
     setLoading(true);
     setError(null);
@@ -123,17 +125,16 @@ export function RunDetail({ runId }: { runId: string }) {
             .catch(() => {});
         }
 
-        if (!TERMINAL_RUN_STATUSES.has(initial.status)) {
-          unsubscribe = subscribeRunEvents(
-            runId,
-            (event) => {
-              if (!active) return;
-              setRunState(prev => applyRunEvent(prev ?? createInitialRunState(runId), event));
-              if (needsRunSnapshot(event, snapshot)) void triggerResync();
-            },
-            triggerResync,
-          );
-        }
+        unsubscribe = subscribeRunEvents(
+          runId,
+          (event) => {
+            if (!active) return;
+            setRunState(prev => applyRunEvent(prev ?? createInitialRunState(runId), event));
+            if (needsRunSnapshot(event, snapshot)) void triggerResync();
+          },
+          triggerResync,
+          { follow: true },
+        );
       })
       .catch((err: unknown) => {
         if (active) {
@@ -186,7 +187,8 @@ export function RunDetail({ runId }: { runId: string }) {
   const canCancel = runState && !isTerminal && !runState.cancel_requested;
   const canResume =
     runState &&
-    (runState.status === "FAILED" ||
+    (runState.status === "PENDING" ||
+      runState.status === "FAILED" ||
       runState.status === "CANCELED" ||
       (runState.status === "WAITING_FOR_USER" && !runState.owner_pid));
 
@@ -201,7 +203,7 @@ export function RunDetail({ runId }: { runId: string }) {
   return (
     <div className="flex flex-1 min-h-0 flex-col overflow-hidden">
       {/* Sub-header Control Panel Toolbar */}
-      <ControlPanel>
+      <ControlPanel label="Run actions">
         <div
           role="tablist"
           aria-label="Run view mode"
@@ -237,42 +239,51 @@ export function RunDetail({ runId }: { runId: string }) {
 
         <ControlSeparator />
 
-        <ControlButton
+        <ToolbarButton
           icon="list"
           text="All Runs"
           onClick={() => navigate("/runs")}
         />
 
         {runState?.workflow_path && (
-          <ControlButton
+          <ToolbarButton
             icon="edit-3"
             text="Edit Workflow"
             onClick={() => navigate(`/editor/${runState.workflow_path}`)}
           />
         )}
 
+        {runState?.id === runId && <DuplicateRunButton key={runId} run={runState}
+          onDuplicated={childId => navigate(`/runs/${childId}`)} />}
+        {runState && viewMode === "graph" && <RunLayoutToggle mode={runLayoutMode} onChange={setRunLayoutMode} />}
+        {runState?.id === runId && selectedNodeId && (
+          <OperationReset run={runState} nodeId={selectedNodeId}
+            onRunUpdated={updated => setRunState(prior => prior?.id === updated.id ? updated : prior)} />
+        )}
+
         {canCancel && (
-          <ControlButton
+          <ToolbarButton
             icon="x"
-            text={actionInProgress ? "Cancelling..." : "Cancel Run"}
+            text="Cancel Run"
             variant="danger"
-            disabled={actionInProgress}
+            available={!actionInProgress}
             onClick={() => void handleCancel()}
           />
         )}
 
         {canResume && (
-          <ControlButton
+          <ToolbarButton
             icon="rotate-ccw"
-            text={actionInProgress ? "Resuming..." : "Resume Run"}
+            text="Resume Run"
             variant="primary"
-            disabled={actionInProgress}
+            available={!actionInProgress}
             onClick={() => void handleResume()}
           />
         )}
 
         {runState && (
-          <div className="ml-auto flex items-center gap-3 pr-2 text-xs">
+          <div className="ml-auto flex min-w-0 flex-wrap items-center gap-3 pr-2 text-xs">
+            {runState.parent_run_id && <span>Duplicated from <code>{runState.parent_run_id}</code></span>}
             {runDiff?.hasChanges && (
               <span
                 data-testid="run-hud-diff-indicator"
@@ -354,6 +365,7 @@ export function RunDetail({ runId }: { runId: string }) {
         </div>
       ) : runState ? (
         <RunInspector
+          runLayoutMode={runLayoutMode}
           runState={runState}
           viewMode={viewMode}
           ops={ops}

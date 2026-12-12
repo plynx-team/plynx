@@ -112,6 +112,7 @@ export function RunList() {
           className="h-8 px-2.5 text-xs"
         >
           <option value="ALL">All Statuses</option>
+          <option value="PENDING">PENDING</option>
           <option value="RUNNING">RUNNING</option>
           <option value="WAITING_FOR_USER">WAITING_FOR_USER</option>
           <option value="SUCCESS">SUCCESS</option>

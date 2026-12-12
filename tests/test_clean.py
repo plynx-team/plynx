@@ -4,15 +4,23 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from click.testing import CliRunner
+from plynx.api_models import NodeStatus, RunStatus
 from plynx.cas.blob_store import BlobStore
+from plynx.cas.budget import enforce_cache_budget
 from plynx.cas.clean import clean
+from plynx.cas.ingest import compute_tree_hash
 from plynx.cli import main
+from plynx.engine.reset import apply_reset, plan_reset
+from plynx.registry import PackRegistry
 from plynx.store.run_store import RunStore, generate_run_id
 from plynx_sdk.protocol import (
     DirectoryEntry,
+    InputDirectoryValue,
+    InputFileValue,
     InputsManifest,
     ResultDirectoryValue,
     ResultFileValue,
@@ -381,8 +389,6 @@ def test_clean_and_budget_use_manifests_without_rehashing_inputs(
 ) -> None:
     """GC and budget protect file and directory input blobs via manifests without hashing disk."""
     import plynx.cas.blob_store as blob_store_mod
-    from plynx.cas.budget import enforce_cache_budget
-    from plynx_sdk.protocol import InputDirectoryValue, InputFileValue
 
     store = RunStore(tmp_path)
     blob_store = BlobStore.from_workspace(tmp_path)
@@ -445,3 +451,138 @@ def test_clean_and_budget_use_manifests_without_rehashing_inputs(
     assert not blob_store.exists(sha_orphan)
     assert blob_store.exists(sha_file_in)
     assert blob_store.exists(sha_dir_a)
+
+
+@pytest.mark.parametrize("collector", ["clean", "budget"])
+def test_archive_is_sole_reference_to_file_and_directory_blobs(
+    tmp_path: Path, collector: str
+) -> None:
+    store = RunStore(tmp_path)
+    blobs = BlobStore.from_workspace(tmp_path)
+    registry = PackRegistry(tmp_path)
+    workflow = b"nodes: {n: {op: 'standard_io/text:Concat', inputs: {a: literal}}}"
+    rid = store.create_run(
+        workflow_path="workflow.yaml",
+        workflow_bytes=workflow,
+        node_ids=["n"],
+        status=RunStatus.SUCCESS,
+    )
+
+    contents = [
+        b"old file input",
+        b"old directory input",
+        b"old file output",
+        b"old directory output",
+    ]
+    file_in, dir_in, file_out, dir_out = [blobs.put_bytes(data)[0] for data in contents]
+    input_entry = DirectoryEntry(path="sub/in", sha256=dir_in, size_bytes=len(contents[1]))
+    output_entry = DirectoryEntry(path="sub/out", sha256=dir_out, size_bytes=len(contents[3]))
+    _create_node_run_files(
+        store.run_dir(rid),
+        "n",
+        inputs_manifest=InputsManifest(
+            inputs={
+                "f": InputFileValue(
+                    path="inputs/f/in", sha256=file_in, size_bytes=len(contents[0])
+                ),
+                "d": InputDirectoryValue(
+                    path="inputs/d",
+                    tree_sha256=compute_tree_hash([input_entry]),
+                    entries=[input_entry],
+                ),
+            }
+        ),
+        result_manifest=_make_result_manifest(
+            outputs={
+                "f": ResultFileValue(
+                    filename="out", media=None, sha256=file_out, size_bytes=len(contents[2])
+                ),
+                "d": ResultDirectoryValue(
+                    tree_sha256=compute_tree_hash([output_entry]), entries=[output_entry]
+                ),
+            }
+        ),
+    )
+    store.update_node_status(rid, "n", NodeStatus.SUCCESS, attempt=1)
+    plan = plan_reset(store, registry, rid, ["n"])
+    apply_reset(store, registry, rid, plan.roots, plan.plan_id)
+    node_dir = store.node_dir(rid, "n")
+    assert {p.name for p in node_dir.iterdir()} == {"attempts"}
+    orphan, _ = blobs.put_bytes(b"evict me")
+    if collector == "budget":
+        assert enforce_cache_budget(tmp_path, max_size=1).blobs_evicted == 1
+    else:
+        assert clean(tmp_path).blobs_deleted == 1
+    assert not blobs.exists(orphan)
+    paths = [blobs.blob_path(sha) for sha in (file_in, dir_in, file_out, dir_out)]
+    assert [p.read_bytes() for p in paths] == contents
+
+    archive = node_dir / "attempts" / plan.plan_id
+    (archive / "inputs.json").unlink()
+    (archive / "result.json").unlink()
+    assert clean(tmp_path).blobs_deleted == 4
+    assert all(not p.exists() for p in paths)
+
+
+def test_cleanup_preserves_old_run_while_reset_holds_claim(tmp_path: Path) -> None:
+    store = RunStore(tmp_path)
+    blobs = BlobStore.from_workspace(tmp_path)
+    rid = store.create_run(
+        workflow_path="w.yaml",
+        workflow_bytes=b"nodes: {}",
+        node_ids=["n"],
+        created_at=1,
+        status=RunStatus.SUCCESS,
+    )
+    data = b"only manifest reference"
+    sha, size = blobs.put_bytes(data)
+    _create_node_run_files(
+        store.run_dir(rid),
+        "n",
+        result_manifest=_make_result_manifest(
+            {"out": ResultFileValue(filename="f", sha256=sha, size_bytes=size, media=None)}
+        ),
+    )
+    claim = store.claim_run(rid, "reset")
+    try:
+        result = clean(tmp_path)
+        assert result.runs_deleted == result.blobs_deleted == 0
+        assert blobs.blob_path(sha).read_bytes() == data
+    finally:
+        store.release_ownership(rid, claim)
+    result = clean(tmp_path)
+    assert result.runs_deleted == result.blobs_deleted == 1
+
+
+def test_cleanup_follows_manifest_moved_during_scan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, registry = RunStore(tmp_path), PackRegistry(tmp_path)
+    blobs = BlobStore.from_workspace(tmp_path)
+    rid = store.create_run(
+        workflow_path="w.yaml",
+        workflow_bytes=b"nodes: {n: {op: 'standard_io/text:Concat', inputs: {a: literal}}}",
+        node_ids=["n"],
+        status=RunStatus.SUCCESS,
+    )
+    sha, size = blobs.put_bytes(b"moved during mark")
+    _create_node_run_files(
+        store.run_dir(rid),
+        "n",
+        result_manifest=_make_result_manifest(
+            {"out": ResultFileValue(filename="out", sha256=sha, size_bytes=size, media=None)}
+        ),
+    )
+    plan = plan_reset(store, registry, rid, ["n"])
+    active = store.node_dir(rid, "n") / "result.json"
+    read_text = Path.read_text
+
+    def read_during_reset(path: Path, *args: Any, **kwargs: Any) -> str:
+        if path == active:
+            apply_reset(store, registry, rid, plan.roots, plan.plan_id)
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_during_reset)
+    assert clean(tmp_path).blobs_deleted == 0
+    assert not active.exists()
+    assert blobs.blob_path(sha).read_bytes() == b"moved during mark"

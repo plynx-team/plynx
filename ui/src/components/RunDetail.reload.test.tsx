@@ -403,8 +403,8 @@ describe("RunDetail reload behavior (Task 6.13)", () => {
       );
     });
 
-    // Terminal FAILED run must NOT open SSE or render dead interactive checkpoint cards
-    expect(client.subscribeRunEvents).not.toHaveBeenCalled();
+    // A terminal inspector follows subsequent resets but hides inactive forms.
+    expect(client.subscribeRunEvents).toHaveBeenCalledWith(runId, expect.any(Function), expect.any(Function), { follow: true });
     expect(screen.queryByTestId("checkpoint-card-cp_0")).not.toBeInTheDocument();
 
     // Clicking Resume Run claims ownership, re-fetches SQLite state, and connects SSE
@@ -413,7 +413,7 @@ describe("RunDetail reload behavior (Task 6.13)", () => {
     await waitFor(() => {
       expect(client.resumeRun).toHaveBeenCalledWith(runId);
       expect(screen.getByTestId("run-status-badge")).toHaveTextContent("RUNNING");
-      expect(client.subscribeRunEvents).toHaveBeenCalledTimes(1);
+      expect(client.subscribeRunEvents).toHaveBeenCalledTimes(2);
     });
   });
 });

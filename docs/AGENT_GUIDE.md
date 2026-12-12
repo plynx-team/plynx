@@ -20,6 +20,8 @@ plynx run --non-interactive workflows/my_flow.yaml
 | `validate <workflow>` | Check YAML, wiring and pack metadata. Warnings allow execution. |
 | `run <workflow>` | Start a new run. Use `--set node.port=value` for scalars and `--input node.port=path` for files or directories. |
 | `runs <id> --json` | Inspect the snapshot, decisions and recorded ports. |
+| `reset <id> <node>... --preview` | Inspect which consumers, gates and external writes a reset affects. |
+| `duplicate <id>` | Copy an idle run and print the child ID. |
 | `resume <id>` | Continue with completed outputs. See `plynx agent-guide --section run` for gate decisions. |
 | `run-node <node_dir>` | Replay a node in a scratch directory. |
 | `runs --stats` | Inspect cache hits, durations and recurring repairs. |
@@ -149,7 +151,8 @@ def count_files(folder: Directory) -> int:
 
 1. Locate the target YAML in the `workflows:` directories in `plynx.yaml` (default `workflows/`). Read it and inspect only its referenced ops with `plynx ops <op_id> ... --json`. Check required inputs, port types and `side_effects`.
 2. Start with `plynx run --non-interactive workflows/<name>.yaml`. Supply known values with `--set node.port=value` or `--input node.port=path`. Run and resume exit `0` on success, `1` on failure, `2` when waiting for input or approval, and `130` on cancellation.
-3. On exit `2`, inspect `plynx runs <run_id> --json`. Use the open entries in `checkpoints` (`answer` is null) and `stage_gates` (status `WAITING`) to choose flags for `plynx resume <run_id> --non-interactive`.
+3. To change a checkpoint answer, select the node that asked it. Use `plynx reset <run_id> <node>... --preview` or **Reset Operation** in the top toolbar in Graph or Stepper. Review the consumers, validators, fields and approvals in the plan. Run the command without `--preview` to confirm. External writes require a separate acknowledgement because resume can repeat them. A stale confirmation requires a fresh preview. The run becomes `PENDING` under the same ID. Use `plynx resume <run_id>` or **Resume Run** to continue.
+4. On exit `2`, inspect `plynx runs <run_id> --json`. Use the open entries in `checkpoints` (`answer` is null) and `stage_gates` (status `WAITING`) to choose flags for `plynx resume <run_id> --non-interactive`.
 
 | Open request | Response |
 | --- | --- |
@@ -158,4 +161,8 @@ def count_files(folder: Directory) -> int:
 | Approval gate | Show the stage outputs and what will run next. Obtain explicit user confirmation before `--approve-stage <stage_id>`. |
 | Validator patch | Show the `graph_patch` reason, nodes and wiring. Obtain explicit user confirmation before `--approve-patch <stage_id>`. Use `--reject-patch <stage_id>` to decline it. |
 
-Repeat inspection on each pause. Obtain explicit confirmation before replaying external writes with `run-node --allow-side-effects`. Report `[DRIFT]` alerts from `plynx runs` or `plynx runs --stats` and ask whether to promote the repair before editing the baseline YAML.
+A busy resume exits 1 before applying inputs or decisions. Inspect the run again after the active operation finishes. Repeat inspection on each pause. Obtain explicit confirmation before replaying external writes with `run-node --allow-side-effects`. Report `[DRIFT]` alerts from `plynx runs` or `plynx runs --stats` and ask whether to promote the repair before editing the baseline YAML.
+
+Use `plynx duplicate <run_id>` or **Duplicate run** in the top toolbar to try another answer while preserving the source run. The child inherits completed results and pending requests. Pending, waiting, successful, failed and canceled runs can be copied when idle. The copy starts in the same status. Duplication executes no operations. Answer a pending request in the child to continue from the pause. To revise an earlier answer, use `plynx reset <child_id> <node_id>` or select that node in the child and click **Reset Operation**, then resume it. The original run can resume independently. Inspect `parent_run_id` and the first `duplicated_from` decision with `plynx runs <child_id> --json`.
+
+To inspect a prior result, find the `node_reset` decision in `plynx runs <run_id> --json` or open **Reset receipts** in the affected operation’s properties. Its occurrence ID is the directory name under `.plynx/runs/<run_id>/nodes/<node_id>/attempts/`. Read the archived `result.json` for scalar values and file hashes. A file’s bytes are in `.plynx/cache/blobs/<first-two-hex>/<sha256>`. Decision history preserves the superseded checkpoint answer alongside the new occurrence.

@@ -34,7 +34,7 @@ packages/
   plynx/                  engine, CLI, server
     pyproject.toml
     src/plynx/
-      cli/                click commands: run, validate, resume, run-node, runs, ops, clean, ui, init, agent-guide; update_check.py
+      cli/                click commands: run, validate, reset, resume, run-node, runs, ops, clean, ui, init, agent-guide; update_check.py
       skills/             bundled thin agent shims (plynx-create-workflow, plynx-run-workflow)
       workflow/           workflow.yaml models (pydantic), loader, writer, validator, snapshot mutation guardrails (mutation.py)
       registry/           static AST extraction, registry cache, workspace discovery
@@ -104,8 +104,8 @@ custom_packs/                   user packs (searched after the packs shipped ins
 2. `workflow.yaml` holds logic only. No coordinates, no sizes. Layout lives in the sidecar.
 3. Every node runs in its own process. Only files and JSON cross a process boundary. No in-memory objects.
 4. SQLite and files on disk are the ground truth. SSE events are push notifications that can be lost.
-5. Within one run, a node's completed outputs never change, even when `CACHEABLE = False`.
-6. A fresh run starts with empty node directories. Cache lookup applies only to fresh runs. `plynx resume` reuses the run's own outputs.
+5. Resume reuses completed outputs within a run. An explicit node reset reopens the selected roots and affected consumers and validators under the same run ID. Independent completed branches retain their results and execution records.
+6. A fresh run starts with empty node directories. Pending cacheable nodes can use the shared cache. Selected reset roots bypass lookup through checkpoint pauses until their next success. Cleanup and budget eviction retain blobs referenced by active and archived attempt manifests.
 7. Paths in node manifests are relative to the node directory, use `/`, and never contain `..`.
 8. Times are UTC float seconds (`time.time()`).
 9. Files shared between processes are written atomically (write temp, then `os.replace`).
@@ -129,18 +129,19 @@ The engine talks to a node through the `Executor` protocol in `plynx/engine/exec
 
 ## Who owns a run
 
-One process owns a run at a time (`RUNS.owner_pid`). Other processes (browser, second CLI) interact only through SQLite and the run directory:
+One operation owns a run at a time. A SQLite write transaction checks eligibility and records a fresh token and PID. The API passes the token from the request to its background scheduler. CLI resume and automatic resume use the same claim. Only the matching token can release it.
 
 - **Watching:** the server tails `.plynx/runs/<run_id>/events.jsonl` and the log files and emits SSE. A run started from the CLI is visible in the UI.
 - **Answering and cancelling:** a client writes the answer or `cancel_requested` row. The owner polls SQLite every 200 ms. First answer wins (`UPDATE ... WHERE answer IS NULL`).
-- **Dead owner:** a run whose `owner_pid` is gone is marked `FAILED` (`engine_died`) on server start or `plynx runs`. `plynx resume` takes ownership.
+- **Waiting scheduler handoff.** Reset and duplication can reserve a waiting scheduler's next release. The reservation blocks new dispatch and form submissions while the scheduler exits its checkpoint and stage waiters. Their unanswered occurrences stay open. The acquiring operation checks eligibility again on acquisition and reset recomputes its confirmed plan while holding the claim.
+- **Dead owner.** Server startup and `plynx runs` mark an active run with a dead scheduler `FAILED` (`engine_died`). They clear abandoned reset reservations and preparation claims while preserving decisions.
 
 ## Statuses (single source)
 
 | Entity | Values |
 |---|---|
 | Node | `PENDING`, `BUILDING_ENVIRONMENT`, `RUNNING`, `WAITING_FOR_USER`, `SUCCESS`, `FAILED`, `CANCELED`, `BLOCKED` |
-| Run | `RUNNING`, `WAITING_FOR_USER`, `SUCCESS`, `FAILED`, `CANCELED` |
+| Run | `PENDING`, `RUNNING`, `WAITING_FOR_USER`, `SUCCESS`, `FAILED`, `CANCELED` |
 
 `BLOCKED` means a dependency is `FAILED` or `CANCELED`. A run is `WAITING_FOR_USER` when nothing is running and at least one checkpoint or stage approval is open. A cache hit is `SUCCESS` with `cache_hit = true`.
 
@@ -171,10 +172,13 @@ One process owns a run at a time (`RUNS.owner_pid`). Other processes (browser, s
 - **Stage input review:** The registry-backed stage descriptor drives the launch form, terminal prompt and waiting gate. SQLite stores the run review mode, effective input sources and gate occurrence ID. A conditional transaction accepts the values and resolves the matching open gate before dispatch.
 - **Decision history.** SQLite orders occurrences across parallel nodes and both gate kinds. The store commits each answer with its resolution. Graph and Stepper use SSE to refresh the selected run. They share stage content for actions, recorded ports, activity and history. The run inspector keeps form drafts in memory by request occurrence across stage and view changes. The store upgrades older v2 databases in place and reconstructs partial history from surviving checkpoint and gate rows. Recorded inputs and results come from execution manifests, including cache hits.
 - **CLI resume decisions.** The CLI captures the open occurrence. After acquiring ownership and validating the snapshot, the scheduler resolves the matching gate or patch checkpoint. Partial input submissions and their sources are stored in SQLite and the run manifest.
+- **Run duplication.** The CLI and API call the same store operation. The store claims an idle source, stages an independent child directory, and publishes all child rows together. Recovery removes unpublished files using the source's reserved child ID. The child inherits the accepted graph and completed output hashes. Its first decision names its parent. It owns fresh request occurrences, an event log and sanitized SDK replay state. The inspector opens the child after publication. The child uses the existing reset planner and resume scheduler.
+- **Reset recovery.** The run owner journals the affected attempts before moving their files into per-node archives. One SQLite transaction supersedes their requests, queues stage input review, clears the active results and records a decision. Its occurrence ID identifies the archive and lets recovery recognize a committed reset. The run stays idle in `PENDING` until explicit resume.
+- **Reset planning.** The shared engine planner reads the accepted snapshot and current run state. It traces active data dependencies and includes stage validators when their stage or an explicit input is affected. CLI and API apply the same confirmed plan. The engine checks its identifier and the acknowledged external writes against a fresh plan under the run claim. Open inspectors follow run status events across reset and resume.
 - **Stage gates:** `require_approval: true` pauses the run after all nodes of the stage reach `SUCCESS`, before any node of a later stage starts.
-- **Stage validators & bounded dynamic snapshot reload:** `stages.<id>.validator` schedules a reserved stage-end node `__stage_validator__<id>`. On 100% CAS cache hit (no warnings) or when `ValidatorMode` (`on_anomaly`, `on_failure`) is not triggered, the validator skips in 0ms without spawning a subprocess. When triggered (including intercepting a stage `FAILED` node before downstream stages block), the engine writes `stage_context.json` and runs the validator. Proposed `graph_patch.json` splices—as well as outer-agent edits to `.plynx/runs/<run_id>/workflow.snapshot.yaml` before `plynx resume`—are validated after worker quiescence against 4 guardrails (`plynx validate`, `PENDING`-only / immutable `SUCCESS` nodes, Lineage Preservation `U -> [New Subgraph] -> V`, and cumulative `max_injected_nodes`), written only to `workflow.snapshot.yaml` (never modifying `workflows/<name>.yaml` or layout sidecars), and dynamically reloaded into `TopologicalSorter`.
+- **Stage validators & bounded dynamic snapshot reload:** `stages.<id>.validator` schedules a reserved stage-end node `__stage_validator__<id>`. When all stage nodes and explicit input producers hit the cache (no stage warnings, validator not selected for reset), or when `ValidatorMode` (`on_anomaly`, `on_failure`) is not triggered, the validator skips in 0ms without spawning a subprocess. When triggered (including intercepting a stage `FAILED` node before downstream stages block), the engine writes `stage_context.json` and runs the validator. Proposed `graph_patch.json` splices—as well as outer-agent edits to `.plynx/runs/<run_id>/workflow.snapshot.yaml` before `plynx resume`—are validated after worker quiescence against 4 guardrails (`plynx validate`, `PENDING`-only / immutable `SUCCESS` nodes, Lineage Preservation `U -> [New Subgraph] -> V`, and cumulative `max_injected_nodes`), written only to `workflow.snapshot.yaml` (never modifying `workflows/<name>.yaml` or layout sidecars), and dynamically reloaded into `TopologicalSorter`.
 - **Patch recovery.** A run-local journal holds the validated snapshot until SQLite commits the applied-change receipt and node states. Resume reconciles the journal before dispatch. A validator starts its next repair at fresh turn and checkpoint indices.
-- **Baseline drift detection:** `store/telemetry.py` compares `workflow.snapshot.yaml` against `.workflow.baseline.yaml`; when the same `(injected_op, upstream_op, downstream_op)` splice recurs in 3 of the last 5 runs of a workflow, `plynx runs`, `GET /runs`, and the UI surface a drift alert suggesting promoting the op into static `workflow.yaml`.
+- **Baseline drift detection:** `store/telemetry.py` compares `workflow.snapshot.yaml` against `.workflow.baseline.yaml`; when the same `(injected_op, upstream_op, downstream_op)` splice recurs in 3 of the last 5 runs of a workflow, `plynx runs`, `GET /runs`, and the UI surface a drift alert suggesting promoting the op into static `workflow.yaml`. A child discounts signatures already present on the same node in its inherited snapshot. Its original baseline still governs the patch budget.
 - **Failure:** a failed node blocks only its dependents (unless intercepted and repaired or superseded by a stage validator). Independent branches finish. The run ends `FAILED` if unrepaired.
 - **Cancel / timeout:** the whole process tree is killed. POSIX: `os.killpg`. Windows: `taskkill /T /F`. Both inside `procgroup.py`.
 - **First run:** the engine emits `BUILDING_ENVIRONMENT` while `uv` creates an environment.
