@@ -197,7 +197,10 @@ def test_reset_rechecks_plan_and_all_nodes(tmp_path: Path, status: RunStatus) ->
 
 
 @pytest.mark.parametrize("stage_gate", [False, True])
-def test_reset_drains_live_scheduler_and_preserves_forms(tmp_path: Path, stage_gate: bool) -> None:
+@pytest.mark.parametrize("duplicate", [False, True])
+def test_idle_claim_drains_live_scheduler_and_preserves_forms(
+    tmp_path: Path, stage_gate: bool, duplicate: bool
+) -> None:
     store, registry = RunStore(tmp_path), PackRegistry(tmp_path)
     executor = FakeExecutor()
     scheduler = Scheduler(store, executor, registry)
@@ -242,7 +245,13 @@ nodes:
             with claim_reset(store, registry, rid, ["a"], plan.plan_id):
                 assert store.get_run_status(rid) == RunStatus.WAITING_FOR_USER
 
-        await asyncio.to_thread(reset)
+        if duplicate:
+            child_id = await asyncio.to_thread(store.duplicate_run, rid)
+            child = store.get_run_state(child_id)
+            assert child and len(child.decisions) == len(before.decisions) + 1
+            assert child.parent_run_id == rid
+        else:
+            await asyncio.to_thread(reset)
         assert (await task).status == RunStatus.WAITING_FOR_USER
         after = store.get_run_state(rid)
         assert after and after.owner_pid is None

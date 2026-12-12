@@ -30,7 +30,6 @@ from plynx_sdk.protocol import (
     OutputsManifest,
     OutputValue,
     ProtocolError,
-    ResultDirectoryValue,
     ResultFileValue,
     ResultManifest,
     ResultValue,
@@ -2656,16 +2655,7 @@ class Scheduler:
         except Exception:
             return None
 
-        # Verify all output blobs exist in CAS. A missing blob is a miss, never an error.
-        for out in manifest.outputs.values():
-            if isinstance(out, ResultFileValue):
-                if not self.blob_store.exists(out.sha256):
-                    return None
-            elif isinstance(out, ResultDirectoryValue):
-                for entry in out.entries:
-                    if not self.blob_store.exists(entry.sha256):
-                        return None
-        return manifest
+        return manifest if self.blob_store.has_result_outputs(manifest) else None
 
     def _ingest_and_write_result(
         self,

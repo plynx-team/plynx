@@ -145,6 +145,7 @@ export interface StageGateState {
 /** Summary row for a run in ``GET /runs``. */
 export interface RunSummary {
   id: string;
+  parent_run_id?: string | null;
   workflow_path: string;
   workflow_sha256: string;
   status: RunStatus;
@@ -160,6 +161,7 @@ export interface RunSummary {
 /** Full state of a run returned by ``GET /runs/{id}``. */
 export interface RunState {
   id: string;
+  parent_run_id?: string | null;
   workflow_path: string;
   workflow_sha256: string;
   status: RunStatus;
@@ -639,7 +641,7 @@ export interface ApiErrorResponse {
 export interface DecisionOccurrence {
   sequence: number;
   occurrence_id: string;
-  kind: "input" | "approval" | "checkpoint" | "dag_changed" | "node_reset";
+  kind: "input" | "approval" | "checkpoint" | "dag_changed" | "node_reset" | "duplicated_from";
   reset?: NodeResetDetail | null;
   stage_id?: string | null;
   node_id?: string | null;

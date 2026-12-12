@@ -71,12 +71,14 @@ The CLI at `dcb1a11` created schema 4 run `20261212_041958_06cca7`. After migrat
 
 ### 7. Create an independent copy
 
-- [ ] Acquire a consistent idle source using the phase 1 claim. Create a new run with nullable `parent_run_id` lineage. Copy the effective snapshot, accepted patches, layout, effective inputs and provenance, completed results, and the state required to resume at the source pause. Migrate existing runs with empty lineage. Stage the copy and publish it only when its files and database records agree.
+- [x] Acquire a consistent idle source using the phase 1 claim. Create a new run with nullable `parent_run_id` lineage. Copy the effective snapshot, accepted patches, layout, effective inputs and provenance, completed results, and the state required to resume at the source pause. Migrate existing runs with empty lineage. Stage the copy and publish it only when its files and database records agree.
 - Give child checkpoint and gate occurrences fresh IDs. Remap their active records, preserve effective answers, start a fresh event log and make “duplicated from” the first child decision. Leave completed work folders with the parent. Child manifests independently reference shared blobs by hash.
 - Preserve the pending agent question and the replay context needed to consume its answer. Strip provider session IDs from replayable child state, including prior turns read by the SDK. The first live child turn starts a fresh provider session. Provider-native conversation forking is deferred.
 - Keep inherited patches visible and preserve the engine’s patch-budget rules. The child contributes zero inherited drift at creation. [Drift telemetry](packages/plynx/src/plynx/store/telemetry.py) currently derives signatures from snapshots. Distinguish inherited signatures from new child edits when computing alerts. Completed writes are inherited results. Duplication executes no operations.
 
 **Pass** — Duplicate a paused, patched run with a completed write and an agent awaiting input. Verify fresh child occurrences, an independent event log, zero inherited drift and readable completed output. An interrupted copy leaves either one complete child or no visible child. The parent remains resumable.
+
+Run `uv run pytest tests/test_run_duplication.py` to reproduce checkpoint 7. The patched source appends one external write and pauses on its second agent question. Both copies retain the first answer and the receipt blob. Duplication executes zero operations. Child and parent resume with different second answers. Process exits after staging or directory rename leave no child after recovery. An exit after SQLite commit leaves one complete child.
 
 ### 8. Verify and ship duplication
 

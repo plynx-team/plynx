@@ -207,6 +207,7 @@ class RunSummary(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
+    parent_run_id: str | None = None
     workflow_path: str
     workflow_sha256: str
     status: RunStatus
@@ -265,7 +266,7 @@ class DecisionOccurrence(BaseModel):
 
     sequence: int
     occurrence_id: str
-    kind: Literal["input", "approval", "checkpoint", "dag_changed", "node_reset"]
+    kind: Literal["input", "approval", "checkpoint", "dag_changed", "node_reset", "duplicated_from"]
     reset: NodeResetDetail | None = None
     stage_id: str | None = None
     node_id: str | None = None
@@ -300,6 +301,7 @@ class RunState(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
+    parent_run_id: str | None = None
     workflow_path: str
     workflow_sha256: str
     status: RunStatus

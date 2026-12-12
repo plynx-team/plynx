@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -41,7 +42,7 @@ from plynx.api_models import (
     is_batch_checkpoint,
 )
 from plynx.config import load_workspace_config
-from plynx.store import decisions, node_reset
+from plynx.store import decisions, duplication, node_reset
 from plynx.store.event_log import EventLog
 from plynx.workflow.models import (
     Workflow,
@@ -50,7 +51,7 @@ from plynx.workflow.models import (
     parse_workflow_yaml,
 )
 
-USER_VERSION: Final[int] = 6
+USER_VERSION: Final[int] = 7
 PLYNX_VERSION: Final[str] = __version__
 
 
@@ -90,7 +91,7 @@ CREATE TABLE stage_gates (
 SCHEMA_SQL: Final[str] = (
     """
 CREATE TABLE runs (
-  id TEXT PRIMARY KEY, workflow_path TEXT NOT NULL, workflow_sha256 TEXT NOT NULL,
+  id TEXT PRIMARY KEY, parent_run_id TEXT, duplicating_child_id TEXT, workflow_path TEXT NOT NULL, workflow_sha256 TEXT NOT NULL,
   status TEXT NOT NULL, run_inputs_json TEXT NOT NULL DEFAULT '{}',
   input_review_mode TEXT NOT NULL DEFAULT 'missing', input_sources_json TEXT NOT NULL DEFAULT '{}',
   launch_hash TEXT, owner_pid INTEGER, owner_token TEXT, owner_kind TEXT, handoff_token TEXT, handoff_pid INTEGER,
@@ -288,7 +289,7 @@ class RunStore:
                         if cleaned:
                             conn.execute(cleaned)
                     conn.execute(f"PRAGMA user_version = {USER_VERSION};")
-                elif version not in (1, 2, 3, 4, 5, USER_VERSION):
+                elif version not in (1, 2, 3, 4, 5, 6, USER_VERSION):
                     raise StoreVersionError(
                         f"Unknown database version {version}: delete `.plynx/plynx.db`"
                     )
@@ -297,6 +298,8 @@ class RunStore:
                         _upgrade_store(conn, self.runs_dir)
                     columns = {row["name"] for row in conn.execute("PRAGMA table_info(runs)")}
                     for name, sql_type in (
+                        ("parent_run_id", "TEXT"),
+                        ("duplicating_child_id", "TEXT"),
                         ("owner_token", "TEXT"),
                         ("owner_kind", "TEXT"),
                         ("handoff_token", "TEXT"),
@@ -360,6 +363,10 @@ class RunStore:
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE;")
             try:
+                if conn.execute(
+                    "SELECT 1 FROM runs WHERE duplicating_child_id=?", (resolved_run_id,)
+                ).fetchone():
+                    raise StoreError(f"Run ID {resolved_run_id!r} is reserved for duplication")
                 conn.execute(
                     """
                     INSERT INTO runs (
@@ -467,6 +474,74 @@ class RunStore:
                 raise
 
         return resolved_run_id
+
+    def duplicate_run(self, run_id: str) -> str:
+        """Publish an independent, idle copy of the accepted run at its pause."""
+        from plynx.cas.blob_store import BlobStore
+
+        token = self.claim_run(run_id, "duplicate")
+        try:
+            self.reconcile_patch_application(run_id)
+            state = self.get_run_state(run_id, owner_token=token)
+            assert state is not None
+            accepted = self._accepted_snapshot_bytes(run_id, state.workflow_sha256)
+            now = time.time()
+            child_id = generate_run_id(now)
+            staging = self.plynx_dir / f"duplicate-{child_id}"
+            destination = self.run_dir(child_id)
+            with self._connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if (
+                    staging.exists()
+                    or destination.exists()
+                    or conn.execute(
+                        "SELECT 1 FROM runs WHERE id=? OR duplicating_child_id=?",
+                        (child_id, child_id),
+                    ).fetchone()
+                ):
+                    raise StoreError(f"Run ID {child_id!r} already exists")
+                if not conn.execute(
+                    "UPDATE runs SET duplicating_child_id=? WHERE id=? AND owner_token=?",
+                    (child_id, run_id, token),
+                ).rowcount:
+                    raise RunOwnershipError(f"Run {run_id!r} has no matching duplication claim")
+                conn.commit()
+
+            duplication.stage_files(
+                self.run_dir(run_id),
+                staging,
+                child_id,
+                state,
+                accepted,
+                now,
+                BlobStore.from_workspace(self.workspace_root),
+            )
+            with self._connect() as conn:
+                conn.execute("BEGIN IMMEDIATE")
+                if not conn.execute(
+                    "UPDATE runs SET duplicating_child_id=NULL WHERE id=? AND owner_token=? "
+                    "AND duplicating_child_id=?",
+                    (run_id, token, child_id),
+                ).rowcount:
+                    raise RunOwnershipError(f"Run {run_id!r} has no matching duplication claim")
+                duplication.copy_records(conn, run_id, child_id, now)
+                staging.rename(destination)
+                conn.commit()
+            return child_id
+        finally:
+            self.release_ownership(run_id, token)
+
+    def _discard_duplicate(self, conn: sqlite3.Connection, run_id: str, child_id: str) -> None:
+        """Undo an interrupted publication under the source's claim and SQLite write lock."""
+        from plynx.cas.materialize import safe_rmtree
+
+        if not re.fullmatch(r"[0-9]{8}_[0-9]{6}_[0-9a-f]{6}", child_id):
+            raise StoreError(f"Invalid reserved child ID {child_id!r}")
+        safe_rmtree(self.plynx_dir / f"duplicate-{child_id}")
+        # The directory may already have been renamed when the transaction rolled back.
+        if not conn.execute("SELECT 1 FROM runs WHERE id=?", (child_id,)).fetchone():
+            safe_rmtree(self.run_dir(child_id))
+        conn.execute("UPDATE runs SET duplicating_child_id=NULL WHERE id=?", (run_id,))
 
     def launch_receipt(self, occurrence_id: str, launch_hash: str) -> str | None:
         with self._connect() as conn:
@@ -781,6 +856,12 @@ class RunStore:
         """Release only the operation identified by token."""
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
+            interrupted = conn.execute(
+                "SELECT duplicating_child_id FROM runs WHERE id=? AND owner_token=?",
+                (run_id, token),
+            ).fetchone()
+            if interrupted and interrupted[0]:
+                self._discard_duplicate(conn, run_id, interrupted[0])
             # A task may be canceled after run creation or activation and before dispatch.
             abandoned = conn.execute(
                 "UPDATE runs SET status='FAILED', error='engine_died', finished_at=? "
@@ -803,8 +884,10 @@ class RunStore:
             )
             conn.commit()
 
-    def claim_run(self, run_id: str, operation: Literal["resume", "auto_resume", "reset"]) -> str:
-        """Claim an eligible run. A reset can reserve a handoff from a waiting scheduler."""
+    def claim_run(
+        self, run_id: str, operation: Literal["resume", "auto_resume", "reset", "duplicate"]
+    ) -> str:
+        """Claim an eligible run. Reset and duplication can reserve a waiting scheduler's release."""
         token = secrets.token_hex(16)
         try:
             while True:
@@ -820,7 +903,7 @@ class RunStore:
                     self.release_ownership(run_id, token)
                     raise
         except BaseException:
-            if operation == "reset":
+            if operation in ("reset", "duplicate"):
                 with self._connect() as conn:
                     conn.execute(
                         "UPDATE runs SET handoff_token=NULL, handoff_pid=NULL "
@@ -843,7 +926,7 @@ class RunStore:
             if row is None:
                 raise RunNotFoundError(f"No run matching {run_id!r}")
             if row["handoff_token"] not in (None, token) and is_pid_alive(row["handoff_pid"]):
-                raise RunOwnershipError(f"Run {run_id!r} has a reset in progress")
+                raise RunOwnershipError(f"Run {run_id!r} has a reset or duplication in progress")
 
             status = RunStatus(row["status"])
             pid = row["owner_pid"]
@@ -854,7 +937,7 @@ class RunStore:
                 and is_pid_alive(pid)
             )
             if live_owner and not (
-                operation == "reset"
+                operation in ("reset", "duplicate")
                 and not recovery_only
                 and row["owner_kind"] == "scheduler"
                 and status == RunStatus.WAITING_FOR_USER
@@ -866,6 +949,10 @@ class RunStore:
 
             if operation != "reset" and (self.run_dir(run_id) / node_reset.JOURNAL).exists():
                 return False
+            if operation == "duplicate" and (
+                status != RunStatus.WAITING_FOR_USER or row["cancel_requested"]
+            ):
+                raise RunOwnershipError(f"Run {run_id!r} must be paused and awaiting input")
             if operation != "reset" and status == RunStatus.SUCCESS:
                 raise RunOwnershipError(f"Run {run_id!r} already succeeded and cannot be resumed")
             if status == RunStatus.RUNNING or (
@@ -879,6 +966,8 @@ class RunStore:
             ).fetchone()
             if active:
                 raise RunOwnershipError(f"Run {run_id!r} has active node {active['node_id']!r}")
+            if not live_owner and row["duplicating_child_id"]:
+                self._discard_duplicate(conn, run_id, row["duplicating_child_id"])
             if live_owner:
                 conn.execute(
                     "UPDATE runs SET handoff_token=?, handoff_pid=? WHERE id=?",
@@ -1093,7 +1182,7 @@ class RunStore:
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             changed = conn.execute(
-                "UPDATE runs SET cancel_requested=1 WHERE id=? AND owner_kind IS NOT 'reset' "
+                "UPDATE runs SET cancel_requested=1 WHERE id=? AND owner_kind IS NOT 'reset' AND owner_kind IS NOT 'duplicate' "
                 "AND handoff_token IS NULL",
                 (run_id,),
             )
@@ -1147,8 +1236,9 @@ class RunStore:
             conn.execute("BEGIN IMMEDIATE")
             occurrence_id = f"{node_id}.{checkpoint_id}"
             if conn.execute(
+                "SELECT 1 FROM runs WHERE id=? AND parent_run_id IS NOT NULL UNION ALL "
                 "SELECT 1 FROM decisions WHERE run_id=? AND kind='checkpoint' AND occurrence_id=?",
-                (run_id, occurrence_id),
+                (run_id, run_id, occurrence_id),
             ).fetchone():
                 occurrence_id = secrets.token_hex(16)
             inserted = conn.execute(
@@ -1201,7 +1291,7 @@ class RunStore:
                 JOIN runs r ON r.id=c.run_id JOIN decisions d ON d.run_id=c.run_id
                     AND d.kind='checkpoint' AND d.occurrence_id=c.occurrence_id
                 WHERE c.run_id=? AND c.node_id=? AND c.checkpoint_id=? AND c.occurrence_id=?
-                    AND r.owner_kind IS NOT 'reset' AND r.handoff_token IS NULL
+                    AND r.owner_kind IS NOT 'reset' AND r.owner_kind IS NOT 'duplicate' AND r.handoff_token IS NULL
                     AND d.outcome IN ('open','answered')""",
                 (run_id, node_id, checkpoint_id, occurrence_id),
             ).fetchone()
@@ -1331,17 +1421,17 @@ class RunStore:
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             if conn.execute(
-                "SELECT 1 FROM runs WHERE id=? AND (owner_kind='reset' OR handoff_token IS NOT NULL)",
+                "SELECT 1 FROM runs WHERE id=? AND (owner_kind IN ('reset','duplicate') OR handoff_token IS NOT NULL)",
                 (run_id,),
             ).fetchone():
-                raise RunOwnershipError(f"Run {run_id!r} has a reset in progress")
+                raise RunOwnershipError(f"Run {run_id!r} has a reset or duplication in progress")
             if (
                 waiting_gate is not None
                 and not conn.execute(
                     """SELECT 1 FROM stage_gates g JOIN runs r ON r.id=g.run_id
                 JOIN decisions d ON d.run_id=g.run_id AND d.occurrence_id=g.occurrence_id AND d.kind=g.kind
                 WHERE g.run_id=? AND g.occurrence_id=? AND g.status='WAITING' AND d.outcome='open'
-                AND r.owner_kind IS NOT 'reset' AND r.handoff_token IS NULL
+                AND r.owner_kind IS NOT 'reset' AND r.owner_kind IS NOT 'duplicate' AND r.handoff_token IS NULL
                 AND r.cancel_requested=0 AND r.status IN ('RUNNING','WAITING_FOR_USER','PENDING')""",
                     (run_id, waiting_gate.occurrence_id),
                 ).fetchone()
@@ -1412,7 +1502,7 @@ class RunStore:
                       AND d.occurrence_id=stage_gates.occurrence_id AND d.kind=stage_gates.kind
                       AND d.outcome='open') AND EXISTS (
                     SELECT 1 FROM runs WHERE id = ? AND cancel_requested = 0
-                      AND owner_kind IS NOT 'reset' AND handoff_token IS NULL
+                      AND owner_kind IS NOT 'reset' AND owner_kind IS NOT 'duplicate' AND handoff_token IS NULL
                       AND status IN ('RUNNING', 'WAITING_FOR_USER', 'PENDING'))
             """,
                 (now, run_id, stage_id, kind.value, occurrence_id, run_id),
@@ -1668,6 +1758,7 @@ class RunStore:
                 layout_snapshot = None
         return RunState(
             id=run_id_str,
+            parent_run_id=run_row["parent_run_id"],
             workflow_path=str(run_row["workflow_path"]),
             workflow_sha256=workflow_sha256,
             status=RunStatus(str(run_row["status"])),
@@ -1689,7 +1780,7 @@ class RunStore:
             layout_snapshot=layout_snapshot,
         )
 
-    def _load_accepted_snapshot(self, run_id: str, workflow_sha256: str) -> Workflow:
+    def _accepted_snapshot_bytes(self, run_id: str, workflow_sha256: str) -> bytes:
         rdir = self.run_dir(run_id)
         try:
             try:
@@ -1700,8 +1791,14 @@ class RunStore:
                 raise StoreError(f"Run {run_id!r} has an unfinished patch application")
             if hashlib.sha256(snapshot).hexdigest() != workflow_sha256:
                 raise StoreError(f"Run {run_id!r} snapshot does not match the committed digest")
-            return parse_workflow_yaml(snapshot)
+            return snapshot
         except (OSError, ValueError) as exc:
+            raise StoreError(f"Cannot read accepted snapshot for run {run_id!r}: {exc}") from exc
+
+    def _load_accepted_snapshot(self, run_id: str, workflow_sha256: str) -> Workflow:
+        try:
+            return parse_workflow_yaml(self._accepted_snapshot_bytes(run_id, workflow_sha256))
+        except ValueError as exc:
             raise StoreError(f"Cannot read accepted snapshot for run {run_id!r}: {exc}") from exc
 
     def list_runs(
@@ -1741,6 +1838,7 @@ class RunStore:
         return [
             RunSummary(
                 id=str(r["id"]),
+                parent_run_id=r["parent_run_id"],
                 workflow_path=str(r["workflow_path"]),
                 workflow_sha256=str(r["workflow_sha256"]),
                 status=RunStatus(str(r["status"])),
