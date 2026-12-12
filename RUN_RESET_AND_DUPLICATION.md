@@ -53,7 +53,7 @@ The table gives suggested coding models, reasoning settings, and relative engine
 ### 5. Expose CLI, API and UI
 
 - [x] Expose `plynx reset <run> <node>...`, with preview and apply operations under `/runs/{id}/reset`. Have the CLI call the same engine service as the API. Carry the observed plan identifier from preview to apply. Return the reset receipt and resulting run state. Keep resume a separate action.
-- In the run inspector, select roots, display the affected nodes, and confirm reset. If the plan contains external writes, show a separate confirmation listing those operations and explaining that rerunning can repeat the write. Require that acknowledgement on the server too. Canceling either prompt must leave files and decisions intact.
+- In the run inspector, select a node and click **Reset Operation** in its properties. Display the affected nodes and confirm reset. If the plan contains external writes, show a separate confirmation listing those operations and explaining that rerunning can repeat the write. Require that acknowledgement on the server too. Canceling either prompt must leave files and decisions intact.
 - Display the reset decision and refresh node, gate and output state. A stale preview or a busy run should leave the user able to refresh and preview again. Regenerate [UI API types](ui/src/api/types.gen.ts) after the API models change.
 
 **Pass** — Exercise preview, decline, confirm, and explicit resume through both CLI and UI. A direct API caller cannot bypass write acknowledgement. An already-open inspector sees the reset and rejects an obsolete checkpoint submission.

@@ -3,15 +3,12 @@ import { expect, test } from "@playwright/test";
 import type { Page } from "@playwright/test";
 import type { RunState } from "../src/api/types.gen";
 
-async function preview(page: Page) {
-  await page.getByRole("button", { name: "Reset nodes" }).click();
-  await page.getByRole("checkbox", { name: "pick", exact: true }).check();
-  await page.getByRole("button", { name: "Preview reset" }).click();
-  const panel = page.getByRole("region", { name: "Node reset" });
-  await expect(panel.getByText("Selected roots", { exact: true })).toBeVisible();
-  await expect(panel.getByText("pick", { exact: true })).toBeVisible();
-  await expect(panel.getByText("Affected consumers", { exact: true })).toBeVisible();
-  await expect(panel.getByText("deliver", { exact: true })).toBeVisible();
+async function preview(page: Page, downstream: string) {
+  await page.getByRole("tab", { name: "Graph" }).click();
+  await page.getByTestId("graph-node-pick").click();
+  await page.getByTestId("node-inspector").getByRole("button", { name: "Reset Operation" }).click();
+  const affected = page.getByRole("dialog", { name: "Reset pick?" }).getByRole("list", { name: "Operations to reset" });
+  await expect(affected.getByRole("listitem")).toHaveText(["pick", downstream]);
 }
 
 test("reset confirms writes, refreshes two inspectors and invalidates a delayed answer", async ({ page, context }) => {
@@ -45,10 +42,10 @@ test("reset confirms writes, refreshes two inspectors and invalidates a delayed 
     await oldForm.getByRole("radio", { name: `${url}/old` }).check();
     const before = await snapshot();
 
-    await preview(page);
+    await preview(page, "deliver");
     await page.getByRole("button", { name: "Cancel reset" }).click();
     expect(await snapshot()).toEqual(before);
-    await preview(page);
+    await preview(page, "deliver");
     await page.getByRole("button", { name: "Confirm reset" }).click();
     await expect(page.getByText("Resuming can repeat these external writes.")).toBeVisible();
     await expect(page.getByText("deliver (standard_io/http:HttpPostJson)")).toBeVisible();
@@ -66,18 +63,19 @@ test("reset confirms writes, refreshes two inspectors and invalidates a delayed 
     await oldForm.getByRole("button", { name: "Submit Answers" }).click();
     const oldRequest = await held;
     expect(oldRequest.postDataJSON().occurrence_id).toBe(before.checkpoints[0].occurrence_id);
-    await preview(page);
+    await preview(page, "deliver");
     await page.getByRole("button", { name: "Confirm reset" }).click();
     await page.getByRole("button", { name: "Acknowledge writes and reset" }).click();
     for (const inspector of [page, second]) {
       await expect(inspector.getByTestId("run-status-badge")).toHaveText("PENDING");
-      await expect(inspector.getByText(/Reset applied · decision/)).toBeVisible();
       await expect(inspector.getByTestId("checkpoint-card-cp_0")).toHaveCount(0);
     }
+    await expect(page.getByTestId("node-inspector").getByText(/Reset applied · decision/)).toBeVisible();
     const pending = await snapshot();
     expect(pending.decisions.filter(d => d.kind === "node_reset")).toHaveLength(1);
     expect(writes).toEqual([]);
     await page.getByRole("button", { name: "Resume Run" }).click();
+    await page.getByRole("tab", { name: "Stepper" }).click();
     const fresh = page.getByTestId("checkpoint-card-cp_0");
     await expect(fresh).toBeVisible();
     const waiting = await snapshot();
@@ -95,12 +93,13 @@ test("reset confirms writes, refreshes two inspectors and invalidates a delayed 
     // An inspector that opens on a terminal result also follows a later reset.
     await second.reload();
     await expect(second.getByTestId("run-status-badge")).toHaveText("SUCCESS");
-    await preview(page);
+    await preview(page, "deliver");
     await page.getByRole("button", { name: "Confirm reset" }).click();
     await page.getByRole("button", { name: "Acknowledge writes and reset" }).click();
     await expect(second.getByTestId("run-status-badge")).toHaveText("PENDING");
     expect(writes).toEqual(["/new"]);
     await page.getByRole("button", { name: "Resume Run" }).click();
+    await page.getByRole("tab", { name: "Stepper" }).click();
     await fresh.getByRole("radio", { name: `${url}/old` }).check();
     await fresh.getByRole("button", { name: "Submit Answers" }).click();
     await expect(second.getByTestId("run-status-badge")).toHaveText("SUCCESS");
@@ -111,7 +110,7 @@ test("reset confirms writes, refreshes two inspectors and invalidates a delayed 
 });
 
 for (const initialStatus of ["FAILED", "CANCELED"] as const) {
-  test(`reset and resume a ${initialStatus} run with overlapping roots`, async ({ page }) => {
+  test(`reset and resume a ${initialStatus} run from a selected operation`, async ({ page }) => {
     const response = await page.request.post("/api/v1/runs", { data: {
       workflow_path: "workflows/reset-filename.yaml",
       workflow: { nodes: {
@@ -137,15 +136,19 @@ for (const initialStatus of ["FAILED", "CANCELED"] as const) {
     const before = await state();
     expect(before.nodes.keep.status).toBe("SUCCESS");
 
-    await page.getByRole("button", { name: "Reset nodes" }).click();
-    for (const node of ["pick", "write"]) {
-      await page.getByRole("checkbox", { name: node, exact: true }).check();
-    }
-    await page.getByRole("button", { name: "Preview reset" }).click();
-    await expect(page.getByText("pick, write", { exact: true })).toBeVisible();
+    await page.getByRole("tab", { name: "Graph" }).click();
+    await page.getByTestId("graph-node-keep").click();
+    await page.getByRole("button", { name: "Reset Operation" }).click();
+    const keepPreview = page.getByRole("dialog", { name: "Reset keep?" });
+    await expect(keepPreview.getByRole("listitem")).toHaveText(["keep"]);
+    await keepPreview.press("Escape");
+    await expect(keepPreview).toHaveCount(0);
+
+    await preview(page, "write");
     await page.getByRole("button", { name: "Confirm reset" }).click();
     await expect(status).toHaveText("PENDING");
     await page.getByRole("button", { name: "Resume Run" }).click();
+    await page.getByRole("tab", { name: "Stepper" }).click();
     await form.getByRole("radio", { name: "ok.txt" }).check();
     await form.getByRole("button", { name: "Submit Answers" }).click();
     await expect(status).toHaveText("SUCCESS");

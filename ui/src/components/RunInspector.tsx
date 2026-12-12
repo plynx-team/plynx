@@ -24,7 +24,6 @@ import { RunActionDraftContext, type RunActionDrafts } from "./runActionDrafts";
 import { getRunStages, stageOfNode } from "./runStages";
 import { StageActivity } from "./StageActivity";
 import { StageRunContent } from "./StageRunContent";
-import { RunReset } from "./RunReset";
 import { LogsPanel } from "./LogsPanel";
 
 export type RunViewMode = "stepper" | "graph";
@@ -229,7 +228,6 @@ function RunInspection({
             {duplicateError && <p role="alert">{duplicateError}</p>}
           </div>
         )}
-        {onRunUpdated && <RunReset key={runState.decisions.filter(d => d.kind === "node_reset").at(-1)?.occurrence_id} run={runState} onRunUpdated={onRunUpdated} />}
         {/* Visually present view mode title for accessibility and tests */}
         <h2 className="sr-only">
           {viewMode === "stepper"
@@ -288,6 +286,7 @@ function RunInspection({
           {viewMode === "stepper" ? (
             <StepperView
               runState={runState}
+              onRunUpdated={onRunUpdated}
               stages={stages}
               runDiff={computedDiff}
               selectedNodeId={selectedNodeId}
@@ -372,6 +371,7 @@ function RunInspection({
           workflow={snapshotWorkflow}
           opsMap={opsMap}
           runState={runState}
+          onRunUpdated={onRunUpdated}
           nodeDiff={computedDiff?.nodes?.[selectedNodeId]}
           readOnly={true}
           onPreviewArtifact={onPreviewArtifact}

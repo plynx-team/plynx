@@ -40,9 +40,12 @@ for (const host of ["runs", "editor"]) {
     await expect(page.getByText(`Duplicated from ${parent}`)).toBeVisible();
     await expect(page.getByRole("radio", { name: "small" })).toBeVisible();
 
-    await page.getByRole("button", { name: "Reset nodes" }).click();
-    await page.getByRole("checkbox", { name: "pick", exact: true }).check();
-    await page.getByRole("button", { name: "Preview reset" }).click();
+    await expect(page.getByRole("button", { name: "Reset Operation" })).toHaveCount(0);
+    await page.getByText("Technical details", { exact: true }).click();
+    await page.getByRole("button", { name: /^pick •/ }).click();
+    await page.getByTestId("node-inspector").getByRole("button", { name: "Reset Operation" }).click();
+    const affected = page.getByRole("dialog", { name: "Reset pick?" }).getByRole("list", { name: "Operations to reset" });
+    await expect(affected.getByRole("listitem")).toHaveText(["pick", "finish"]);
     const reset = page.waitForResponse(response => response.url().endsWith(`/runs/${child.run_id}/reset/apply`));
     await page.getByRole("button", { name: "Confirm reset" }).click();
     expect((await reset).status()).toBe(200);
