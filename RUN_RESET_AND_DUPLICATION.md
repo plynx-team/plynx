@@ -67,7 +67,7 @@ The table gives suggested coding models, reasoning settings, and relative engine
 
 The CLI at `dcb1a11` created schema 4 run `20261212_041958_06cca7`. After migration to schema 6, resetting `pick write` produced decision 2. Explicit resume changed the answer from `amber` to `indigo`. The archived file still contained `amber` after cleanup and budget eviction. The independent `keep` node retained its result and execution times. Repeat the CLI acceptance case with `uv run pytest tests/test_resume.py::test_cli_reset_changes_answer_and_reuses_unchanged_consumer`. The browser cases run from `ui/` with `npm run test:e2e -- reset.spec.ts` against the built UI.
 
-## Phase 2 · Duplicate a paused run
+## Phase 2 · Duplicate an idle run
 
 ### 7. Create an independent copy
 
@@ -82,7 +82,7 @@ Run `uv run pytest tests/test_run_duplication.py` to reproduce checkpoint 7. The
 
 ### 8. Verify and ship duplication
 
-- [x] Expose `plynx duplicate <run>` and a **Duplicate run** action in the inspector. Print the child ID in the CLI and open the child in the inspector. Reuse phase 1 reset inside the child when the user wants to change earlier answers.
+- [x] Expose `plynx duplicate <run>` and a **Duplicate run** action in the top toolbar. Print the child ID in the CLI and open the child in the inspector. Reuse phase 1 reset inside the child when the user wants to change earlier answers.
 - Test the full fork workflow with the checkpoint 7 fixture. Answer differently in the child, inspect both histories, and assert a fake provider never receives the parent session ID from the child. Remove the source in a disposable fixture and verify the child’s shared outputs survive cleanup.
 - Update the protocol, CLI and user documentation, regenerate changed API types, and run the repository checks.
 

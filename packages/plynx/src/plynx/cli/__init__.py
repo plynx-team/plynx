@@ -408,7 +408,7 @@ def run_cmd(
 @main.command("duplicate")
 @click.argument("run_id")
 def duplicate_cmd(run_id: str) -> None:
-    """Copy a paused run and print the child run ID."""
+    """Copy an idle run and print the child run ID."""
     store = RunStore(find_workspace_root())
     source_id = _resolve_run_id_or_exit(store, run_id)
     try:

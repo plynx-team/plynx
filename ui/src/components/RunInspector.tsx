@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { duplicateRun } from "../api/client";
 import type {
   OpEntry,
   OutputPortSpec,
@@ -17,8 +16,6 @@ import {
 import { computeWorkflowRunDiff, type WorkflowRunDiff } from "../graph/runDiff";
 import { StageStatus } from "../stepper/StageCard";
 import { StepperView } from "../stepper/StepperView";
-import { ControlButton } from "./ControlPanel";
-import { FeatherIcon } from "./FeatherIcon";
 import { PropertiesBarAside } from "./PropertiesBarAside";
 import { RunActionDraftContext, type RunActionDrafts } from "./runActionDrafts";
 import { getRunStages, stageOfNode } from "./runStages";
@@ -30,7 +27,6 @@ export type RunViewMode = "stepper" | "graph";
 
 export interface RunInspectorProps {
   header?: ReactNode;
-  onRunDuplicated?: (childId: string) => void;
   runState: RunState;
   viewMode: RunViewMode;
   ops: ReadonlyArray<OpEntry>;
@@ -48,11 +44,7 @@ export interface RunInspectorProps {
   onCheckpointAnswered?: () => void;
   /** Optional header strip above LogsPanel showing selected node id + status. */
   showLogsHeader?: boolean;
-  /** Optional controlled run DAG layout mode (when hosted in an external toolbar). */
   runLayoutMode?: RunLayoutMode;
-  onChangeRunLayoutMode?: (mode: RunLayoutMode) => void;
-  /** Render the inline Graph layout toggle inside RunInspector (default true). */
-  showLayoutToggle?: boolean;
 }
 
 /**
@@ -73,7 +65,6 @@ function RunActionDraftProvider({ children }: { children: ReactNode }) {
 
 function RunInspection({
   header,
-  onRunDuplicated,
   runState,
   viewMode,
   ops,
@@ -87,13 +78,8 @@ function RunInspection({
   onApproved,
   onCheckpointAnswered,
   showLogsHeader = false,
-  runLayoutMode: controlledLayoutMode,
-  onChangeRunLayoutMode,
-  showLayoutToggle = true,
+  runLayoutMode = "relayout",
 }: RunInspectorProps) {
-  const [internalLayoutMode, setInternalLayoutMode] =
-    useState<RunLayoutMode>("relayout");
-  const runLayoutMode = controlledLayoutMode ?? internalLayoutMode;
   const [fitTrigger, setFitTrigger] = useState<number>(0);
   const prevLayoutModeRef = useRef<RunLayoutMode>(runLayoutMode);
 
@@ -106,12 +92,6 @@ function RunInspection({
 
   const [selectedStageId, setSelectedStageId] = useState<string>();
   const [logsRevision, setLogsRevision] = useState(0);
-  const [duplicating, setDuplicating] = useState(false);
-  const [duplicateError, setDuplicateError] = useState("");
-  const canDuplicate = onRunDuplicated && runState.status === "WAITING_FOR_USER" &&
-    !runState.cancel_requested && !Object.values(runState.nodes).some(
-      node => node.status === "RUNNING" || node.status === "BUILDING_ENVIRONMENT",
-    );
   const logsNodeId = logsRevision ? selectedNodeId : undefined;
   const snapshotWorkflow = runState.workflow_snapshot ?? editorWorkflow ?? { version: 1 };
   const snapshotLayout = runState.layout_snapshot ?? fallbackLayout ?? null;
@@ -139,14 +119,6 @@ function RunInspection({
     );
   };
 
-  const handleLayoutModeChange = (mode: RunLayoutMode) => {
-    if (onChangeRunLayoutMode) {
-      onChangeRunLayoutMode(mode);
-    } else {
-      setInternalLayoutMode(mode);
-    }
-  };
-
   const stages = getRunStages(snapshotWorkflow, runState);
   const activeStage = stages.find(stage => stage.actions.length) ??
     stages.find(stage => stage.failedNode) ?? stages.find(stage => stage.running) ?? stages.at(-1);
@@ -167,20 +139,6 @@ function RunInspection({
 
   function closeLogs() {
     setLogsRevision(0);
-  }
-
-  async function handleDuplicate() {
-    if (!onRunDuplicated || duplicating) return;
-    setDuplicating(true);
-    setDuplicateError("");
-    try {
-      const child = await duplicateRun(runState.id);
-      onRunDuplicated(child.run_id);
-    } catch (err) {
-      setDuplicateError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setDuplicating(false);
-    }
   }
 
   const stagePicker = stage && (
@@ -218,63 +176,12 @@ function RunInspection({
         style={{ backgroundColor: "var(--bg-canvas)" }}
       >
         {header}
-        {(canDuplicate || duplicateError || runState.parent_run_id) && (
-          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--border-subtle)] px-3 py-2 text-xs">
-            {canDuplicate && <ControlButton icon="copy" text={duplicating ? "Duplicating…" : "Duplicate run"}
-              disabled={duplicating} onClick={() => void handleDuplicate()} />}
-            {runState.parent_run_id && <span>Duplicated from <code>{runState.parent_run_id}</code></span>}
-            {duplicateError && <p role="alert">{duplicateError}</p>}
-          </div>
-        )}
         {/* Visually present view mode title for accessibility and tests */}
         <h2 className="sr-only">
           {viewMode === "stepper"
             ? "Workflow Stages (Stepper)"
             : "Workflow DAG (Graph)"}
         </h2>
-
-        {/* Client-side layout toggle in standalone Graph view */}
-        {showLayoutToggle && viewMode === "graph" && snapshotWorkflow && (
-          <div
-            data-testid="run-layout-mode-toggle"
-            className="absolute top-2.5 right-2.5 z-20 flex items-center rounded shadow-md overflow-hidden text-[11px]"
-            style={{
-              backgroundColor: "var(--bg-panel)",
-              border: "1px solid var(--border-subtle)",
-            }}
-          >
-            <button
-              type="button"
-              data-testid="layout-mode-original"
-              aria-pressed={runLayoutMode === "original"}
-              onClick={() => handleLayoutModeChange("original")}
-              className={`px-2.5 py-1 flex items-center gap-1 transition-colors ${
-                runLayoutMode === "original"
-                  ? "bg-[var(--color-primary)] text-white font-semibold"
-                  : "hover:bg-white/5 text-[var(--text-secondary)]"
-              }`}
-              title="Original layout: lock baseline nodes to layout.snapshot.json and auto-place added nodes between upstream and downstream"
-            >
-              <FeatherIcon name="anchor" size={11} />
-              <span>Original</span>
-            </button>
-            <button
-              type="button"
-              data-testid="layout-mode-relayout"
-              aria-pressed={runLayoutMode === "relayout"}
-              onClick={() => handleLayoutModeChange("relayout")}
-              className={`px-2.5 py-1 flex items-center gap-1 transition-colors ${
-                runLayoutMode === "relayout"
-                  ? "bg-[var(--color-primary)] text-white font-semibold"
-                  : "hover:bg-white/5 text-[var(--text-secondary)]"
-              }`}
-              title="Re-layout full run DAG with client-side Dagre auto-layout"
-            >
-              <FeatherIcon name="shuffle" size={11} />
-              <span>Re-Layout</span>
-            </button>
-          </div>
-        )}
 
         <div
           className={`flex-1 min-h-0 ${

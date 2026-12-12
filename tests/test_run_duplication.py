@@ -285,6 +285,19 @@ def test_duplicate_paused_agent(
             assert store.get_run_state(parent) == paused
         else:
             assert turns[-1].session_id == parent_session
+    completed = store.get_run_state(parent)
+    assert completed and completed.status == RunStatus.SUCCESS
+    duplicate = _run_cli(tmp_path, "duplicate", parent)
+    assert duplicate.returncode == 0, duplicate.stderr
+    copy = store.get_run_state(duplicate.stdout.strip())
+    assert copy and copy.parent_run_id == parent and copy.status == RunStatus.SUCCESS
+    assert copy.finished_at == copy.created_at
+    assert copy.nodes == completed.nodes
+    assert copy.recorded_ports == completed.recorded_ports
+    assert store.get_run_state(parent) == completed
+    with pytest.raises(RunOwnershipError, match="already succeeded"):
+        store.claim_run(copy.id, "resume")
+
     assert executions == [(child.id, "ask"), (parent, "ask")]
     assert (tmp_path / "writes").read_text().splitlines() == ["Choose"]
     assert _provider_calls(tmp_path) == [
@@ -478,17 +491,34 @@ def test_duplicate_claim_and_schema_six_migration(tmp_path: Path) -> None:
         with pytest.raises(RunOwnershipError, match="active node"):
             store.duplicate_run(rid)
     store.update_node_status(rid, "write", NodeStatus.PENDING)
-    for status in (
-        RunStatus.PENDING,
-        RunStatus.SUCCESS,
-        RunStatus.FAILED,
-        RunStatus.CANCELED,
-        RunStatus.RUNNING,
-    ):
-        store.update_run_status(rid, status)
+    store.update_run_status(rid, RunStatus.RUNNING)
+    with pytest.raises(RunOwnershipError):
+        store.duplicate_run(rid)
+    assert len(store.list_runs()) == 1
+
+
+@pytest.mark.parametrize("status", [RunStatus.PENDING, RunStatus.FAILED, RunStatus.CANCELED])
+def test_duplicate_idle_run(tmp_path: Path, status: RunStatus) -> None:
+    store = RunStore(tmp_path)
+    rid = store.create_run(
+        workflow_path="w.yaml",
+        workflow_bytes=FLOW,
+        node_ids=["write", "ask"],
+        status=RunStatus.PENDING,
+    )
+    if status == RunStatus.CANCELED:
+        store.request_cancel(rid)
         with pytest.raises(RunOwnershipError):
             store.duplicate_run(rid)
-    assert len(store.list_runs()) == 1
+    error = "Operation failed" if status == RunStatus.FAILED else None
+    store.update_run_status(rid, status, error=error)
+    before = store.get_run_state(rid)
+    child = store.get_run_state(store.duplicate_run(rid))
+    assert before and child and child.parent_run_id == rid
+    assert child.status == status and child.nodes == before.nodes and child.error == error
+    assert child.finished_at == (None if status == RunStatus.PENDING else child.created_at)
+    assert not child.cancel_requested
+    assert store.get_run_state(rid) == before
 
 
 def test_only_new_splices_count_for_children_and_grandchildren(tmp_path: Path) -> None:

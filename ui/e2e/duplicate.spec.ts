@@ -29,8 +29,14 @@ for (const host of ["runs", "editor"]) {
     await expect(page.getByRole("radio", { name: "large" })).toBeVisible();
     const before = await state(parent);
 
+    const toolbar = page.getByRole("group", { name: host === "runs" ? "Run actions" : "Workflow actions" });
+    if (host === "editor") {
+      const banner = page.getByTestId("run-mode-hud");
+      await expect(banner.getByText("Inspecting Run")).toBeVisible();
+      await expect(banner.getByRole("button", { name: "Duplicate run" })).toHaveCount(0);
+    }
     const duplication = page.waitForResponse(response => response.url().endsWith(`/runs/${parent}/duplicate`));
-    await page.getByRole("button", { name: "Duplicate run", exact: true }).click();
+    await toolbar.getByRole("button", { name: "Duplicate run", exact: true }).click();
     const response = await duplication;
     expect(response.status()).toBe(201);
     const child = await response.json();
@@ -43,8 +49,7 @@ for (const host of ["runs", "editor"]) {
     await expect(page.getByRole("button", { name: "Reset Operation" })).toHaveCount(0);
     await page.getByText("Technical details", { exact: true }).click();
     await page.getByRole("button", { name: /^pick •/ }).click();
-    const resetButton = page.getByRole("group", { name: host === "runs" ? "Run actions" : "Workflow actions" })
-      .getByRole("button", { name: "Reset Operation" });
+    const resetButton = toolbar.getByRole("button", { name: "Reset Operation" });
     await expect(resetButton).toBeVisible();
     await page.getByRole("button", { name: "Close operation inspector" }).click();
     await expect(resetButton).toHaveCount(0);
@@ -74,9 +79,18 @@ for (const host of ["runs", "editor"]) {
     expect(finalChild.checkpoints.map(cp => cp.answer)).toEqual(["blue", "small"]);
     expect(finalChild.decisions[0].kind).toBe("duplicated_from");
     expect(finalChild.decisions.filter(d => d.kind === "node_reset")).toHaveLength(1);
-    await expect(page.getByRole("button", { name: "Duplicate run", exact: true })).toHaveCount(0);
-    const ineligible = await page.request.post(`/api/v1/runs/${parent}/duplicate`);
-    expect(ineligible.status()).toBe(409);
-    expect((await ineligible.json()).error.code).toBe("duplication_conflict");
+    const completedCopy = page.waitForResponse(response => response.url().endsWith(`/runs/${parent}/duplicate`));
+    await toolbar.getByRole("button", { name: "Duplicate run", exact: true }).click();
+    const result = await completedCopy;
+    expect(result.status()).toBe(201);
+    const { run_id: copyId } = await result.json();
+    await expect(page).toHaveURL(url => `${url.pathname}${url.hash}` === path(copyId));
+    const copy = await state(copyId);
+    expect(copy.status).toBe("SUCCESS");
+    expect(copy.parent_run_id).toBe(parent);
+    expect(copy.finished_at).toBe(copy.created_at);
+    expect(copy.nodes).toEqual(finalParent.nodes);
+    expect(copy.checkpoints.map(cp => cp.answer)).toEqual(["red", "large"]);
+    expect(await state(parent)).toEqual(finalParent);
   });
 }

@@ -533,7 +533,7 @@ async def cancel_run_endpoint(
 
 @router.post("/runs/{run_id}/duplicate", response_model=DuplicateRunResponse, status_code=201)
 async def duplicate_run_endpoint(run_id: str, state: ServerStateDep) -> Any:
-    """Copy a paused run without scheduling the child."""
+    """Copy an idle run without scheduling the child."""
     source_id, err = await state.resolve_run_id_or_error(run_id)
     if err is not None:
         return err

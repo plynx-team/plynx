@@ -110,7 +110,7 @@ test("reset confirms writes, refreshes two inspectors and invalidates a delayed 
 });
 
 for (const initialStatus of ["FAILED", "CANCELED"] as const) {
-  test(`reset and resume a ${initialStatus} run from a selected operation`, async ({ page }) => {
+  test(`duplicate, reset and resume a ${initialStatus} run from a selected operation`, async ({ page }) => {
     const response = await page.request.post("/api/v1/runs", { data: {
       workflow_path: "workflows/reset-filename.yaml",
       workflow: { nodes: {
@@ -121,7 +121,7 @@ for (const initialStatus of ["FAILED", "CANCELED"] as const) {
     } });
     expect(response.ok()).toBeTruthy();
     const { run_id: id } = await response.json();
-    const state = async (): Promise<RunState> => (await page.request.get(`/api/v1/runs/${id}`)).json();
+    const state = async (runId: string): Promise<RunState> => (await page.request.get(`/api/v1/runs/${runId}`)).json();
     await page.goto(`/#/runs/${id}`);
     const status = page.getByTestId("run-status-badge");
     const form = page.getByTestId("checkpoint-card-cp_0");
@@ -133,7 +133,14 @@ for (const initialStatus of ["FAILED", "CANCELED"] as const) {
       await page.getByRole("button", { name: "Cancel Run" }).click();
     }
     await expect(status).toHaveText(initialStatus);
-    const before = await state();
+    const before = await state(id);
+    const duplication = page.waitForResponse(r => r.url().endsWith(`/runs/${id}/duplicate`));
+    await page.getByRole("button", { name: "Duplicate run" }).click();
+    const duplicated = await duplication;
+    expect(duplicated.status()).toBe(201);
+    const { run_id: childId } = await duplicated.json();
+    await expect(page).toHaveURL(url => url.hash === `#/runs/${childId}`);
+    await expect(status).toHaveText(initialStatus);
     expect(before.nodes.keep.status).toBe("SUCCESS");
 
     await page.getByRole("tab", { name: "Graph" }).click();
@@ -153,8 +160,8 @@ for (const initialStatus of ["FAILED", "CANCELED"] as const) {
     await form.getByRole("radio", { name: "ok.txt" }).check();
     await form.getByRole("button", { name: "Submit Answers" }).click();
     await expect(status).toHaveText("SUCCESS");
-    const after = await state();
-    expect(after.id).toBe(id);
+    const after = await state(childId);
+    expect(await state(id)).toEqual(before);
     expect(after.nodes.keep).toEqual(before.nodes.keep);
     expect(after.decisions.filter(d => d.kind === "node_reset").map(d => d.reset?.affected_nodes))
       .toEqual([["pick", "write"]]);

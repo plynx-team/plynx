@@ -1,4 +1,4 @@
-"""Stage the files and copy the active records of a paused run."""
+"""Stage the files and copy the active records of an idle run."""
 
 from __future__ import annotations
 
@@ -144,11 +144,13 @@ def copy_records(
     conn: sqlite3.Connection, parent_id: str, child_id: str, created_at: float
 ) -> None:
     conn.execute(
-        """INSERT INTO runs (id, parent_run_id, workflow_path, workflow_sha256, status,
-            run_inputs_json, input_review_mode, input_sources_json, created_at)
-        SELECT ?, id, workflow_path, workflow_sha256, status,
-            run_inputs_json, input_review_mode, input_sources_json, ? FROM runs WHERE id=?""",
-        (child_id, created_at, parent_id),
+        """INSERT INTO runs (id, parent_run_id, workflow_path, workflow_sha256, status, error,
+            run_inputs_json, input_review_mode, input_sources_json, created_at, finished_at)
+        SELECT ?, id, workflow_path, workflow_sha256, status, error,
+            run_inputs_json, input_review_mode, input_sources_json, ?,
+            CASE WHEN status IN ('SUCCESS','FAILED','CANCELED') THEN ? END
+        FROM runs WHERE id=?""",
+        (child_id, created_at, created_at, parent_id),
     )
     decisions.record(
         conn,

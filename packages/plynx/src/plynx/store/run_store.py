@@ -476,7 +476,7 @@ class RunStore:
         return resolved_run_id
 
     def duplicate_run(self, run_id: str) -> str:
-        """Publish an independent, idle copy of the accepted run at its pause."""
+        """Publish an independent copy of an idle run."""
         from plynx.cas.blob_store import BlobStore
 
         token = self.claim_run(run_id, "duplicate")
@@ -949,11 +949,13 @@ class RunStore:
 
             if operation != "reset" and (self.run_dir(run_id) / node_reset.JOURNAL).exists():
                 return False
-            if operation == "duplicate" and (
-                status != RunStatus.WAITING_FOR_USER or row["cancel_requested"]
+            if (
+                operation == "duplicate"
+                and status in (RunStatus.PENDING, RunStatus.WAITING_FOR_USER)
+                and row["cancel_requested"]
             ):
-                raise RunOwnershipError(f"Run {run_id!r} must be paused and awaiting input")
-            if operation != "reset" and status == RunStatus.SUCCESS:
+                raise RunOwnershipError(f"Run {run_id!r} has a pending cancellation")
+            if operation not in ("reset", "duplicate") and status == RunStatus.SUCCESS:
                 raise RunOwnershipError(f"Run {run_id!r} already succeeded and cannot be resumed")
             if status == RunStatus.RUNNING or (
                 operation == "auto_resume" and status != RunStatus.WAITING_FOR_USER

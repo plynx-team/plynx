@@ -265,7 +265,7 @@ describe("WorkflowEditor palette & node operations (Task 6.9)", () => {
     fireEvent.click(runItem);
 
     // Selecting a run activates Run Inspection Mode:
-    // 1. HUD banner appears with Return to Editor button
+    // 1. The blue panel shows run status and the toolbar offers Return to Editor
     // 2. Operations palette collapses automatically
     // 3. Node displays the run's SUCCESS status AND a DIFF badge because "hello" !== "older-run-value"
     await waitFor(() => {

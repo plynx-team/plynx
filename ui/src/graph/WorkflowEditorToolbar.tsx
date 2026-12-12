@@ -1,3 +1,4 @@
+import { RunLayoutToggle } from "../components/RunToolbarControls";
 import type { ReactNode } from "react";
 import type { Workflow } from "../api/types.gen";
 import {
@@ -14,7 +15,7 @@ export interface WorkflowEditorToolbarProps {
   onToggleViewMode: (mode: EditorViewMode) => void;
   workflow: Workflow | null;
   workflowPath: string;
-  operationAction?: ReactNode;
+  runActions?: ReactNode;
   saving: boolean;
   isDirty: boolean;
   isInspectingRun: boolean;
@@ -44,7 +45,7 @@ export function WorkflowEditorToolbar({
   onToggleViewMode,
   workflow,
   workflowPath,
-  operationAction,
+  runActions,
   saving,
   isDirty,
   isInspectingRun,
@@ -153,7 +154,7 @@ export function WorkflowEditorToolbar({
         onClick={onOpenAddStage}
       />
 
-      {operationAction}
+      {runActions}
 
       <ToolbarButton
         icon="copy"
@@ -196,39 +197,7 @@ export function WorkflowEditorToolbar({
       {isInspectingRun && viewMode === "graph" && onChangeRunLayoutMode && (
         <>
           <ControlSeparator />
-          <div
-            data-testid="run-layout-mode-toggle"
-            className="control-toggle"
-            role="group"
-            aria-label="Run DAG layout mode"
-          >
-            <button
-              type="button"
-              data-testid="layout-mode-original"
-              aria-pressed={runLayoutMode === "original"}
-              onClick={() => onChangeRunLayoutMode("original")}
-              className={`control-button first ${
-                runLayoutMode === "original" ? "selected" : ""
-              }`}
-              title="Original layout: lock baseline nodes to layout.snapshot.json and auto-place added nodes between upstream and downstream"
-            >
-              <FeatherIcon name="anchor" size={13} />
-              <span className="control-button-text">Original</span>
-            </button>
-            <button
-              type="button"
-              data-testid="layout-mode-relayout"
-              aria-pressed={runLayoutMode === "relayout"}
-              onClick={() => onChangeRunLayoutMode("relayout")}
-              className={`control-button last ${
-                runLayoutMode === "relayout" ? "selected" : ""
-              }`}
-              title="Re-layout full run DAG with client-side Dagre auto-layout"
-            >
-              <FeatherIcon name="shuffle" size={13} />
-              <span className="control-button-text">Re-Layout</span>
-            </button>
-          </div>
+          <RunLayoutToggle mode={runLayoutMode} onChange={onChangeRunLayoutMode} />
         </>
       )}
 

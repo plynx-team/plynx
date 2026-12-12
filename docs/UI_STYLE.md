@@ -17,7 +17,7 @@ Visual, interaction, and styling invariants for `ui/`.
 
 - **Layout**: Full-viewport desktop IDE (`100vh`, flex column, `overflow: hidden`, no outer padding or centered wrappers).
 - **Header (`.Header`)**: Fixed 40px bar with logo, navigation links (`Workflows`, `Runs`), and subtle bottom border.
-- **Control Panel (`.control-panel`)**: 40px toolbar with segmented view toggles (`Graph`, `Stepper`, `Runs`) and action buttons (`Save`, `Run`, `Auto Layout`, etc.).
+- **Control Panel (`.control-panel`)**: The top toolbar wraps view toggles and available workflow and run actions, including **Duplicate run** and **Reset Operation**. In Graph, it also holds the run layout toggle.
 
 ## 4. Unified Workspace (3-Pane Docked Layout)
 
@@ -26,7 +26,7 @@ Visual, interaction, and styling invariants for `ui/`.
   - *Operations* (`.hub-panel`): Search input, stage selector, and draggable operation cards. The `write` badge sits below the operation title in the center column. Collapses automatically in Run Inspection mode.
 - **Center Workspace (`min-width: 360px`)**:
   - *Editor Mode*: Clean blueprint canvas (`var(--bg-canvas)`), neutral headers, draggable nodes.
-  - *Run Inspection Mode*: Read-only snapshot overlay with inset status border, an in-flow `Inspecting Run #<id>` bar spanning the center view up to the Properties pane, run diffs (`NOT IN RUN`, `DIFF`), and a collapsible, drag-resizable bottom `LogsPanel` drawer (`stdout`, `stderr`, `Agent Turns`; `192px` default, `96px` to `60vh`, persisted in `localStorage` under `plynx:ui:logsHeight`, double-click top sash to reset) in Stepper and Graph. Read-only port values show the selected run’s submission or execution record, including cache hits. A missing record displays as unavailable. Cleaned-up artifacts retain their digest and have no preview action.
+  - *Run Inspection Mode*: Read-only snapshot overlay with inset status border, a blue **Inspecting Run** panel above the canvas with the run ID, status and parent ID for copies, run diffs (`NOT IN RUN`, `DIFF`), and a collapsible, drag-resizable bottom `LogsPanel` drawer (`stdout`, `stderr`, `Agent Turns`; `192px` default, `96px` to `60vh`, persisted in `localStorage` under `plynx:ui:logsHeight`, double-click top sash to reset) in Stepper and Graph. Read-only port values show the selected run’s submission or execution record, including cache hits. A missing record displays as unavailable. Cleaned-up artifacts retain their digest and have no preview action.
 - **Right Dock (`340px` default, `.PropertiesBar`)**:
   - Drag-resizable via a `4px` left-edge sash (`280px` to `min(720px, 45vw)`, persisted in `localStorage` under `plynx:ui:propertiesWidth`, double-click sash to reset; disabled when rendered inline inside a `< 760px` Stepper pane). Declares `container: properties-bar / inline-size` so `.ParameterItem` uses `minmax(96px, 140px) minmax(0, 1fr)` and stacks to one column below `290px`.
   - The editor shows workflow, stage, or node properties. Graph run inspection uses the stage selected on the canvas or in the **Stage** selector. Selecting an Op shows its stage and exposes Op properties under **Technical details**. Inline text/JSON/Markdown/CSV output previews in `NodeInspector` fetch up to `2 KiB` via HTTP `Range` and cap excerpts to `8` lines or `400` characters, offering **Preview full output** to open `ArtifactPreviewDialog` when truncated.

@@ -1,3 +1,5 @@
+import { DuplicateRunButton, RunLayoutToggle } from "./RunToolbarControls";
+import type { RunLayoutMode } from "../graph/layout";
 import { needsRunSnapshot, snapshotRefresh } from "../api/runSnapshot";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -57,6 +59,7 @@ export function RunDetail({ runId }: { runId: string }) {
   const [viewMode, setViewModeState] = useState<RunViewMode>(() =>
     readSavedViewMode(runId),
   );
+  const [runLayoutMode, setRunLayoutMode] = useState<RunLayoutMode>("relayout");
   const [reloadSeq, setReloadSeq] = useState<number>(0);
   const [selectedNodeId, setSelectedNodeId] = useState<string | undefined>(
     undefined,
@@ -250,6 +253,9 @@ export function RunDetail({ runId }: { runId: string }) {
           />
         )}
 
+        {runState?.id === runId && <DuplicateRunButton key={runId} run={runState}
+          onDuplicated={childId => navigate(`/runs/${childId}`)} />}
+        {runState && viewMode === "graph" && <RunLayoutToggle mode={runLayoutMode} onChange={setRunLayoutMode} />}
         {runState?.id === runId && selectedNodeId && (
           <OperationReset run={runState} nodeId={selectedNodeId}
             onRunUpdated={updated => setRunState(prior => prior?.id === updated.id ? updated : prior)} />
@@ -276,7 +282,8 @@ export function RunDetail({ runId }: { runId: string }) {
         )}
 
         {runState && (
-          <div className="ml-auto flex items-center gap-3 pr-2 text-xs">
+          <div className="ml-auto flex min-w-0 flex-wrap items-center gap-3 pr-2 text-xs">
+            {runState.parent_run_id && <span>Duplicated from <code>{runState.parent_run_id}</code></span>}
             {runDiff?.hasChanges && (
               <span
                 data-testid="run-hud-diff-indicator"
@@ -358,7 +365,7 @@ export function RunDetail({ runId }: { runId: string }) {
         </div>
       ) : runState ? (
         <RunInspector
-          onRunDuplicated={childId => navigate(`/runs/${childId}`)}
+          runLayoutMode={runLayoutMode}
           runState={runState}
           viewMode={viewMode}
           ops={ops}
