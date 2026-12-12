@@ -471,7 +471,7 @@ SQLite assigns each request a per-run sequence when it opens. The same write tra
 
 `GET /runs/{id}` returns `decisions` in request arrival order. Each entry has an occurrence ID, kind, owner, label, frozen questions or fields, creation time, decision time and outcome (`open`, `answered`, `canceled`, `superseded` or `applied`). Single answers are strings, batches are keyed by question ID, approvals are `true`, and stage input answers map port keys to effective values. `source` identifies the submitting interface when known. `input_sources` preserves provenance for each stage value. SSE request and resolution events tell clients to refresh run state. Event sequence numbers and decision sequence numbers are independent.
 
-The web UI places open requests under **Needs your attention** in their owning stage. It uses the decision sequence when the snapshot includes the request. An SSE notification may supply a newly opened request before the next snapshot. Batches submit one answer while other open requests remain independently answerable. Stepper lists resolved requests and applied changes by sequence under **Technical details → Activity**. Graph exposes the same decision records in **History**. A repair approval and a successfully applied change have separate records.
+The run inspector lists run-wide reset decisions in **Reset receipts**. The web UI places open requests under **Needs your attention** in their owning stage. It uses the decision sequence when the snapshot includes the request. An SSE notification may supply a newly opened request before the next snapshot. Batches submit one answer while other open requests remain independently answerable. Stepper lists resolved requests and applied changes by sequence under **Technical details → Activity**. Graph exposes the same decision records in **History**. A repair approval and a successfully applied change have separate records.
 
 Schema 5 adds nullable operation and handoff fields to `runs`. An active operation has an `owner_token` and `owner_pid`. Its `owner_kind` is `resume`, `auto_resume`, `scheduler` or `reset`. Release clears the matching claim. Migrated running and waiting rows with only a live PID retain ownership until that scheduler exits.
 
@@ -501,7 +501,7 @@ The run-state response also includes `recorded_ports`. Each entry names a node, 
 
 Blob store: `.plynx/cache/blobs/<first 2 hex>/<sha256>`, mode read-only. Link order: `os.link`, then `shutil.copy2` on any `OSError`.
 
-### Internal node reset
+### Node reset
 
 `plynx.engine.reset.plan_reset(store, registry, run_id, node_ids)` reads the run and returns a `ResetPlan`. It uses `.workflow.accepted.yaml` and checks its digest against `runs.workflow_sha256`. Older runs can use `workflow.snapshot.yaml` when the accepted file is absent and the digest matches. A pending patch application must finish before the run can be previewed.
 
@@ -509,11 +509,11 @@ Blob store: `.plynx/cache/blobs/<first 2 hex>/<sha256>`, mode read-only. Link or
 
 `plan_id` hashes the plan and observed run state, including the accepted snapshot digest, node attempts, inputs, and decisions. Recompute the plan for the same run and selection and compare identifiers before using a preview. A changed identifier requires a fresh preview.
 
-`apply_reset(store, registry, run_id, node_ids, plan_id)` uses the confirmed plan ID as its reset ID. Under the reset claim, it writes `.node-reset.json` with the archive inventory before moving any entries. Each prior node directory's active contents move into `nodes/<node_id>/attempts/<reset_id>/`. Run logs remain append-only. Recovery finishes outstanding moves and recognizes a committed reset by its unique `node_reset` decision. Retrying the same confirmation returns that decision.
+`apply_reset(store, registry, run_id, node_ids, plan_id, acknowledged_writes=...)` uses the confirmed plan ID as its reset ID. Under the reset claim, it writes `.node-reset.json` with the archive inventory before moving any entries. Each prior node directory's active contents move into `nodes/<node_id>/attempts/<reset_id>/`. Run logs remain append-only. Recovery finishes outstanding moves and recognizes a committed reset by its unique `node_reset` decision. Retrying the same confirmation returns that decision.
 
-The SQLite commit clears affected node results, attempt counters and active checkpoints, marks the nodes `PENDING`, and sets `bypass_cache` on selected roots. The decision stores `reset.roots`, `reset.affected_nodes` and `reset.cleared_inputs`, with provenance in `input_sources`. Superseded occurrences retain their frozen questions, answers, provenance and original answer times. A re-asked SDK checkpoint key receives a fresh occurrence ID. The reset clears affected input values and sources in SQLite and the run manifest. Queued field refs in `reset_input_fields` require review, including defaults. A migrated open form without recorded fields uses `*` to restore its full stage form. Affected approvals open again after stage completion.
+The SQLite commit clears affected node results, attempt counters and active checkpoints, marks the nodes `PENDING`, and sets `bypass_cache` on selected roots. The decision stores `reset.roots`, `reset.affected_nodes`, `reset.external_writes` and `reset.cleared_inputs`, with provenance in `input_sources`. Superseded occurrences retain their frozen questions, answers, provenance and original answer times. A re-asked SDK checkpoint key receives a fresh occurrence ID. The reset clears affected input values and sources in SQLite and the run manifest. Queued field refs in `reset_input_fields` require review, including defaults. A migrated open form without recorded fields uses `*` to restore its full stage form. Affected approvals open again after stage completion.
 
-A reset leaves the same run `PENDING`, with its terminal time, error and cancellation cleared. Only explicit resume starts execution. Unrelated pending requests keep their occurrence IDs.
+A reset leaves the same run `PENDING`, with its terminal time, error and cancellation cleared. A `run_status` event announces the pending state. Only explicit resume starts execution. Unrelated pending requests keep their occurrence IDs.
 
 On explicit resume, selected roots bypass cache lookup through checkpoint pauses and retries until success. Downstream nodes use their normal cache keys. Reset agents start a new provider session in a fresh work directory. Affected validators evaluate the new stage results using their configured mode. Selecting a validator also bypasses its all-cache-hit shortcut.
 
@@ -537,7 +537,7 @@ Checkpoint and stage notifications identify each request by occurrence. Resume e
 
 `node_log` is not stored in `events.jsonl`. The server creates it by tailing the log files and batches at most one event per 50 ms per node.
 
-SSE (`GET /api/v1/runs/{run_id}/stream`): frames `id: <seq>`, `event: <type>`, `data: <json>`. `Last-Event-ID` resumes after that `seq`. `node_log` frames have no `id`. A client opening a page first calls `GET /runs/{id}` (full state from SQLite) and `GET .../logs/...` (history), then connects the stream.
+SSE (`GET /api/v1/runs/{run_id}/stream`): frames `id: <seq>`, `event: <type>`, `data: <json>`. `Last-Event-ID` resumes after that `seq`. `node_log` frames have no `id`. A client opening a page first calls `GET /runs/{id}` (full state from SQLite) and `GET .../logs/...` (history), then connects the stream. The inspector uses `?follow=true` to keep receiving events after terminal states.
 
 ## 10. REST API
 
@@ -560,11 +560,13 @@ JSON over loopback, with no auth. Routes are mounted at `/api/v1` and root `/`.
 | `GET /runs/stats` | aggregated per-node execution stats & baseline drift alerts (`?workflow_path=...`), returns `{ total_runs, nodes: [...], drift_alerts: [...] }` (`RunStatsResponse`) |
 | `GET /runs/{id}` | full state: run, nodes, open checkpoints (including `graph_patch` when applicable), stage gates, run inputs, ordered decisions and recorded ports (`RunState`) |
 | `POST /runs/{id}/cancel` | request cancel |
-| `POST /runs/{id}/resume` | claim a waiting, failed or canceled run and continue it, returns `{ run_id }` or HTTP 409 when busy or ineligible |
+| `POST /runs/{id}/reset/preview` | send `{roots: [node_id, ...]}` to read the reset plan described in section 8 |
+| `POST /runs/{id}/reset/apply` | send the preview’s `roots`, `plan_id` and `acknowledged_writes`. Returns `{receipt, run}` with the decision and full run state. The list must match every previewed `{node_id, op}` pair and can be omitted for an empty list. A mismatch returns 422. A stale plan or busy run returns 409 |
+| `POST /runs/{id}/resume` | claim a pending, waiting, failed or canceled run and continue it, returns `{ run_id }` or HTTP 409 when busy or ineligible |
 | `POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer` | `{ answer: string }` for a single-question checkpoint, or `{ answers: { "<question_id>": string \| string[] } }` for a batch checkpoint. Send exactly one answer shape and echo the checkpoint’s `occurrence_id`. Older clients can omit the ID for the first occurrence. After cancellation and resume the new ID is required. Invalid answers return `422 invalid_answer`. `RunState.checkpoints[]` carries `questions`, `answer`, and the decoded `answers` for batch checkpoints. |
 | `POST /runs/{id}/stages/{stage_id}/approve` | approve the end-of-stage gate with `{ occurrence_id }` |
 | `POST /runs/{id}/stages/{stage_id}/inputs` | submit deferred stage inputs (body `{ occurrence_id, inputs: { "node.name": value } }`) and resolve its `input` gate |
-| `GET /runs/{id}/stream` | SSE (section 9, supports `?last_event_id=N&initial_log_offset=N` or `Last-Event-ID` header) |
+| `GET /runs/{id}/stream` | SSE (section 9, supports `?last_event_id=N&log_offset=N&follow=true` or `Last-Event-ID` header) |
 | `GET /runs/{id}/nodes/{node_id}/logs/{stream}?offset=0` | `text/plain`, header `X-Next-Offset` |
 | `GET /runs/{id}/nodes/{node_id}/agent-turns` | `{ schema: 1, turns: [...] }` from `nodes/<node_id>/agent_turns.json` (empty list if none) |
 | `GET /runs/{id}/nodes/{node_id}/outputs/{name}` | artifact fetch/download (`?download=true` sets `Content-Disposition: attachment` on file blobs; default `inline`), `Content-Type` from `media` |
@@ -594,6 +596,7 @@ For the example in section 2, `compose.inputs` contains `Suffix` (`$join.b`, def
 | `plynx init [target_dir]` | create `.plynx/`, `workflows/.gitkeep`, `custom_packs/.gitkeep`, `plynx.yaml`, `.gitignore` entries, always write/refresh bundled `plynx-*` skills (`plynx-create-workflow`, `plynx-run-workflow`) under `.agents/skills/`, and mirror them into `.claude/skills/` only when `.claude/` or `CLAUDE.md` exists at the destination. A linked skill file is replaced atomically. A skill directory redirected outside the bundled destinations is refused |
 | `plynx validate <workflow>` | static check, no code executed. Exit 0 ok (including non-blocking `warning` issues), 1 on `error` issues |
 | `plynx run <workflow> [options]` | run in-process with `LocalExecutor` |
+| `plynx reset <run_id> <node>... [--preview]` | preview selected roots, consumers, validators, stage fields, approvals and external writes. Without `--preview`, confirm the plan and separately acknowledge the listed writes to apply it and print the receipt |
 | `plynx resume <run_id> [options]` | continue a pending, failed, canceled, or waiting run, reusing completed node outputs |
 | `plynx run-node <node_dir> [--op <op>] [--allow-side-effects]` | re-run one node attempt from `node_dir` in a scratch copy without touching SQLite (reads op from snapshot if omitted; blocks `side_effects='write'` ops unless `--allow-side-effects` is set) |
 | `plynx runs [run_id] [--limit N] [--workflow PATH] [--stats] [--json]` | list recent runs (with `[DRIFT]` alerts), inspect one run by full ID or unique prefix, or compute per-node execution & drift stats (`--stats`). The plain list with `--json` uses the `RunListResponse` shape |

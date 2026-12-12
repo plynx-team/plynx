@@ -1,0 +1,106 @@
+import { createServer } from "node:http";
+import { expect, test } from "@playwright/test";
+import type { Page } from "@playwright/test";
+import type { RunState } from "../src/api/types.gen";
+
+async function preview(page: Page) {
+  await page.getByRole("button", { name: "Reset nodes" }).click();
+  await page.getByRole("checkbox", { name: "pick", exact: true }).check();
+  await page.getByRole("button", { name: "Preview reset" }).click();
+  const panel = page.getByRole("region", { name: "Node reset" });
+  await expect(panel.getByText("Selected roots", { exact: true })).toBeVisible();
+  await expect(panel.getByText("pick", { exact: true })).toBeVisible();
+  await expect(panel.getByText("Affected consumers", { exact: true })).toBeVisible();
+  await expect(panel.getByText("deliver", { exact: true })).toBeVisible();
+}
+
+test("reset confirms writes, refreshes two inspectors and invalidates a delayed answer", async ({ page, context }) => {
+  test.setTimeout(90000);
+  const writes: string[] = [];
+  const sink = createServer((req, res) => {
+    writes.push(req.url!);
+    req.resume();
+    res.end("{}");
+  });
+  await new Promise<void>(resolve => sink.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = sink.address();
+    if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
+    const url = `http://127.0.0.1:${address.port}`;
+    const create = await page.request.post("/api/v1/runs", { data: {
+      workflow_path: "workflows/reset-test.yaml",
+      workflow: { nodes: {
+        pick: { op: "standard_io/interactive:AskChoice", inputs: { options_csv: `${url}/old,${url}/new` } },
+        deliver: { op: "standard_io/http:HttpPostJson", inputs: { url: "$pick.choice", payload: {} } },
+      } },
+    } });
+    expect(await create.text()).toContain("run_id");
+    const { run_id: id } = await create.json();
+    const snapshot = async (): Promise<RunState> => (await page.request.get(`/api/v1/runs/${id}`)).json();
+    await page.goto(`/#/runs/${id}`);
+    const second = await context.newPage();
+    await second.goto(`/#/runs/${id}`);
+    await expect(page.getByTestId("run-status-badge")).toHaveText("WAITING_FOR_USER");
+    const oldForm = second.getByTestId("checkpoint-card-cp_0");
+    await oldForm.getByRole("radio", { name: `${url}/old` }).check();
+    const before = await snapshot();
+
+    await preview(page);
+    await page.getByRole("button", { name: "Cancel reset" }).click();
+    expect(await snapshot()).toEqual(before);
+    await preview(page);
+    await page.getByRole("button", { name: "Confirm reset" }).click();
+    await expect(page.getByText("Resuming can repeat these external writes.")).toBeVisible();
+    await expect(page.getByText("deliver (standard_io/http:HttpPostJson)")).toBeVisible();
+    await page.getByRole("button", { name: "Cancel reset" }).click();
+    expect(await snapshot()).toEqual(before);
+
+    // Hold the old form submission in transit across reset and the next occurrence.
+    const held = second.waitForEvent("request", request => request.url().endsWith("/cp_0/answer"));
+    let releaseAnswer!: () => void;
+    const released = new Promise<void>(resolve => { releaseAnswer = resolve; });
+    await second.route("**/checkpoints/pick/cp_0/answer", async route => {
+      await released;
+      await route.continue();
+    });
+    await oldForm.getByRole("button", { name: "Submit Answers" }).click();
+    const oldRequest = await held;
+    expect(oldRequest.postDataJSON().occurrence_id).toBe(before.checkpoints[0].occurrence_id);
+    await preview(page);
+    await page.getByRole("button", { name: "Confirm reset" }).click();
+    await page.getByRole("button", { name: "Acknowledge writes and reset" }).click();
+    for (const inspector of [page, second]) {
+      await expect(inspector.getByTestId("run-status-badge")).toHaveText("PENDING");
+      await expect(inspector.getByText(/Reset applied · decision/)).toBeVisible();
+      await expect(inspector.getByTestId("checkpoint-card-cp_0")).toHaveCount(0);
+    }
+    const pending = await snapshot();
+    expect(pending.decisions.filter(d => d.kind === "node_reset")).toHaveLength(1);
+    expect(writes).toEqual([]);
+    await page.getByRole("button", { name: "Resume Run" }).click();
+    const fresh = page.getByTestId("checkpoint-card-cp_0");
+    await expect(fresh).toBeVisible();
+    const waiting = await snapshot();
+    expect(waiting.checkpoints[0].occurrence_id).not.toBe(before.checkpoints[0].occurrence_id);
+    const rejection = second.waitForResponse(response => response.url().endsWith("/cp_0/answer"));
+    releaseAnswer();
+    expect((await rejection).status()).toBe(409);
+    expect((await snapshot()).checkpoints[0].answer).toBeNull();
+
+    await fresh.getByRole("radio", { name: `${url}/new` }).check();
+    await fresh.getByRole("button", { name: "Submit Answers" }).click();
+    await expect(second.getByTestId("run-status-badge")).toHaveText("SUCCESS");
+    expect(writes).toEqual(["/new"]);
+
+    // An inspector that opens on a terminal result also follows a later reset.
+    await second.reload();
+    await expect(second.getByTestId("run-status-badge")).toHaveText("SUCCESS");
+    await preview(page);
+    await page.getByRole("button", { name: "Confirm reset" }).click();
+    await page.getByRole("button", { name: "Acknowledge writes and reset" }).click();
+    await expect(second.getByTestId("run-status-badge")).toHaveText("PENDING");
+    expect(writes).toEqual(["/new"]);
+  } finally {
+    sink.close();
+  }
+});

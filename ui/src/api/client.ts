@@ -7,6 +7,10 @@ import type {
   EventType,
   LogStream,
   OpEntry,
+  ResetApplyRequest,
+  ResetApplyResponse,
+  ResetPlan,
+  ResetPreviewRequest,
   RunEvent,
   RunListResponse,
   RunState,
@@ -193,6 +197,24 @@ export async function cancelRun(runId: string): Promise<void> {
   }
 }
 
+export function previewReset(runId: string, body: ResetPreviewRequest): Promise<ResetPlan> {
+  return postReset(runId, "preview", body);
+}
+
+export function applyReset(runId: string, body: ResetApplyRequest): Promise<ResetApplyResponse> {
+  return postReset(runId, "apply", body);
+}
+
+async function postReset<T>(runId: string, action: string, body: ResetPreviewRequest): Promise<T> {
+  const response = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}/reset/${action}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw await stageError(response);
+  return response.json();
+}
+
 export async function resumeRun(runId: string): Promise<CreateRunResponse> {
   const response = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}/resume`, {
     method: "POST",
@@ -304,6 +326,7 @@ export async function uploadFile(file: File): Promise<UploadResponse> {
 }
 
 export interface SubscribeRunEventsOptions {
+  follow?: boolean;
   logOffset?: number;
 }
 
@@ -322,6 +345,7 @@ export function subscribeRunEvents(
   options?: SubscribeRunEventsOptions,
 ): () => void {
   const params = new URLSearchParams();
+  if (options?.follow) params.set("follow", "true");
   if (options?.logOffset !== undefined) {
     params.set("log_offset", String(options.logOffset));
   }

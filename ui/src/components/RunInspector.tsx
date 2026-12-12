@@ -22,12 +22,14 @@ import { RunActionDraftContext, type RunActionDrafts } from "./runActionDrafts";
 import { getRunStages, stageOfNode } from "./runStages";
 import { StageActivity } from "./StageActivity";
 import { StageRunContent } from "./StageRunContent";
+import { RunReset } from "./RunReset";
 import { LogsPanel } from "./LogsPanel";
 
 export type RunViewMode = "stepper" | "graph";
 
 export interface RunInspectorProps {
   header?: ReactNode;
+  onRunUpdated?: (run: RunState) => void;
   runState: RunState;
   viewMode: RunViewMode;
   ops: ReadonlyArray<OpEntry>;
@@ -70,6 +72,7 @@ function RunActionDraftProvider({ children }: { children: ReactNode }) {
 
 function RunInspection({
   header,
+  onRunUpdated,
   runState,
   viewMode,
   ops,
@@ -194,6 +197,7 @@ function RunInspection({
         style={{ backgroundColor: "var(--bg-canvas)" }}
       >
         {header}
+        {onRunUpdated && <RunReset key={runState.decisions.filter(d => d.kind === "node_reset").at(-1)?.occurrence_id} run={runState} onRunUpdated={onRunUpdated} />}
         {/* Visually present view mode title for accessibility and tests */}
         <h2 className="sr-only">
           {viewMode === "stepper"

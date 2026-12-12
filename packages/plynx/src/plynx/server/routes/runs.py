@@ -33,6 +33,10 @@ from plynx.api_models import (
     InputSource,
     NodeLogData,
     NodeLogEvent,
+    ResetApplyRequest,
+    ResetApplyResponse,
+    ResetPlan,
+    ResetPreviewRequest,
     RunListResponse,
     RunState,
     RunStatsResponse,
@@ -46,6 +50,7 @@ from plynx.api_models import (
 )
 from plynx.cas import BlobStore
 from plynx.engine import Scheduler, SchedulerOptions
+from plynx.engine.reset import ResetPlanError, apply_reset, plan_reset
 from plynx.server.routes.workflows import dump_workflow_yaml
 from plynx.server.state import (
     TERMINAL_RUN_STATUSES,
@@ -203,15 +208,26 @@ async def _stream_run_events_generator(
     *,
     after_seq: int,
     tailer: _LogTailer,
+    follow: bool = False,
 ) -> AsyncIterator[str]:
     event_log = state.store.event_log(resolved_id)
     event_byte_offset = 0
     while True:
-        events, event_byte_offset = await asyncio.to_thread(
+        events, next_offset = await asyncio.to_thread(
             event_log.read_from_offset,
             event_byte_offset,
             after_seq=after_seq,
         )
+        # Publish reset notifications once their snapshot can be read. Retain the cursor
+        # while the reset owner is still finishing the journal.
+        try:
+            run_status = await asyncio.to_thread(state.store.get_run_status, resolved_id)
+        except RunOwnershipError:
+            if state.shutdown_event.is_set() or await request.is_disconnected():
+                break
+            await asyncio.sleep(SSE_POLL_INTERVAL_SECONDS)
+            continue
+        event_byte_offset = next_offset
         for ev in events:
             if ev.seq is not None:
                 after_seq = ev.seq
@@ -222,10 +238,9 @@ async def _stream_run_events_generator(
             )
             yield _format_sse_frame(event_type=ev.type, data_json=payload, seq=ev.seq)
 
-        run_status = await asyncio.to_thread(state.store.get_run_status, resolved_id)
         is_terminal = run_status is None or run_status in TERMINAL_RUN_STATUSES
 
-        if is_terminal:
+        if is_terminal and not follow:
             trailing, event_byte_offset = await asyncio.to_thread(
                 event_log.read_from_offset,
                 event_byte_offset,
@@ -253,10 +268,16 @@ async def _stream_run_events_generator(
         for frame in log_frames:
             yield frame
 
-        if is_terminal or state.shutdown_event.is_set() or await request.is_disconnected():
+        if (
+            run_status is None
+            or (is_terminal and not follow)
+            or state.shutdown_event.is_set()
+            or await request.is_disconnected()
+        ):
             break
         try:
-            await asyncio.wait_for(state.shutdown_event.wait(), timeout=SSE_POLL_INTERVAL_SECONDS)
+            interval = 1.0 if is_terminal else SSE_POLL_INTERVAL_SECONDS
+            await asyncio.wait_for(state.shutdown_event.wait(), timeout=interval)
             break
         except TimeoutError:
             pass
@@ -507,6 +528,50 @@ async def cancel_run_endpoint(
 
     await asyncio.to_thread(state.store.request_cancel, resolved_id)
     return {"status": "ok", "run_id": resolved_id}
+
+
+@router.post("/runs/{run_id}/reset/preview", response_model=ResetPlan)
+async def preview_run_reset(run_id: str, body: ResetPreviewRequest, state: ServerStateDep) -> Any:
+    resolved_id, err = await state.resolve_run_id_or_error(run_id)
+    if err is not None:
+        return err
+    assert resolved_id is not None
+    try:
+        return await asyncio.to_thread(
+            plan_reset, state.store, state.registry, resolved_id, body.roots
+        )
+    except ResetPlanError as exc:
+        return error_response(422, "invalid_reset_plan", str(exc))
+    except StoreError as exc:
+        return error_response(409, "reset_conflict", str(exc))
+
+
+@router.post("/runs/{run_id}/reset/apply", response_model=ResetApplyResponse)
+async def apply_run_reset(run_id: str, body: ResetApplyRequest, state: ServerStateDep) -> Any:
+    resolved_id, err = await state.resolve_run_id_or_error(run_id)
+    if err is not None:
+        return err
+    assert resolved_id is not None
+    try:
+        receipt = await asyncio.to_thread(
+            apply_reset,
+            state.store,
+            state.registry,
+            resolved_id,
+            body.roots,
+            body.plan_id,
+            acknowledged_writes=body.acknowledged_writes,
+        )
+    except ResetPlanError as exc:
+        return error_response(422, "invalid_write_acknowledgement", str(exc))
+    except StoreError as exc:
+        return error_response(409, "reset_conflict", str(exc))
+    run = await asyncio.to_thread(
+        state.store.get_run_state, resolved_id, include_recorded_ports=True
+    )
+    assert run is not None
+    _restore_legacy_gate_fields(run, state)
+    return ResetApplyResponse(receipt=receipt, run=run)
 
 
 @router.post("/runs/{run_id}/resume", response_model=CreateRunResponse)
@@ -898,6 +963,7 @@ async def stream_run_events(
     run_id: str,
     request: Request,
     state: ServerStateDep,
+    follow: bool = False,
 ) -> Any:
     """Tail ``events.jsonl`` and log files for ``run_id`` as Server-Sent Events (SSE)."""
     resolved_id, err = await state.resolve_run_id_or_error(run_id)
@@ -927,6 +993,7 @@ async def stream_run_events(
             request,
             after_seq=after_seq,
             tailer=tailer,
+            follow=follow,
         ),
         media_type="text/event-stream",
         headers={

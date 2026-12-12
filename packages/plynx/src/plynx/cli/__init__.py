@@ -37,6 +37,7 @@ from plynx.cli.interaction import (
     run_with_cancel_signals,
 )
 from plynx.engine import LocalExecutor, Scheduler, SchedulerOptions, create_executor
+from plynx.engine.reset import ResetPlanError, apply_reset, plan_reset
 from plynx.registry import (
     OpRegistry,
     PackRegistry,
@@ -402,6 +403,58 @@ def run_cmd(
     if final_state.status == RunStatus.CANCELED:
         sys.exit(130)
     sys.exit(1)
+
+
+@main.command("reset")
+@click.argument("run_id")
+@click.argument("nodes", nargs=-1, required=True)
+@click.option("--preview", is_flag=True, help="Show the reset plan and exit.")
+def reset_cmd(run_id: str, nodes: tuple[str, ...], preview: bool) -> None:
+    """Reset selected nodes and their consumers in an existing run."""
+    root = find_workspace_root()
+    store = RunStore(root)
+    registry = PackRegistry(root)
+    resolved_id = _resolve_run_id_or_exit(store, run_id)
+    try:
+        plan = plan_reset(store, registry, resolved_id, nodes)
+        click.echo(f"Reset preview {plan.plan_id} for run {resolved_id}")
+        for label, ids in (
+            ("Selected roots", plan.roots),
+            ("Affected consumers", plan.downstream_nodes),
+            ("Validators", plan.validators),
+            (
+                "Stage inputs",
+                [f.ref for fields in plan.stage_input_fields.values() for f in fields],
+            ),
+            ("Stage approvals", plan.stage_approvals),
+            ("External writes", [f"{w.node_id} ({w.op})" for w in plan.external_writes]),
+        ):
+            click.echo(f"{label}: {', '.join(ids) or 'none'}")
+        if preview:
+            return
+        if not click.confirm("Apply this reset plan?"):
+            click.echo("Reset declined.")
+            return
+        if plan.external_writes:
+            click.echo("Resuming can repeat these external writes:")
+            for write in plan.external_writes:
+                click.echo(f"  {write.node_id} ({write.op})")
+            if not click.confirm("Acknowledge these writes and reset?"):
+                click.echo("Reset declined.")
+                return
+        receipt = apply_reset(
+            store,
+            registry,
+            resolved_id,
+            plan.roots,
+            plan.plan_id,
+            acknowledged_writes=plan.external_writes,
+        )
+        click.echo(f"Reset receipt: {receipt.occurrence_id} (decision {receipt.sequence})")
+        click.echo(f"Run {resolved_id}: {store.get_run_status(resolved_id)}")
+        click.echo(f"To continue, run plynx resume {resolved_id}")
+    except (ResetPlanError, StoreError) as exc:
+        raise click.ClickException(str(exc)) from exc
 
 
 @main.command("resume")

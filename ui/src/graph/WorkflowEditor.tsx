@@ -83,8 +83,6 @@ import { WorkflowEditorToolbar } from "./WorkflowEditorToolbar";
 
 export type EditorViewMode = "graph" | "stepper";
 
-const TERMINAL_RUN_STATUSES = new Set(["SUCCESS", "FAILED", "CANCELED"]);
-
 function serializeSnapshot(
   workflow: Workflow | null,
   layout: WorkflowLayout | null,
@@ -922,10 +920,6 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
             : item,
         ),
       );
-      if (TERMINAL_RUN_STATUSES.has(latest.status)) {
-        unsubscribe?.();
-        unsubscribe = undefined;
-      }
     }, () => active);
 
     fetchRunState(selectedRunId)
@@ -947,10 +941,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
           ),
         );
 
-        if (
-          !TERMINAL_RUN_STATUSES.has(initial.status) &&
-          typeof subscribeRunEvents === "function"
-        ) {
+        if (typeof subscribeRunEvents === "function") {
           unsubscribe = subscribeRunEvents(
             selectedRunId,
             (event) => {
@@ -968,6 +959,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
               }
             },
             triggerResync,
+            { follow: true },
           );
         }
       })
@@ -1602,6 +1594,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
               <RunInspector
                 header={runHeader}
                 runState={selectedRun}
+                onRunUpdated={updated => setSelectedRun(prior => prior?.id === updated.id ? updated : prior)}
                 viewMode={viewMode}
                 ops={ops}
                 opsMap={opsMap}

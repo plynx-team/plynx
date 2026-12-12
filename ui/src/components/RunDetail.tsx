@@ -29,8 +29,6 @@ import {
 
 export type { RunViewMode };
 
-const TERMINAL_RUN_STATUSES = new Set(["SUCCESS", "FAILED", "CANCELED"]);
-
 function readSavedViewMode(runId: string): RunViewMode {
   try {
     const saved = window.sessionStorage.getItem(`plynx:runView:${runId}`);
@@ -93,7 +91,6 @@ export function RunDetail({ runId }: { runId: string }) {
     const triggerResync = snapshotRefresh(() => fetchRunState(runId), (latest) => {
       snapshot = latest;
       setRunState(latest);
-      if (TERMINAL_RUN_STATUSES.has(latest.status)) unsubscribe?.();
     }, () => active);
     setLoading(true);
     setError(null);
@@ -123,17 +120,16 @@ export function RunDetail({ runId }: { runId: string }) {
             .catch(() => {});
         }
 
-        if (!TERMINAL_RUN_STATUSES.has(initial.status)) {
-          unsubscribe = subscribeRunEvents(
-            runId,
-            (event) => {
-              if (!active) return;
-              setRunState(prev => applyRunEvent(prev ?? createInitialRunState(runId), event));
-              if (needsRunSnapshot(event, snapshot)) void triggerResync();
-            },
-            triggerResync,
-          );
-        }
+        unsubscribe = subscribeRunEvents(
+          runId,
+          (event) => {
+            if (!active) return;
+            setRunState(prev => applyRunEvent(prev ?? createInitialRunState(runId), event));
+            if (needsRunSnapshot(event, snapshot)) void triggerResync();
+          },
+          triggerResync,
+          { follow: true },
+        );
       })
       .catch((err: unknown) => {
         if (active) {
@@ -355,6 +351,7 @@ export function RunDetail({ runId }: { runId: string }) {
         </div>
       ) : runState ? (
         <RunInspector
+          onRunUpdated={updated => setRunState(prior => prior?.id === updated.id ? updated : prior)}
           runState={runState}
           viewMode={viewMode}
           ops={ops}

@@ -663,6 +663,9 @@ class RunStore:
             ).fetchone()
             conn.commit()
         self._write_manifest_inputs(run_id, json.loads(row[0]), json.loads(row[1]))
+        self.event_log(run_id).append(
+            "run_status", RunStatusData(run_id=run_id, status=RunStatus.PENDING)
+        )
         journal.unlink()
 
     def reset_execution_state(self, run_id: str) -> tuple[set[str], dict[str, set[str]]]:

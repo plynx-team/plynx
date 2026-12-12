@@ -20,6 +20,7 @@ plynx run --non-interactive workflows/my_flow.yaml
 | `validate <workflow>` | Check YAML, wiring and pack metadata. Warnings allow execution. |
 | `run <workflow>` | Start a new run. Use `--set node.port=value` for scalars and `--input node.port=path` for files or directories. |
 | `runs <id> --json` | Inspect the snapshot, decisions and recorded ports. |
+| `reset <id> <node>... --preview` | Inspect which consumers, gates and external writes a reset affects. |
 | `resume <id>` | Continue with completed outputs. See `plynx agent-guide --section run` for gate decisions. |
 | `run-node <node_dir>` | Replay a node in a scratch directory. |
 | `runs --stats` | Inspect cache hits, durations and recurring repairs. |
@@ -149,7 +150,7 @@ def count_files(folder: Directory) -> int:
 
 1. Locate the target YAML in the `workflows:` directories in `plynx.yaml` (default `workflows/`). Read it and inspect only its referenced ops with `plynx ops <op_id> ... --json`. Check required inputs, port types and `side_effects`.
 2. Start with `plynx run --non-interactive workflows/<name>.yaml`. Supply known values with `--set node.port=value` or `--input node.port=path`. Run and resume exit `0` on success, `1` on failure, `2` when waiting for input or approval, and `130` on cancellation.
-3. After a node reset, the existing run shows `PENDING`. Use `plynx resume <run_id>` to start it. Prior answers remain in decision history.
+3. To revisit a completed step or answer, use `plynx reset <run_id> <node>...` or **Reset nodes** in the inspector. Review the selected roots and affected consumers. A separate acknowledgement lists external writes that can repeat on resume. After confirmation, inspect the reset receipt. After a node reset, the existing run shows `PENDING`. Use `plynx resume <run_id>` to start it. Prior answers remain in decision history.
 4. On exit `2`, inspect `plynx runs <run_id> --json`. Use the open entries in `checkpoints` (`answer` is null) and `stage_gates` (status `WAITING`) to choose flags for `plynx resume <run_id> --non-interactive`.
 
 | Open request | Response |

@@ -248,9 +248,15 @@ class WorkflowLayout(BaseModel):
     viewport: Viewport | None = None
 
 
+class ResetWrite(BaseModel):
+    node_id: str
+    op: str
+
+
 class NodeResetDetail(BaseModel):
     roots: list[str]
     affected_nodes: list[str]
+    external_writes: list[ResetWrite] = Field(default_factory=list)
     cleared_inputs: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -735,6 +741,35 @@ class RunListResponse(BaseModel):
     runs: list[RunSummary] = Field(default_factory=list)
     next_cursor: str | None = None
     drift_alerts: list[BaselineDriftAlert] | None = None
+
+
+class ResetPlan(BaseModel):
+    """Impact of a node reset and the identifier for the observed preview."""
+
+    run_id: str
+    roots: list[str]
+    downstream_nodes: list[str]
+    validators: list[str]
+    stage_input_fields: dict[str, list[StageInputField]]
+    stage_approvals: list[str]
+    external_writes: list[ResetWrite]
+    plan_id: str = ""
+
+
+class ResetPreviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    roots: list[str]
+
+
+class ResetApplyRequest(ResetPreviewRequest):
+    plan_id: str
+    acknowledged_writes: list[ResetWrite] = Field(default_factory=list)
+
+
+class ResetApplyResponse(BaseModel):
+    receipt: DecisionOccurrence
+    run: RunState
 
 
 class AnswerCheckpointRequest(BaseModel):

@@ -7,9 +7,8 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 
 from plynx_sdk.protocol import SideEffect
-from pydantic import BaseModel
 
-from plynx.api_models import DecisionOccurrence, NodeResetDetail, StageInputField
+from plynx.api_models import DecisionOccurrence, NodeResetDetail, ResetPlan, ResetWrite
 from plynx.registry import OpRegistry
 from plynx.store import RunNotFoundError, RunOwnershipError, RunStore
 from plynx.store.decisions import fingerprint
@@ -21,24 +20,6 @@ from plynx.workflow.validator import get_stage_fields
 
 class ResetPlanError(ValueError):
     """The selection or operation metadata cannot produce a reset plan."""
-
-
-class ResetWrite(BaseModel):
-    node_id: str
-    op: str
-
-
-class ResetPlan(BaseModel):
-    """Impact of a node reset and the identifier for the observed preview."""
-
-    run_id: str
-    roots: list[str]
-    downstream_nodes: list[str]
-    validators: list[str]
-    stage_input_fields: dict[str, list[StageInputField]]
-    stage_approvals: list[str]
-    external_writes: list[ResetWrite]
-    plan_id: str = ""
 
 
 def plan_reset(
@@ -168,28 +149,45 @@ def claim_reset(
 
 
 def apply_reset(
-    store: RunStore, registry: OpRegistry, run_id: str, node_ids: Sequence[str], plan_id: str
+    store: RunStore,
+    registry: OpRegistry,
+    run_id: str,
+    node_ids: Sequence[str],
+    plan_id: str,
+    *,
+    acknowledged_writes: Sequence[ResetWrite] = (),
 ) -> DecisionOccurrence:
     """Apply a confirmed plan once, returning its committed decision on retries."""
+
+    def check_writes(expected: list[ResetWrite]) -> None:
+        if sorted(acknowledged_writes, key=lambda w: w.node_id) != expected:
+            raise ResetPlanError("Acknowledge the external writes listed in the reset preview")
 
     def prior_receipt() -> DecisionOccurrence | None:
         receipt = store.reset_receipt(run_id, plan_id)
         if receipt and (receipt.reset is None or receipt.reset.roots != sorted(set(node_ids))):
             raise RunOwnershipError("Reset confirmation belongs to a different selection")
+        if receipt and receipt.reset:
+            check_writes(receipt.reset.external_writes)
         return receipt
 
     # A delayed retry must not drain a scheduler that has since resumed.
+    store.recover_reset(run_id)
     if receipt := prior_receipt():
-        store.recover_reset(run_id)
         return receipt
+    # Reject missing acknowledgement before asking a waiting scheduler to step aside.
+    check_writes(_confirmed_plan(store, registry, run_id, node_ids, plan_id).external_writes)
     with _reset_claim(store, run_id) as token:
         if receipt := prior_receipt():
             return receipt
         plan = _confirmed_plan(store, registry, run_id, node_ids, plan_id)
+        check_writes(plan.external_writes)
         affected = sorted(set(plan.roots + plan.downstream_nodes + plan.validators))
         application = ResetApplication(
             reset_id=plan_id,
-            detail=NodeResetDetail(roots=plan.roots, affected_nodes=affected),
+            detail=NodeResetDetail(
+                roots=plan.roots, affected_nodes=affected, external_writes=plan.external_writes
+            ),
             input_fields={
                 sid: [f.ref for f in fields] for sid, fields in plan.stage_input_fields.items()
             },

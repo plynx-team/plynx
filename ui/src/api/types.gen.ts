@@ -524,6 +524,33 @@ export interface RunStatsResponse {
   drift_alerts: Array<BaselineDriftAlert>;
 }
 
+export interface ResetApplyRequest {
+  roots: Array<string>;
+  plan_id: string;
+  acknowledged_writes?: Array<ResetWrite>;
+}
+
+export interface ResetApplyResponse {
+  receipt: DecisionOccurrence;
+  run: RunState;
+}
+
+/** Impact of a node reset and the identifier for the observed preview. */
+export interface ResetPlan {
+  run_id: string;
+  roots: Array<string>;
+  downstream_nodes: Array<string>;
+  validators: Array<string>;
+  stage_input_fields: Record<string, Array<StageInputField>>;
+  stage_approvals: Array<string>;
+  external_writes: Array<ResetWrite>;
+  plan_id: string;
+}
+
+export interface ResetPreviewRequest {
+  roots: Array<string>;
+}
+
 /** Response body for ``GET /runs``. */
 export interface RunListResponse {
   runs: Array<RunSummary>;
@@ -632,6 +659,7 @@ export interface DecisionOccurrence {
 export interface NodeResetDetail {
   roots: Array<string>;
   affected_nodes: Array<string>;
+  external_writes: Array<ResetWrite>;
   cleared_inputs: Record<string, unknown>;
 }
 
@@ -642,6 +670,11 @@ export interface RecordedPort {
   direction: "input" | "output";
   status: "submitted" | "consumed" | "produced" | "never_produced" | "cleaned_up" | "unavailable";
   value: unknown;
+}
+
+export interface ResetWrite {
+  node_id: string;
+  op: string;
 }
 
 export type StageGateKind = "input" | "approval";
