@@ -538,7 +538,7 @@ def resume_cmd(
     max_injected_nodes: int | None,
     non_interactive: bool,
 ) -> None:
-    """Continue a failed, canceled, or waiting run, reusing completed node outputs."""
+    """Continue a pending, failed, canceled, or waiting run, reusing completed node outputs."""
     overlap_patches = set(approve_patches) & set(reject_patches)
     if overlap_patches:
         for sid in sorted(overlap_patches):
@@ -629,7 +629,7 @@ def resume_cmd(
             run_inputs=cli_inputs,
             answers=answers,
             non_interactive=effective_non_interactive,
-            no_cache=True,
+            no_cache=None,
             agent_provider=agent_provider,
             agent_model=agent_model,
             max_injected_nodes=max_injected_nodes,

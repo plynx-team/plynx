@@ -191,7 +191,9 @@ class SchedulerOptions:
     run_inputs: dict[str, Any] = field(default_factory=dict)
     answers: dict[str, CheckpointAnswer] = field(default_factory=dict)
     non_interactive: bool = False
-    no_cache: bool = False
+    # CLI resume skips lookup on ordinary runs and uses the reset policy after a reset.
+    # Resolve None from the run's decision history under the resume claim.
+    no_cache: bool | None = False
     agent_provider: AgentProvider | str | None = None
     agent_model: str | None = None
     max_injected_nodes: int | None = None
@@ -2420,8 +2422,14 @@ class Scheduler:
             merged_inputs = await asyncio.to_thread(
                 self.store.update_run_inputs, resolved_id, changed_inputs, sources=origins
             )
+        no_cache = base_opts.no_cache
+        if no_cache is None:
+            no_cache = not any(d.kind == "node_reset" for d in existing_state.decisions)
         merged_opts = replace(
-            base_opts, input_review_mode=existing_state.input_review_mode, run_inputs=merged_inputs
+            base_opts,
+            no_cache=no_cache,
+            input_review_mode=existing_state.input_review_mode,
+            run_inputs=merged_inputs,
         )
         return await self._execute_claimed(
             workflow, resolved_id, merged_opts, existing_state, resume=True

@@ -60,10 +60,12 @@ The table gives suggested coding models, reasoning settings, and relative engine
 
 ### 6. Verify and ship reset
 
-- [ ] Extend the relevant [tests](tests/) for resume, checkpoints, stage gates, agents, cache hits, cleanup, budget eviction, server and UI. Exercise all four eligible run statuses, multiple roots, an old run created before the change, stale confirmations and the crash points above.
+- [x] Extend the relevant [tests](tests/) for resume, checkpoints, stage gates, agents, cache hits, cleanup, budget eviction, server and UI. Exercise all four eligible run statuses, multiple roots, an old run created before the change, stale confirmations and the crash points above.
 - Update [architecture](docs/ARCHITECTURE.md), protocol and [agent guide](docs/AGENT_GUIDE.md) for the reset exception to within-run immutability, archive layout, decision history and interfaces. Verify SQLite migration from the current schema. Run the backend and UI checks in `AGENTS.md`.
 
 **Pass** — Demonstrate the same run ID before and after reset, a changed answer, a readable prior output, an independent branch preserved, and exactly one reset decision. Phase 1 can ship here.
+
+The CLI at `dcb1a11` created schema 4 run `20261212_041958_06cca7`. After migration to schema 6, resetting `pick write` produced decision 2. Explicit resume changed the answer from `amber` to `indigo`. The archived file still contained `amber` after cleanup and budget eviction. The independent `keep` node retained its result and execution times. Repeat the CLI acceptance case with `uv run pytest tests/test_resume.py::test_cli_reset_changes_answer_and_reuses_unchanged_consumer`. The browser cases run from `ui/` with `npm run test:e2e -- reset.spec.ts` against the built UI.
 
 ## Phase 2 · Duplicate a paused run
 

@@ -475,6 +475,8 @@ The run inspector lists run-wide reset decisions in **Reset receipts**. The web 
 
 Schema 5 adds nullable operation and handoff fields to `runs`. An active operation has an `owner_token` and `owner_pid`. Its `owner_kind` is `resume`, `auto_resume`, `scheduler` or `reset`. Release clears the matching claim. Migrated running and waiting rows with only a live PID retain ownership until that scheduler exits.
 
+Schema 6 initializes existing node rows with `bypass_cache = 0` and an empty `reset_input_fields` table. Upgrading a schema 4 or 5 run preserves its ID, prior decisions and completed results.
+
 A reset requires an idle pending, waiting, failed, canceled or successful run. Any running node or environment build prevents acquisition. A live waiting scheduler can reserve the handoff for one reset caller (`handoff_token`, `handoff_pid`). Checkpoint answers, stage submissions and cancellation cannot change the run during reset or the handoff. The engine recomputes the plan under the claim and rejects a stale confirmation before applying changes.
 
 Decision history is backfilled when upgrading from SQLite schema versions 1 through 3. Migrated entries have `historical_detail: "partial"`. Migration orders surviving rows by their recorded creation time and breaks ties by kind and occurrence ID. It recovers fields, answers, and ownership from the stored rows and run snapshot where available. Unknown details are null or empty. A legacy approval can be retried when its recorded decision proves the same answer. Legacy input submissions without an original payload fingerprint cannot be verified as identical.
@@ -490,6 +492,7 @@ The run-state response also includes `recorded_ports`. Each entry names a node, 
   .workflow.baseline.yaml    immutable initial workflow snapshot at run creation (used for drift & budget checks)
   .workflow.accepted.yaml    last engine-validated snapshot (used to validate outer-agent edits on plynx resume)
   layout.snapshot.json       only if the sidecar exists
+  .node-reset.json           archive inventory during reset or crash recovery
   events.jsonl               append-only event log (section 9)
   logs/<node_id>.stdout.log  append-only; "--- attempt N ---" line between attempts
   logs/<node_id>.stderr.log
@@ -497,6 +500,7 @@ The run-state response also includes `recorded_ports`. Each entry names a node, 
     inputs.json  stage_context.json  checkpoint.json  agent_turns.json  graph_patch.json  outputs.json  result.json
     inputs/<port>/<filename>
     workdir/
+    attempts/<reset_id>/     prior active manifests, materialized inputs and work files
 ```
 
 Blob store: `.plynx/cache/blobs/<first 2 hex>/<sha256>`, mode read-only. Link order: `os.link`, then `shutil.copy2` on any `OSError`.
@@ -515,7 +519,7 @@ The SQLite commit clears affected node results, attempt counters and active chec
 
 A reset leaves the same run `PENDING`, with its terminal time, error and cancellation cleared. A `run_status` event announces the pending state. Only explicit resume starts execution. Unrelated pending requests keep their occurrence IDs.
 
-On explicit resume, selected roots bypass cache lookup through checkpoint pauses and retries until success. Downstream nodes use their normal cache keys. Reset agents start a new provider session in a fresh work directory. Affected validators evaluate the new stage results using their configured mode. Selecting a validator also bypasses its all-cache-hit shortcut.
+After a reset, CLI and API resume bypass cache lookup for selected roots through checkpoint pauses and retries until success. Other pending cacheable nodes can reuse matching results, including consumers whose input content is unchanged. Before a run’s first reset, CLI resume skips shared cache lookup for pending nodes. Reset agents start a new provider session in a fresh work directory. Affected validators evaluate the new stage results using their configured mode. Selecting a validator also bypasses its all-cache-hit shortcut.
 
 Cleanup and cache budget eviction protect file blobs and every directory-entry blob named in a retained attempt’s `inputs.json` or `result.json`. Cleanup preserves runs claimed for reset. A blob shared across attempts or runs remains reachable until its last manifest reference is gone.
 
@@ -563,7 +567,7 @@ JSON over loopback, with no auth. Routes are mounted at `/api/v1` and root `/`.
 | `POST /runs/{id}/reset/preview` | send `{roots: [node_id, ...]}` to read the reset plan described in section 8 |
 | `POST /runs/{id}/reset/apply` | send the preview’s `roots`, `plan_id` and `acknowledged_writes`. Returns `{receipt, run}` with the decision and full run state. The list must match every previewed `{node_id, op}` pair and can be omitted for an empty list. A mismatch returns 422. A stale plan or busy run returns 409 |
 | `POST /runs/{id}/resume` | claim a pending, waiting, failed or canceled run and continue it, returns `{ run_id }` or HTTP 409 when busy or ineligible |
-| `POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer` | `{ answer: string }` for a single-question checkpoint, or `{ answers: { "<question_id>": string \| string[] } }` for a batch checkpoint. Send exactly one answer shape and echo the checkpoint’s `occurrence_id`. Older clients can omit the ID for the first occurrence. After cancellation and resume the new ID is required. Invalid answers return `422 invalid_answer`. `RunState.checkpoints[]` carries `questions`, `answer`, and the decoded `answers` for batch checkpoints. |
+| `POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer` | `{ answer: string }` for a single-question checkpoint, or `{ answers: { "<question_id>": string \| string[] } }` for a batch checkpoint. Send exactly one answer shape and echo the checkpoint’s `occurrence_id`. Older clients can omit the ID for the first occurrence. After reset or cancellation, a reissued checkpoint requires its new occurrence ID. A submission for the previous occurrence returns 409. Invalid answers return `422 invalid_answer`. `RunState.checkpoints[]` carries `questions`, `answer`, and the decoded `answers` for batch checkpoints. |
 | `POST /runs/{id}/stages/{stage_id}/approve` | approve the end-of-stage gate with `{ occurrence_id }` |
 | `POST /runs/{id}/stages/{stage_id}/inputs` | submit deferred stage inputs (body `{ occurrence_id, inputs: { "node.name": value } }`) and resolve its `input` gate |
 | `GET /runs/{id}/stream` | SSE (section 9, supports `?last_event_id=N&log_offset=N&follow=true` or `Last-Event-ID` header) |

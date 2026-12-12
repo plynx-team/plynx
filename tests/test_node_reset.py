@@ -9,11 +9,15 @@ from pathlib import Path
 from typing import Any, Never
 
 import pytest
+from click.testing import CliRunner
+from fastapi.testclient import TestClient
 from plynx.api_models import NodeRunState, NodeStatus, RunStatus, StageGateKind
 from plynx.cas.blob_store import BlobStore
+from plynx.cli import main
 from plynx.engine import Scheduler, SchedulerOptions
 from plynx.engine.reset import apply_reset, plan_reset
 from plynx.registry import PackRegistry
+from plynx.server import create_app
 from plynx.store import RunOwnershipError, RunStore
 from plynx.store.node_reset import JOURNAL, ResetApplication
 from plynx.store.recorded_ports import recorded_ports
@@ -119,7 +123,9 @@ def _crash_reset(workspace: Path, rid: str, reset_id: str, boundary: str) -> Non
 
 
 @pytest.mark.parametrize("boundary", ["first_move", "all_moves", "sqlite_commit"])
-def test_recover_reset_after_process_death(tmp_path: Path, boundary: str) -> None:
+def test_recover_reset_after_process_death(
+    tmp_path: Path, boundary: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     store, registry = RunStore(tmp_path), PackRegistry(tmp_path)
     rid = _completed(store, registry)
     before = store.get_run_state(rid)
@@ -154,12 +160,21 @@ def test_recover_reset_after_process_death(tmp_path: Path, boundary: str) -> Non
     reopened = RunStore(tmp_path)
     if boundary == "first_move":
         # Inspection alone must reconcile before reading active manifests.
-        observed = reopened.get_run_state(rid)
-        assert observed and observed.status == RunStatus.PENDING
+        monkeypatch.chdir(tmp_path)
+        inspected = CliRunner().invoke(main, ["runs", rid, "--json"])
+        assert inspected.exit_code == 0, inspected.output
+        assert json.loads(inspected.output)["status"] == "PENDING"
     elif boundary == "all_moves":
         # Explicit resume claims a formerly successful run only after recovery.
         claim = reopened.claim_run(rid, "resume")
         reopened.release_ownership(rid, claim)
+    else:
+        with TestClient(create_app(tmp_path)) as client:
+            retry = client.post(
+                f"/runs/{rid}/reset/apply", json={"roots": ["ask"], "plan_id": reset_id}
+            )
+            assert retry.status_code == 200, retry.text
+            assert retry.json()["receipt"]["occurrence_id"] == reset_id
     receipt = apply_reset(reopened, registry, rid, ["ask"], reset_id)
     assert apply_reset(reopened, registry, rid, ["ask"], reset_id) == receipt
     assert (
@@ -273,7 +288,8 @@ def test_recover_reset_after_process_death(tmp_path: Path, boundary: str) -> Non
         assert output.outputs["text"] == ScalarValue(value=answer)
 
 
-def test_schema_five_run_preserves_history_and_accepts_reset(tmp_path: Path) -> None:
+@pytest.mark.parametrize("version", [4, 5])
+def test_migrated_run_preserves_history_and_accepts_reset(tmp_path: Path, version: int) -> None:
     store, registry = RunStore(tmp_path), PackRegistry(tmp_path)
     rid = _completed(store, registry)
     before = store.get_run_state(rid)
@@ -282,8 +298,11 @@ def test_schema_five_run_preserves_history_and_accepts_reset(tmp_path: Path) -> 
             UPDATE decisions SET request_json=json_remove(request_json, '$.reset');
             DROP TABLE reset_input_fields;
             ALTER TABLE node_runs DROP COLUMN bypass_cache;
-            PRAGMA user_version=5;
         """)
+        if version == 4:
+            for column in ("owner_token", "owner_kind", "handoff_token", "handoff_pid"):
+                conn.execute(f"ALTER TABLE runs DROP COLUMN {column}")
+        conn.execute(f"PRAGMA user_version={version}")
     migrated = RunStore(tmp_path)
     assert before == migrated.get_run_state(rid)
     assert migrated.reset_execution_state(rid) == (set(), {})

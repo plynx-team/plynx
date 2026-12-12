@@ -5,6 +5,7 @@ import multiprocessing
 import sqlite3
 import subprocess
 import sys
+import threading
 from multiprocessing.connection import Connection
 from multiprocessing.synchronize import Barrier, Event
 from pathlib import Path
@@ -18,6 +19,7 @@ from plynx.engine.reset import claim_reset, plan_reset
 from plynx.registry import PackRegistry
 from plynx.server import create_app
 from plynx.store import RunOwnershipError, RunStore
+from plynx.store.node_reset import ResetApplication
 from plynx.workflow.models import parse_workflow_yaml
 
 from tests.fakes.fake_executor import FakeExecutor
@@ -81,11 +83,10 @@ def test_server_resume_owns_handoff_before_scheduler_starts(
             await entered.wait()
             (task,) = server.background_tasks
             before = _evidence(store, rid)
-            with (
-                pytest.raises(RunOwnershipError),
-                claim_reset(store, server.registry, rid, ["a"], plan.plan_id),
-            ):
-                pytest.fail("reset entered during scheduler handoff")
+            reset = await client.post(
+                f"/runs/{rid}/reset/apply", json={"roots": plan.roots, "plan_id": plan.plan_id}
+            )
+            assert reset.status_code == 409
             assert (await client.post(f"/runs/{rid}/resume")).status_code == 409
             await server.auto_resume_if_unowned(rid)
             assert server.background_tasks == {task}
@@ -97,43 +98,52 @@ def test_server_resume_owns_handoff_before_scheduler_starts(
     asyncio.run(asyncio.wait_for(race(), 10))
 
 
-def test_server_reset_excludes_cli_and_api_before_decisions(tmp_path: Path) -> None:
+def test_server_reset_excludes_cli_and_api_before_decisions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     app = create_app(tmp_path)
     store = app.state.store
     rid = _create(store, RunStatus.WAITING_FOR_USER)
     cp = store.create_checkpoint(rid, "b", "cp_0", "Ready?", options=["yes"])
     gate = store.create_stage_gate(rid, "main")
     plan = plan_reset(store, app.state.registry, rid, ["a"])
-    entered, release = asyncio.Event(), asyncio.Event()
+    entered, release = threading.Event(), threading.Event()
+    apply_node_reset = store.apply_node_reset
 
-    async def hold_reset() -> None:
-        with claim_reset(store, app.state.registry, rid, ["a"], plan.plan_id):
-            entered.set()
-            await release.wait()
+    def hold_reset(run_id: str, token: str, application: ResetApplication) -> None:
+        entered.set()
+        assert release.wait(timeout=15)
+        apply_node_reset(run_id, token, application)
+
+    monkeypatch.setattr(store, "apply_node_reset", hold_reset)
 
     async def race() -> None:
-        winner = asyncio.create_task(hold_reset())
-        try:
-            await entered.wait()
-            before = _evidence(store, rid)
-            # The CLI runs in a second process while the server holds its claim.
-            child = await asyncio.create_subprocess_exec(
-                sys.executable,
-                "-m",
-                "plynx.cli",
-                "resume",
-                rid,
-                "--approve-stage",
-                "main",
-                "--non-interactive",
-                cwd=tmp_path,
-                stderr=subprocess.PIPE,
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            winner = asyncio.create_task(
+                client.post(
+                    f"/runs/{rid}/reset/apply", json={"roots": plan.roots, "plan_id": plan.plan_id}
+                )
             )
-            _, err = await child.communicate()
-            assert child.returncode == 1 and b"owned by live process" in err
-            async with httpx.AsyncClient(
-                transport=httpx.ASGITransport(app=app), base_url="http://test"
-            ) as client:
+            try:
+                assert await asyncio.to_thread(entered.wait, 10)
+                before = _evidence(store, rid)
+                # The CLI runs in a second process while the server holds its claim.
+                child = await asyncio.create_subprocess_exec(
+                    sys.executable,
+                    "-m",
+                    "plynx.cli",
+                    "resume",
+                    rid,
+                    "--approve-stage",
+                    "main",
+                    "--non-interactive",
+                    cwd=tmp_path,
+                    stderr=subprocess.PIPE,
+                )
+                _, err = await child.communicate()
+                assert child.returncode == 1 and b"owned by live process" in err
                 assert (await client.post(f"/runs/{rid}/resume")).status_code == 409
                 assert (
                     await client.post(
@@ -147,10 +157,12 @@ def test_server_reset_excludes_cli_and_api_before_decisions(tmp_path: Path) -> N
                         json={"occurrence_id": gate.occurrence_id},
                     )
                 ).status_code == 409
-            assert _evidence(store, rid) == before
-        finally:
-            release.set()
-            await winner
+                assert _evidence(store, rid) == before
+            finally:
+                release.set()
+                result = await winner
+            assert result.status_code == 200, result.text
+            assert result.json()["run"]["status"] == "PENDING"
 
     asyncio.run(asyncio.wait_for(race(), 15))
 

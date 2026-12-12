@@ -757,3 +757,48 @@ nodes:
         (store.node_dir(run_id_2, "finish") / "result.json").read_text(encoding="utf-8")
     )
     assert finish_2.outputs["text"] == ScalarValue(value="raw")
+
+
+def test_cli_reset_changes_answer_and_reuses_unchanged_consumer(tmp_path: Path) -> None:
+    (tmp_path / "plynx.yaml").touch()
+    flow = tmp_path / "workflow.yaml"
+    flow.write_text(
+        """nodes:
+  pick: {op: 'standard_io/interactive:AskChoice', inputs: {options_csv: 'amber,indigo'}}
+  file: {op: 'standard_io/demo:WriteText', inputs: {text: $pick.choice}}
+  root: {op: 'standard_io/demo:Echo', inputs: {text: same}}
+  consumer: {op: 'standard_io/demo:WriteText', inputs: {text: $root.text}}
+  keep: {op: 'standard_io/demo:Echo', inputs: {text: independent}}
+""",
+        encoding="utf-8",
+    )
+    first = _run_cli(tmp_path, "run", str(flow), "--non-interactive")
+    assert first.returncode == 2, first.stderr
+    store = RunStore(tmp_path)
+    (run,) = store.list_runs()
+    rid = run.id
+    resume = ("resume", rid, "--non-interactive")
+    answered = _run_cli(tmp_path, *resume, "--answer", "pick.cp_0=amber")
+    assert answered.returncode == 0, answered.stderr
+    before = store.get_run_state(rid)
+    assert before and before.status == RunStatus.SUCCESS
+    reset = _run_cli(tmp_path, "reset", rid, "pick", "root", stdin_text="y\n")
+    assert reset.returncode == 0, reset.stderr
+    paused = _run_cli(tmp_path, *resume)
+    assert paused.returncode == 2, paused.stderr
+    resumed = _run_cli(tmp_path, *resume, "--answer", "pick.cp_0=indigo")
+    assert resumed.returncode == 0, resumed.stderr
+    state = store.get_run_state(rid)
+    assert state and state.id == before.id and state.status == RunStatus.SUCCESS
+    assert state.nodes["keep"] == before.nodes["keep"]
+    assert state.nodes["root"].attempt == 1 and not state.nodes["root"].cache_hit
+    assert state.nodes["consumer"].attempt == 0 and state.nodes["consumer"].cache_hit
+    old, receipt, new = state.decisions
+    assert (old.kind, old.outcome, old.answer) == ("checkpoint", "superseded", "amber")
+    assert (new.kind, new.outcome, new.answer) == ("checkpoint", "answered", "indigo")
+    assert old.occurrence_id != new.occurrence_id
+    assert receipt.kind == "node_reset" and receipt.occurrence_id in reset.stdout
+    directory = store.node_dir(rid, "file")
+    archive = directory / "attempts" / receipt.occurrence_id
+    assert (archive / "workdir" / "out.txt").read_bytes() == b"amber"
+    assert (directory / "workdir" / "out.txt").read_bytes() == b"indigo"
