@@ -393,7 +393,7 @@ def test_adaptive_doc_review_showcase_end_to_end(
     ]
     assert len(open_patch_cps) == 1
     patch_cp = open_patch_cps[0]
-    assert patch_cp.options == ["Approve Patch", "Reject"]
+    assert patch_cp.options == ["Approve Patch", "Ignore", "Reject"]
 
     # Step B: approve the graph patch -> splices translate_doc, then pauses on AskQuestions batch checkpoint
     resume_b = runner.invoke(
@@ -512,7 +512,7 @@ def test_maintenance_handoff_sample_repair(tmp_path: Path, monkeypatch: pytest.M
     assert state.nodes["notice"].status == NodeStatus.FAILED
     assert state.nodes["draft"].status == NodeStatus.PENDING
     (cp,) = state.checkpoints
-    assert cp.node_id == supervisor and cp.options == ["Approve Patch", "Reject"]
+    assert cp.node_id == supervisor and cp.options == ["Approve Patch", "Ignore", "Reject"]
     assert "approved_fields" not in state.nodes
     resumed = runner.invoke(
         cli_main,

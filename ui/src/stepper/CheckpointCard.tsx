@@ -260,12 +260,13 @@ export function CheckpointCard({
           </div>
         </details>
 
-        <div className="flex items-center gap-2 pt-1">
+        <div className="flex flex-wrap items-center gap-2 pt-1">
           <button
             type="button"
             data-testid={`btn-approve-patch-${checkpoint.checkpoint_id}`}
             disabled={submitting}
             onClick={() => void submit("Approve Patch")}
+            title="Approve and apply the proposed graph patch"
             className="control-button primary"
           >
             <FeatherIcon name="check" size={13} />
@@ -273,11 +274,25 @@ export function CheckpointCard({
               {submitting ? "Applying..." : "Approve Patch"}
             </span>
           </button>
+          {(!checkpoint.options || checkpoint.options.includes("Ignore")) && (
+            <button
+              type="button"
+              data-testid={`btn-ignore-patch-${checkpoint.checkpoint_id}`}
+              disabled={submitting}
+              onClick={() => void submit("Ignore")}
+              title="Ignore patch and continue without applying changes"
+              className="control-button"
+            >
+              <FeatherIcon name="skip-forward" size={13} />
+              <span className="control-button-text">Ignore</span>
+            </button>
+          )}
           <button
             type="button"
             data-testid={`btn-reject-patch-${checkpoint.checkpoint_id}`}
             disabled={submitting}
             onClick={() => void submit("Reject")}
+            title="Reject patch and fail the run"
             className="control-button danger"
           >
             <FeatherIcon name="x" size={13} />

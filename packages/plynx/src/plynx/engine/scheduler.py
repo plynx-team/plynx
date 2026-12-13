@@ -92,6 +92,7 @@ from plynx.store.run_store import (
     StoreError,
     atomic_write_text,
     generate_run_id,
+    is_patch_approval_options,
 )
 from plynx.workflow.models import (
     NodeRef,
@@ -509,7 +510,7 @@ class _RunExecution:
                 node
                 and node.error
                 and node.error.startswith("Patch application failed:")
-                and checkpoints[-1].options == PATCH_APPROVAL_OPTIONS
+                and is_patch_approval_options(checkpoints[-1].options)
                 and (self.store.node_dir(self.active_run_id, nid) / "graph_patch.json").is_file()
             ):
                 waiting.add(nid)
@@ -1327,7 +1328,7 @@ class _RunExecution:
             patch_path = node_dir / "graph_patch.json"
             outputs_path = node_dir / "outputs.json"
             if (
-                pending_cp.options == PATCH_APPROVAL_OPTIONS
+                is_patch_approval_options(pending_cp.options)
                 and patch_path.is_file()
                 and outputs_path.is_file()
             ):
@@ -1556,11 +1557,14 @@ class _RunExecution:
                 return False
 
             chosen = self.resolved_answers.get(f"{patch_nid}.{cp_id}")
-            if chosen == "Reject":
+            if chosen in ("Ignore", "Reject"):
+                is_reject = chosen == "Reject"
                 await asyncio.to_thread(
                     self._append_gate_log_sync,
                     patch_nid,
-                    "Graph patch rejected by user.",
+                    "Graph patch rejected by user; failing run."
+                    if is_reject
+                    else "Graph patch ignored by user; continuing without patch.",
                 )
                 outs = pending.result.outputs.outputs if pending.result.outputs else {}
                 res_manifest = await asyncio.to_thread(
@@ -1571,7 +1575,10 @@ class _RunExecution:
                     pending.cache_key,
                     is_cacheable=False,
                 )
-                reject_warnings = [*res_manifest.warnings, "Graph patch rejected by user."]
+                decision_warning = (
+                    "Graph patch rejected by user." if is_reject else "Graph patch ignored by user."
+                )
+                decision_warnings = [*res_manifest.warnings, decision_warning]
                 self.completed_outputs[patch_nid] = dict(res_manifest.outputs)
                 self.runnable_nodes.discard(patch_nid)
 
@@ -1584,14 +1591,19 @@ class _RunExecution:
                         for n in self.stage_regular_nodes.get(val_stage, [])
                     )
                 )
-                if stage_has_unrepaired_failure:
+                if is_reject or stage_has_unrepaired_failure:
+                    fail_error = (
+                        "Graph patch rejected by user."
+                        if is_reject
+                        else "Graph patch ignored while stage had failed node(s)."
+                    )
                     await self._emit_node_status(
                         patch_nid,
                         NodeStatus.FAILED,
                         attempt=pending.attempt,
                         exit_code=1,
-                        error="Graph patch rejected while stage had failed node(s).",
-                        warnings=reject_warnings,
+                        error=fail_error,
+                        warnings=decision_warnings,
                         started_at=pending.result.started_at,
                         finished_at=time.time(),
                     )
@@ -1602,11 +1614,13 @@ class _RunExecution:
                         cache_key=pending.cache_key,
                         attempt=pending.attempt,
                         exit_code=0,
-                        warnings=reject_warnings,
+                        warnings=decision_warnings,
                         started_at=pending.result.started_at,
                         finished_at=time.time(),
                     )
-                await self._archive_patch_file(pending.node_dir, "rejected")
+                await self._archive_patch_file(
+                    pending.node_dir, "rejected" if is_reject else "ignored"
+                )
                 self.sorter.done(patch_nid)
                 return True
 

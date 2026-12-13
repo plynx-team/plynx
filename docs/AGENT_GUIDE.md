@@ -161,7 +161,7 @@ Use `self.set_run_title(title)` in an operation class or `plynx_sdk.set_run_titl
 | Checkpoint | Ask the user. Use `--answer node.cp_0=value`. For a batch, use `--answer node.cp_0.question_id=value` or `--answers file.json`. |
 | Input gate | Read `fields` and the stored `run_inputs`. Supply missing values with `--set` or `--input`. |
 | Approval gate | Show the stage outputs and what will run next. Obtain explicit user confirmation before `--approve-stage <stage_id>`. |
-| Validator patch | Show the `graph_patch` reason, nodes and wiring. Obtain explicit user confirmation before `--approve-patch <stage_id>`. Use `--reject-patch <stage_id>` to decline it. |
+| Validator patch | Show the `graph_patch` reason, nodes and wiring. Obtain explicit user confirmation before `--approve-patch <stage_id>`. Use `--ignore-patch <stage_id>` to continue without applying it, or `--reject-patch <stage_id>` to reject it and fail the run. |
 
 Use `plynx run --title TEXT` to name a new run and `plynx runs <run_id> --title TEXT` to rename an idle one. Pass an empty string to clear it. Use the run ID for commands and paths. Reset preserves the title and a duplicate starts untitled.
 

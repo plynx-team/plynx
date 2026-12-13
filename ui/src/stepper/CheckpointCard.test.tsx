@@ -223,4 +223,50 @@ describe("CheckpointCard component", () => {
     );
     expect(container.firstChild).toBeNull();
   });
+
+  it("renders Approve Patch, Ignore, and Reject buttons for graph patches", async () => {
+    const patchCp: CheckpointState = {
+      occurrence_id: "__stage_validator__ingest.cp_0",
+      node_id: "__stage_validator__ingest",
+      checkpoint_id: "cp_0",
+      question: "Proposed graph patch: Translate input",
+      options: ["Approve Patch", "Ignore", "Reject"],
+      allow_freeform: false,
+      questions: [],
+      graph_patch: {
+        reason: "Translate non-English input",
+        add_nodes: {},
+        rewire_inputs: {},
+        retarget_stage_outputs: [],
+      },
+      answer: null,
+      created_at: 1700000000,
+      answered_at: null,
+    };
+
+    const { unmount } = render(<CheckpointCard runId="run-1" checkpoint={patchCp} />);
+    fireEvent.click(screen.getByTestId("btn-ignore-patch-cp_0"));
+    await waitFor(() => {
+      expect(client.answerCheckpoint).toHaveBeenCalledWith(
+        "run-1",
+        "__stage_validator__ingest",
+        "cp_0",
+        "Ignore",
+        "__stage_validator__ingest.cp_0",
+      );
+    });
+
+    unmount();
+    render(<CheckpointCard runId="run-1" checkpoint={patchCp} />);
+    fireEvent.click(screen.getByTestId("btn-reject-patch-cp_0"));
+    await waitFor(() => {
+      expect(client.answerCheckpoint).toHaveBeenCalledWith(
+        "run-1",
+        "__stage_validator__ingest",
+        "cp_0",
+        "Reject",
+        "__stage_validator__ingest.cp_0",
+      );
+    });
+  });
 });

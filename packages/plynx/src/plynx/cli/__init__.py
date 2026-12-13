@@ -49,7 +49,7 @@ from plynx.registry import (
     summarize_op_description,
 )
 from plynx.store import AmbiguousRunIdError, RunOwnershipError, RunStore, StoreError
-from plynx.store.run_store import PATCH_APPROVAL_OPTIONS, atomic_write_text
+from plynx.store.run_store import atomic_write_text, is_patch_approval_options
 from plynx.store.telemetry import compute_run_stats, detect_baseline_drift
 from plynx.workflow.models import (
     Workflow,
@@ -607,13 +607,19 @@ def reset_cmd(
     "approve_patches",
     "--approve-patch",
     multiple=True,
-    help="Approve a waiting stage validator graph patch (<stage_id>).",
+    help="Approve and apply a waiting stage validator graph patch (<stage_id>).",
+)
+@click.option(
+    "ignore_patches",
+    "--ignore-patch",
+    multiple=True,
+    help="Ignore a waiting stage validator graph patch and continue without it (<stage_id>).",
 )
 @click.option(
     "reject_patches",
     "--reject-patch",
     multiple=True,
-    help="Reject a waiting stage validator graph patch (<stage_id>).",
+    help="Reject a waiting stage validator graph patch and fail the run (<stage_id>).",
 )
 @click.option("--concurrency", type=int, default=None, help="Maximum concurrent nodes.")
 @click.option(
@@ -648,6 +654,7 @@ def resume_cmd(
     answer_pairs: tuple[str, ...],
     approve_stages: tuple[str, ...],
     approve_patches: tuple[str, ...],
+    ignore_patches: tuple[str, ...],
     reject_patches: tuple[str, ...],
     concurrency: int | None,
     agent_provider: str | None,
@@ -656,13 +663,21 @@ def resume_cmd(
     non_interactive: bool,
 ) -> None:
     """Continue a pending, failed, canceled, or waiting run, reusing completed node outputs."""
-    overlap_patches = set(approve_patches) & set(reject_patches)
-    if overlap_patches:
-        for sid in sorted(overlap_patches):
-            click.echo(
-                f"error: stage {sid!r} cannot be passed to both --approve-patch and --reject-patch",
-                err=True,
-            )
+    patch_flag_sets = (
+        ("--approve-patch", set(approve_patches)),
+        ("--ignore-patch", set(ignore_patches)),
+        ("--reject-patch", set(reject_patches)),
+    )
+    has_patch_conflict = False
+    for i, (flag_a, set_a) in enumerate(patch_flag_sets):
+        for flag_b, set_b in patch_flag_sets[i + 1 :]:
+            for sid in sorted(set_a & set_b):
+                click.echo(
+                    f"error: stage {sid!r} cannot be passed to both {flag_a} and {flag_b}",
+                    err=True,
+                )
+                has_patch_conflict = True
+    if has_patch_conflict:
         sys.exit(1)
 
     try:
@@ -717,7 +732,11 @@ def resume_cmd(
         )
 
     patch_answers: list[tuple[CheckpointState, str]] = []
-    for decision, stages in (("Approve Patch", approve_patches), ("Reject", reject_patches)):
+    for decision, stages in (
+        ("Approve Patch", approve_patches),
+        ("Ignore", ignore_patches),
+        ("Reject", reject_patches),
+    ):
         for sid in dict.fromkeys(stages):
             cp = next(
                 (
@@ -725,7 +744,7 @@ def resume_cmd(
                     for cp in stored_state.checkpoints
                     if cp.node_id == stage_validator_node_id(sid)
                     and cp.answer is None
-                    and cp.options == PATCH_APPROVAL_OPTIONS
+                    and is_patch_approval_options(cp.options)
                     and cp.graph_patch is not None
                 ),
                 None,

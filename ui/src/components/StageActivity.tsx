@@ -54,6 +54,7 @@ function decisionTitle(decision: DecisionOccurrence) {
     case "checkpoint":
       if (decision.label?.startsWith("Proposed graph patch:")) {
         if (decision.answer === "Approve Patch") return "Repair approved";
+        if (decision.answer === "Ignore") return "Repair ignored";
         if (decision.answer === "Reject") return "Repair rejected";
         return "Repair approval";
       }

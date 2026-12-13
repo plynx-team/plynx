@@ -2007,14 +2007,20 @@ class RunStore:
             conn.execute("DELETE FROM cache_index WHERE cache_key = ?", (cache_key,))
 
 
-PATCH_APPROVAL_OPTIONS: Final[list[str]] = ["Approve Patch", "Reject"]
+PATCH_APPROVAL_OPTIONS: Final[list[str]] = ["Approve Patch", "Ignore", "Reject"]
+_LEGACY_PATCH_APPROVAL_OPTIONS: Final[list[str]] = ["Approve Patch", "Reject"]
+
+
+def is_patch_approval_options(options: list[str] | None) -> bool:
+    """Return True if *options* match current or legacy graph-patch confirmation options."""
+    return options in (PATCH_APPROVAL_OPTIONS, _LEGACY_PATCH_APPROVAL_OPTIONS)
 
 
 def _load_checkpoint_graph_patch(
     node_dir: Path | None,
     options: list[str] | None,
 ) -> GraphPatchModel | None:
-    if node_dir is None or options != PATCH_APPROVAL_OPTIONS:
+    if node_dir is None or not is_patch_approval_options(options):
         return None
     from plynx_sdk.protocol import GraphPatchPayload
 
