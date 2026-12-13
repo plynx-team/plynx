@@ -951,6 +951,12 @@ class RunStore:
                 and pid is not None
                 and is_pid_alive(pid)
             )
+            if (
+                live_owner
+                and status in (RunStatus.SUCCESS, RunStatus.FAILED, RunStatus.CANCELED)
+                and row["owner_kind"] in ("scheduler", "resume", "auto_resume")
+            ):
+                return False
             if live_owner and not (
                 operation in ("reset", "duplicate")
                 and not recovery_only

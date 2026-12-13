@@ -7,15 +7,19 @@ import json
 import shutil
 import subprocess
 import sys
+import threading
 import time
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
 from click.testing import CliRunner
 from plynx.api_models import (
     CleanResponse,
+    EventType,
     NodeLogEvent,
     NodePosition,
     NodeStatus,
@@ -42,9 +46,10 @@ from plynx.server import (
     validate_host,
 )
 from plynx.store import RunStore
+from plynx.store.event_log import EventLog
 from plynx.store.run_store import generate_run_id
 from plynx_sdk.protocol import ResultFileValue, ResultManifest
-from pydantic import TypeAdapter
+from pydantic import BaseModel, TypeAdapter
 
 from tests.test_validator import EXAMPLE_WORKFLOW
 
@@ -1585,7 +1590,10 @@ def test_event_log_read_from_offset_handles_partial_trailing_line(tmp_path: Path
     assert final_offset == event_log.path.stat().st_size
 
 
-def test_server_background_task_crash_marks_run_failed(tmp_path: Path) -> None:
+@pytest.mark.parametrize("delay_append", [False, True], ids=["ordinary", "delayed-append"])
+def test_server_background_task_crash_marks_run_failed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, delay_append: bool
+) -> None:
     """An unexpected exception in a background run task marks the run FAILED and emits an event."""
     from plynx.engine.executor import ExecutionRequest, Executor, NodeResult
 
@@ -1608,6 +1616,19 @@ nodes:
     )
 
     app = create_app(tmp_path, executor_factory=lambda _ws: CrashingExecutor())
+    entered, proceed = threading.Event(), threading.Event()
+    append = EventLog.append
+
+    def delayed_append(
+        log: EventLog, event_type: EventType, data: Mapping[str, Any] | BaseModel
+    ) -> RunEvent:
+        if isinstance(data, RunStatusData) and data.status == RunStatus.FAILED:
+            entered.set()
+            assert proceed.wait(timeout=5)
+        return append(log, event_type, data)
+
+    if delay_append:
+        monkeypatch.setattr(EventLog, "append", delayed_append)
 
     async def _test() -> None:
         transport = httpx.ASGITransport(app=app)
@@ -1619,12 +1640,29 @@ nodes:
             assert resp.status_code == 201
             run_id = resp.json()["run_id"]
 
+            if delay_append:
+                try:
+                    assert await asyncio.to_thread(entered.wait, 5)
+                    # Cancellation must wait for the in-flight append before releasing the claim.
+                    (run_task,) = app.state.server.background_tasks
+                    run_task.cancel()
+                    await asyncio.sleep(0)
+                    during = (await client.get(f"/runs/{run_id}")).json()
+                    assert during["status"] == "FAILED"
+                    assert during["owner_pid"] is not None
+                    assert not any(
+                        event.type == "run_status" and event.data.status == RunStatus.FAILED
+                        for event in app.state.store.event_log(run_id).read_after(0)
+                    )
+                finally:
+                    proceed.set()
+
             deadline = time.monotonic() + 5.0
             state_data: dict[str, object] = {}
             while time.monotonic() < deadline:
                 state_resp = await client.get(f"/runs/{run_id}")
                 state_data = state_resp.json()
-                if state_data.get("status") == "FAILED":
+                if state_data.get("status") == "FAILED" and state_data.get("owner_pid") is None:
                     break
                 await asyncio.sleep(0.02)
 
@@ -1635,7 +1673,7 @@ nodes:
             events = RunStore(tmp_path).event_log(run_id).read_after(0)
             assert events
             assert events[-1].type == "run_status"
-            assert getattr(events[-1].data, "status", None) == RunStatus.FAILED
+            assert events[-1].data.status == RunStatus.FAILED
 
     asyncio.run(_test())
 

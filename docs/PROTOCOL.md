@@ -475,6 +475,8 @@ In Graph or Stepper, selecting a run operation opens its properties. The top too
 
 Schema 5 adds nullable operation and handoff fields to `runs`. An active operation has an `owner_token` and `owner_pid`. Its `owner_kind` is `resume`, `auto_resume`, `scheduler`, `reset` or `duplicate`. Release clears the matching claim. Migrated running and waiting rows with only a live PID retain ownership until that scheduler exits.
 
+At completion, the scheduler commits the terminal status to SQLite, appends the final `run_status` event, then releases its claim. A caller claiming a terminal run while its scheduler or resume owner finishes retries until release or timeout. It leaves the handoff fields untouched and checks operation eligibility on acquisition.
+
 Schema 6 initializes existing node rows with `bypass_cache = 0` and an empty `reset_input_fields` table. Upgrading a schema 4 or 5 run preserves its ID, prior decisions and completed results.
 
 A reset requires an idle pending, waiting, failed, canceled or successful run. Any running node or environment build prevents acquisition. A live waiting scheduler can reserve the handoff for one reset caller (`handoff_token`, `handoff_pid`). Checkpoint answers, stage submissions and cancellation cannot change the run during reset or the handoff. The engine recomputes the plan under the claim and rejects a stale confirmation before applying changes.

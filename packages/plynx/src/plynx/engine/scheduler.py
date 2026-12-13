@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from io import StringIO
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from plynx_sdk.agent import load_agent_turns
 from plynx_sdk.protocol import (
@@ -120,6 +120,18 @@ NodeStatusCallback = Callable[[str, NodeStatus, int], None]
 _LOG_TAIL_MAX_LINES = 100
 _PREVIEW_TEXT_MAX_BYTES = 2048
 _TEXT_MEDIA_PREFIXES = ("text/", "application/json", "application/yaml")
+_T = TypeVar("_T")
+
+
+async def _await_finalizer(work: Coroutine[Any, Any, _T]) -> _T:
+    """Keep the claim until the worker finishes, even if its caller is canceled."""
+    task = asyncio.create_task(work)
+    try:
+        return await asyncio.shield(task)
+    finally:
+        while not task.done():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.shield(task)
 
 
 def _encode_answer(cp: CheckpointManifest, candidate: CheckpointAnswer) -> str | None:
@@ -230,11 +242,13 @@ class _RunExecution:
         active_run_id: str,
         concurrency: int,
         opts: SchedulerOptions,
+        owner_token: str | None,
     ) -> None:
         self.scheduler = scheduler
         self.store = scheduler.store
         self.workflow = workflow
         self.active_run_id = active_run_id
+        self.owner_token = owner_token
         self.opts = opts
         self.event_log: EventLog = self.store.event_log(active_run_id)
         self.resolved_answers: dict[str, CheckpointAnswer] = dict(opts.answers)
@@ -398,8 +412,10 @@ class _RunExecution:
             return op_entry.allow_graph_edits
         return GraphEditPolicy.FORBIDDEN
 
-    async def execute(self, *, resume: bool, existing_state: RunState | None) -> RunState:
-        """Execute the workflow run from start to finish."""
+    async def execute(
+        self, *, resume: bool, existing_state: RunState | None
+    ) -> tuple[RunStatus, str | None]:
+        """Run the workflow and determine its final status and error."""
         await asyncio.to_thread(
             self.event_log.append,
             "run_status",
@@ -425,7 +441,7 @@ class _RunExecution:
             self.runnable_nodes.discard(done_nid)
         self.pending_discard.clear()
 
-        return await self._finalize_run()
+        return await self._final_status()
 
     async def _init_nodes_state(
         self,
@@ -1979,7 +1995,7 @@ class _RunExecution:
                         else:
                             self.approved_approval_gates.add(gate_sid)
 
-    async def _finalize_run(self) -> RunState:
+    async def _final_status(self) -> tuple[RunStatus, str | None]:
         handoff = await asyncio.to_thread(self.store.handoff_requested, self.active_run_id)
         if self.cancel_event.is_set() and not handoff:
             try:
@@ -2040,45 +2056,35 @@ class _RunExecution:
             and await asyncio.to_thread(self.store.handoff_requested, self.active_run_id)
         ):
             final_status = RunStatus.WAITING_FOR_USER
-        finished_ts = (
-            time.time()
-            if final_status in (RunStatus.SUCCESS, RunStatus.FAILED, RunStatus.CANCELED)
-            else None
-        )
         run_error: str | None = None
         if final_status == RunStatus.FAILED:
             failed_nodes = [nid for nid, st in active_statuses.items() if st == NodeStatus.FAILED]
             run_error = f"Failed node(s): {', '.join(failed_nodes)}"
 
-        await asyncio.to_thread(
-            self.store.update_run_status,
-            self.active_run_id,
-            final_status,
-            finished_at=finished_ts,
-            error=run_error,
-        )
-        if final_status != self.current_run_status or final_status in (
-            RunStatus.SUCCESS,
-            RunStatus.FAILED,
-            RunStatus.CANCELED,
-        ):
-            await asyncio.to_thread(
-                self.event_log.append,
-                "run_status",
-                RunStatusData(run_id=self.active_run_id, status=final_status, error=run_error),
-            )
+        return final_status, run_error
 
-        final_state = await asyncio.to_thread(self.store.get_run_state, self.active_run_id)
+    def _commit_final_status(
+        self, status: RunStatus, error: str | None, finished_at: float | None
+    ) -> None:
+        self.store.update_run_status(
+            self.active_run_id, status, finished_at=finished_at, error=error
+        )
+        try:
+            if finished_at is not None or status != self.current_run_status:
+                self.event_log.append(
+                    "run_status",
+                    RunStatusData(run_id=self.active_run_id, status=status, error=error),
+                )
+        finally:
+            # The polling loop has exited, including when yielding a waiting run.
+            if self.owner_token is not None:
+                self.store.release_ownership(self.active_run_id, self.owner_token)
+
+    def _finalize_run(self, status: RunStatus, error: str | None) -> RunState:
+        terminal = status in (RunStatus.SUCCESS, RunStatus.FAILED, RunStatus.CANCELED)
+        self._commit_final_status(status, error, time.time() if terminal else None)
+        final_state = self.store.get_run_state(self.active_run_id)
         assert final_state is not None
-
-        await asyncio.to_thread(
-            enforce_cache_budget,
-            self.store.workspace_root,
-            store=self.store,
-            blob_store=self.scheduler.blob_store,
-        )
-        # The caller releases its claim as it returns this final state.
-        final_state.owner_pid = None
         return final_state
 
 
@@ -2351,7 +2357,7 @@ class Scheduler:
                 prepared,
             )
         finally:
-            self.store.release_ownership(resolved_id, claim)
+            await asyncio.to_thread(self.store.release_ownership, resolved_id, claim)
 
     async def _resume_claimed(
         self,
@@ -2454,7 +2460,7 @@ class Scheduler:
             run_inputs=merged_inputs,
         )
         return await self._execute_claimed(
-            workflow, resolved_id, merged_opts, existing_state, resume=True
+            workflow, resolved_id, merged_opts, existing_state, resume=True, owner_token=claim
         )
 
     async def prepare_resume(
@@ -2546,10 +2552,10 @@ class Scheduler:
                     owner_token=token,
                 )
             return await self._execute_claimed(
-                workflow, active_id, opts, existing_state, resume=False
+                workflow, active_id, opts, existing_state, resume=False, owner_token=token
             )
         finally:
-            self.store.release_ownership(active_id, token)
+            await asyncio.to_thread(self.store.release_ownership, active_id, token)
 
     async def _execute_claimed(
         self,
@@ -2559,6 +2565,7 @@ class Scheduler:
         existing_state: RunState | None,
         *,
         resume: bool,
+        owner_token: str | None,
     ) -> RunState:
         ws_concurrency = load_workspace_config(self.store.workspace_root).concurrency
         concurrency = (
@@ -2567,9 +2574,11 @@ class Scheduler:
         if concurrency < 1:
             concurrency = 1
 
-        execution = _RunExecution(self, workflow, run_id, concurrency, opts)
+        execution = _RunExecution(self, workflow, run_id, concurrency, opts, owner_token)
         try:
-            return await execution.execute(resume=resume, existing_state=existing_state)
+            status, run_error = await execution.execute(
+                resume=resume, existing_state=existing_state
+            )
         except asyncio.CancelledError:
             tasks = [*execution.running_tasks, *execution.gate_tasks]
             for task in tasks:
@@ -2585,8 +2594,8 @@ class Scheduler:
                 await asyncio.gather(*tasks, return_exceptions=True)
             error = f"Unexpected engine error: {type(exc).__name__}: {exc}"
             finished = time.time()
-            for nid, status in execution.node_statuses.items():
-                if status in (NodeStatus.RUNNING, NodeStatus.BUILDING_ENVIRONMENT):
+            for nid, node_status in execution.node_statuses.items():
+                if node_status in (NodeStatus.RUNNING, NodeStatus.BUILDING_ENVIRONMENT):
                     await execution._emit_node_status(
                         nid,
                         NodeStatus.FAILED,
@@ -2594,19 +2603,21 @@ class Scheduler:
                         error=error,
                         finished_at=finished,
                     )
-            await asyncio.to_thread(
-                self.store.update_run_status,
-                run_id,
-                RunStatus.FAILED,
-                finished_at=finished,
-                error=error,
-            )
-            await asyncio.to_thread(
-                self.store.event_log(run_id).append,
-                "run_status",
-                RunStatusData(run_id=run_id, status=RunStatus.FAILED, error=error),
+            await _await_finalizer(
+                asyncio.to_thread(execution._commit_final_status, RunStatus.FAILED, error, finished)
             )
             raise
+
+        final_state = await _await_finalizer(
+            asyncio.to_thread(execution._finalize_run, status, run_error)
+        )
+        await asyncio.to_thread(
+            enforce_cache_budget,
+            self.store.workspace_root,
+            store=self.store,
+            blob_store=self.blob_store,
+        )
+        return final_state
 
     def _build_inputs_manifest(
         self,
