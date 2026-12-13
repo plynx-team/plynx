@@ -283,15 +283,15 @@ Self-contained, phase-ordered implementation specification for AI coding agents 
    - Under `PLYNX_LOG_MUX=1`, `agent.py` emits `\x1ePLYNX:agent:<json>` instead of `print("[agent] Turn ...")`, so `stdout.log` and `stderr.log` do **not** grow when an agent turn finishes! Update `_LogTailer` to also track `*.combined.jsonl` file sizes (emitting a lightweight notification or extending `NodeLogData` / `stream="combined"` or triggering SSE `node_log` without corrupting `stdout`/`stderr` readers) so `LogsPanel` updates live during multi-turn `AgentOp` runs.
 
 ### Implementation Checklist
-- [ ] **1. Protocol Enums & Models (`packages/plynx-sdk/src/plynx_sdk/protocol.py`, `packages/plynx/src/plynx/api_models.py`)**:
+- [x] **1. Protocol Enums & Models (`packages/plynx-sdk/src/plynx_sdk/protocol.py`, `packages/plynx/src/plynx/api_models.py`)**:
   - Define `class CombinedLogSource(StrEnum): STDOUT = "stdout"; STDERR = "stderr"; AGENT = "agent"; ATTEMPT = "attempt"` in `plynx_sdk.protocol` (re-exported in `api_models.py`).
   - Add `CombinedLogEntry` (`seq: int`, `ts: float`, `source: CombinedLogSource`, `text: str`, `turn_index: int | None = None`, `provider: str | None = None`, `status: AgentTurnStatus | None = None`, `attempt: int | None = None`) and `CombinedLogsResponse` (`entries: list[CombinedLogEntry]`, `next_seq: int`, `ordered: bool`) in `api_models.py`; update `NodeLogData.stream` if `"combined"` notification is used; run `uv run python scripts/gen_ts_types.py`.
-- [ ] **2. SDK Harness & Agent Framing (`packages/plynx-sdk/src/plynx_sdk/harness.py`, `agent.py`)**:
+- [x] **2. SDK Harness & Agent Framing (`packages/plynx-sdk/src/plynx_sdk/harness.py`, `agent.py`)**:
   - When `os.environ.get("PLYNX_LOG_MUX") == "1"` in `run_harness`:
     - Wrap `sys.stdout` and `sys.stderr` with a shared `threading.Lock()` line-buffering stream wrapper writing `\x1ePLYNX:stdout:<line>\n` and `\x1ePLYNX:stderr:<line>\n` to the saved raw FD 1 binary writer, flushing partial trailing text on `finally:` exit and delegating `fileno()`, `encoding`, `errors`, `isatty()`.
     - Expose an internal SDK helper `emit_mux_agent_turn(payload: dict[str, Any]) -> bool` that flushes buffered `stdout`/`stderr` under the same lock, writes `\x1ePLYNX:agent:<compact_json>\n` to raw FD 1, and returns `True` when mux is active (`False` when `PLYNX_LOG_MUX` is unset).
   - In `plynx_sdk/agent.py` (`lines 1037-1060`): right after `save_agent_turns(node_dir, manifest)`, format the concise 1-line turn summary (`Turn <idx + 1> (<provider>) · <status> · <duration>` + question count / patch summary / error detail). If `emit_mux_agent_turn(...)` returns `True`, skip the raw `print("[agent] Turn ...")` so the turn is never duplicated in `stdout` or `All`; if `False` (`plynx run-node` or unit tests), keep the existing `print(...)` fallback.
-- [ ] **3. Engine Pipe Pump & `combined.jsonl` (`packages/plynx/src/plynx/engine/runner.py`)**:
+- [x] **3. Engine Pipe Pump & `combined.jsonl` (`packages/plynx/src/plynx/engine/runner.py`)**:
   - Set `child_env["PYTHONUNBUFFERED"] = "1"` and `child_env["PLYNX_LOG_MUX"] = "1"` for harnessed node executions.
   - Extend `_prepare_log_files(logs_dir, node_id, attempt)` to inspect `logs_dir / f"{node_id}.combined.jsonl"`, recover `(last_seq, prior_attempts)` by scanning existing lines if non-empty, and when `attempt > 1` or prior logs exist, append a `CombinedLogSource.ATTEMPT` JSONL record (`seq = last_seq + 1`, `attempt = max(attempt, prior_attempts + 1)`, `text = f"--- attempt {effective_attempt} ---"`). Also ensure `_append_stderr_line` (used by engine-level timeout/protocol errors) appends a matching `stderr` record to `combined.jsonl`!
   - Replace raw file-handle `stdout=stdout_handle, stderr=stderr_handle` in `LocalExecutor.run` (`lines 486-504`) with `stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE` and two concurrent chunk-reading tasks (`read(8192)`, never `readline()`), synchronized by a single per-attempt writer lock:
@@ -300,13 +300,13 @@ Self-contained, phase-ordered implementation specification for AI coding agents 
     - Demultiplex `\x1ePLYNX:agent:<json>` -> `combined.jsonl` (`source="agent"`, with `turn_index`, `provider`, `status`, `text`).
     - Route unframed FD 1 text (including any prefix before a mid-line `\x1ePLYNX:`) -> `stdout.log` + `combined.jsonl` (`source="stdout"`), and unframed FD 2 text -> `stderr.log` + `combined.jsonl` (`source="stderr"`).
     - Flush file handles promptly after each chunk and await full pipe drain after process exit/kill before closing handles and calling `_interpret_exit`.
-- [ ] **4. REST Endpoint & SSE Tailer (`packages/plynx/src/plynx/server/routes/runs.py`)**:
+- [x] **4. REST Endpoint & SSE Tailer (`packages/plynx/src/plynx/server/routes/runs.py`)**:
   - Register `@router.get("/runs/{run_id}/nodes/{node_id}/logs/all", response_model=CombinedLogsResponse)` **above** `@router.get("/runs/{run_id}/nodes/{node_id}/logs/{stream}")`:
     - Validate `node_id` (`RUNTIME_NODE_ID_PATTERN`), resolve `run_id`, accept `after_seq: int = Query(default=0, ge=0)`.
     - When `logs/<node_id>.combined.jsonl` exists: parse complete `\n`-terminated JSONL lines (ignoring any half-written trailing bytes without `\n`), filter `entry.seq > after_seq`, and return `CombinedLogsResponse(entries=entries, next_seq=last_seen_seq, ordered=True)`.
     - Legacy fallback when `<node_id>.combined.jsonl` does **not** exist (if `stdout.log` or `stderr.log` exists): synthesize `stdout` lines followed by `stderr` lines with sequential `seq = 1..M`, filter `seq > after_seq`, and return `ordered=False` (if neither log file exists yet, return `entries=[], next_seq=0, ordered=True`).
   - Update `_LogTailer` (`lines 105-203`) so growth in `<node_id>.combined.jsonl` also emits an SSE `node_log` frame (`stream="combined"` or trigger) within the 50 ms throttle window, waking `LogsPanel`'s combined reader even when only an `agent` turn was logged.
-- [ ] **5. Frontend `RunInspector` & `LogsPanel` (`ui/src/api/client.ts`, `ui/src/components/RunInspector.tsx`, `ui/src/components/LogsPanel.tsx`)**:
+- [x] **5. Frontend `RunInspector` & `LogsPanel` (`ui/src/api/client.ts`, `ui/src/components/RunInspector.tsx`, `ui/src/components/LogsPanel.tsx`)**:
   - Remove `initialTab={runState.nodes[logsNodeId]?.status === "FAILED" ? "stderr" : "stdout"}` in `RunInspector.tsx` (`line 247`) so `LogsPanel` always opens on `"all"`.
   - Add `fetchNodeCombinedLogs(runId, nodeId, afterSeq)` in `ui/src/api/client.ts`.
   - In `LogsPanel.tsx`:
@@ -319,14 +319,14 @@ Self-contained, phase-ordered implementation specification for AI coding agents 
       - `attempt`: subtle horizontal divider row (`--- attempt N ---`).
     - When `ordered === false`, show a compact non-intrusive notice at top of **All**: `"Cross-stream log order was not recorded for this legacy run (showing stdout then stderr)."`
     - Ensure search filter (`filterQuery`) and **Copy** button work cleanly across structured **All** entries.
-- [ ] **6. Tests & Docs**:
+- [x] **6. Tests & Docs**:
   - Backend pytest (`tests/test_local_executor.py`, `tests/test_server.py`, `tests/test_run_reset.py`, `tests/test_run_duplication.py`):
     1. Op writing `stdout 1` -> `stderr 1` -> `AgentOp` `mock` turn -> `stdout 2` -> raising `RuntimeError`: `combined.jsonl` and `GET .../logs/all` return exact order `stdout` -> `stderr` -> `agent` -> `stdout` -> `stderr` (traceback), each appearing **once**; `stdout.log` and `stderr.log` contain zero `\x1ePLYNX:` bytes; `> 100 KiB` single line without newline does not raise `LimitOverrunError`; mid-line raw `os.write(1, b"raw")` followed by `print("framed")` does not leak `\x1ePLYNX:` into `stdout.log`.
     2. `plynx reset` + `plynx resume` appends `source="attempt"` (`--- attempt 2 ---`) with continuing monotonic `seq`; `plynx duplicate` preserves `combined.jsonl` (`ordered=True`).
     3. Legacy run directory with `stdout.log` + `stderr.log` and no `combined.jsonl` returns `ordered=False` from `GET .../logs/all`.
   - Frontend Vitest (`LogsPanel.test.tsx`, `RunInspector.test.tsx`): failed node still opens on **All** by default; renders `stdout`/`stderr`/`Agent` rows in `seq` order; clicking `Agent` row opens **Agent Turns**; `ordered: false` renders legacy banner; SSE reconnect with `after_seq` does not duplicate entries.
   - Update `docs/PROTOCOL.md` (§8 `logs/<node_id>.combined.jsonl` & §10 `GET .../logs/all`), `docs/UI_STYLE.md`, and `CHANGELOG.md`.
-- [ ] **Phase 6 & Final Release Readiness Gate Passed**:
+- [x] **Phase 6 & Final Release Readiness Gate Passed**:
   ```bash
   uv run ruff check
   uv run ruff format --check
