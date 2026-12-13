@@ -397,17 +397,22 @@ All are `enum.StrEnum`; use the members instead of raw strings. `ui/src/api/type
 cache_key = sha256("\n".join([
   "plynx-cache-1",
   op_entrypoint,        # "<pack>/<module>:<Name>"
-  file_sha256,          # bytes of the op's source file
-  uv_lock_sha256,       # bytes of the pack's uv.lock ("" if none)
+  file_sha256,          # source and package data digest
+  uv_lock_sha256,       # pack dependency digest ("" if neither file is present)
   inputs_hash,
   params_hash,
 ]))
 ```
 
+- `file_sha256` is SHA-256 of the UTF-8 manifest of `<pack-relative POSIX path>:<SHA-256 of file bytes>` entries, sorted by path and joined with `\n`. The manifest includes the op source, transitive intra-pack static imports, ancestor package initializers, and bundled non-Python package data. With no pack directory, or when the source lies outside the pack, use SHA-256 of the op source bytes.
+- Static imports resolve from `<pack>/src` when it exists or from `<pack>` otherwise. The walk follows absolute and relative imports at any AST depth, including imports from package initializers. A star import from a package includes its immediate child modules. Unparseable source files contribute their raw bytes.
+- Bundled data comes from package directories under `src/` or from the named package directory in a flat layout. In a flat layout without a named package directory, data comes from subdirectories with `__init__.py`. Loose files at the import root are excluded. Hidden paths, `__pycache__`, `*.egg-info`, bytecode, and the pack-root `build/`, `dist/`, and `tests/` directories are excluded from the scan.
+- `uv_lock_sha256` is SHA-256 of the UTF-8 lines `pyproject.toml:<SHA-256 of file bytes>` and `uv.lock:<SHA-256 of file bytes>`, in that order and joined with `\n`. Include only files that exist. An explicit lock path takes precedence over `<pack>/uv.lock`.
+- Pack scans, import edges, and file hashes are memoized for the current scheduler execution. Each new run or resume starts with a fresh memo.
 - `inputs_hash` = sha256 of canonical JSON (sorted keys, separators `,` `:`, no ASCII escaping) of `{port: sha256 | tree_sha256}` for every file and directory port (from a reference or a literal path).
 - `params_hash` = same canonical JSON of `{port: value}` for every scalar port, plus `"__checkpoint_answers__": {...}` when answers exist and `"__allow_graph_edits__": "<policy>"` when `allow_graph_edits` is non-`forbidden`.
 - Stage Validators (`__stage_validator__<stage_id>`) are never stored in `cache_index`, but are skipped in 0ms (`cache_hit = true`, `attempt = 0`) when every active stage node and every explicit input producer hit the cache and the stage has zero warnings, or skipped (`cache_hit = false`, `attempt = 0`) when `ValidatorMode` trigger rules (`on_anomaly` / `on_failure`) are not met.
-- Not covered, by design: other files in the pack (shared helpers), environment variables, time, network. Rule in `guides/author_pack.md`. Escape hatch: `plynx run --no-cache`.
+- Dynamic imports such as `importlib.import_module()`, host binaries, environment variables, system time, and network state are outside the hash. Use `plynx run --no-cache` to bypass cache lookup.
 - A pending node can use cache lookup when its op is `CACHEABLE = True`. Selected reset roots bypass lookup across checkpoint interruptions until they succeed. A missing blob turns a lookup into a miss.
 - Early cutoff falls out of the formula: downstream keys depend on output hashes, not on upstream keys.
 

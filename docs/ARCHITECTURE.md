@@ -199,5 +199,5 @@ One operation owns a run at a time. A SQLite write transaction checks eligibilit
 | 6 | `events.jsonl` per run is the SSE source. SQLite polling is the cross-process bus. |
 | 7 | CLI is `click`. UI uses Tailwind and native React state with no component library. |
 | 8 | Exit 137 is dropped. Engine-initiated kill is `CANCELED`. Other non-zero exits or signals are `FAILED`. |
-| 9 | `plynx run --no-cache` exists as the escape hatch for the cache-key blind spot (shared helper edits). |
+| 9 | `plynx run --no-cache` bypasses lookup for changes outside the cache key, such as dynamic imports or environment variables. |
 | 10 | CI runs on Linux, macOS, Windows via GitHub Actions (`.github/workflows/ci.yml`). |

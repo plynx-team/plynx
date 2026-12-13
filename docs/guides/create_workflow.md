@@ -95,7 +95,7 @@ plynx run workflows/greet.yaml
 # Run non-interactively (exits 2 if blocked on checkpoint or stage gate)
 plynx run --non-interactive workflows/greet.yaml
 
-# Bypass cache (e.g. after editing a shared helper module)
+# Bypass cache (e.g. after changing an environment variable used by an op)
 plynx run --no-cache workflows/greet.yaml
 
 # List runs or inspect one run

@@ -9,10 +9,12 @@ import asyncio
 from pathlib import Path
 from typing import Any
 
+import pytest
 from plynx.api_models import InputPortSpec, NodeStatus, OpEntry, OutputPortSpec, RunStatus
 from plynx.cas import BlobStore, make_writable
 from plynx.engine.executor import ExecutionRequest, Executor, NodeResult
 from plynx.engine.scheduler import Scheduler, SchedulerOptions
+from plynx.registry import PackRegistry
 from plynx.store import RunStore
 from plynx.workflow.models import Workflow
 from plynx_sdk.protocol import (
@@ -308,3 +310,65 @@ def test_resume_respects_no_cache_option(tmp_path: Path) -> None:
     assert executor.spawn_count == 2
     assert resumed_uncached.nodes["step1"].cache_hit is False
     assert resumed_uncached.nodes["step2"].cache_hit is False
+
+
+def test_scheduler_rehashes_pack_imports_between_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pack = tmp_path / "custom_packs" / "my_pack"
+    package = pack / "src" / "my_pack"
+    package.mkdir(parents=True)
+    (pack / "pyproject.toml").write_text(
+        '[project]\nname = "my_pack"\nversion = "0.1.0"\ndescription = "Echo text."\n',
+        encoding="utf-8",
+    )
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    helper = package / "helper.py"
+    helper.write_text("def transform(text): return text.upper()\n", encoding="utf-8")
+    for module in ("op_a", "op_b", "independent"):
+        shared = module != "independent"
+        module_import = "from .helper import transform\n" if shared else ""
+        result = "transform(text)" if shared else "text"
+        (package / f"{module}.py").write_text(
+            f"from plynx_sdk import op\n{module_import}\n"
+            f"@op(cacheable=True)\ndef echo(text: str) -> str:\n    return {result}\n",
+            encoding="utf-8",
+        )
+
+    read_bytes = Path.read_bytes
+    helper_reads = 0
+
+    def count_helper_reads(path: Path) -> bytes:
+        nonlocal helper_reads
+        if path == helper:
+            helper_reads += 1
+        return read_bytes(path)
+
+    monkeypatch.setattr(Path, "read_bytes", count_helper_reads)
+    store = RunStore(tmp_path)
+    executor = CountingExecutor()
+    scheduler = Scheduler(store, executor, registry=PackRegistry(tmp_path))
+    workflow = Workflow.model_validate(
+        {
+            "version": 1,
+            "name": "pack_cache",
+            "nodes": {
+                module: {"op": f"my_pack/{module}:echo", "inputs": {"text": "hello"}}
+                for module in ("op_a", "op_b", "independent")
+            },
+        }
+    )
+
+    first = asyncio.run(scheduler.run(workflow, options=SchedulerOptions(concurrency=3)))
+    assert first.status == RunStatus.SUCCESS
+    assert executor.spawn_count == 3
+    assert helper_reads == 1
+
+    helper.write_text("def transform(text): return text.lower()\n", encoding="utf-8")
+    second = asyncio.run(scheduler.run(workflow, options=SchedulerOptions(concurrency=3)))
+    assert second.status == RunStatus.SUCCESS
+    assert helper_reads == 2
+    assert executor.spawn_count == 5
+    assert second.nodes["op_a"].cache_hit is False
+    assert second.nodes["op_b"].cache_hit is False
+    assert second.nodes["independent"].cache_hit is True

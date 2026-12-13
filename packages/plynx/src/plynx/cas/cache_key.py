@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import ast
 import json
-from collections.abc import Mapping
+import os
+from collections import deque
+from collections.abc import Iterator, Mapping
+from importlib.util import resolve_name
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 from plynx_sdk.protocol import (
@@ -17,6 +22,211 @@ from plynx_sdk.protocol import (
 )
 
 from plynx.cas.blob_store import hash_bytes, hash_file
+
+
+def _skip_pack_entry(name: str) -> bool:
+    return (
+        name.startswith(".")
+        or name == "__pycache__"
+        or name.endswith((".egg-info", ".pyc", ".pyo"))
+    )
+
+
+def _module_name(relative_path: Path) -> str:
+    parts = relative_path.with_suffix("").parts
+    return ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
+
+
+class _PackSources:
+    def __init__(self, pack_dir: Path, pack_name: str) -> None:
+        src = pack_dir / "src"
+        self.import_root = src if src.is_dir() else pack_dir
+        self.modules: dict[str, Path] = {}
+        data_candidates: list[Path] = []
+        package_dirs: set[Path] = set()
+
+        for directory, dirs, files in os.walk(self.import_root):
+            folder = Path(directory)
+            dirs[:] = [
+                name
+                for name in dirs
+                if not _skip_pack_entry(name)
+                and not (folder == pack_dir and name in {"build", "dist", "tests"})
+            ]
+            for name in files:
+                path = folder / name
+                if _skip_pack_entry(name) or not path.is_file():
+                    continue
+                if path.suffix == ".py":
+                    relative_path = path.relative_to(self.import_root)
+                    module = _module_name(relative_path)
+                    if name == "__init__.py" or module not in self.modules:
+                        self.modules[module] = path
+                    if self.import_root == src and folder != src:
+                        package_dirs.add(src / relative_path.parts[0])
+                    elif name == "__init__.py" and folder != pack_dir:
+                        package_dirs.add(folder)
+                elif folder != self.import_root:
+                    data_candidates.append(path)
+
+        named_package = pack_dir / pack_name
+        if self.import_root == pack_dir and named_package.is_dir():
+            package_dirs = {named_package}
+        self.data_files = {
+            path
+            for path in data_candidates
+            if any(parent in package_dirs for parent in path.parents)
+        }
+
+    def _find_module(self, name: str, flat_package: str) -> Path | None:
+        if name in self.modules:
+            return self.modules[name]
+        prefix, _, suffix = name.partition(".")
+        if flat_package and prefix == flat_package:
+            return self.modules.get(suffix)
+        return None
+
+    def _resolve_import(self, name: str, flat_package: str) -> Iterator[Path]:
+        candidate = name
+        while candidate:
+            path = self._find_module(candidate, flat_package)
+            if path is not None and (candidate == name or path.name == "__init__.py"):
+                yield path
+            candidate = candidate.rpartition(".")[0]
+
+    def import_edges(
+        self,
+        path: Path,
+        imports: tuple[ast.Import | ast.ImportFrom, ...],
+        flat_package: str,
+    ) -> Iterator[Path]:
+        if path.is_relative_to(self.import_root):
+            module = _module_name(path.relative_to(self.import_root))
+        else:
+            module = path.stem
+        package = module if path.name == "__init__.py" else module.rpartition(".")[0]
+        for ancestor in self._resolve_import(package, ""):
+            if ancestor.name == "__init__.py":
+                yield ancestor
+        if flat_package:
+            root_init = self.modules.get("")
+            if root_init is not None:
+                yield root_init
+            package = f"{flat_package}.{package}" if package else flat_package
+
+        for node in imports:
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    yield from self._resolve_import(alias.name, flat_package)
+                continue
+
+            base = node.module or ""
+            if node.level:
+                try:
+                    base = resolve_name("." * node.level + base, package)
+                except ImportError:
+                    continue
+            yield from self._resolve_import(base, flat_package)
+            for alias in node.names:
+                if alias.name != "*":
+                    name = f"{base}.{alias.name}" if base else alias.name
+                    yield from self._resolve_import(name, flat_package)
+                    continue
+                base_file = self._find_module(base, flat_package)
+                if base_file is not None and base_file.name == "__init__.py":
+                    base_module = _module_name(base_file.relative_to(self.import_root))
+                    for name, child in self.modules.items():
+                        if name and name.rpartition(".")[0] == base_module:
+                            yield child
+
+
+class SourceHashCache:
+    """Memoize pack scans, import edges, and file digests for one run execution."""
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._packs: dict[tuple[Path, str], _PackSources] = {}
+        self._hashes: dict[Path, str] = {}
+        self._imports: dict[Path, tuple[ast.Import | ast.ImportFrom, ...]] = {}
+        self._edges: dict[tuple[Path, Path, str], tuple[Path, ...]] = {}
+
+    def _file_hash(self, path: Path) -> str:
+        if path not in self._hashes:
+            self._hashes[path], _ = hash_file(path)
+        return self._hashes[path]
+
+    def _file_imports(self, path: Path) -> tuple[ast.Import | ast.ImportFrom, ...]:
+        if path not in self._imports:
+            source = path.read_bytes()
+            if path not in self._hashes:
+                self._hashes[path] = hash_bytes(source)
+            try:
+                tree = ast.parse(source, filename=str(path))
+            except (SyntaxError, UnicodeDecodeError):
+                self._imports[path] = ()
+            else:
+                self._imports[path] = tuple(
+                    node
+                    for node in ast.walk(tree)
+                    if isinstance(node, (ast.Import, ast.ImportFrom))
+                )
+        return self._imports[path]
+
+    def _source_hash(self, source: Path, pack_dir: Path | None, pack_name: str) -> str:
+        if pack_dir is None or not source.is_relative_to(pack_dir):
+            return self._file_hash(source)
+
+        pack_key = (pack_dir, pack_name)
+        if pack_key not in self._packs:
+            self._packs[pack_key] = _PackSources(pack_dir, pack_name)
+        pack = self._packs[pack_key]
+        flat_package = pack_name if source.parent == pack_dir == pack.import_root else ""
+        reached = {source}
+        queue = deque([source])
+        while queue:
+            path = queue.popleft()
+            edge_key = (pack_dir, path, flat_package)
+            if edge_key not in self._edges:
+                self._edges[edge_key] = tuple(
+                    pack.import_edges(path, self._file_imports(path), flat_package)
+                )
+            for dependency in self._edges[edge_key]:
+                if dependency not in reached:
+                    reached.add(dependency)
+                    queue.append(dependency)
+
+        manifest = sorted(
+            (path.relative_to(pack_dir).as_posix(), self._file_hash(path))
+            for path in reached | pack.data_files
+        )
+        return hash_bytes(
+            "\n".join(f"{path}:{digest}" for path, digest in manifest).encode("utf-8")
+        )
+
+    def digests(
+        self, source: Path, pack_dir: Path | None, lock_file: Path | None, entrypoint: str
+    ) -> tuple[str, str]:
+        source = source.resolve()
+        if pack_dir is not None:
+            pack_dir = pack_dir.resolve()
+        if lock_file is None and pack_dir is not None:
+            lock_file = pack_dir / "uv.lock"
+        project_file = pack_dir / "pyproject.toml" if pack_dir is not None else None
+        pack_name, separator, _ = entrypoint.partition("/")
+        if pack_dir is not None and not separator:
+            pack_name = pack_dir.name
+
+        with self._lock:
+            source_digest = self._source_hash(source, pack_dir, pack_name)
+            dependencies = [
+                f"{label}:{self._file_hash(path.resolve())}"
+                for label, path in (("pyproject.toml", project_file), ("uv.lock", lock_file))
+                if path is not None and path.is_file()
+            ]
+            dependency_digest = (
+                hash_bytes("\n".join(dependencies).encode("utf-8")) if dependencies else ""
+            )
+        return source_digest, dependency_digest
 
 
 def canonical_json(data: Any) -> str:
@@ -86,18 +296,13 @@ def compute_cache_key(
     inputs: InputsManifest,
     pack_dir: Path | None = None,
     uv_lock_path: Path | None = None,
+    source_cache: SourceHashCache | None = None,
 ) -> str:
-    """Compute the cache key for a node attempt given its source file, inputs, and pack uv.lock."""
-    file_sha256, _ = hash_file(op_source_file)
-
-    uv_lock_sha256 = ""
-    lock_file = uv_lock_path
-    if lock_file is None and pack_dir is not None:
-        direct = pack_dir / "uv.lock"
-        if direct.is_file():
-            lock_file = direct
-    if lock_file is not None and lock_file.is_file():
-        uv_lock_sha256, _ = hash_file(lock_file)
+    """Compute the cache key for a node attempt from its inputs and pack fingerprints."""
+    cache = source_cache if source_cache is not None else SourceHashCache()
+    file_sha256, uv_lock_sha256 = cache.digests(
+        op_source_file, pack_dir, uv_lock_path, op_entrypoint
+    )
 
     file_and_dir_hashes: dict[str, str] = {}
     scalar_params: dict[str, Any] = {}

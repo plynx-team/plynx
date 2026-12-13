@@ -76,6 +76,7 @@ from plynx.cas import (
     materialize_inputs,
     write_result_manifest,
 )
+from plynx.cas.cache_key import SourceHashCache
 from plynx.config import load_workspace_config, resolve_max_injected_nodes
 from plynx.engine.executor import ExecutionRequest, Executor, NodeResult
 from plynx.registry import OpRegistry, PackRegistry, summarize_op_description
@@ -251,6 +252,7 @@ class _RunExecution:
         self.owner_token = owner_token
         self.opts = opts
         self.event_log: EventLog = self.store.event_log(active_run_id)
+        self.source_hash_cache = SourceHashCache()
         self.resolved_answers: dict[str, CheckpointAnswer] = dict(opts.answers)
         self.current_run_status = RunStatus.RUNNING
         self.run_status_lock = asyncio.Lock()
@@ -1123,7 +1125,12 @@ class _RunExecution:
             is_cacheable = (
                 False if is_validator else (op_entry.cacheable if op_entry is not None else True)
             )
-            cache_key = self.scheduler._compute_node_cache_key(nid, spec, inputs_manifest)
+            cache_key = await asyncio.to_thread(
+                self.scheduler._compute_node_cache_key,
+                spec,
+                inputs_manifest,
+                self.source_hash_cache,
+            )
 
             if (
                 not self.opts.no_cache
@@ -2655,9 +2662,9 @@ class Scheduler:
 
     def _compute_node_cache_key(
         self,
-        node_id: str,
         spec: NodeSpec,
         inputs: InputsManifest,
+        source_hash_cache: SourceHashCache,
     ) -> str:
         op_entry = self.registry.get(spec.op)
         if op_entry is not None:
@@ -2674,6 +2681,7 @@ class Scheduler:
                     op_source_file=source_file,
                     inputs=inputs,
                     pack_dir=pack_dir,
+                    source_cache=source_hash_cache,
                 )
 
         file_and_dir = {

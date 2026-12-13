@@ -145,7 +145,7 @@ def count_files(folder: Directory) -> int:
 - `self.checkpoint(...)` asks one question. `self.checkpoint_batch([...])` returns a map from question IDs to answers. The ID `default` is reserved for single questions. Answering replays `run()` from the top. Keep earlier steps idempotent and let checkpoint interrupts propagate.
 - Use `self.warn(...)` when downstream can consume the output. Raise when the operation cannot produce its promised result. Stage validators can inspect the warning or failure log.
 - `AgentOp` can inherit `run()` and materialize its declared outputs, or implement `run()` with `self.run_agent(...)` or `self.agent_turn(...)`. Recorded turns replay from `agent_turns.json`.
-- Execution cache keys include the op entrypoint and source, lockfile, inputs, scalar parameters and checkpoint answers. Use `plynx run --no-cache` when shared helpers or environment variables change.
+- Execution cache keys include the op entrypoint and source, statically imported helpers within the pack, bundled package data, `pyproject.toml`, `uv.lock` when present, inputs, scalar parameters and checkpoint answers. Use `plynx run --no-cache` when an untracked dependency changes, such as a dynamically imported module, a host binary or an environment variable.
 
 ## Run
 
