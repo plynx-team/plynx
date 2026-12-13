@@ -18,7 +18,7 @@ import { StageStatus } from "../stepper/StageCard";
 import { StepperView } from "../stepper/StepperView";
 import { PropertiesBarAside } from "./PropertiesBarAside";
 import { RunActionDraftContext, type RunActionDrafts } from "./runActionDrafts";
-import { getRunStages, stageOfNode } from "./runStages";
+import { getRunStages } from "./runStages";
 import { StageActivity } from "./StageActivity";
 import { StageRunContent } from "./StageRunContent";
 import { LogsPanel } from "./LogsPanel";
@@ -123,9 +123,7 @@ function RunInspection({
   const stages = getRunStages(snapshotWorkflow, runState);
   const activeStage = stages.find(stage => stage.actions.length) ??
     stages.find(stage => stage.failedNode) ?? stages.find(stage => stage.running) ?? stages.at(-1);
-  const stage = stages.find(stage => stage.id === (
-    selectedNodeId ? stageOfNode(snapshotWorkflow, selectedNodeId) : selectedStageId
-  )) ?? activeStage;
+  const stage = stages.find(stage => stage.id === (selectedStageId ?? activeStage?.id)) ?? activeStage;
 
   function selectStage(stageId: string | undefined) {
     setSelectedEdgeId(undefined);
@@ -136,6 +134,7 @@ function RunInspection({
 
   function selectOperation(nodeId: string | undefined) {
     setSelectedEdgeId(undefined);
+    setSelectedStageId(undefined);
     onSelectNode(nodeId);
     setLogsRevision(previous => nodeId ? previous + 1 : 0);
   }
@@ -283,7 +282,7 @@ function RunInspection({
           nodeDiff={computedDiff?.nodes?.[selectedNodeId]}
           readOnly={true}
           onPreviewArtifact={onPreviewArtifact}
-          runStagePanel={viewMode === "graph" ? stagePanel : undefined}
+          onCheckpointAnswered={onCheckpointAnswered}
         />
       )}
     </div>

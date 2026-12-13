@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import type {
   GraphEditPolicy,
   NodeSpec,
@@ -16,6 +16,8 @@ import {
 } from "../components/FeatherIcon";
 import { ResetReceipts } from "../components/OperationReset";
 import { PropertiesBarAside } from "../components/PropertiesBarAside";
+import { checkpointOccurrence, getOpenNodeCheckpoints } from "../components/runStages";
+import { CheckpointCard } from "../stepper/CheckpointCard";
 import {
   MAX_TEXT_PREVIEW_BYTES,
   canPreviewArtifact,
@@ -84,7 +86,7 @@ export interface NodeInspectorProps extends StageFieldActions {
   ) => void;
   onUnbindInput?: (targetNodeId: string, targetPort: string) => void;
   onPreviewArtifact?: (target: ArtifactPreviewTarget) => void;
-  runStagePanel?: ReactNode;
+  onCheckpointAnswered?: () => void;
   onAddStage?: (
     stageId: string,
     title?: string,
@@ -460,7 +462,7 @@ export function NodeInspector({
   onBindReference,
   onUnbindInput,
   onPreviewArtifact,
-  runStagePanel,
+  onCheckpointAnswered,
   onAddStage,
   onUpdateStage,
   onDeleteStage,
@@ -893,8 +895,11 @@ export function NodeInspector({
     }));
   };
 
+  const openCheckpoints =
+    runState && !inline && !operationTab
+      ? getOpenNodeCheckpoints(runState, nodeId)
+      : [];
   const Definition = operationTab ? "details" : "div";
-  const Technical = runStagePanel ? "details" : "div";
   return (
     <PropertiesBarAside
       inline={inline}
@@ -955,9 +960,25 @@ export function NodeInspector({
         </div>
       )}
       <div className="PropertiesBoxRoot">
-        {runStagePanel}
-        <Technical>
-          {runStagePanel && <summary className="cursor-pointer px-1 text-xs font-semibold">Technical details</summary>}
+        {openCheckpoints.length > 0 && runState && (
+          <section
+            aria-label="Needs your attention"
+            data-testid="inspector-node-checkpoints"
+            className="PropertiesBox space-y-2"
+          >
+            <div className="PropertiesBoxHeader">Needs your attention</div>
+            <div className="space-y-2">
+              {openCheckpoints.map((cp) => (
+                <CheckpointCard
+                  key={checkpointOccurrence(cp)}
+                  runId={runState.id}
+                  checkpoint={cp}
+                  onAnswered={onCheckpointAnswered}
+                />
+              ))}
+            </div>
+          </section>
+        )}
         {(!operationTab || operationTab === "Inputs") && <Definition>
         {operationTab && <summary className="cursor-pointer text-xs font-semibold">Operation definition</summary>}
         {/* Agent Provenance Box (Dynamically Injected or Superseded Node) */}
@@ -1858,7 +1879,6 @@ export function NodeInspector({
             )}
           </div>
         </div>}
-        </Technical>
       </div>
     </PropertiesBarAside>
   );

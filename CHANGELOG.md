@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Changed
 
+- In Graph run inspection, selecting an operation or stage validator scopes the properties dock to that node's own properties and open checkpoints instead of wrapping them under the stage panel and **Technical details**. Deselecting returns to the active stage, while Stepper view is unchanged.
 - CLI, API and browser runs use an explicit run value, the authored stage preset, or the operation default, in that order. The stage-fields API exposes presets and run history records when a preset supplies the value. Relabeling or unpinning an exposed input in Graph preserves the node's literal.
 - The document review demo exposes document text and features a Markdown review brief. The maintenance handoff exposes the sample ticket export and features the repaired draft notice. The stage example labels Message first, and Foo or Woo features the selected answer.
 - The interactive wizard collects category and role in one checkpoint and uses the approved summary as the onboarding report body.
