@@ -31,6 +31,7 @@
 }
 
 :root, [data-theme="night"] {
+  --port-url: #14b8a6;
   --bg-app: #1e1e1e;
   --bg-canvas: #232323;
   --bg-header: #262626;
@@ -80,6 +81,7 @@
 }
 
 [data-theme="day"] {
+  --port-url: #00695e;
   --bg-app: #ededed;
   --bg-canvas: #f2f2f2;
   --bg-header: #fafafa;
@@ -669,6 +671,10 @@ textarea:read-only {
 }
 
 /* React Flow Overrides */
+.react-flow {
+  --xy-background-color: var(--bg-canvas);
+}
+
 .react-flow__controls {
   border: 1px solid var(--border-default);
   border-radius: var(--radius-control);
@@ -694,15 +700,6 @@ textarea:read-only {
   border: 1px solid var(--border-default);
   border-radius: var(--radius-control);
   pointer-events: none;
-}
-
-.react-flow__minimap-mask {
-  fill: color-mix(in srgb, var(--bg-app) 60%, transparent);
-}
-
-.react-flow__minimap-node {
-  fill: var(--text-tertiary);
-  stroke: none;
 }
 
 .react-flow__edge.selected .react-flow__edge-path,
@@ -1251,7 +1248,7 @@ textarea:read-only {
 }
 
 .workspace-center.is-inspecting-run .react-flow {
-  background-color: var(--bg-run-canvas);
+  --xy-background-color: var(--bg-run-canvas);
 }
 
 .run-mode-hud {

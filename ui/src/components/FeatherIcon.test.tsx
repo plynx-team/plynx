@@ -22,7 +22,7 @@ describe("FeatherIcon component", () => {
     expect(svg?.innerHTML).toContain("circle");
   });
 
-  it("maps port types and media types to feather icon names and colors", () => {
+  it("maps port types and media types to feather icon names", () => {
     expect(getPortIconName("str")).toBe("type");
     expect(getPortIconName("str", "text/uri-list")).toBe("external-link");
     expect(getPortIconName("int")).toBe("hash");
@@ -30,6 +30,14 @@ describe("FeatherIcon component", () => {
     expect(getPortIconName("file", "audio/midi")).toBe("sliders");
     expect(getPortIconName("file", "audio/wav")).toBe("music");
     expect(getPortIconName("directory")).toBe("folder");
-    expect(getPortIconColor("file")).toBe("#2680eb");
+  });
+
+  it.each([
+    ["str", null, "str"], ["str", "text/uri-list", "url"],
+    ["int", null, "number"], ["float", null, "number"], ["bool", null, "bool"],
+    ["json", null, "json"], ["list", null, "json"], ["dict", null, "json"],
+    ["file", null, "file"], ["directory", null, "dir"], ["unknown", null, "default"],
+  ] as const)("uses the %s (%s) port palette", (type, media, token) => {
+    expect(getPortIconColor(type, media)).toBe(`var(--port-${token})`);
   });
 });

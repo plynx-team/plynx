@@ -1,8 +1,8 @@
+import { renderWithTheme as render } from "../test/renderWithTheme";
 import {
   act,
   cleanup,
   fireEvent,
-  render,
   screen,
   waitFor,
 } from "@testing-library/react";

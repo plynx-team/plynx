@@ -80,24 +80,24 @@ export function getPortIconName(
 }
 
 export function getPortIconColor(portType: string, media?: string | null): string {
-  if (media === "text/uri-list") return "#14b8a6";
+  if (media === "text/uri-list") return "var(--port-url)";
   switch (portType) {
     case "str":
-      return "#38c172";
+      return "var(--port-str)";
     case "int":
     case "float":
-      return "#00d8ff";
+      return "var(--port-number)";
     case "bool":
-      return "#ffa726";
+      return "var(--port-bool)";
     case "json":
     case "dict":
     case "list":
-      return "#d946ef";
+      return "var(--port-json)";
     case "file":
-      return "#2680eb";
+      return "var(--port-file)";
     case "directory":
-      return "#ecc94b";
+      return "var(--port-dir)";
     default:
-      return "#b0b0b0";
+      return "var(--port-default)";
   }
 }

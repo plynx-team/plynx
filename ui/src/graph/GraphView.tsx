@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Background,
+  BackgroundVariant,
   Controls,
   MiniMap,
   ReactFlow,
@@ -39,6 +40,7 @@ import {
   type GraphNode,
   type StageGroupGraphNode,
 } from "./types";
+import { useTheme } from "../theme";
 import { WorkflowNode } from "./WorkflowNode";
 
 const NODE_TYPES: NodeTypes = {
@@ -145,6 +147,7 @@ function GraphCanvasInner({
   fitViewTrigger = 0,
   heightClassName = "h-full",
 }: GraphViewProps) {
+  const { resolvedTheme } = useTheme();
   const reactFlow = useReactFlow<GraphNode, Edge>();
   const containerRef = useRef<HTMLDivElement>(null);
   const connectingRef = useRef<OnConnectStartParams | null>(null);
@@ -278,7 +281,7 @@ function GraphCanvasInner({
               selected: true,
               zIndex: 20,
               className: "is-selected-edge",
-              style: { ...edge.style, stroke: "#2680eb", strokeWidth: 5, strokeOpacity: 1 },
+              style: { ...edge.style, stroke: "var(--color-primary)", strokeWidth: 5, strokeOpacity: 1 },
             }
           : {
               ...edge,
@@ -461,6 +464,7 @@ function GraphCanvasInner({
       </div>
 
       <ReactFlow<GraphNode, Edge>
+        forceColorMode={resolvedTheme === "day" ? "light" : "dark"}
         nodes={rfNodes}
         edges={renderedEdges}
         nodeTypes={NODE_TYPES}
@@ -594,20 +598,27 @@ function GraphCanvasInner({
         onMoveEnd={handleMoveEnd}
         proOptions={{ hideAttribution: true }}
       >
-        <Background color="#383838" gap={16} size={1.5} />
+        <Background
+          variant={BackgroundVariant.Cross}
+          color="var(--canvas-grid)"
+          gap={24}
+          size={4}
+          lineWidth={1}
+        />
         <Controls showInteractive={!readOnly} />
         <MiniMap
+          bgColor="var(--bg-app)"
           nodeColor={(node) => {
-            if (node.type === "stageGroup") return "#2b2b2b";
+            if (node.type === "stageGroup") return "var(--bg-panel)";
             const status = (node.data as { nodeState?: { status?: string } })
               ?.nodeState?.status;
-            if (status === "SUCCESS") return "#38c172";
-            if (status === "RUNNING") return "#00d8ff";
-            if (status === "FAILED") return "#f44336";
-            if (status === "WAITING_FOR_USER") return "#ffa726";
-            return "#666666";
+            if (status === "SUCCESS") return "var(--color-status-success)";
+            if (status === "RUNNING") return "var(--color-status-running)";
+            if (status === "FAILED") return "var(--color-status-failed)";
+            if (status === "WAITING_FOR_USER") return "var(--color-status-in-queue)";
+            return "var(--text-tertiary)";
           }}
-          maskColor="rgba(30, 30, 30, 0.6)"
+          maskColor="color-mix(in srgb, var(--bg-app) 60%, transparent)"
         />
       </ReactFlow>
     </div>

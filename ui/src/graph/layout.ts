@@ -808,7 +808,7 @@ export function buildGraphElements(
       let animated = false;
       if (runState) {
         if (sourceState?.status === "FAILED") {
-          stroke = "#f44336";
+          stroke = "var(--color-status-failed)";
           strokeWidth = 3.5;
           strokeOpacity = 0.9;
         } else if (isRunning) {

@@ -232,7 +232,7 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
                   e.stopPropagation();
                   setDescExpanded((v) => !v);
                 }}
-                className="nodrag p-0.5 rounded hover:bg-black/25"
+                className="nodrag p-0.5 rounded hover:bg-[var(--bg-button-hover)]"
                 style={{ color: "var(--text-secondary)" }}
               >
                 <FeatherIcon
@@ -247,7 +247,7 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
         <div className="mt-0.5 flex items-center justify-between gap-1 text-[10px] font-normal normal-case tracking-normal">
           <span
             className="truncate font-mono"
-            style={{ color: "rgba(235, 235, 235, 0.7)" }}
+            style={{ color: "var(--text-secondary)" }}
           >
             {nodeId}
           </span>
@@ -465,7 +465,7 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
                         data-testid={`node-input-expand-${nodeId}-${port.name}`}
                         title="Collapse to single-line pill"
                         onClick={() => togglePortExpanded(port.name)}
-                        className="p-0.5 rounded hover:bg-white/10"
+                        className="p-0.5 rounded hover:bg-[var(--bg-button-hover)]"
                         style={{ color: "var(--text-tertiary)" }}
                       >
                         <FeatherIcon name="minimize-2" size={10} />
@@ -544,7 +544,7 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
                           data-testid={`node-input-expand-${nodeId}-${port.name}`}
                           title="Expand multiline editor"
                           onClick={() => togglePortExpanded(port.name)}
-                          className="p-0.5 rounded hover:bg-white/10 shrink-0"
+                          className="p-0.5 rounded hover:bg-[var(--bg-button-hover)] shrink-0"
                           style={{ color: "var(--text-tertiary)" }}
                         >
                           <FeatherIcon name="maximize-2" size={10} />
@@ -570,9 +570,9 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
         <div
           className="px-2.5 py-1.5 font-mono text-[10px] truncate rounded-b-lg"
           style={{
-            borderTop: "1px solid rgba(244, 67, 54, 0.5)",
-            backgroundColor: "rgba(80, 0, 0, 0.5)",
-            color: "#ff8a80",
+            borderTop: "1px solid color-mix(in srgb, var(--color-error) 50%, transparent)",
+            backgroundColor: "color-mix(in srgb, var(--color-error) 12%, var(--bg-card))",
+            color: "var(--color-status-failed)",
           }}
         >
           {nodeState.error}

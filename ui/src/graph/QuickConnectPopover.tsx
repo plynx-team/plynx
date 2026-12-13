@@ -156,12 +156,12 @@ export function QuickConnectPopover({
   return (
     <div
       data-testid="quick-connect-popover"
-      className="fixed z-50 rounded-lg shadow-2xl flex flex-col overflow-hidden text-xs"
+      className="fixed z-50 rounded-lg flex flex-col overflow-hidden text-xs"
       style={{
         ...popoverStyle,
         backgroundColor: "var(--bg-panel)",
         border: "1px solid var(--border-default)",
-        boxShadow: "0 8px 32px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.05)",
+        boxShadow: "var(--shadow-modal)",
       }}
       onClick={(e) => e.stopPropagation()}
     >
@@ -187,7 +187,7 @@ export function QuickConnectPopover({
       </div>
 
       {/* Wire direction summary banner */}
-      <div className="px-3 py-1.5 text-[11px] bg-[rgba(38,128,235,0.08)] border-b border-[var(--border-default)] text-[var(--text-secondary)] flex items-center justify-between">
+      <div className="px-3 py-1.5 text-[11px] bg-[var(--color-primary-subtle)] border-b border-[var(--border-default)] text-[var(--text-secondary)] flex items-center justify-between">
         <span>
           {handleType === "source" ? (
             <>
@@ -269,7 +269,7 @@ export function QuickConnectPopover({
                 onMouseEnter={() => setSelectedIndex(idx)}
                 className={`w-full text-left px-2.5 py-1.5 rounded flex items-center justify-between transition-colors ${
                   isSelected
-                    ? "bg-[rgba(38,128,235,0.22)] text-[var(--text-primary)]"
+                    ? "bg-[var(--color-primary-selected)] text-[var(--text-primary)]"
                     : "hover:bg-[var(--bg-button-hover)] text-[var(--text-secondary)]"
                 }`}
               >

@@ -34,7 +34,7 @@ Visual, interaction, and styling invariants for `ui/`.
 
 ## 5. Graph Canvas & Node Cards
 
-- **Canvas**: React Flow with `#232323` background, `#383838` grid dots, subtle dashed stage group frames (`StageGroupNode`), and bottom-left watermark.
+- The canvas uses React Flow’s cross pattern with 4px plus signs on a 24px grid, subtle dashed stage frames, and a bottom-left watermark. The grid, controls, minimap, and port colors follow the active Day or Night theme.
 - **Node Cards (`.flow-node`)**: 240px wide, rounded corners (10px), status-tinted Blender-style header with status icon, rotating border glow animation when `RUNNING`, socket zone (type-colored circular handle dots), and pill widget zone for unwired inputs.
 - Graph cards (`WorkflowNode`) collapse untouched optional inputs under **+ N default(s)** (**Hide defaults** when expanded) while keeping every socket visible. Star-pinned stage inputs show a `★` icon and their stage label in a read-only pill. During run inspection, keep overrides, changed inputs, and unavailable values visible.
 - **Edges** use the source port's socket color, falling back to the target port when the source port is unavailable. URL ports use teal. Run inspection animates active edges, shows upstream failures in red, and uses dashed lines after canceled or blocked sources.

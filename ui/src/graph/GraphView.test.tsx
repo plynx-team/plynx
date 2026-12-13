@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { renderWithTheme as render } from "../test/renderWithTheme";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { OpEntry, RunState, WorkflowDocument } from "../api/types.gen";
@@ -175,6 +176,21 @@ const MOCK_RUN_STATE: RunState = {
 };
 
 describe("GraphView component (Task 6.8)", () => {
+  it.each([["day", "light"], ["night", "dark"]])("renders the cross grid in %s mode", (theme, mode) => {
+    localStorage.setItem("plynx:ui:theme", theme);
+    try {
+      const { container } = render(<GraphView workflowDoc={MOCK_WORKFLOW_DOC} ops={MOCK_OPS} />);
+      expect(container.querySelector(".react-flow")).toHaveClass(mode);
+      const background = screen.getByTestId("rf__background");
+      expect(background.style.getPropertyValue("--xy-background-pattern-color-props")).toBe("var(--canvas-grid)");
+      expect(background.querySelector("pattern path.cross")).toHaveAttribute("stroke-width", "1");
+      const minimap = screen.getByTestId("rf__minimap");
+      expect(minimap.style.getPropertyValue("--xy-minimap-mask-background-color-props")).toContain("var(--bg-app)");
+    } finally {
+      localStorage.removeItem("plynx:ui:theme");
+    }
+  });
+
   it("renders stage group nodes, workflow nodes, live statuses, and cache hit badges", () => {
     const onSelect = vi.fn();
     render(
@@ -279,7 +295,7 @@ describe("GraphView component (Task 6.8)", () => {
       const unrelated = getEdge(unrelatedId);
       for (const edge of [incoming, outgoing]) {
         expect(edge).toHaveClass("is-connected-edge");
-        expect(path(edge).stroke).toBe("rgb(56, 193, 114)");
+        expect(path(edge).stroke).toBe("var(--port-str)");
         expect(path(edge).strokeOpacity).toBe("1");
         expect(path(edge).strokeWidth).toBe("4.5");
       }
@@ -294,7 +310,7 @@ describe("GraphView component (Task 6.8)", () => {
           expect(getEdge(unrelatedId)).toHaveClass("is-selected-edge");
         });
         const selected = getEdge(unrelatedId);
-        expect(path(selected).stroke).toBe("rgb(38, 128, 235)");
+        expect(path(selected).stroke).toBe("var(--color-primary)");
         expect(path(selected).strokeOpacity).toBe("1");
         expect(path(selected).strokeWidth).toBe("5");
         expect(getEdge(incomingId)).toHaveClass("is-dimmed-edge");
