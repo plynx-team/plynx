@@ -124,12 +124,12 @@
 
   --port-url: #00695e;
   --bg-app: #ededed;
-  --bg-canvas: #f2f2f2;
-  --bg-header: #fafafa;
-  --bg-panel: #f8f8f8;
+  --bg-canvas: #f0f0f0;
+  --bg-header: #f6f6f6;
+  --bg-panel: #f5f5f5;
   --bg-panel-secondary: #f3f3f3;
   --bg-inset: #f6f6f6;
-  --bg-card: #ffffff;
+  --bg-card: #fafafa;
   --bg-card-hover: #ebebeb;
   --bg-button: #f8f8f8;
   --bg-button-hover: #e8e8e8;
