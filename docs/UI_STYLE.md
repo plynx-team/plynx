@@ -4,19 +4,20 @@ Visual, interaction, and styling invariants for `ui/`.
 
 ## 1. Design Tokens & Theme
 
-- **Tokens**: Defined in `ui/src/index.css`. Photoshop-inspired neutral dark gray (`--bg-app: #1e1e1e`, `--bg-canvas: #232323`, `--bg-panel: #2b2b2b`) and blue accents (`--color-primary: #2680eb`). Never use default Tailwind `slate-*` or `emerald-*`.
+- **Theme preference** defaults to System and follows live OS color-scheme changes. Choosing Day or Night overrides the OS. The header saves the choice under `plynx:ui:theme`. Before first paint, the page sets the resolved `data-theme` and native `color-scheme` on the root element.
+- **Tokens** in `ui/src/index.css` provide neutral charcoal surfaces and blue accents for Night. Day uses achromatic pale gray surfaces, near-white cards, lighter shadows and darker status and port colors. Use semantic tokens for colors and `--radius-control` (5px) for form fields and compact buttons. Avoid default Tailwind `slate-*` and `emerald-*` colors.
 - Use the system sans stack (`var(--font-sans)`) for labels and values. Use the system monospace stack (`var(--font-mono)`) for IDs, paths, and code.
 - **Scrollbars**: Custom 8px rounded scrollbars styled with `var(--bg-app)` and `var(--border-default)`.
 
 ## 2. Icons & Assets
 
 - **Icons**: Render via typed `<FeatherIcon name="..." size={16} />` from `feather-icons` package with `stroke="currentColor"`. No static SVG icon files or `img` icon tags.
-- **Brand Assets**: Only `logo.png` and `favicon.png` under `ui/public/`.
+- **Brand Assets**: Only `logo.png` and `favicon.png` under `ui/public/`. In Day, a filter darkens the header logo and its wordmark.
 
 ## 3. Application Shell & Top Navigation
 
 - **Layout**: Full-viewport desktop IDE (`100vh`, flex column, `overflow: hidden`, no outer padding or centered wrappers).
-- **Header (`.Header`)**: Fixed 40px bar with logo, navigation links (`Workflows`, `Runs`), and subtle bottom border.
+- **Header (`.Header`)**: Fixed 40px bar with logo, navigation links (`Workflows`, `Runs`), and subtle bottom border. The System, Day and Night theme buttons sit beside the version at the top right.
 - **Control Panel (`.control-panel`)**: The top toolbar wraps view toggles and available workflow and run actions, including **Duplicate run** and **Reset Operation**. In Graph, it also holds the run layout toggle.
 
 ## 4. Unified Workspace (3-Pane Docked Layout)

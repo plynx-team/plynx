@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { matchRoute, RouterProvider, useRouter } from "./router/Router";
+import { ThemeProvider } from "./theme";
 import { Navbar } from "./components/Navbar";
 import { RunList } from "./components/RunList";
 import { WorkflowPicker } from "./components/WorkflowPicker";
@@ -41,8 +42,10 @@ function AppShell() {
 
 export function App() {
   return (
-    <RouterProvider>
-      <AppShell />
-    </RouterProvider>
+    <ThemeProvider>
+      <RouterProvider>
+        <AppShell />
+      </RouterProvider>
+    </ThemeProvider>
   );
 }

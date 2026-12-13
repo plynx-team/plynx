@@ -9,49 +9,123 @@
   --font-size-lg: 16px;
   --font-weight-regular: 400;
   --font-weight-semibold: 600;
+  --radius-control: 5px;
+}
 
-  /* Photoshop-inspired Gray & Blue Theme */
+/* Semantic aliases follow the palette of the active theme. */
+:root, [data-theme] {
+  --color-status-success: var(--color-success);
+  --color-status-running: var(--color-info);
+  --color-status-in-queue: var(--color-warning);
+  --color-status-created: var(--text-secondary);
+  --color-status-deprecated: var(--color-status-failed);
+  --color-diff-added: var(--color-info);
+  --color-primary-subtle: color-mix(in srgb, var(--color-primary) 18%, transparent);
+  --port-str: var(--color-success);
+  --port-number: var(--color-info);
+  --port-bool: var(--color-warning);
+  --port-json: var(--color-status-canceled);
+  --port-file: var(--color-primary);
+  --port-dir: var(--color-status-static);
+  --port-default: var(--text-secondary);
+}
+
+:root, [data-theme="night"] {
   --bg-app: #1e1e1e;
   --bg-canvas: #232323;
   --bg-header: #262626;
   --bg-panel: #2b2b2b;
   --bg-panel-secondary: #242424;
+  --bg-inset: #1c1c1c;
   --bg-card: #333333;
   --bg-card-hover: #3e3e3e;
   --bg-button: #303030;
   --bg-button-hover: #3d3d3d;
+  --bg-overlay: rgb(0 0 0 / 75%);
+  --bg-run-canvas: #0d0f13;
+  --bg-run-header: #131820;
 
   --border-subtle: #363636;
   --border-default: #404040;
   --border-strong: #525252;
+  --shadow-node: 0 6px 16px #0007;
+  --shadow-control: 0 4px 12px #0006;
+  --shadow-modal: 0 12px 32px #000a;
+  --canvas-grid: #383838;
 
+  --text-primary: #ebebeb;
+  --text-secondary: #b0b0b0;
+  --text-tertiary: #999999;
+  --text-on-primary: #ffffff;
   --color-primary: #2680eb;
   --color-primary-hover: #3d91f5;
   --color-primary-active: #1b6cd4;
   --color-primary-selected: #244b7a;
-  --color-primary-subtle: rgba(38, 128, 235, 0.18);
 
-  --text-primary: #ebebeb;
-  --text-secondary: #b0b0b0;
-  --text-tertiary: #787878;
-
-  /* Status Colors */
-  --color-status-success: #38c172;
-  --color-status-ready: #48bb78;
-  --color-status-running: #00d8ff;
-  --color-status-in-queue: #ffa726;
-  --color-status-failed: #f44336;
-  --color-status-canceled: #d946ef;
-  --color-status-created: #b0b0b0;
-  --color-status-static: #ecc94b;
-  --color-status-deprecated: #f44336;
-  --color-status-mandatory-deprecated: #b71c1c;
-
-  /* Semantic Feedback */
   --color-success: #38c172;
   --color-warning: #ffa726;
   --color-error: #f44336;
   --color-info: #00d8ff;
+  --color-status-ready: #48bb78;
+  --color-status-failed: #ff8076;
+  --color-status-canceled: #d946ef;
+  --color-status-static: #ecc94b;
+  --color-status-mandatory-deprecated: #ff8a80;
+
+  --color-diff-changed: #ffcc80;
+  --color-diff-removed: #ff8a80;
+  --text-validator: #ce93d8;
+  --text-code: #80cbc4;
+  --text-baseline-drift: #e1bee7;
+}
+
+[data-theme="day"] {
+  --bg-app: #ededed;
+  --bg-canvas: #f2f2f2;
+  --bg-header: #fafafa;
+  --bg-panel: #f8f8f8;
+  --bg-panel-secondary: #f3f3f3;
+  --bg-inset: #f6f6f6;
+  --bg-card: #ffffff;
+  --bg-card-hover: #ebebeb;
+  --bg-button: #f8f8f8;
+  --bg-button-hover: #e8e8e8;
+  --bg-overlay: rgb(0 0 0 / 30%);
+  --bg-run-canvas: var(--bg-canvas);
+  --bg-run-header: var(--bg-header);
+
+  --border-subtle: #e2e2e2;
+  --border-default: #d4d4d4;
+  --border-strong: #999999;
+  --shadow-node: 0 3px 10px #0002;
+  --shadow-control: 0 2px 6px #0002;
+  --shadow-modal: 0 10px 28px #0003;
+  --canvas-grid: #d5d5d5;
+
+  --text-primary: #232323;
+  --text-secondary: #505050;
+  --text-tertiary: #626262;
+  --text-on-primary: #ffffff;
+  --color-primary: #145da6;
+  --color-primary-hover: #104d8a;
+  --color-primary-active: #0b427a;
+  --color-primary-selected: #dceafa;
+
+  --color-success: #196637;
+  --color-warning: #805000;
+  --color-error: #ab3026;
+  --color-info: #00677b;
+  --color-status-ready: #216b3b;
+  --color-status-failed: var(--color-error);
+  --color-status-canceled: #8b248f;
+  --color-status-static: #705900;
+  --color-status-mandatory-deprecated: #891e18;
+
+  --color-diff-changed: #764900;
+  --color-diff-removed: #a62720;
+  --text-validator: #6d3b79;
+  --text-code: #20645e;
+  --text-baseline-drift: #644270;
 }
 
 @layer components {
@@ -97,7 +171,7 @@ textarea {
   box-sizing: border-box;
   font-family: var(--font-sans);
   border: 1px solid var(--border-default);
-  border-radius: 2px;
+  border-radius: var(--radius-control);
   background-color: var(--bg-panel-secondary);
   color: var(--text-primary);
 }
@@ -115,7 +189,7 @@ textarea:read-only {
   color: var(--text-tertiary);
 }
 
-/* Custom dark scrollbars */
+/* Scrollbars */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -179,14 +253,49 @@ textarea:read-only {
   text-decoration: none;
 }
 
-.Header .logo:active {
-  background-color: var(--color-primary);
-}
-
 .Header .logo .icon {
   height: 24px;
   width: auto;
   display: block;
+}
+
+[data-theme="day"] .Header .logo .icon {
+  filter: brightness(0.35) saturate(2);
+}
+
+.Header .logo:active {
+  background-color: var(--color-primary-selected);
+}
+
+.theme-switcher {
+  display: flex;
+  gap: 2px;
+}
+
+.theme-switcher button {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.theme-switcher button:hover {
+  background: var(--bg-button-hover);
+}
+
+.theme-switcher button[aria-pressed="true"] {
+  color: var(--text-primary);
+  background: var(--color-primary-selected);
+  border-color: var(--color-primary);
+}
+
+.theme-switcher button:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
 }
 
 .Header .Navigation {
@@ -262,7 +371,7 @@ textarea:read-only {
   align-items: center;
   justify-content: center;
   gap: 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-control);
   padding: 4px 10px;
   height: 32px;
   min-height: 32px;
@@ -318,16 +427,16 @@ textarea:read-only {
 
 .control-button.primary:hover:not(:disabled):not(.disabled) {
   background-color: var(--color-primary);
-  color: #fff;
+  color: var(--text-on-primary);
 }
 
 .control-button.danger {
-  border-color: #7f231c;
-  color: #ff8a80;
+  border-color: var(--color-error);
+  color: var(--color-diff-removed);
 }
 
 .control-button.danger:hover:not(:disabled):not(.disabled) {
-  background-color: rgba(244, 67, 54, 0.25);
+  background-color: color-mix(in srgb, var(--color-error) 25%, transparent);
   border-color: var(--color-error);
 }
 
@@ -352,7 +461,7 @@ textarea:read-only {
   display: inline-block;
   width: 1px;
   height: 22px;
-  background-color: #444;
+  background-color: var(--border-default);
   margin: 0 8px;
   flex-shrink: 0;
 }
@@ -382,11 +491,11 @@ textarea:read-only {
 }
 
 .control-toggle > .first {
-  border-radius: 4px 0 0 4px;
+  border-radius: var(--radius-control) 0 0 var(--radius-control);
 }
 
 .control-toggle > .last {
-  border-radius: 0 4px 4px 0;
+  border-radius: 0 var(--radius-control) var(--radius-control) 0;
 }
 
 /* SearchBar */
@@ -397,7 +506,7 @@ textarea:read-only {
   height: 32px;
   background-color: var(--bg-panel-secondary);
   border: 1px solid var(--border-default);
-  border-radius: 3px;
+  border-radius: var(--radius-control);
   padding: 0 8px;
   color: var(--text-primary);
   box-sizing: border-box;
@@ -561,38 +670,38 @@ textarea:read-only {
 
 /* React Flow Overrides */
 .react-flow__controls {
-  border: 1px solid #444;
-  border-radius: 3px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
   overflow: hidden;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-control);
 }
 
 .react-flow__controls-button {
-  background-color: #2b2b2b;
-  border-bottom: 1px solid #444;
-  color: #eee;
-  fill: #eee;
+  background-color: var(--bg-panel);
+  border-bottom: 1px solid var(--border-default);
+  color: var(--text-primary);
+  fill: var(--text-primary);
 }
 
 .react-flow__controls-button:hover {
-  background-color: #444;
-  color: #fff;
-  fill: #fff;
+  background-color: var(--bg-button-hover);
+  color: var(--text-primary);
+  fill: var(--text-primary);
 }
 
 .react-flow__minimap {
-  background-color: #1e1e1e;
-  border: 1px solid #404040;
-  border-radius: 3px;
+  background-color: var(--bg-app);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
   pointer-events: none;
 }
 
 .react-flow__minimap-mask {
-  fill: rgba(30, 30, 30, 0.6);
+  fill: color-mix(in srgb, var(--bg-app) 60%, transparent);
 }
 
 .react-flow__minimap-node {
-  fill: #666;
+  fill: var(--text-tertiary);
   stroke: none;
 }
 
@@ -615,7 +724,7 @@ textarea:read-only {
 .BackgroundLabels {
   position: absolute;
   z-index: 5;
-  color: rgba(235, 235, 235, 0.75);
+  color: var(--text-secondary);
   bottom: 16px;
   left: 56px;
   max-width: calc(100% - 280px);
@@ -632,7 +741,7 @@ textarea:read-only {
   font-size: 24px;
   font-weight: 600;
   line-height: 1.25;
-  color: rgba(235, 235, 235, 0.85);
+  color: var(--text-primary);
   overflow-wrap: break-word;
   word-break: break-word;
 }
@@ -652,14 +761,14 @@ textarea:read-only {
 .flow-node {
   box-sizing: border-box;
   width: 260px;
-  border: 2px solid #3c3c3c;
+  border: 2px solid var(--border-default);
   border-radius: 10px;
-  background-color: #2a2a2a;
+  background-color: var(--bg-panel);
   user-select: none;
   position: relative;
   color: var(--text-primary);
   font-family: var(--font-sans);
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.45);
+  box-shadow: var(--shadow-node);
 }
 
 .flow-node.selected,
@@ -671,7 +780,7 @@ textarea:read-only {
   cursor: all-scroll;
   border-top-left-radius: 8px;
   border-top-right-radius: 8px;
-  border-bottom: 1px solid #383838;
+  border-bottom: 1px solid var(--border-subtle);
   min-height: 28px;
   font-size: 13px;
   letter-spacing: 0.6px;
@@ -679,7 +788,7 @@ textarea:read-only {
   font-weight: 600;
   text-transform: uppercase;
   padding: 6px 8px 4px 8px;
-  background-color: rgba(55, 55, 55, 0.85);
+  background-color: var(--bg-card);
 }
 
 .flow-title-text {
@@ -691,28 +800,28 @@ textarea:read-only {
 .node-running-status-pending > .flow-node-header,
 .node-running-status-building_environment > .flow-node-header,
 .node-running-status-in_queue > .flow-node-header {
-  background-color: rgba(70, 70, 70, 0.8);
+  background-color: var(--bg-card-hover);
 }
 
 .node-running-status-running > .flow-node-header {
-  background-color: rgba(0, 80, 95, 0.88);
+  background-color: color-mix(in srgb, var(--color-info) 22%, var(--bg-panel));
 }
 
 .node-running-status-failed > .flow-node-header {
-  background-color: rgba(110, 20, 20, 0.88);
+  background-color: color-mix(in srgb, var(--color-error) 22%, var(--bg-panel));
 }
 
 .node-running-status-success > .flow-node-header {
-  background-color: rgba(25, 85, 45, 0.88);
+  background-color: color-mix(in srgb, var(--color-success) 22%, var(--bg-panel));
 }
 
 .node-running-status-waiting_for_user > .flow-node-header {
-  background-color: rgba(140, 95, 30, 0.85);
+  background-color: color-mix(in srgb, var(--color-warning) 22%, var(--bg-panel));
 }
 
 .node-running-status-canceled > .flow-node-header,
 .node-running-status-blocked > .flow-node-header {
-  background-color: rgba(75, 25, 75, 0.8);
+  background-color: color-mix(in srgb, var(--color-status-canceled) 22%, var(--bg-panel));
 }
 
 @property --a {
@@ -736,13 +845,9 @@ textarea:read-only {
   border-radius: 10px;
   background: conic-gradient(
     from var(--a),
-    rgba(0, 0, 0, 0),
-    var(--color-status-running),
-    rgba(0, 0, 0, 0),
-    rgba(0, 0, 0, 0),
-    rgba(0, 0, 0, 0),
-    rgba(0, 0, 0, 0),
-    rgba(0, 0, 0, 0)
+    transparent,
+    var(--color-status-running) 60deg,
+    transparent 120deg
   );
   animation: border 2s linear infinite;
 }
@@ -804,7 +909,7 @@ textarea:read-only {
 .flow-node-socket-row .react-flow__handle {
   width: 10px;
   height: 10px;
-  border: 1.5px solid #181818;
+  border: 1.5px solid var(--bg-inset);
   border-radius: 50%;
   transition: transform 0.1s ease-in;
 }
@@ -820,7 +925,7 @@ textarea:read-only {
   gap: 5px;
   padding: 6px 8px 2px 8px;
   margin-top: 4px;
-  border-top: 1px solid #343434;
+  border-top: 1px solid var(--border-subtle);
 }
 
 .comfy-widget-pill {
@@ -828,8 +933,8 @@ textarea:read-only {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  background-color: #1c1c1c;
-  border: 1px solid #383838;
+  background-color: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
   border-radius: 12px;
   padding: 2px 8px;
   min-height: 24px;
@@ -874,8 +979,8 @@ textarea:read-only {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  background-color: #1a1a1a;
-  border: 1px solid #383838;
+  background-color: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
   border-radius: 6px;
   padding: 4px 6px;
 }
@@ -901,8 +1006,8 @@ textarea:read-only {
 }
 
 .flow-node-description {
-  border-bottom: 1px solid #383838;
-  background-color: #242424;
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: var(--bg-panel-secondary);
   padding: 5px 8px;
   font-size: 11px;
   color: var(--text-secondary);
@@ -914,7 +1019,7 @@ textarea:read-only {
   align-items: center;
   justify-content: center;
   padding: 2px 4px;
-  border-radius: 3px;
+  border-radius: var(--radius-control);
   border: 1px solid transparent;
   background: transparent;
   color: var(--color-primary);
@@ -940,9 +1045,9 @@ textarea:read-only {
   justify-content: center;
   gap: 4px;
   text-align: center;
-  color: #eee;
+  color: var(--text-primary);
   background-color: var(--bg-button);
-  border: 1px solid #444;
+  border: 1px solid var(--border-default);
   border-radius: 5px;
   margin-top: 4px;
   padding: 2px 6px;
@@ -1060,7 +1165,7 @@ textarea:read-only {
 }
 
 .run-history-item.is-running {
-  border-left: 3px solid #00d8ff;
+  border-left: 3px solid var(--color-status-running);
 }
 
 .stage-validator-running:not(:focus-visible) {
@@ -1081,20 +1186,22 @@ textarea:read-only {
 @keyframes stageValidatorGlow {
   0%,
   100% {
-    box-shadow: 0 0 6px rgb(0 216 255 / 25%), inset 0 0 8px rgb(0 216 255 / 14%);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--color-status-running) 25%, transparent),
+      inset 0 0 8px color-mix(in srgb, var(--color-status-running) 14%, transparent);
   }
   50% {
-    box-shadow: 0 0 16px rgb(0 216 255 / 65%), inset 0 0 20px rgb(0 216 255 / 38%);
+    box-shadow: 0 0 16px color-mix(in srgb, var(--color-status-running) 65%, transparent),
+      inset 0 0 20px color-mix(in srgb, var(--color-status-running) 38%, transparent);
   }
 }
 
 @keyframes runPulseGlow {
   0%,
   100% {
-    box-shadow: inset 0 0 0 rgba(0, 216, 255, 0);
+    box-shadow: inset 0 0 0 transparent;
   }
   50% {
-    box-shadow: inset 0 0 10px rgba(0, 216, 255, 0.14);
+    box-shadow: inset 0 0 10px color-mix(in srgb, var(--color-status-running) 14%, transparent);
   }
 }
 
@@ -1139,12 +1246,12 @@ textarea:read-only {
 }
 
 .workspace-center.is-inspecting-run {
-  background-color: #0d0f13;
-  box-shadow: inset 0 0 0 2px rgba(38, 128, 235, 0.45);
+  background-color: var(--bg-run-canvas);
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--color-primary) 45%, transparent);
 }
 
 .workspace-center.is-inspecting-run .react-flow {
-  background-color: #0d0f13;
+  background-color: var(--bg-run-canvas);
 }
 
 .run-mode-hud {
@@ -1155,8 +1262,8 @@ textarea:read-only {
   justify-content: space-between;
   gap: 10px;
   padding: 5px 10px;
-  background-color: #131820;
-  border-bottom: 1px solid rgba(38, 128, 235, 0.45);
+  background-color: var(--bg-run-header);
+  border-bottom: 1px solid color-mix(in srgb, var(--color-primary) 45%, transparent);
   font-size: 12px;
   color: var(--text-primary);
   transition: background-color 180ms ease-out;
@@ -1167,33 +1274,33 @@ textarea:read-only {
   align-items: center;
   gap: 3px;
   padding: 1px 5px;
-  border-radius: 3px;
+  border-radius: var(--radius-control);
   font-family: var(--font-mono);
   font-size: 9px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.03em;
-  background-color: rgba(255, 167, 38, 0.22);
-  border: 1px solid rgba(255, 167, 38, 0.65);
-  color: #ffcc80;
+  background-color: color-mix(in srgb, var(--color-warning) 22%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 65%, transparent);
+  color: var(--color-diff-changed);
 }
 
 .node-diff-badge.not-in-run {
-  background-color: rgba(244, 67, 54, 0.18);
-  border-color: rgba(244, 67, 54, 0.6);
-  color: #ff8a80;
+  background-color: color-mix(in srgb, var(--color-error) 18%, transparent);
+  border-color: color-mix(in srgb, var(--color-error) 60%, transparent);
+  color: var(--color-diff-removed);
 }
 
 .node-diff-badge.new-in-run {
-  background-color: rgba(0, 216, 255, 0.2);
-  border-color: #00d8ff;
-  color: #00d8ff;
+  background-color: color-mix(in srgb, var(--color-diff-added) 20%, transparent);
+  border-color: var(--color-diff-added);
+  color: var(--color-diff-added);
 }
 
 .comfy-widget-pill.is-diff,
 .comfy-widget-multiline.is-diff {
-  border-color: rgba(255, 167, 38, 0.75);
-  background-color: rgba(255, 167, 38, 0.08);
+  border-color: color-mix(in srgb, var(--color-warning) 75%, transparent);
+  background-color: color-mix(in srgb, var(--color-warning) 8%, transparent);
 }
 
 /* Operation is in Workflow, but was NOT in this Run (crossed out visually) */
@@ -1201,11 +1308,11 @@ textarea:read-only {
   opacity: 0.48;
   filter: grayscale(0.5);
   border-style: dashed;
-  border-color: rgba(244, 67, 54, 0.45);
+  border-color: color-mix(in srgb, var(--color-error) 45%, transparent);
 }
 
 .flow-node.is-not-in-run .flow-node-header {
-  background-color: rgba(45, 45, 45, 0.85);
+  background-color: var(--bg-panel-secondary);
 }
 
 .flow-node.is-not-in-run .flow-title-text {
@@ -1224,8 +1331,8 @@ textarea:read-only {
   background: linear-gradient(
     to top right,
     transparent calc(50% - 1.5px),
-    rgba(244, 67, 54, 0.6) calc(50% - 1.5px),
-    rgba(244, 67, 54, 0.6) calc(50% + 1.5px),
+    color-mix(in srgb, var(--color-error) 60%, transparent) calc(50% - 1.5px),
+    color-mix(in srgb, var(--color-error) 60%, transparent) calc(50% + 1.5px),
     transparent calc(50% + 1.5px)
   );
   pointer-events: none;
@@ -1235,9 +1342,9 @@ textarea:read-only {
 
 /* Operation was in Run, but is NOT in current Workflow (highlighted as NEW) */
 .flow-node.is-new-in-run {
-  border: 2px solid #00d8ff;
-  box-shadow: 0 0 14px rgba(0, 216, 255, 0.35);
-  background-color: rgba(24, 24, 24, 0.7);
+  border: 2px solid var(--color-diff-added);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--color-diff-added) 35%, transparent);
+  background-color: var(--bg-inset);
 }
 
 .flow-node.is-new-in-run .flow-node-body,
@@ -1274,7 +1381,7 @@ textarea:read-only {
   align-items: center;
   justify-content: space-between;
   padding: 4px 6px;
-  border-radius: 3px;
+  border-radius: var(--radius-control);
   color: var(--text-primary);
   font-weight: var(--font-weight-semibold);
   font-size: var(--font-size-base);
@@ -1289,7 +1396,7 @@ textarea:read-only {
   padding: 5px 6px;
   background-color: var(--bg-card);
   border: 1px solid var(--border-subtle);
-  border-radius: 3px;
+  border-radius: var(--radius-control);
   margin: 2px 0;
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr) 16px;
@@ -1391,7 +1498,7 @@ textarea:read-only {
 
 .stage-card-waiting-focus {
   border-color: var(--color-status-in-queue);
-  box-shadow: 0 0 0 1px rgba(255, 167, 38, 0.35);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-warning) 35%, transparent);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1621,7 +1728,7 @@ textarea:read-only {
 }
 
 .artifact-preview::backdrop {
-  background: rgb(0 0 0 / 75%);
+  background: var(--bg-overlay);
 }
 
 .PreviewDialogWindow {
@@ -1631,7 +1738,7 @@ textarea:read-only {
   background-color: var(--bg-panel);
   border: 1px solid var(--border-strong);
   border-radius: 4px;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+  box-shadow: var(--shadow-modal);
   overflow: hidden;
   box-sizing: border-box;
 }
@@ -1720,7 +1827,7 @@ textarea:read-only {
   padding: 4px 10px;
   background-color: var(--bg-button);
   border: 1px solid var(--border-default);
-  border-radius: 3px;
+  border-radius: var(--radius-control);
   color: var(--color-primary);
   font-family: var(--font-sans);
   font-size: var(--font-size-sm);
