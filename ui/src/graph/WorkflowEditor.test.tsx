@@ -305,6 +305,19 @@ describe("WorkflowEditor palette & node operations (Task 6.9)", () => {
     expect(client.updateRunTitle).toHaveBeenCalledWith(runId, "Previous report");
     expect(runItem).toHaveTextContent("Previous report");
 
+    // In-place rename from the left RunsHistoryPane updates both the list item and HUD
+    vi.mocked(client.updateRunTitle).mockResolvedValue({
+      ...createInitialRunState(runId), status: "SUCCESS", title: "Sidebar renamed",
+    });
+    const historyItem = within(runItem);
+    fireEvent.click(historyItem.getByRole("button", { name: "Rename run" }));
+    fireEvent.change(historyItem.getByRole("textbox", { name: "Run title" }), {
+      target: { value: "Sidebar renamed" },
+    });
+    fireEvent.click(historyItem.getByRole("button", { name: "Save title" }));
+    expect(await hud.findByText("Sidebar renamed")).toBeVisible();
+    expect(runItem).toHaveTextContent("Sidebar renamed");
+
     // Clicking Return to Editor restores Clean Blueprint mode and re-displays Operations palette
     fireEvent.click(screen.getByTestId("btn-return-to-editor"));
     await waitFor(() => {

@@ -95,7 +95,7 @@ describe("RunList component", () => {
     expect(screen.getByTestId("view-run-run-abc-123")).toBeInTheDocument();
   });
 
-  it("displays live titles alongside run IDs and filters by title", async () => {
+  it("displays live titles without a visible run ID badge and filters by title", async () => {
     const id = "20261213-120000-active";
     const initial = { ...createInitialRunState(id), title: "Initial title", event_seq: 3 };
     vi.mocked(client.fetchRuns).mockResolvedValue({ runs: [initial, ...mockRuns] });
@@ -113,7 +113,8 @@ describe("RunList component", () => {
       data: { run_id: id, status: "RUNNING", title: "Live report" },
     }));
     expect(screen.getByText("Live report")).toBeVisible();
-    expect(screen.getByText("#120000-active")).toBeVisible();
+    expect(screen.queryByText("#120000-active")).not.toBeInTheDocument();
+    expect(screen.queryByText(id)).not.toBeInTheDocument();
     const search = screen.getByPlaceholderText("Filter by title, run ID or workflow...");
     fireEvent.change(search, { target: { value: "Live report" } });
     expect(screen.queryByTestId(`run-card-${mockRuns[0].id}`)).not.toBeInTheDocument();
@@ -123,7 +124,7 @@ describe("RunList component", () => {
       data: { run_id: id, status: "WAITING_FOR_USER", title: null },
     }));
     expect(screen.queryByText("Live report")).not.toBeInTheDocument();
-    expect(screen.getByText(`#${id}`)).toBeVisible();
+    expect(screen.getByText(id)).toBeVisible();
   });
 
   it("handles empty runs state", async () => {

@@ -5,7 +5,7 @@ Visual, interaction, and styling invariants for `ui/`.
 ## 1. Design Tokens & Theme
 
 - **Theme preference** follows live OS color-scheme changes (`prefers-color-scheme`) until the user toggles Day or Night, after which the explicit choice persists across reloads under `plynx:ui:theme`. Before first paint, the page sets the resolved `data-theme` and native `color-scheme` on the root element.
-- **Tokens** in `ui/src/index.css` provide neutral charcoal surfaces and blue accents for Night. Day uses a narrow range of neutral grays for the canvas, panels, header and cards, ordered from darkest to lightest. Status and port colors use darker accents. Use semantic tokens for colors and `--radius-control` (5px) for form fields and compact buttons. Avoid default Tailwind `slate-*` and `emerald-*` colors.
+- **Tokens** in `ui/src/index.css` provide neutral charcoal surfaces and blue accents for Night. Day uses a narrow range of neutral grays for the canvas, panels, header and cards, ordered from darkest to lightest. Status and port colors use darker accents; every run/node status (`PENDING` indigo via `--color-status-pending`, `RUNNING`/`BUILDING_ENVIRONMENT` cyan via `--color-status-running`, `WAITING_FOR_USER` amber via `--color-status-in-queue`, `SUCCESS` green via `--color-status-success`, `FAILED` red via `--color-status-failed`, `CANCELED`/`BLOCKED` magenta via `--color-status-canceled`) shares its semantic token across badges, history icons, Graph node headers/icons, and MiniMap nodes. Use semantic tokens for colors and `--radius-control` (5px) for form fields and compact buttons. Avoid default Tailwind `slate-*` and `emerald-*` colors.
 - Use the system sans stack (`var(--font-sans)`) for labels and values. Use the system monospace stack (`var(--font-mono)`) for IDs, paths, and code.
 - **Scrollbars**: Custom 8px rounded scrollbars styled with `var(--bg-app)` and `var(--border-default)`.
 
@@ -23,7 +23,7 @@ Visual, interaction, and styling invariants for `ui/`.
 ## 4. Unified Workspace (3-Pane Docked Layout)
 
 - **Left Dock (250px)**: Two collapsible accordion sections:
-  - *Runs & Mode* (`RunsHistoryPane`): Pinned `Working Draft` at top, followed by paginated runs of the workflow.
+  - *Runs & Mode* (`RunsHistoryPane`): Pinned `Working Draft` at top, followed by paginated runs showing each run's title (defaulting to its run ID) and timestamp, with an inline pencil rename button on the right across from the selected idle run's title.
   - *Operations* (`.hub-panel`): Search input, stage selector, and draggable operation cards. The `write` badge sits below the operation title in the center column. Collapses automatically in Run Inspection mode.
 - **Center Workspace (`min-width: 360px`)**:
   - *Editor Mode*: Clean blueprint canvas (`var(--bg-canvas)`), neutral headers, draggable nodes.
@@ -56,7 +56,7 @@ Visual, interaction, and styling invariants for `ui/`.
 
 ## 7. List Pages & Modals
 
-- Show run titles in history, the Runs list, the **Inspecting Run** banner and the run detail toolbar, with a secondary monospace ID badge. Untitled runs display their ID. The launch form has an optional single-line **Run title** field limited to 120 characters. Both inspection headers allow idle runs to be renamed inline. Enter saves, Escape cancels and an empty title clears the field.
+- Show each run's title (defaulting to its `run_id` when unset, with no separate visible `#run_id` label) in the left Runs history pane, the Runs list, the **Inspecting Run** banner, and the run detail toolbar. The launch form has an optional single-line **Run title** field limited to 120 characters. Idle runs can be renamed in place via the pencil icon across from the title in the left Runs history pane (for the selected run) and in both run inspection headers. Enter saves, Escape cancels, and clearing the title falls back to `run_id`.
 - **List Pages (`/workflows`, `/runs`)**: Search bar, table headers, monospace run IDs/paths, and status badges.
 - Read-only and confirmation modals (`ArtifactPreviewDialog`, unsaved-run confirmation, delete-stage confirmation) dismiss on `Escape` or a `pointerdown`-verified backdrop click (ignoring drags starting inside the dialog). Form modals (`RunInputsForm` launch modal, `NewWorkflowModal`, add-stage modal) allow `Escape` and `pointerdown`-verified backdrop dismissal only while clean and idle (`!isDirty && !busy`), keeping explicit **Cancel** and close (`X`) buttons active.
 - `ArtifactPreviewDialog` and the `RunInputsForm` launch modal support 1-click **Maximize / Restore** (`calc(100vw - 2rem)` by `calc(100vh - 2rem)`) and right, bottom, and bottom-right drag-resizing (`[420px, vw - 32]` by `[280px, vh - 32]`, double-click handle to reset), persisting bounds in `localStorage` (`plynx:ui:previewModalBounds`, `plynx:ui:runModalBounds`).

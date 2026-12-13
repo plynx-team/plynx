@@ -92,6 +92,7 @@
   --color-error: #f44336;
   --color-info: #00d8ff;
   --color-status-ready: #48bb78;
+  --color-status-pending: #a5b4fc;
   --color-status-failed: #ff8076;
   --color-status-canceled: #d946ef;
   --color-status-static: #ecc94b;
@@ -159,6 +160,7 @@
   --color-error: #ab3026;
   --color-info: #00677b;
   --color-status-ready: #216b3b;
+  --color-status-pending: #4338ca;
   --color-status-failed: var(--color-error);
   --color-status-canceled: #8b248f;
   --color-status-static: #705900;
@@ -668,9 +670,12 @@ textarea:read-only {
   line-height: 1.4;
 }
 
-.status-badge.PENDING,
 .status-badge.CREATED {
   color: var(--color-status-created);
+}
+
+.status-badge.PENDING {
+  color: var(--color-status-pending);
 }
 
 .status-badge.READY,
@@ -825,10 +830,16 @@ textarea:read-only {
   overflow: hidden;
 }
 
-.node-running-status-pending > .flow-node-header,
-.node-running-status-building_environment > .flow-node-header,
+.node-running-status-pending > .flow-node-header {
+  background-color: color-mix(in srgb, var(--color-status-pending) 22%, var(--bg-panel));
+}
+
+.node-running-status-building_environment > .flow-node-header {
+  background-color: color-mix(in srgb, var(--color-status-running) 22%, var(--bg-panel));
+}
+
 .node-running-status-in_queue > .flow-node-header {
-  background-color: var(--bg-card-hover);
+  background-color: color-mix(in srgb, var(--color-status-in-queue) 22%, var(--bg-panel));
 }
 
 .node-running-status-running > .flow-node-header {

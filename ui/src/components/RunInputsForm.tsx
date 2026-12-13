@@ -26,7 +26,7 @@ export interface RunInputsFormProps {
   workflowPath: string;
   asModal?: boolean;
   onClose?: () => void;
-  onRunStarted?: (runId: string) => void;
+  onRunStarted?: (runId: string, title?: string | null) => void;
   inMemoryWorkflow?: Workflow | null;
   inMemoryLayout?: WorkflowLayout | null;
 }
@@ -103,7 +103,7 @@ export function RunInputsForm({
         inputs,
         no_cache: noCache,
       });
-      if (onRunStarted) onRunStarted(res.run_id);
+      if (onRunStarted) onRunStarted(res.run_id, title.trim() || null);
       else navigate(`/runs/${res.run_id}`);
     } finally {
       setSubmitting(false);
@@ -191,7 +191,7 @@ export function RunInputsForm({
               <input
                 type="text"
                 className="h-7 min-w-0 flex-1 px-2 text-xs"
-                placeholder="Optional"
+                placeholder="Optional (defaults to run ID)"
                 maxLength={MAX_RUN_TITLE_LENGTH}
                 value={title}
                 onChange={(event) => setTitle(event.target.value)}

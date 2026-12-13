@@ -5,30 +5,18 @@ import { FeatherIcon } from "./FeatherIcon";
 
 export const MAX_RUN_TITLE_LENGTH = 120;
 
-function shortRunId(id: string): string {
-  if (id.length <= 16) return id;
-  const parts = id.split("-");
-  return parts.length >= 3 ? `${parts[1]}-${parts[2]}` : id.slice(-12);
-}
-
 export function RunTitle({
   run,
-  compact = false,
 }: {
   run: Pick<RunSummary, "id" | "title">;
-  compact?: boolean;
 }) {
+  const displayTitle = run.title?.trim() || run.id;
+  const tooltip = run.title?.trim() ? `${run.title.trim()} (${run.id})` : run.id;
   return (
-    <span className="inline-flex min-w-0 items-center gap-1.5">
-      {run.title && (
-        <span className="truncate font-semibold" title={run.title}>{run.title}</span>
-      )}
-      <code
-        className={run.title ? "shrink-0 rounded bg-[var(--bg-app)] px-1 text-[10px] text-[var(--text-secondary)]" : "truncate"}
-        title={run.id}
-      >
-        #{compact || run.title ? shortRunId(run.id) : run.id}
-      </code>
+    <span className="inline-flex min-w-0 items-center">
+      <span className="truncate font-semibold" title={tooltip}>
+        {displayTitle}
+      </span>
     </span>
   );
 }
@@ -36,9 +24,13 @@ export function RunTitle({
 export function EditableRunTitle({
   run,
   onSaved,
+  fullWidth = false,
+  iconSize = 14,
 }: {
-  run: RunState;
+  run: Pick<RunSummary, "id" | "title" | "status">;
   onSaved: (run: RunState) => void;
+  fullWidth?: boolean;
+  iconSize?: number;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -65,10 +57,21 @@ export function EditableRunTitle({
   }
 
   return (
-    <div className="inline-flex min-w-0 items-center gap-1.5 flex-wrap">
+    <div
+      className={
+        fullWidth
+          ? "flex flex-1 min-w-0 flex-col gap-1"
+          : "inline-flex min-w-0 items-center gap-1.5 flex-wrap"
+      }
+    >
       {draft !== null && idle ? (
         <form
-          className="inline-flex min-w-0 items-center gap-1"
+          className={
+            fullWidth
+              ? "flex w-full min-w-0 items-center gap-1"
+              : "inline-flex min-w-0 items-center gap-1"
+          }
+          onClick={(event) => event.stopPropagation()}
           onSubmit={(event) => {
             event.preventDefault();
             void save();
@@ -85,36 +88,70 @@ export function EditableRunTitle({
             autoFocus
             aria-label="Run title"
             type="text"
-            className="h-7 min-w-0 px-2 text-xs"
+            placeholder={run.id}
+            className="h-6 min-w-0 flex-1 px-1.5 text-xs"
             maxLength={MAX_RUN_TITLE_LENGTH}
             value={draft}
             readOnly={saving}
             onChange={(event) => setDraft(event.target.value)}
           />
-          <button type="submit" aria-label="Save title" title="Save title" disabled={saving}>
-            <FeatherIcon name="check" size={14} />
+          <button
+            type="submit"
+            aria-label="Save title"
+            title="Save title"
+            className="shrink-0 rounded p-0.5 hover:bg-[var(--bg-button-hover)]"
+            disabled={saving}
+          >
+            <FeatherIcon name="check" size={iconSize} />
           </button>
-          <button type="button" aria-label="Cancel rename" title="Cancel rename" disabled={saving} onClick={cancel}>
-            <FeatherIcon name="x" size={14} />
+          <button
+            type="button"
+            aria-label="Cancel rename"
+            title="Cancel rename"
+            className="shrink-0 rounded p-0.5 hover:bg-[var(--bg-button-hover)]"
+            disabled={saving}
+            onClick={(event) => {
+              event.stopPropagation();
+              cancel();
+            }}
+          >
+            <FeatherIcon name="x" size={iconSize} />
           </button>
         </form>
       ) : (
-        <>
+        <div
+          className={
+            fullWidth
+              ? "flex w-full min-w-0 items-center justify-between gap-1.5"
+              : "inline-flex min-w-0 items-center gap-1.5"
+          }
+        >
           <RunTitle run={run} />
           {idle && (
             <button
               type="button"
               aria-label="Rename run"
               title="Rename run"
-              className="rounded p-1 hover:bg-[var(--bg-button-hover)]"
-              onClick={() => setDraft(run.title ?? "")}
+              className="shrink-0 rounded p-0.5 hover:bg-[var(--bg-button-hover)]"
+              onClick={(event) => {
+                event.stopPropagation();
+                setDraft(run.title ?? "");
+              }}
             >
-              <FeatherIcon name="edit-3" size={14} />
+              <FeatherIcon name="edit-3" size={iconSize} />
             </button>
           )}
-        </>
+        </div>
       )}
-      {error && <span role="alert" className="text-[var(--color-status-failed)]">{error}</span>}
+      {error && (
+        <span
+          role="alert"
+          className="text-[11px] text-[var(--color-status-failed)]"
+          onClick={(event) => event.stopPropagation()}
+        >
+          {error}
+        </span>
+      )}
     </div>
   );
 }

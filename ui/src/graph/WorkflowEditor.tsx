@@ -1329,6 +1329,17 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     }
   }, [selectedRunId]);
 
+  const handleRunRenamed = useCallback((updated: RunState) => {
+    setSelectedRun((prior) =>
+      prior?.id === updated.id ? { ...prior, title: updated.title } : prior,
+    );
+    setWorkflowRuns((prior) =>
+      prior.map((item) =>
+        item.id === updated.id ? { ...item, title: updated.title } : item,
+      ),
+    );
+  }, []);
+
   const runHeader = isInspectingRun && (
     <>
       <div
@@ -1359,15 +1370,12 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
             <EditableRunTitle
               key={selectedRun.id}
               run={selectedRun}
-              onSaved={(updated) => {
-                setSelectedRun((prior) =>
-                  prior?.id === updated.id ? { ...prior, title: updated.title } : prior);
-                setWorkflowRuns((prior) => prior.map((item) =>
-                  item.id === updated.id ? { ...item, title: updated.title } : item));
-              }}
+              onSaved={handleRunRenamed}
             />
           ) : (
-            <span className="font-mono text-xs truncate">#{selectedRunId}</span>
+            <span className="font-semibold text-xs truncate">
+              {workflowRuns.find((item) => item.id === selectedRunId)?.title?.trim() || selectedRunId}
+            </span>
           )}
           {selectedRun && (
             <span className={runStatusBadgeClasses(selectedRun.status)}>
@@ -1616,6 +1624,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
               runs={workflowRuns}
               selectedRunId={selectedRunId}
               onSelectRun={handleSelectRun}
+              onRunRenamed={handleRunRenamed}
               collapsed={runsCollapsed}
               onToggleCollapse={() => setRunsCollapsed((v) => !v)}
               hasUnsavedChanges={isDirty}
@@ -1763,12 +1772,13 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
         showRunModal={showRunModal}
         runWithoutSaving={runWithoutSaving}
         onCloseRunModal={() => setShowRunModal(false)}
-        onRunStarted={(newRunId) => {
+        onRunStarted={(newRunId, launchedTitle) => {
           setShowRunModal(false);
           const now = Date.now() / 1000;
           setWorkflowRuns((prev) => [
             {
               id: newRunId,
+              title: launchedTitle ?? null,
               workflow_path: workflowPath,
               workflow_sha256: "",
               status: "RUNNING",

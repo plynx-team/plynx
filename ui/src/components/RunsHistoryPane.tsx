@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
-import type { RunStatus, RunSummary } from "../api/types.gen";
+import type { RunState, RunStatus, RunSummary } from "../api/types.gen";
 import { FeatherIcon, type FeatherIconName } from "./FeatherIcon";
-import { formatDuration, formatTimestamp, runStatusBadgeClasses } from "./RunList";
-import { RunTitle } from "./RunTitle";
+import { formatTimestamp } from "./RunList";
+import { EditableRunTitle, RunTitle } from "./RunTitle";
 
 export interface RunsHistoryPaneProps {
   runs: ReadonlyArray<RunSummary>;
   selectedRunId: string | null;
   onSelectRun: (runId: string | null) => void;
+  onRunRenamed?: (run: RunState) => void;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   compactLimit?: number;
@@ -26,17 +27,17 @@ function getRunStatusIcon(status: RunStatus): {
 } {
   switch (status) {
     case "PENDING":
-      return { icon: "clock", color: "var(--text-tertiary)" };
+      return { icon: "clock", color: "var(--color-status-pending)" };
     case "RUNNING":
       return { icon: "loader", color: "var(--color-status-running)", spin: true };
     case "WAITING_FOR_USER":
-      return { icon: "help-circle", color: "var(--color-warning)" };
+      return { icon: "help-circle", color: "var(--color-status-in-queue)" };
     case "SUCCESS":
-      return { icon: "check-circle", color: "var(--color-success)" };
+      return { icon: "check-circle", color: "var(--color-status-success)" };
     case "FAILED":
-      return { icon: "alert-circle", color: "var(--color-error)" };
+      return { icon: "alert-circle", color: "var(--color-status-failed)" };
     case "CANCELED":
-      return { icon: "slash", color: "var(--text-tertiary)" };
+      return { icon: "slash", color: "var(--color-status-canceled)" };
   }
 }
 
@@ -44,6 +45,7 @@ export function RunsHistoryPane({
   runs,
   selectedRunId,
   onSelectRun,
+  onRunRenamed,
   collapsed = false,
   onToggleCollapse,
   compactLimit = 2,
@@ -205,43 +207,58 @@ export function RunsHistoryPane({
               visibleRuns.map((run) => {
                 const isSelected = selectedRunId === run.id;
                 const statusMeta = getRunStatusIcon(run.status);
+                const itemTooltip = run.title?.trim()
+                  ? `${run.title.trim()} (${run.id} · ${run.status})`
+                  : `${run.id} (${run.status})`;
                 return (
-                  <button
+                  <div
                     key={run.id}
-                    type="button"
+                    role="button"
+                    tabIndex={0}
                     data-testid={`run-history-item-${run.id}`}
-                    onClick={() =>
-                      onSelectRun(isSelected ? null : run.id)
-                    }
+                    onClick={() => onSelectRun(isSelected ? null : run.id)}
+                    onKeyDown={(event) => {
+                      if (
+                        event.target === event.currentTarget &&
+                        (event.key === "Enter" || event.key === " ")
+                      ) {
+                        event.preventDefault();
+                        onSelectRun(isSelected ? null : run.id);
+                      }
+                    }}
                     className={`run-history-item ${
                       isSelected ? "selected" : ""
                     } ${run.status === "RUNNING" ? "is-running" : ""}`}
-                    title={`Run ${run.id} (${run.status})`}
+                    title={itemTooltip}
                   >
-                    <div className="flex items-center justify-between gap-1.5 w-full">
-                      <span className="flex min-w-0 items-center gap-1.5 text-xs">
-                        <FeatherIcon
-                          name={statusMeta.icon}
-                          size={12}
-                          className={statusMeta.spin ? "shrink-0 animate-spin" : "shrink-0"}
-                          style={{ color: statusMeta.color }}
+                    <div className="flex items-center gap-1.5 w-full min-w-0 text-xs">
+                      <FeatherIcon
+                        name={statusMeta.icon}
+                        size={12}
+                        className={statusMeta.spin ? "shrink-0 animate-spin" : "shrink-0"}
+                        style={{ color: statusMeta.color }}
+                      />
+                      {isSelected && onRunRenamed ? (
+                        <EditableRunTitle
+                          key={run.id}
+                          run={run}
+                          onSaved={onRunRenamed}
+                          fullWidth
+                          iconSize={12}
                         />
-                        <RunTitle run={run} compact />
-                      </span>
-                      <span className={runStatusBadgeClasses(run.status)}>
-                        {run.status}
-                      </span>
+                      ) : (
+                        <div className="flex min-w-0 flex-1 items-center">
+                          <RunTitle run={run} />
+                        </div>
+                      )}
                     </div>
                     <div
-                      className="flex items-center justify-between text-[11px] w-full"
+                      className="flex items-center text-[11px] w-full"
                       style={{ color: "var(--text-tertiary)" }}
                     >
                       <span>{formatTimestamp(run.created_at)}</span>
-                      <span className="font-mono">
-                        {formatDuration(run.started_at, run.finished_at)}
-                      </span>
                     </div>
-                  </button>
+                  </div>
                 );
               })
             )}

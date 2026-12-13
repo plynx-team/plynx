@@ -166,7 +166,7 @@ describe("RunDetail reload behavior (Task 6.13)", () => {
     // Submitting the form is the browser's default action for Enter in the title field.
     fireEvent.submit(input.closest("form")!);
     await waitFor(() => expect(client.updateRunTitle).toHaveBeenCalledWith(runId, null));
-    expect(await screen.findByText(`#${runId}`)).toBeVisible();
+    expect(await screen.findByText(runId)).toBeVisible();
     expect(screen.queryByText("Operation title")).not.toBeInTheDocument();
   });
 
