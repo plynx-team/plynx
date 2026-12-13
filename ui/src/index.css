@@ -310,12 +310,7 @@ textarea:read-only {
   background-color: var(--color-primary-selected);
 }
 
-.theme-switcher {
-  display: flex;
-  gap: 2px;
-}
-
-.theme-switcher button {
+.theme-toggle {
   display: grid;
   place-items: center;
   width: 26px;
@@ -326,17 +321,12 @@ textarea:read-only {
   cursor: pointer;
 }
 
-.theme-switcher button:hover {
+.theme-toggle:hover {
+  color: var(--text-primary);
   background: var(--bg-button-hover);
 }
 
-.theme-switcher button[aria-pressed="true"] {
-  color: var(--text-primary);
-  background: var(--color-primary-selected);
-  border-color: var(--color-primary);
-}
-
-.theme-switcher button:focus-visible {
+.theme-toggle:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 1px;
 }

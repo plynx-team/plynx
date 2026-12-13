@@ -3,15 +3,11 @@ import { Link, useRouter } from "../router/Router";
 import { useTheme } from "../theme";
 import { FeatherIcon } from "./FeatherIcon";
 
-const themes = [
-  { value: "system", label: "System", icon: "monitor" },
-  { value: "day", label: "Day", icon: "sun" },
-  { value: "night", label: "Night", icon: "moon" },
-] as const;
-
 export function Navbar() {
-  const { preference, setPreference } = useTheme();
+  const { resolvedTheme, toggleTheme } = useTheme();
   const { currentPath } = useRouter();
+  const nextThemeLabel = resolvedTheme === "night" ? "Day" : "Night";
+  const toggleLabel = `Switch to ${nextThemeLabel} theme`;
 
   const isWorkflowsActive =
     currentPath === "/" ||
@@ -57,20 +53,15 @@ export function Navbar() {
         >
           v{packageJson.version}
         </span>
-        <div className="theme-switcher" role="group" aria-label="Theme">
-          {themes.map(({ value, label, icon }) => (
-            <button
-              key={value}
-              type="button"
-              aria-label={label}
-              title={label + " theme"}
-              aria-pressed={preference === value}
-              onClick={() => setPreference(value)}
-            >
-              <FeatherIcon name={icon} size={15} />
-            </button>
-          ))}
-        </div>
+        <button
+          type="button"
+          className="theme-toggle"
+          aria-label={toggleLabel}
+          title={toggleLabel}
+          onClick={toggleTheme}
+        >
+          <FeatherIcon name={resolvedTheme === "night" ? "sun" : "moon"} size={15} />
+        </button>
       </div>
     </header>
   );

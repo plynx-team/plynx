@@ -4,26 +4,24 @@ import {
 } from "react";
 
 type ResolvedTheme = "day" | "night";
-type ThemePreference = "system" | ResolvedTheme;
 
 interface ThemeState {
-  preference: ThemePreference;
   resolvedTheme: ResolvedTheme;
-  setPreference: (value: ThemePreference) => void;
+  toggleTheme: () => void;
 }
 
 const ThemeContext = createContext<ThemeState | null>(null);
 const storageKey = "plynx:ui:theme";
 const darkQuery = "(prefers-color-scheme: dark)";
 
-function readPreference(): ThemePreference {
+function readStoredTheme(): ResolvedTheme | null {
   try {
     const stored = window.localStorage.getItem(storageKey);
     if (stored === "day" || stored === "night") return stored;
   } catch {
-    // System mode also works when storage is unavailable.
+    // OS theme detection still works when storage is unavailable.
   }
-  return "system";
+  return null;
 }
 
 function watchSystemTheme(update: () => void) {
@@ -41,10 +39,10 @@ function skipSubscription() {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [preference, updatePreference] = useState(readPreference);
+  const [override, setOverride] = useState<ResolvedTheme | null>(readStoredTheme);
   const resolvedTheme = useSyncExternalStore(
-    preference === "system" ? watchSystemTheme : skipSubscription,
-    preference === "system" ? systemTheme : () => preference,
+    override === null ? watchSystemTheme : skipSubscription,
+    override === null ? systemTheme : () => override,
   );
 
   useLayoutEffect(() => {
@@ -52,17 +50,18 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     document.documentElement.style.colorScheme = resolvedTheme === "night" ? "dark" : "light";
   }, [resolvedTheme]);
 
-  function setPreference(value: ThemePreference) {
-    updatePreference(value);
+  function toggleTheme() {
+    const next: ResolvedTheme = resolvedTheme === "night" ? "day" : "night";
+    setOverride(next);
     try {
-      window.localStorage.setItem(storageKey, value);
+      window.localStorage.setItem(storageKey, next);
     } catch {
       // Keep the selection for this session.
     }
   }
 
   return (
-    <ThemeContext.Provider value={{ preference, resolvedTheme, setPreference }}>
+    <ThemeContext.Provider value={{ resolvedTheme, toggleTheme }}>
       {children}
     </ThemeContext.Provider>
   );

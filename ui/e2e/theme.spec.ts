@@ -1,33 +1,40 @@
 import { expect, test, type Page } from "@playwright/test";
 
-function themeButton(page: Page, name: string) {
-  return page.locator(".Header").getByRole("group", { name: "Theme" }).getByRole("button", { name, exact: true });
+function themeToggle(page: Page) {
+  return page.locator(".Header").getByRole("button", { name: /^Switch to (Day|Night) theme$/ });
 }
 
-test("header theme overrides persist and System resumes following the OS", async ({ page }) => {
+async function selectTheme(page: Page, theme: "Day" | "Night") {
+  const target = theme.toLowerCase();
+  if ((await page.locator("html").getAttribute("data-theme")) !== target) {
+    await themeToggle(page).click();
+  }
+  await expect(page.locator("html")).toHaveAttribute("data-theme", target);
+}
+
+test("header theme follows OS until toggled and persists overrides", async ({ page }) => {
   const root = page.locator("html");
   await page.emulateMedia({ colorScheme: "light" });
   await page.goto("/");
-  await expect(themeButton(page, "System")).toHaveAttribute("aria-pressed", "true");
   await expect(root).toHaveAttribute("data-theme", "day");
+  await expect(themeToggle(page)).toHaveAttribute("aria-label", "Switch to Night theme");
   await page.emulateMedia({ colorScheme: "dark" });
   await expect(root).toHaveAttribute("data-theme", "night");
+  await expect(themeToggle(page)).toHaveAttribute("aria-label", "Switch to Day theme");
 
-  for (const [name, scheme, opposite] of [["Day", "light", "dark"], ["Night", "dark", "light"]] as const) {
-    await themeButton(page, name).click();
+  for (const [name, nextLabel, scheme, opposite] of [
+    ["Day", "Switch to Night theme", "light", "dark"],
+    ["Night", "Switch to Day theme", "dark", "light"],
+  ] as const) {
+    await themeToggle(page).click();
     await page.emulateMedia({ colorScheme: scheme });
     await page.emulateMedia({ colorScheme: opposite });
     await expect(root).toHaveAttribute("data-theme", name.toLowerCase());
     await page.reload();
-    await expect(themeButton(page, name)).toHaveAttribute("aria-pressed", "true");
+    await expect(themeToggle(page)).toHaveAttribute("aria-label", nextLabel);
     await expect(root).toHaveAttribute("data-theme", name.toLowerCase());
     await expect(root).toHaveCSS("color-scheme", scheme);
   }
-
-  await themeButton(page, "System").click();
-  await expect(root).toHaveAttribute("data-theme", "day");
-  await page.emulateMedia({ colorScheme: "dark" });
-  await expect(root).toHaveAttribute("data-theme", "night");
 });
 
 test("inspect the same failed image run in Day and Night", async ({ page, request }, info) => {
@@ -56,8 +63,7 @@ test("inspect the same failed image run in Day and Night", async ({ page, reques
 
   const capture = async (scene: string, check: (scheme: "light" | "dark") => Promise<void>) => {
     for (const [theme, scheme] of [["Day", "light"], ["Night", "dark"]] as const) {
-      await themeButton(page, theme).click();
-      await expect(page.locator("html")).toHaveAttribute("data-theme", theme.toLowerCase());
+      await selectTheme(page, theme);
       const logo = page.locator(".Header").getByRole("img", { name: "PLynx" });
       await expect(logo).toBeVisible();
       await expect(logo).toHaveJSProperty("naturalWidth", 538);
@@ -96,8 +102,8 @@ test("inspect the same failed image run in Day and Night", async ({ page, reques
   });
 
   // Switch before opening the modal, which owns focus until dismissed.
-  for (const theme of ["Day", "Night"]) {
-    await themeButton(page, theme).click();
+  for (const theme of ["Day", "Night"] as const) {
+    await selectTheme(page, theme);
     await render.getByRole("button", { name: "Preview Fractal" }).click();
     const preview = page.getByRole("dialog").getByRole("img");
     await expect(preview).toHaveJSProperty("naturalWidth", 320);
