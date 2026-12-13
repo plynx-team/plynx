@@ -40,7 +40,7 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
         ...state,
         status: event.data.status,
         error:
-          event.data.status === "RUNNING"
+          event.data.status === "RUNNING" || event.data.status === "PENDING"
             ? (event.data.error ?? null)
             : (event.data.error ?? state.error ?? null),
       };

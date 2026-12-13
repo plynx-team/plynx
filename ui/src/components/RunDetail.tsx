@@ -19,7 +19,7 @@ import type {
 import type { ArtifactPreviewTarget } from "../graph/NodeInspector";
 import { computeWorkflowRunDiff } from "../graph/runDiff";
 import { ArtifactPreviewDialog } from "../previewers/ArtifactPreviewDialog";
-import { useRouter } from "../router/Router";
+import { Link, useRouter } from "../router/Router";
 import { ToolbarButton, ControlPanel, ControlSeparator } from "./ControlPanel";
 import { FeatherIcon } from "./FeatherIcon";
 import { OperationReset } from "./OperationReset";
@@ -180,11 +180,10 @@ export function RunDetail({ runId }: { runId: string }) {
     }
   };
 
-  const isTerminal =
-    runState?.status === "SUCCESS" ||
-    runState?.status === "FAILED" ||
-    runState?.status === "CANCELED";
-  const canCancel = runState && !isTerminal && !runState.cancel_requested;
+  const canCancel =
+    runState &&
+    (runState.status === "RUNNING" || runState.status === "WAITING_FOR_USER") &&
+    !runState.cancel_requested;
   const canResume =
     runState &&
     (runState.status === "PENDING" ||
@@ -283,7 +282,17 @@ export function RunDetail({ runId }: { runId: string }) {
 
         {runState && (
           <div className="ml-auto flex min-w-0 flex-wrap items-center gap-3 pr-2 text-xs">
-            {runState.parent_run_id && <span>Duplicated from <code>{runState.parent_run_id}</code></span>}
+            {runState.parent_run_id && (
+              <span>
+                Duplicated from{" "}
+                <Link
+                  to={`/runs/${runState.parent_run_id}`}
+                  className="underline hover:opacity-80"
+                >
+                  <code>{runState.parent_run_id}</code>
+                </Link>
+              </span>
+            )}
             {runDiff?.hasChanges && (
               <span
                 data-testid="run-hud-diff-indicator"

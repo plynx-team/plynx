@@ -1362,7 +1362,18 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
           >
             Read-only snapshot
           </span>
-          {selectedRun?.parent_run_id && <span>Duplicated from <code>{selectedRun.parent_run_id}</code></span>}
+          {selectedRun?.parent_run_id && (
+            <span>
+              Duplicated from{" "}
+              <button
+                type="button"
+                className="underline hover:opacity-80"
+                onClick={() => handleSelectRun(selectedRun.parent_run_id ?? null)}
+              >
+                <code>{selectedRun.parent_run_id}</code>
+              </button>
+            </span>
+          )}
           {runDiff?.hasChanges && (
             <span
               data-testid="run-hud-diff-indicator"

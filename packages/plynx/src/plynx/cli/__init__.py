@@ -22,6 +22,8 @@ from plynx.api_models import (
     InputPortSpec,
     NodeStatus,
     OpEntry,
+    ResetApplyResponse,
+    ResetWrite,
     RunListResponse,
     RunStatus,
     StageGateKind,
@@ -422,47 +424,137 @@ def duplicate_cmd(run_id: str) -> None:
 @click.argument("run_id")
 @click.argument("nodes", nargs=-1, required=True)
 @click.option("--preview", is_flag=True, help="Show the reset plan and exit.")
-def reset_cmd(run_id: str, nodes: tuple[str, ...], preview: bool) -> None:
+@click.option(
+    "--plan-id",
+    type=str,
+    default=None,
+    help="Apply a previously previewed plan non-interactively.",
+)
+@click.option(
+    "acknowledge_writes",
+    "--acknowledge-write",
+    multiple=True,
+    help="Acknowledge an affected external-write node (repeatable; used with --plan-id).",
+)
+@click.option(
+    "--non-interactive",
+    is_flag=True,
+    default=False,
+    help="Never prompt for confirmation (requires --preview or --plan-id).",
+)
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    default=False,
+    help="Emit the reset preview or apply receipt as JSON.",
+)
+def reset_cmd(
+    run_id: str,
+    nodes: tuple[str, ...],
+    preview: bool,
+    plan_id: str | None,
+    acknowledge_writes: tuple[str, ...],
+    non_interactive: bool,
+    as_json: bool,
+) -> None:
     """Reset selected nodes and their consumers in an existing run."""
+    if preview and plan_id is not None:
+        raise click.UsageError("--preview cannot be combined with --plan-id")
+    if acknowledge_writes and plan_id is None:
+        raise click.UsageError("--acknowledge-write requires --plan-id")
+
     root = find_workspace_root()
     store = RunStore(root)
     registry = PackRegistry(root)
     resolved_id = _resolve_run_id_or_exit(store, run_id)
     try:
-        plan = plan_reset(store, registry, resolved_id, nodes)
-        click.echo(f"Reset preview {plan.plan_id} for run {resolved_id}")
-        for label, ids in (
-            ("Selected roots", plan.roots),
-            ("Affected consumers", plan.downstream_nodes),
-            ("Validators", plan.validators),
-            (
-                "Stage inputs",
-                [f.ref for fields in plan.stage_input_fields.values() for f in fields],
-            ),
-            ("Stage approvals", plan.stage_approvals),
-            ("External writes", [f"{w.node_id} ({w.op})" for w in plan.external_writes]),
-        ):
-            click.echo(f"{label}: {', '.join(ids) or 'none'}")
-        if preview:
-            return
-        if not click.confirm("Apply this reset plan?"):
-            click.echo("Reset declined.")
-            return
-        if plan.external_writes:
-            click.echo("Resuming can repeat these external writes:")
-            for write in plan.external_writes:
-                click.echo(f"  {write.node_id} ({write.op})")
-            if not click.confirm("Acknowledge these writes and reset?"):
+        if plan_id is not None:
+            store.recover_reset(resolved_id)
+            prior = store.reset_receipt(resolved_id, plan_id)
+            if prior is not None and prior.reset is not None:
+                expected_writes = prior.reset.external_writes
+            else:
+                expected_writes = plan_reset(store, registry, resolved_id, nodes).external_writes
+            writes_by_node = {w.node_id: w for w in expected_writes}
+            acked = [
+                writes_by_node.get(nid, ResetWrite(node_id=nid, op=""))
+                for nid in dict.fromkeys(acknowledge_writes)
+            ]
+            receipt = apply_reset(
+                store,
+                registry,
+                resolved_id,
+                nodes,
+                plan_id,
+                acknowledged_writes=acked,
+            )
+        else:
+            plan = plan_reset(store, registry, resolved_id, nodes)
+            if preview:
+                if as_json:
+                    click.echo(json.dumps(plan.model_dump(mode="json"), indent=2))
+                else:
+                    click.echo(f"Reset preview {plan.plan_id} for run {resolved_id}")
+                    for label, ids in (
+                        ("Selected roots", plan.roots),
+                        ("Affected consumers", plan.downstream_nodes),
+                        ("Validators", plan.validators),
+                        (
+                            "Stage inputs",
+                            [f.ref for fields in plan.stage_input_fields.values() for f in fields],
+                        ),
+                        ("Stage approvals", plan.stage_approvals),
+                        (
+                            "External writes",
+                            [f"{w.node_id} ({w.op})" for w in plan.external_writes],
+                        ),
+                    ):
+                        click.echo(f"{label}: {', '.join(ids) or 'none'}")
+                return
+            if is_non_interactive(non_interactive):
+                raise click.ClickException(
+                    "Non-interactive reset requires --preview or --plan-id <id> "
+                    "(and --acknowledge-write <node> for external writes)"
+                )
+            click.echo(f"Reset preview {plan.plan_id} for run {resolved_id}")
+            for label, ids in (
+                ("Selected roots", plan.roots),
+                ("Affected consumers", plan.downstream_nodes),
+                ("Validators", plan.validators),
+                (
+                    "Stage inputs",
+                    [f.ref for fields in plan.stage_input_fields.values() for f in fields],
+                ),
+                ("Stage approvals", plan.stage_approvals),
+                ("External writes", [f"{w.node_id} ({w.op})" for w in plan.external_writes]),
+            ):
+                click.echo(f"{label}: {', '.join(ids) or 'none'}")
+            if not click.confirm("Apply this reset plan?"):
                 click.echo("Reset declined.")
                 return
-        receipt = apply_reset(
-            store,
-            registry,
-            resolved_id,
-            plan.roots,
-            plan.plan_id,
-            acknowledged_writes=plan.external_writes,
-        )
+            if plan.external_writes:
+                click.echo("Resuming can repeat these external writes:")
+                for write in plan.external_writes:
+                    click.echo(f"  {write.node_id} ({write.op})")
+                if not click.confirm("Acknowledge these writes and reset?"):
+                    click.echo("Reset declined.")
+                    return
+            receipt = apply_reset(
+                store,
+                registry,
+                resolved_id,
+                plan.roots,
+                plan.plan_id,
+                acknowledged_writes=plan.external_writes,
+            )
+
+        if as_json:
+            state = store.get_run_state(resolved_id, include_recorded_ports=True)
+            assert state is not None
+            payload = ResetApplyResponse(receipt=receipt, run=state)
+            click.echo(json.dumps(payload.model_dump(mode="json"), indent=2))
+            return
         click.echo(f"Reset receipt: {receipt.occurrence_id} (decision {receipt.sequence})")
         click.echo(f"Run {resolved_id}: {store.get_run_status(resolved_id)}")
         click.echo(f"To continue, run plynx resume {resolved_id}")
@@ -911,6 +1003,8 @@ def runs_cmd(
             return
         created_str = datetime.fromtimestamp(state.created_at, tz=UTC).strftime("%Y-%m-%d %H:%M:%S")
         click.echo(f"Run:      {state.id}")
+        if state.parent_run_id:
+            click.echo(f"Parent:   {state.parent_run_id}")
         click.echo(f"Status:   {state.status.value}")
         click.echo(f"Workflow: {state.workflow_path}")
         click.echo(f"Created:  {created_str} UTC")

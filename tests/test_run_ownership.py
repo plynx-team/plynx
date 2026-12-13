@@ -2,6 +2,7 @@
 
 import asyncio
 import multiprocessing
+import os
 import sqlite3
 import subprocess
 import sys
@@ -14,7 +15,7 @@ from typing import Any, Literal, Never
 import httpx
 import pytest
 from plynx.api_models import NodeStatus, RunState, RunStatus
-from plynx.engine import Scheduler, SchedulerOptions
+from plynx.engine import LocalExecutor, Scheduler, SchedulerOptions
 from plynx.engine.reset import claim_reset, plan_reset
 from plynx.registry import PackRegistry
 from plynx.server import create_app
@@ -355,3 +356,55 @@ def test_dead_reset_releases_claim_without_canceling_forms(tmp_path: Path) -> No
     assert state and state.owner_pid is None and state.status == RunStatus.WAITING_FOR_USER
     assert state.checkpoints == [checkpoint]
     assert store.answer_checkpoint(rid, "b", "cp_0", "yes", occurrence_id=checkpoint.occurrence_id)
+
+
+def test_claim_run_handoff_timeout_clears_reservation(tmp_path: Path) -> None:
+    store = RunStore(tmp_path)
+    rid = _create(store, RunStatus.WAITING_FOR_USER)
+    owner_token = "live-scheduler-token"
+    with store._connect() as conn:
+        conn.execute(
+            "UPDATE runs SET owner_pid=?, owner_token=?, owner_kind='scheduler' WHERE id=?",
+            (os.getpid(), owner_token, rid),
+        )
+    with pytest.raises(RunOwnershipError, match="Timed out waiting"):
+        store.claim_run(rid, "reset", handoff_timeout=0.1)
+    assert not store.handoff_requested(rid)
+
+
+def test_cancel_during_handoff_yields_waiting_run_cleanly(tmp_path: Path) -> None:
+    store, registry = RunStore(tmp_path), PackRegistry(tmp_path)
+    scheduler = Scheduler(store, LocalExecutor(tmp_path), registry)
+    cancel_event = asyncio.Event()
+
+    async def exercise() -> None:
+        wf = parse_workflow_yaml(
+            b"nodes:\n  pick: {op: 'standard_io/interactive:AskChoice', inputs: {options_csv: 'a,b'}}\n"
+        )
+        run_task = asyncio.create_task(
+            scheduler.run(
+                wf,
+                workflow_path="flow.yaml",
+                options=SchedulerOptions(cancel_event=cancel_event, poll_interval=0.01),
+            )
+        )
+        run_id = ""
+        for _ in range(400):
+            runs = store.list_runs()
+            if runs and runs[0].status == RunStatus.WAITING_FOR_USER:
+                run_id = runs[0].id
+                break
+            await asyncio.sleep(0.01)
+        assert run_id
+
+        with store._connect() as conn:
+            conn.execute(
+                "UPDATE runs SET handoff_token='pending-handoff', handoff_pid=? WHERE id=?",
+                (os.getpid(), run_id),
+            )
+        cancel_event.set()
+        final = await run_task
+        assert final.status == RunStatus.WAITING_FOR_USER
+        assert final.error is None
+
+    asyncio.run(exercise())

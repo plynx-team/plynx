@@ -10,14 +10,23 @@ interface OperationResetProps {
 }
 
 export function OperationReset({ run, nodeId, onRunUpdated }: OperationResetProps) {
+  const [error, setError] = useState("");
+  useEffect(() => {
+    setError("");
+  }, [run.id, nodeId]);
+
   const resets = run.decisions.filter(d => d.kind === "node_reset");
   const eligible = ["PENDING", "WAITING_FOR_USER", "SUCCESS", "FAILED", "CANCELED"].includes(run.status)
     && !run.workflow_snapshot?.nodes?.[nodeId]?.meta?.superseded_by
     && !Object.values(run.nodes).some(n => n.status === "RUNNING" || n.status === "BUILDING_ENVIRONMENT");
 
-  if (!eligible || !run.nodes[nodeId]) return null;
-  return <ResetAction key={JSON.stringify([run.id, nodeId, resets.at(-1)?.occurrence_id])}
-    runId={run.id} nodeId={nodeId} onRunUpdated={onRunUpdated} />;
+  if (!run.nodes[nodeId]) return null;
+  if (!eligible) return error ? <p role="alert">{error}</p> : null;
+  return <>
+    <ResetAction key={JSON.stringify([run.id, nodeId, resets.at(-1)?.occurrence_id])}
+      runId={run.id} nodeId={nodeId} onRunUpdated={onRunUpdated} onError={setError} />
+    {error && <p role="alert">{error}</p>}
+  </>;
 }
 
 export function ResetReceipts({ run, nodeId }: Pick<OperationResetProps, "run" | "nodeId">) {
@@ -36,15 +45,15 @@ export function ResetReceipts({ run, nodeId }: Pick<OperationResetProps, "run" |
   </div>;
 }
 
-function ResetAction({ runId, nodeId, onRunUpdated }: {
+function ResetAction({ runId, nodeId, onRunUpdated, onError }: {
   runId: string;
   nodeId: string;
   onRunUpdated: (run: RunState) => void;
+  onError: (message: string) => void;
 }) {
   const [plan, setPlan] = useState<ResetPlan>();
   const [reviewWrites, setReviewWrites] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const element = dialog.current;
@@ -61,7 +70,7 @@ function ResetAction({ runId, nodeId, onRunUpdated }: {
   async function submit() {
     if (busy) return;
     setBusy(true);
-    setError("");
+    onError("");
     try {
       if (!plan) {
         setReviewWrites(false);
@@ -77,7 +86,7 @@ function ResetAction({ runId, nodeId, onRunUpdated }: {
       }
     } catch (err) {
       setPlan(undefined);
-      setError(err instanceof Error ? err.message : String(err));
+      onError(err instanceof Error ? err.message : String(err));
       const latest = await fetchRunState(runId).catch(() => undefined);
       if (latest) onRunUpdated(latest);
     } finally {
@@ -91,7 +100,6 @@ function ResetAction({ runId, nodeId, onRunUpdated }: {
   return <>
     <ToolbarButton icon="rotate-ccw" text={busy && !plan ? "Loading reset preview…" : "Reset Operation"}
       variant="danger" aria-haspopup="dialog" aria-busy={busy} onClick={() => void submit()} />
-    {error && <p role="alert">{error}</p>}
     {plan && <dialog ref={dialog} aria-label={title}
       onCancel={event => { event.preventDefault(); if (!busy) dismiss(); }}
       className="m-auto max-h-[85vh] w-96 max-w-[90vw] space-y-3 overflow-y-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 text-[var(--text-primary)] shadow-lg backdrop:bg-black/50">

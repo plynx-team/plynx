@@ -416,4 +416,53 @@ describe("RunDetail reload behavior (Task 6.13)", () => {
       expect(client.subscribeRunEvents).toHaveBeenCalledTimes(2);
     });
   });
+
+  it("hides Cancel Run on idle PENDING runs and links to parent_run_id", async () => {
+    const runId = "20261212_190000_child1";
+    const parentId = "20261212_185000_parent";
+    const pendingChild: RunState = {
+      id: runId,
+      parent_run_id: parentId,
+      workflow_path: "workflows/foo_or_woo.yaml",
+      workflow_sha256: "abc",
+      status: "PENDING",
+      run_inputs: {},
+      input_sources: {},
+      decisions: [],
+      recorded_ports: [],
+      input_review_mode: "missing",
+      owner_pid: null,
+      cancel_requested: false,
+      pinned: false,
+      created_at: 1731800000,
+      started_at: null,
+      finished_at: null,
+      error: null,
+      nodes: {
+        pick: { node_id: "pick", status: "PENDING", cache_hit: false, attempt: 0, warnings: [] },
+        echo: { node_id: "echo", status: "PENDING", cache_hit: false, attempt: 0, warnings: [] },
+      },
+      checkpoints: [],
+      stage_gates: {},
+      workflow_snapshot: MOCK_DOC.workflow,
+    };
+    vi.mocked(client.fetchOps).mockResolvedValue(MOCK_OPS);
+    vi.mocked(client.fetchWorkflow).mockResolvedValue(MOCK_DOC);
+    vi.mocked(client.fetchRunState).mockResolvedValue(pendingChild);
+    vi.mocked(client.subscribeRunEvents).mockReturnValue(() => {});
+
+    render(
+      <RouterProvider>
+        <RunDetail runId={runId} />
+      </RouterProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("run-status-badge")).toHaveTextContent("PENDING");
+    });
+    expect(screen.queryByRole("button", { name: "Cancel Run" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resume Run" })).toBeVisible();
+    const parentLink = screen.getByRole("link", { name: parentId });
+    expect(parentLink).toHaveAttribute("href", `#/runs/${parentId}`);
+  });
 });

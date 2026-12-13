@@ -4,6 +4,7 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { CheckpointState, DecisionOccurrence, OpEntry, RunState, Workflow } from "../api/types.gen";
 import * as client from "../api/client";
 import { createInitialRunState } from "../api/reducer";
+import { OperationReset } from "./OperationReset";
 import { RunInspector } from "./RunInspector";
 
 beforeAll(() => {
@@ -261,5 +262,77 @@ describe("Shared stage inspection", () => {
       expect(stage.getByRole("link", { name: "Download second.text" })).toHaveAttribute("download", "second-text.json");
       expect(stage.getByText("Other output")).toBeVisible();
     }
+  });
+
+  it("shows retained prior answers alongside superseded decisions", () => {
+    const superseded: DecisionOccurrence = {
+      ...decisions[0],
+      outcome: "superseded",
+      answer: "yes",
+    };
+    render(<RunInspector {...props} runState={{
+      ...run, checkpoints: [], decisions: [superseded],
+    }} viewMode="stepper" />);
+    fireEvent.click(screen.getByText("Technical details"));
+    const history = within(screen.getByRole("region", { name: "Activity" }));
+    expect(history.getByText("superseded")).toBeVisible();
+    expect(history.getByText("yes")).toBeVisible();
+  });
+
+  it("retains stale-preview error alert in OperationReset after run state updates", async () => {
+    const idleRun: RunState = {
+      ...run,
+      status: "SUCCESS",
+      nodes: { first: { node_id: "first", status: "SUCCESS", cache_hit: false, attempt: 1, warnings: [] } },
+      checkpoints: [],
+      decisions: [],
+    };
+    const updatedRun: RunState = {
+      ...idleRun,
+      status: "PENDING",
+      decisions: [{
+        sequence: 1,
+        occurrence_id: "new-reset",
+        kind: "node_reset",
+        reset: { roots: ["first"], affected_nodes: ["first"], external_writes: [], cleared_inputs: {} },
+        fields: [],
+        questions: [],
+        answer: null,
+        input_sources: {},
+        created_at: 30,
+        outcome: "applied",
+        historical_detail: "recorded",
+      }],
+    };
+    vi.spyOn(client, "previewReset").mockResolvedValue({
+      run_id: idleRun.id,
+      roots: ["first"],
+      downstream_nodes: [],
+      validators: [],
+      stage_input_fields: {},
+      stage_approvals: [],
+      external_writes: [],
+      plan_id: "stale-plan",
+    });
+    vi.spyOn(client, "applyReset").mockRejectedValue(new Error("Reset plan changed; preview the run again"));
+    vi.spyOn(client, "fetchRunState").mockResolvedValue(updatedRun);
+
+    let current = idleRun;
+    const { rerender } = render(
+      <OperationReset run={current} nodeId="first" onRunUpdated={next => {
+        current = next;
+        rerender(<OperationReset run={current} nodeId="first" onRunUpdated={() => {}} />);
+      }} />,
+    );
+    // jsdom lacks HTMLDialogElement.showModal by default
+    HTMLDialogElement.prototype.showModal ??= function showModal() { this.setAttribute("open", ""); };
+    HTMLDialogElement.prototype.close ??= function close() { this.removeAttribute("open"); };
+
+    fireEvent.click(screen.getByRole("button", { name: "Reset Operation" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Confirm reset" })).toBeVisible());
+    fireEvent.click(screen.getByRole("button", { name: "Confirm reset" }));
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent("Reset plan changed; preview the run again");
+    });
   });
 });

@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 
+- Reset selected operations and their downstream consumers in an idle run via `plynx reset <run_id> <node>...` (supporting `--preview`, `--plan-id`, `--acknowledge-write`, `--non-interactive`, and `--json`), `POST /runs/{id}/reset/{preview,apply}`, or **Reset Operation** in the inspector toolbar. Prior attempts are archived per node with CAS retention, reset roots bypass cache until completion, and external writes require separate acknowledgement.
+- Duplicate idle runs via `plynx duplicate <run_id>`, `POST /runs/{id}/duplicate`, or **Duplicate run** in the inspector toolbar. Copies record `parent_run_id` lineage, receive fresh request occurrences and provider sessions, share completed CAS outputs, and discount inherited splices in drift detection.
 - The `language_tools`, `media_studio`, `pedalboard_studio` and `podcast_studio` example packs each include a checked-in `uv.lock` for isolated demo runs.
 
 ### Changed

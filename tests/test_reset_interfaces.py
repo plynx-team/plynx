@@ -1,5 +1,6 @@
 """Reset confirmation across CLI and HTTP boundaries."""
 
+import json
 from pathlib import Path
 
 import pytest
@@ -129,3 +130,90 @@ def test_stream_retries_unread_notifications_during_reset(
         stream = client.get(f"/runs/{rid}/stream")
     assert stream.status_code == 200
     assert stream.text.count("event: run_status") == 1
+
+
+def test_cli_non_interactive_reset_and_parent_lineage_output(
+    tmp_path: Path, waiting: tuple[RunStore, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, rid = waiting
+    monkeypatch.chdir(tmp_path)
+    runner = CliRunner()
+    before = store.get_run_state(rid)
+    original = files(store, rid)
+
+    blocked = runner.invoke(main, ["reset", rid, "pick", "--non-interactive"])
+    assert blocked.exit_code != 0
+    assert "--plan-id" in blocked.output
+
+    preview = runner.invoke(main, ["reset", rid[:12], "pick", "--preview", "--json"])
+    assert preview.exit_code == 0, preview.output
+    plan = json.loads(preview.output)
+    assert plan["roots"] == ["pick"]
+    assert plan["external_writes"] == [
+        {"node_id": "deliver", "op": "standard_io/http:HttpPostJson"}
+    ]
+
+    missing_ack = runner.invoke(main, ["reset", rid, "pick", "--plan-id", plan["plan_id"]])
+    assert missing_ack.exit_code != 0
+    assert "external writes" in missing_ack.output
+
+    wrong_ack = runner.invoke(
+        main,
+        ["reset", rid, "pick", "--plan-id", plan["plan_id"], "--acknowledge-write", "other"],
+    )
+    assert wrong_ack.exit_code != 0
+    assert store.get_run_state(rid) == before
+    assert files(store, rid) == original
+
+    store.update_node_status(rid, "pick", NodeStatus.WAITING_FOR_USER, attempt=2)
+    stale = runner.invoke(
+        main,
+        ["reset", rid, "pick", "--plan-id", plan["plan_id"], "--acknowledge-write", "deliver"],
+    )
+    assert stale.exit_code != 0
+    assert "Reset plan changed" in stale.output
+
+    fresh_plan = json.loads(
+        runner.invoke(main, ["reset", rid, "pick", "--preview", "--json"]).output
+    )
+    applied = runner.invoke(
+        main,
+        [
+            "reset",
+            rid,
+            "pick",
+            "--plan-id",
+            fresh_plan["plan_id"],
+            "--acknowledge-write",
+            "deliver",
+            "--json",
+        ],
+    )
+    assert applied.exit_code == 0, applied.output
+    payload = json.loads(applied.output)
+    assert payload["run"]["status"] == "PENDING"
+    assert payload["receipt"]["occurrence_id"] == fresh_plan["plan_id"]
+
+    # Retrying the same non-interactive confirmation returns the committed receipt idempotently.
+    retried = runner.invoke(
+        main,
+        [
+            "reset",
+            rid,
+            "pick",
+            "--plan-id",
+            fresh_plan["plan_id"],
+            "--acknowledge-write",
+            "deliver",
+            "--json",
+        ],
+    )
+    assert retried.exit_code == 0, retried.output
+    assert json.loads(retried.output)["receipt"] == payload["receipt"]
+
+    dup = runner.invoke(main, ["duplicate", rid])
+    assert dup.exit_code == 0, dup.output
+    child_id = dup.output.strip()
+    inspect = runner.invoke(main, ["runs", child_id])
+    assert inspect.exit_code == 0, inspect.output
+    assert f"Parent:   {rid}" in inspect.output

@@ -15,6 +15,7 @@ from plynx.cas.blob_store import BlobStore
 from plynx.cas.clean import clean
 from plynx.engine import LocalExecutor, Scheduler, SchedulerOptions
 from plynx.engine.executor import ExecutionRequest, NodeResult
+from plynx.engine.reset import apply_reset, plan_reset
 from plynx.registry import PackRegistry
 from plynx.store import RunOwnershipError, RunStore, StoreError, duplication
 from plynx.store.telemetry import detect_baseline_drift
@@ -561,3 +562,42 @@ def test_missing_completed_result_aborts_copy(tmp_path: Path) -> None:
     assert set(store.runs_dir.iterdir()) == {store.run_dir(rid)}
     assert not list(store.plynx_dir.glob("duplicate-*"))
     assert store.answer_checkpoint(rid, "ask", "cp_0", "yes", occurrence_id=cp.occurrence_id)
+
+
+def test_cli_resume_of_duplicated_reset_run_preserves_downstream_cache_hit(
+    tmp_path: Path,
+) -> None:
+    store = RunStore(tmp_path)
+    registry = PackRegistry(tmp_path)
+    workflow = parse_workflow_yaml(
+        b"""
+nodes:
+  pick: {op: 'standard_io/interactive:AskChoice', inputs: {options_csv: 'same,other'}}
+  echo: {op: 'standard_io/demo:Echo', inputs: {text: $pick.choice}}
+"""
+    )
+    first = asyncio.run(
+        Scheduler(store, LocalExecutor(tmp_path), registry).run(
+            workflow,
+            workflow_path="flow.yaml",
+            options=SchedulerOptions(answers={"pick.cp_0": "same"}, non_interactive=True),
+        )
+    )
+    assert first.status == RunStatus.SUCCESS
+    plan = plan_reset(store, registry, first.id, ["pick"])
+    apply_reset(store, registry, first.id, ["pick"], plan.plan_id)
+    child_id = store.duplicate_run(first.id)
+
+    resumed = _run_cli(
+        tmp_path,
+        "resume",
+        child_id,
+        "--non-interactive",
+        "--answer",
+        "pick.cp_0=same",
+    )
+    assert resumed.returncode == 0, resumed.stderr
+    child = store.get_run_state(child_id)
+    assert child is not None and child.status == RunStatus.SUCCESS
+    assert not child.nodes["pick"].cache_hit
+    assert child.nodes["echo"].cache_hit

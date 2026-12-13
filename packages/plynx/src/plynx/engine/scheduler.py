@@ -84,6 +84,7 @@ from plynx.store.run_store import (
     PATCH_APPROVAL_OPTIONS,
     PatchApplication,
     RunNotFoundError,
+    RunOwnershipError,
     RunStore,
     StoreError,
     atomic_write_text,
@@ -1797,6 +1798,8 @@ class _RunExecution:
             self.gate_tasks[gtask] = (sid, kind)
 
     async def _open_ready_stage_gates(self) -> bool:
+        if await asyncio.to_thread(self.store.handoff_requested, self.active_run_id):
+            return False
         progressed = False
         for sid in self.stage_order:
             stage = self.workflow.stages[sid]
@@ -1977,8 +1980,15 @@ class _RunExecution:
                             self.approved_approval_gates.add(gate_sid)
 
     async def _finalize_run(self) -> RunState:
-        if self.cancel_event.is_set():
-            await asyncio.to_thread(self.store.request_cancel, self.active_run_id)
+        handoff = await asyncio.to_thread(self.store.handoff_requested, self.active_run_id)
+        if self.cancel_event.is_set() and not handoff:
+            try:
+                await asyncio.to_thread(self.store.request_cancel, self.active_run_id)
+            except RunOwnershipError:
+                handoff = await asyncio.to_thread(self.store.handoff_requested, self.active_run_id)
+                if not handoff:
+                    raise
+        if self.cancel_event.is_set() and not handoff:
             cancel_ts = time.time()
             for nid in self.node_ids:
                 if nid in self.superseded_nodes:
@@ -2013,15 +2023,21 @@ class _RunExecution:
             )
         }
         final_status = (
-            RunStatus.CANCELED
-            if self.cancel_event.is_set()
-            else self.scheduler._compute_final_run_status(
-                active_statuses,
-                has_waiting_gate=bool(self.waiting_gates),
+            RunStatus.WAITING_FOR_USER
+            if handoff
+            else (
+                RunStatus.CANCELED
+                if self.cancel_event.is_set()
+                else self.scheduler._compute_final_run_status(
+                    active_statuses,
+                    has_waiting_gate=bool(self.waiting_gates),
+                )
             )
         )
-        if not self.cancel_event.is_set() and await asyncio.to_thread(
-            self.store.handoff_requested, self.active_run_id
+        if (
+            not handoff
+            and not self.cancel_event.is_set()
+            and await asyncio.to_thread(self.store.handoff_requested, self.active_run_id)
         ):
             final_status = RunStatus.WAITING_FOR_USER
         finished_ts = (
@@ -2423,7 +2439,14 @@ class Scheduler:
             )
         no_cache = base_opts.no_cache
         if no_cache is None:
-            no_cache = not any(d.kind == "node_reset" for d in existing_state.decisions)
+            bypass_cache, reset_fields = await asyncio.to_thread(
+                self.store.reset_execution_state, resolved_id
+            )
+            no_cache = not (
+                bypass_cache
+                or reset_fields
+                or any(d.kind == "node_reset" for d in existing_state.decisions)
+            )
         merged_opts = replace(
             base_opts,
             no_cache=no_cache,

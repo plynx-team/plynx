@@ -885,16 +885,25 @@ class RunStore:
             conn.commit()
 
     def claim_run(
-        self, run_id: str, operation: Literal["resume", "auto_resume", "reset", "duplicate"]
+        self,
+        run_id: str,
+        operation: Literal["resume", "auto_resume", "reset", "duplicate"],
+        *,
+        handoff_timeout: float = 10.0,
     ) -> str:
         """Claim an eligible run. Reset and duplication can reserve a waiting scheduler's release."""
         token = secrets.token_hex(16)
+        deadline = time.monotonic() + handoff_timeout
         try:
             while True:
                 if operation != "reset":
                     self.recover_reset(run_id)
                 if self._try_claim(run_id, operation, token):
                     break
+                if time.monotonic() >= deadline:
+                    raise RunOwnershipError(
+                        f"Timed out waiting for run {run_id!r} to yield ownership"
+                    )
                 time.sleep(0.05)
             if operation == "reset":
                 try:

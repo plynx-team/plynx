@@ -34,7 +34,7 @@ packages/
   plynx/                  engine, CLI, server
     pyproject.toml
     src/plynx/
-      cli/                click commands: run, validate, reset, resume, run-node, runs, ops, clean, ui, init, agent-guide; update_check.py
+      cli/                click commands: run, validate, reset, duplicate, resume, run-node, runs, ops, clean, ui, init, agent-guide; update_check.py
       skills/             bundled thin agent shims (plynx-create-workflow, plynx-run-workflow)
       workflow/           workflow.yaml models (pydantic), loader, writer, validator, snapshot mutation guardrails (mutation.py)
       registry/           static AST extraction, registry cache, workspace discovery

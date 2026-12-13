@@ -8,25 +8,27 @@ function DecisionAnswer({ decision }: { decision: DecisionOccurrence }) {
   const { answer, kind, outcome, questions, fields } = decision;
   const answers = answer !== null && typeof answer === "object" ? answer as Record<string, unknown> : {};
   if (kind === "dag_changed") return null;
-  if (outcome !== "answered") return <p>{outcome}</p>;
-  if (kind === "approval") return <p>Approved</p>;
+  if (outcome !== "answered" && outcome !== "superseded") return <p>{outcome}</p>;
+  if (outcome === "superseded" && answer == null) return <p>{outcome}</p>;
+  const badge = outcome === "superseded" ? <p className="opacity-75">superseded</p> : null;
+  if (kind === "approval") return <>{badge}<p>Approved</p></>;
   if (kind === "input") {
-    return <dl>{Object.entries(answers).map(([key, value]) => (
+    return <>{badge}<dl>{Object.entries(answers).map(([key, value]) => (
       <div key={key}>
         <dt>{fields.find(field => field.ref === `$${key}`)?.label ?? key}</dt>
         <dd className="font-mono whitespace-pre-wrap">{displayValue(value)}{decision.input_sources[key] && ` · ${decision.input_sources[key]}`}</dd>
       </div>
-    ))}</dl>;
+    ))}</dl></>;
   }
-  if (typeof answer === "string") return <p className="whitespace-pre-wrap">{answer}</p>;
-  return <dl>{Object.entries(answers).map(([id, value]) => (
+  if (typeof answer === "string") return <>{badge}<p className="whitespace-pre-wrap">{answer}</p></>;
+  return <>{badge}<dl>{Object.entries(answers).map(([id, value]) => (
     <div key={id}>
       <dt className="whitespace-pre-wrap">{questions.find(question => question.id === id)?.question ?? id}</dt>
       <dd className="font-mono whitespace-pre-wrap">
         {Array.isArray(value) ? value.map(displayValue).join(", ") : displayValue(value)}
       </dd>
     </div>
-  ))}</dl>;
+  ))}</dl></>;
 }
 
 function decisionTitle(decision: DecisionOccurrence) {
