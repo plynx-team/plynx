@@ -1,9 +1,13 @@
 import packageJson from "../../package.json";
 import { Link, useRouter } from "../router/Router";
+import { useTheme } from "../theme";
 import { FeatherIcon } from "./FeatherIcon";
 
 export function Navbar() {
+  const { resolvedTheme, toggleTheme } = useTheme();
   const { currentPath } = useRouter();
+  const nextThemeLabel = resolvedTheme === "night" ? "Day" : "Night";
+  const toggleLabel = `Switch to ${nextThemeLabel} theme`;
 
   const isWorkflowsActive =
     currentPath === "/" ||
@@ -49,6 +53,15 @@ export function Navbar() {
         >
           v{packageJson.version}
         </span>
+        <button
+          type="button"
+          className="theme-toggle"
+          aria-label={toggleLabel}
+          title={toggleLabel}
+          onClick={toggleTheme}
+        >
+          <FeatherIcon name={resolvedTheme === "night" ? "sun" : "moon"} size={15} />
+        </button>
       </div>
     </header>
   );

@@ -64,7 +64,7 @@ export function NodeRow({
           />
           <span
             className={`font-mono text-xs font-bold ${
-              isNotInRun ? "line-through text-neutral-400" : ""
+              isNotInRun ? "line-through text-[var(--text-tertiary)]" : ""
             }`}
           >
             {nodeId}
@@ -82,14 +82,14 @@ export function NodeRow({
           {isAddedByAgent ? (
             <span
               data-testid={`badge-added-by-agent-${nodeId}`}
-              className="status-badge !border-[#00d8ff] !text-[#00d8ff] !text-[10px] !px-1.5 !py-0"
+              className="status-badge !border-[var(--color-diff-added)] !text-[var(--color-diff-added)] !text-[10px] !px-1.5 !py-0"
               title={`Injected by ${spec?.meta?.injected_by}`}
             >
               ADDED BY AGENT
             </span>
           ) : (
             isNewInRun && (
-              <span className="status-badge !border-[#00d8ff] !text-[#00d8ff] !text-[10px] !px-1.5 !py-0">
+              <span className="status-badge !border-[var(--color-diff-added)] !text-[var(--color-diff-added)] !text-[10px] !px-1.5 !py-0">
                 NEW
               </span>
             )

@@ -102,7 +102,7 @@ function ResetAction({ runId, nodeId, onRunUpdated, onError }: {
       variant="danger" aria-haspopup="dialog" aria-busy={busy} onClick={() => void submit()} />
     {plan && <dialog ref={dialog} aria-label={title}
       onCancel={event => { event.preventDefault(); if (!busy) dismiss(); }}
-      className="m-auto max-h-[85vh] w-96 max-w-[90vw] space-y-3 overflow-y-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 text-[var(--text-primary)] shadow-lg backdrop:bg-black/50">
+      className="m-auto max-h-[85vh] w-96 max-w-[90vw] space-y-3 overflow-y-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 text-[var(--text-primary)] shadow-[var(--shadow-modal)] backdrop:bg-[var(--bg-overlay)]">
       <h2 className="text-sm font-semibold">{title}</h2>
       {!reviewWrites && <>
         <p>These operations will return to pending. Choose Resume Run when you’re ready to continue.</p>

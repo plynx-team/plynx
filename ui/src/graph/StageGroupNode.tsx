@@ -50,14 +50,14 @@ export function StageGroupNode({ data }: NodeProps<StageGroupGraphNode>) {
           ? "2px solid var(--color-primary)"
           : isSelected
           ? "2px solid var(--color-primary)"
-          : "1px dashed #3c3c3c",
+          : "1px dashed var(--border-default)",
         backgroundColor: isDropTarget
-          ? "rgba(38, 128, 235, 0.16)"
+          ? "var(--color-primary-subtle)"
           : isSelected
-          ? "rgba(38, 128, 235, 0.08)"
-          : "rgba(38, 38, 38, 0.28)",
+          ? "color-mix(in srgb, var(--color-primary) 8%, transparent)"
+          : "color-mix(in srgb, var(--bg-header) 28%, transparent)",
         boxShadow: isDropTarget
-          ? "0 0 20px rgba(38, 128, 235, 0.35), inset 0 0 16px rgba(38, 128, 235, 0.12)"
+          ? "0 0 20px color-mix(in srgb, var(--color-primary) 35%, transparent), inset 0 0 16px color-mix(in srgb, var(--color-primary) 12%, transparent)"
           : undefined,
       }}
     >
@@ -80,14 +80,14 @@ export function StageGroupNode({ data }: NodeProps<StageGroupGraphNode>) {
             e.stopPropagation();
             data.onSelectStage?.(data.stageId);
           }}
-          className={`pointer-events-auto flex items-center gap-1.5 px-2 py-0.5 rounded bg-[#2a2a2a] text-xs shadow-sm transition-colors ${
+          className={`pointer-events-auto flex items-center gap-1.5 px-2 py-0.5 rounded bg-[var(--bg-panel)] text-xs shadow-sm transition-colors ${
             !isEmpty
               ? "stage-drag-handle cursor-grab active:cursor-grabbing"
               : "cursor-pointer"
           } ${
             isDropTarget || isSelected
               ? "border border-[var(--color-primary)] text-[var(--color-primary)]"
-              : "border border-[#3c3c3c] hover:border-[var(--color-primary)]"
+              : "border border-[var(--border-default)] hover:border-[var(--color-primary)]"
           }`}
           title={
             isEmpty
@@ -125,15 +125,15 @@ export function StageGroupNode({ data }: NodeProps<StageGroupGraphNode>) {
         </div>
 
         {gateStatus === "WAITING" ? (
-          <span className="status-badge WAITING text-[10px] px-1.5 py-0.5 rounded bg-[#2a2a2a] border border-[#3c3c3c]">
+          <span className="status-badge WAITING text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-panel)] border border-[var(--border-default)]">
             WAITING APPROVAL
           </span>
         ) : gateStatus === "APPROVED" ? (
-          <span className="status-badge APPROVED text-[10px] px-1.5 py-0.5 rounded bg-[#2a2a2a] border border-[#3c3c3c]">
+          <span className="status-badge APPROVED text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-panel)] border border-[var(--border-default)]">
             APPROVED
           </span>
         ) : data.requireApproval ? (
-          <span className="status-badge CREATED text-[10px] px-1.5 py-0.5 rounded bg-[#2a2a2a] border border-[#3c3c3c]">
+          <span className="status-badge CREATED text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-panel)] border border-[var(--border-default)]">
             Gate
           </span>
         ) : null}
@@ -148,7 +148,7 @@ export function StageGroupNode({ data }: NodeProps<StageGroupGraphNode>) {
               data.onDeleteStage?.(data.stageId);
             }}
             title="Delete empty stage"
-            className="pointer-events-auto p-1 rounded hover:bg-[#3c3c3c] text-[var(--text-tertiary)] hover:text-[var(--color-error)] transition-colors"
+            className="pointer-events-auto p-1 rounded hover:bg-[var(--bg-button-hover)] text-[var(--text-tertiary)] hover:text-[var(--color-error)] transition-colors"
           >
             <FeatherIcon name="trash-2" size={11} />
           </button>
@@ -182,10 +182,10 @@ export function StageGroupNode({ data }: NodeProps<StageGroupGraphNode>) {
                 data.onSelectStage?.(data.stageId);
               }
             }}
-            className={`pointer-events-auto flex items-center justify-between gap-2 w-full px-2.5 py-1 rounded bg-[#252525]/95 text-xs shadow-sm cursor-pointer transition-colors ${
+            className={`pointer-events-auto flex items-center justify-between gap-2 w-full px-2.5 py-1 rounded bg-[var(--bg-panel-secondary)]/95 text-xs shadow-sm cursor-pointer transition-colors ${
               data.isValidatorSelected
                 ? "border border-[var(--color-primary)] ring-1 ring-[var(--color-primary)]"
-                : "border border-[#3e3e3e] hover:border-[var(--color-primary)]"
+                : "border border-[var(--border-default)] hover:border-[var(--color-primary)]"
             } ${validatorStatus.label === "RUNNING" ? "stage-validator-running" : ""}`}
             title={`Stage Validator: ${data.validatorTitle || data.validator.op} (${data.validator.mode || "on_anomaly"})`}
           >
@@ -199,7 +199,7 @@ export function StageGroupNode({ data }: NodeProps<StageGroupGraphNode>) {
                 {data.validatorTitle || data.validator.op}
               </span>
               <span
-                className="font-mono text-[10px] px-1 rounded bg-black/30 shrink-0"
+                className="font-mono text-[10px] px-1 rounded bg-[var(--bg-inset)] shrink-0"
                 style={{ color: "var(--text-secondary)" }}
               >
                 {data.validator.mode || "on_anomaly"}

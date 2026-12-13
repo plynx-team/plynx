@@ -141,8 +141,8 @@ export function RunList() {
           className="m-2 rounded border px-3 py-2 text-xs"
           style={{
             borderColor: "var(--color-error)",
-            backgroundColor: "rgba(244, 67, 54, 0.15)",
-            color: "#ff8a80",
+            backgroundColor: "var(--bg-error-subtle)",
+            color: "var(--color-status-failed)",
           }}
         >
           {error}
@@ -155,7 +155,7 @@ export function RunList() {
           className="m-2 rounded border px-3 py-2 text-xs space-y-1"
           style={{
             borderColor: "var(--color-warning)",
-            backgroundColor: "rgba(255, 167, 38, 0.12)",
+            backgroundColor: "var(--bg-warning-subtle)",
             color: "var(--color-warning)",
           }}
         >

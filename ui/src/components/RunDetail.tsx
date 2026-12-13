@@ -331,8 +331,8 @@ export function RunDetail({ runId }: { runId: string }) {
           className="px-3 py-1.5 text-xs"
           style={{
             borderBottom: "1px solid var(--color-error)",
-            backgroundColor: "rgba(244, 67, 54, 0.15)",
-            color: "#ff8a80",
+            backgroundColor: "var(--bg-error-subtle)",
+            color: "var(--color-status-failed)",
           }}
         >
           {actionError}
@@ -345,8 +345,8 @@ export function RunDetail({ runId }: { runId: string }) {
           className="px-3 py-1.5 text-xs"
           style={{
             borderBottom: "1px solid var(--color-error)",
-            backgroundColor: "rgba(244, 67, 54, 0.15)",
-            color: "#ff8a80",
+            backgroundColor: "var(--bg-error-subtle)",
+            color: "var(--color-status-failed)",
           }}
         >
           <span className="font-semibold">Error:</span> {runState.error}
@@ -359,8 +359,8 @@ export function RunDetail({ runId }: { runId: string }) {
           className="m-3 rounded p-3 text-xs"
           style={{
             border: "1px solid var(--color-error)",
-            backgroundColor: "rgba(244, 67, 54, 0.15)",
-            color: "#ff8a80",
+            backgroundColor: "var(--bg-error-subtle)",
+            color: "var(--color-status-failed)",
           }}
         >
           {error}

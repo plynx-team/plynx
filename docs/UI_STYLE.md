@@ -4,19 +4,20 @@ Visual, interaction, and styling invariants for `ui/`.
 
 ## 1. Design Tokens & Theme
 
-- **Tokens**: Defined in `ui/src/index.css`. Photoshop-inspired neutral dark gray (`--bg-app: #1e1e1e`, `--bg-canvas: #232323`, `--bg-panel: #2b2b2b`) and blue accents (`--color-primary: #2680eb`). Never use default Tailwind `slate-*` or `emerald-*`.
+- **Theme preference** follows live OS color-scheme changes (`prefers-color-scheme`) until the user toggles Day or Night, after which the explicit choice persists across reloads under `plynx:ui:theme`. Before first paint, the page sets the resolved `data-theme` and native `color-scheme` on the root element.
+- **Tokens** in `ui/src/index.css` provide neutral charcoal surfaces and blue accents for Night. Day uses a narrow range of neutral grays for the canvas, panels, header and cards, ordered from darkest to lightest. Status and port colors use darker accents. Use semantic tokens for colors and `--radius-control` (5px) for form fields and compact buttons. Avoid default Tailwind `slate-*` and `emerald-*` colors.
 - Use the system sans stack (`var(--font-sans)`) for labels and values. Use the system monospace stack (`var(--font-mono)`) for IDs, paths, and code.
 - **Scrollbars**: Custom 8px rounded scrollbars styled with `var(--bg-app)` and `var(--border-default)`.
 
 ## 2. Icons & Assets
 
 - **Icons**: Render via typed `<FeatherIcon name="..." size={16} />` from `feather-icons` package with `stroke="currentColor"`. No static SVG icon files or `img` icon tags.
-- **Brand Assets**: Only `logo.png` and `favicon.png` under `ui/public/`.
+- **Brand Assets**: Only `logo.png` and `favicon.png` under `ui/public/`. In Day, a filter darkens the header logo and its wordmark.
 
 ## 3. Application Shell & Top Navigation
 
 - **Layout**: Full-viewport desktop IDE (`100vh`, flex column, `overflow: hidden`, no outer padding or centered wrappers).
-- **Header (`.Header`)**: Fixed 40px bar with logo, navigation links (`Workflows`, `Runs`), and subtle bottom border.
+- **Header (`.Header`)**: Fixed 40px bar with logo, navigation links (`Workflows`, `Runs`), and subtle bottom border. A single Sun/Moon theme toggle button sits beside the version at the top right, showing the icon and label for the theme it will switch to.
 - **Control Panel (`.control-panel`)**: The top toolbar wraps view toggles and available workflow and run actions, including **Duplicate run** and **Reset Operation**. In Graph, it also holds the run layout toggle.
 
 ## 4. Unified Workspace (3-Pane Docked Layout)
@@ -33,11 +34,11 @@ Visual, interaction, and styling invariants for `ui/`.
 
 ## 5. Graph Canvas & Node Cards
 
-- **Canvas**: React Flow with `#232323` background, `#383838` grid dots, subtle dashed stage group frames (`StageGroupNode`), and bottom-left watermark.
+- The canvas uses React Flow’s `BackgroundVariant.Cross` pattern with 4px plus signs on a 24px grid, subtle dashed stage frames, and a bottom-left watermark. The grid, controls, minimap, and port colors follow the active Day or Night theme.
 - **Node Cards (`.flow-node`)**: 240px wide, rounded corners (10px), status-tinted Blender-style header with status icon, rotating border glow animation when `RUNNING`, socket zone (type-colored circular handle dots), and pill widget zone for unwired inputs.
 - Graph cards (`WorkflowNode`) collapse untouched optional inputs under **+ N default(s)** (**Hide defaults** when expanded) while keeping every socket visible. Star-pinned stage inputs show a `★` icon and their stage label in a read-only pill. During run inspection, keep overrides, changed inputs, and unavailable values visible.
 - **Edges** use the source port's socket color, falling back to the target port when the source port is unavailable. URL ports use teal. Run inspection animates active edges, shows upstream failures in red, and uses dashed lines after canceled or blocked sources.
-- Selecting an operation emphasizes incoming and outgoing edges and dims unrelated edges. In the editor, selecting an edge takes priority and highlights it in blue. Stage and validator selections show the base edge styles.
+- Selecting an operation emphasizes incoming and outgoing edges and dims unrelated edges. In the editor and run inspector, selecting an edge takes priority and highlights it in blue. Stage and validator selections show the base edge styles.
 
 ## 6. Stepper Stage Cards
 
@@ -59,4 +60,5 @@ Visual, interaction, and styling invariants for `ui/`.
 - Read-only and confirmation modals (`ArtifactPreviewDialog`, unsaved-run confirmation, delete-stage confirmation) dismiss on `Escape` or a `pointerdown`-verified backdrop click (ignoring drags starting inside the dialog). Form modals (`RunInputsForm` launch modal, `NewWorkflowModal`, add-stage modal) allow `Escape` and `pointerdown`-verified backdrop dismissal only while clean and idle (`!isDirty && !busy`), keeping explicit **Cancel** and close (`X`) buttons active.
 - `ArtifactPreviewDialog` and the `RunInputsForm` launch modal support 1-click **Maximize / Restore** (`calc(100vw - 2rem)` by `calc(100vh - 2rem)`) and right, bottom, and bottom-right drag-resizing (`[420px, vw - 32]` by `[280px, vh - 32]`, double-click handle to reset), persisting bounds in `localStorage` (`plynx:ui:previewModalBounds`, `plynx:ui:runModalBounds`).
 - `ArtifactPreviewDialog` shows the filename and a download action; closing it returns focus to **Preview**. Binary files, `Directory` outputs, text artifacts exceeding 2 MiB, and media artifacts (`pdf`, `image`, `audio`) exceeding 50 MiB suppress inline and modal previews and expose direct download instead.
+- Image previews use the achromatic `--bg-app` surround in both themes. ANSI log colors use separate Day and Night palettes to keep colored output readable.
 - Scalar results that contain a single HTTP(S) URL appear as links in stage outputs. Plain-text previews link HTTP(S) URLs in the text. Links open in a new tab with `rel="noopener noreferrer"`.

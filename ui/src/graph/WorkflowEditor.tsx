@@ -1331,7 +1331,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
         <div className="flex items-center gap-2 min-w-0 flex-wrap">
           <span
             className="inline-flex items-center gap-1.5 font-semibold"
-            style={{ color: "#00d8ff" }}
+            style={{ color: "var(--color-info)" }}
           >
             <FeatherIcon
               name={
@@ -1391,8 +1391,8 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
           className="px-3 py-1.5 text-xs flex items-center gap-1.5 shrink-0"
           style={{
             borderBottom: "1px solid var(--color-error)",
-            backgroundColor: "rgba(244, 67, 54, 0.15)",
-            color: "#ff8a80",
+            backgroundColor: "var(--bg-error-subtle)",
+            color: "var(--color-status-failed)",
           }}
         >
           <FeatherIcon name="alert-triangle" size={12} />
@@ -1496,8 +1496,8 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
           className="px-3 py-1.5 text-xs"
           style={{
             borderBottom: "1px solid var(--color-error)",
-            backgroundColor: "rgba(244, 67, 54, 0.15)",
-            color: "#ff8a80",
+            backgroundColor: "var(--bg-error-subtle)",
+            color: "var(--color-status-failed)",
           }}
         >
           {error}
@@ -1511,8 +1511,8 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
           className="flex items-center justify-between gap-3 px-3 py-1.5 text-xs"
           style={{
             borderBottom: "1px solid var(--color-error)",
-            backgroundColor: "rgba(244, 67, 54, 0.15)",
-            color: "#ff8a80",
+            backgroundColor: "var(--bg-error-subtle)",
+            color: "var(--color-status-failed)",
           }}
         >
           <div>
@@ -1537,7 +1537,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
           className="flex items-center justify-between gap-3 px-3 py-1.5 text-xs"
           style={{
             borderBottom: "1px solid var(--color-warning)",
-            backgroundColor: "rgba(255, 167, 38, 0.15)",
+            backgroundColor: "var(--bg-warning-subtle)",
             color: "var(--color-warning)",
           }}
         >
@@ -1562,9 +1562,9 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
           data-testid="baseline-drift-banner"
           className="flex items-center justify-between gap-3 px-3 py-1.5 text-xs"
           style={{
-            borderBottom: "1px solid rgba(171, 71, 188, 0.45)",
-            backgroundColor: "rgba(171, 71, 188, 0.12)",
-            color: "#e1bee7",
+            borderBottom: "1px solid var(--border-validator)",
+            backgroundColor: "var(--bg-validator-subtle)",
+            color: "var(--text-baseline-drift)",
           }}
         >
           <div className="flex items-center gap-1.5 min-w-0">

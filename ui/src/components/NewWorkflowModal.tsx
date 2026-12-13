@@ -141,12 +141,12 @@ export function NewWorkflowModal({
       aria-modal="true"
       aria-labelledby={titleId}
       data-testid="modal-new-workflow"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-overlay)] p-4"
       onPointerDownCapture={onBackdropPointerDownCapture}
       onClick={onBackdropClick}
     >
       <div
-        className="w-full max-w-md rounded-lg p-5 shadow-xl space-y-4"
+        className="w-full max-w-md rounded-lg p-5 shadow-[var(--shadow-modal)] space-y-4"
         style={{
           backgroundColor: "var(--bg-panel)",
           border: "1px solid var(--border-default)",
@@ -181,8 +181,8 @@ export function NewWorkflowModal({
               className="rounded border px-3 py-2 text-xs"
               style={{
                 borderColor: "var(--color-error)",
-                backgroundColor: "rgba(244, 67, 54, 0.15)",
-                color: "#ff8a80",
+                backgroundColor: "var(--bg-error-subtle)",
+                color: "var(--color-status-failed)",
               }}
             >
               {error}
@@ -191,7 +191,7 @@ export function NewWorkflowModal({
 
           <div>
             <label className="block text-[var(--text-secondary)] mb-1 font-medium">
-              Workflow Name <span className="text-red-400">*</span>
+              Workflow Name <span className="text-[var(--color-error)]">*</span>
             </label>
             <input
               type="text"
@@ -206,7 +206,7 @@ export function NewWorkflowModal({
 
           <div>
             <label className="block text-[var(--text-secondary)] mb-1 font-medium">
-              File Path <span className="text-red-400">*</span>
+              File Path <span className="text-[var(--color-error)]">*</span>
             </label>
             <input
               type="text"
@@ -236,7 +236,7 @@ export function NewWorkflowModal({
           </div>
 
           {validationError && (
-            <div className="text-[11px] text-[var(--color-warning,orange)]">
+            <div className="text-[11px] text-[var(--color-warning)]">
               {validationError}
             </div>
           )}
@@ -254,7 +254,7 @@ export function NewWorkflowModal({
               type="submit"
               data-testid="btn-submit-new-workflow"
               disabled={Boolean(validationError) || isSubmitting}
-              className="px-3.5 py-1.5 rounded text-xs font-semibold text-white transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
+              className="px-3.5 py-1.5 rounded text-xs font-semibold text-[var(--text-on-primary)] transition-opacity disabled:opacity-40 disabled:cursor-not-allowed"
               style={{ backgroundColor: "var(--color-primary)" }}
             >
               {isSubmitting ? "Creating..." : "Create Workflow"}

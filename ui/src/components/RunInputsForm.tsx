@@ -157,8 +157,8 @@ export function RunInputsForm({
           className="rounded p-2.5 text-xs"
           style={{
             border: "1px solid var(--color-error)",
-            backgroundColor: "rgba(244, 67, 54, 0.15)",
-            color: "#ff8a80",
+            backgroundColor: "var(--bg-error-subtle)",
+            color: "var(--color-status-failed)",
           }}
         >
           {error}
@@ -220,7 +220,7 @@ export function RunInputsForm({
         role="dialog"
         aria-modal="true"
         data-testid="run-inputs-modal"
-        className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+        className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-overlay)] p-4"
         onPointerDownCapture={onBackdropPointerDownCapture}
         onClick={onBackdropClick}
       >

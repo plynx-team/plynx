@@ -15,7 +15,7 @@ export function JsonPreviewer({ content }: JsonPreviewerProps) {
   }, [content]);
 
   return (
-    <div className="overflow-x-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3 font-mono text-xs leading-relaxed text-[#80cbc4] selection:bg-[#244b7a]">
+    <div className="overflow-x-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-app)] p-3 font-mono text-xs leading-relaxed text-[var(--text-code)] selection:bg-[var(--color-primary-selected)]">
       <pre>{formatted}</pre>
     </div>
   );

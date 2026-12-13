@@ -239,7 +239,7 @@ export function StageInspectorPanel({
               </div>
             </div>
 
-            <div className="pt-1 border-t border-[#3c3c3c]">
+            <div className="pt-1 border-t border-[var(--border-subtle)]">
               <label className="flex items-start gap-2 cursor-pointer select-none">
                 <input
                   type="checkbox"
@@ -472,7 +472,7 @@ export function StageInspectorPanel({
                   </div>
                 </div>
 
-                <div className="pt-1.5 border-t border-[#3c3c3c] space-y-2">
+                <div className="pt-1.5 border-t border-[var(--border-subtle)] space-y-2">
                   <div
                     className="text-[11px] font-semibold"
                     style={{ color: "var(--text-secondary)" }}
@@ -569,7 +569,7 @@ export function StageInspectorPanel({
                 {memberNodes.map(([nid, nSpec]) => (
                   <div
                     key={nid}
-                    className="flex items-center justify-between px-2 py-1 rounded bg-[#242424] border border-[#363636]"
+                    className="flex items-center justify-between px-2 py-1 rounded bg-[var(--bg-panel-secondary)] border border-[var(--border-subtle)]"
                   >
                     <span className="font-semibold truncate">
                       {nSpec.title || nid}

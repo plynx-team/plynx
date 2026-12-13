@@ -27,7 +27,7 @@ function getRunStatusIcon(status: RunStatus): {
     case "PENDING":
       return { icon: "clock", color: "var(--text-tertiary)" };
     case "RUNNING":
-      return { icon: "loader", color: "#00d8ff", spin: true };
+      return { icon: "loader", color: "var(--color-status-running)", spin: true };
     case "WAITING_FOR_USER":
       return { icon: "help-circle", color: "var(--color-warning)" };
     case "SUCCESS":
@@ -115,7 +115,7 @@ export function RunsHistoryPane({
             size={13}
             style={{
               color:
-                activeRunningCount > 0 ? "#00d8ff" : "var(--color-primary)",
+                activeRunningCount > 0 ? "var(--color-status-running)" : "var(--color-primary)",
             }}
           />
           <span className="truncate">Runs &amp; Mode</span>
@@ -126,8 +126,8 @@ export function RunsHistoryPane({
               data-testid="runs-active-indicator"
               className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold"
               style={{
-                backgroundColor: "rgba(0, 216, 255, 0.16)",
-                color: "#00d8ff",
+                backgroundColor: "var(--bg-info-subtle)",
+                color: "var(--color-status-running)",
               }}
             >
               <FeatherIcon name="loader" size={10} className="animate-spin" />
@@ -176,7 +176,7 @@ export function RunsHistoryPane({
                       ? "var(--color-primary)"
                       : "var(--bg-panel)",
                   color:
-                    selectedRunId === null ? "#fff" : "var(--text-secondary)",
+                    selectedRunId === null ? "var(--text-on-primary)" : "var(--text-secondary)",
                 }}
               >
                 {selectedRunId === null ? "Editing" : "Edit"}
@@ -263,7 +263,7 @@ export function RunsHistoryPane({
               type="button"
               data-testid="runs-show-all-btn"
               onClick={() => setShowAllInEditMode(true)}
-              className="w-full py-1 text-center text-[11px] rounded hover:bg-white/5"
+              className="w-full py-1 text-center text-[11px] rounded hover:bg-[var(--bg-button-hover)]"
               style={{ color: "var(--color-primary)" }}
             >
               Show all {runs.length} runs…
@@ -284,7 +284,7 @@ export function RunsHistoryPane({
                 data-testid="runs-page-prev"
                 disabled={safePage === 0}
                 onClick={() => setPage((p) => Math.max(0, p - 1))}
-                className="px-1.5 py-0.5 rounded disabled:opacity-40 hover:bg-white/5"
+                className="px-1.5 py-0.5 rounded disabled:opacity-40 hover:bg-[var(--bg-button-hover)]"
               >
                 &lsaquo; Prev
               </button>
@@ -296,7 +296,7 @@ export function RunsHistoryPane({
                 data-testid="runs-page-next"
                 disabled={safePage >= totalPages - 1}
                 onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
-                className="px-1.5 py-0.5 rounded disabled:opacity-40 hover:bg-white/5"
+                className="px-1.5 py-0.5 rounded disabled:opacity-40 hover:bg-[var(--bg-button-hover)]"
               >
                 Next &rsaquo;
               </button>
@@ -320,7 +320,7 @@ export function RunsHistoryPane({
               data-testid="runs-load-more-btn"
               disabled={loadingMore}
               onClick={onLoadMore}
-              className="w-full py-1 text-center text-[11px] rounded hover:bg-white/5 disabled:opacity-40"
+              className="w-full py-1 text-center text-[11px] rounded hover:bg-[var(--bg-button-hover)] disabled:opacity-40"
               style={{ color: "var(--color-primary)" }}
             >
               {loadingMore ? "Loading older runs…" : "Load older runs…"}

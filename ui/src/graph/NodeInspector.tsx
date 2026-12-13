@@ -557,7 +557,7 @@ export function NodeInspector({
                 </div>
               </div>
               {workflow.description && (
-                <div className="mt-2 pt-2 border-t border-[#3c3c3c] text-xs">
+                <div className="mt-2 pt-2 border-t border-[var(--border-subtle)] text-xs">
                   <MarkdownPreviewer content={workflow.description} />
                 </div>
               )}
@@ -596,7 +596,7 @@ export function NodeInspector({
               {isAddingStage && (
                 <div
                   data-testid="inline-add-stage-form"
-                  className="p-2 rounded bg-[#242424] border border-[#404040] space-y-2 mb-2"
+                  className="p-2 rounded bg-[var(--bg-panel-secondary)] border border-[var(--border-default)] space-y-2 mb-2"
                 >
                   <div className="text-xs font-semibold">New Stage</div>
                   <div>
@@ -674,7 +674,7 @@ export function NodeInspector({
                     <div
                       key={sid}
                       data-testid={`workflow-stage-row-${sid}`}
-                      className="flex items-center justify-between p-1.5 rounded bg-[#242424] border border-[#363636] hover:border-[#4c4c4c] text-xs transition-colors"
+                      className="flex items-center justify-between p-1.5 rounded bg-[var(--bg-panel-secondary)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-xs transition-colors"
                     >
                       <div
                         role="button"
@@ -706,8 +706,8 @@ export function NodeInspector({
                           <span
                             className="status-badge !text-[9px]"
                             style={{
-                              borderColor: "rgba(171, 71, 188, 0.5)",
-                              color: "#ce93d8",
+                              borderColor: "var(--border-validator)",
+                              color: "var(--text-validator)",
                             }}
                           >
                             Validator
@@ -740,7 +740,7 @@ export function NodeInspector({
                                     setStageError(null);
                                   }
                                 }}
-                                className="p-1 rounded hover:bg-[#3c3c3c] text-[var(--text-secondary)] disabled:opacity-20 disabled:hover:bg-transparent"
+                                className="p-1 rounded hover:bg-[var(--bg-button-hover)] text-[var(--text-secondary)] disabled:opacity-20 disabled:hover:bg-transparent"
                               >
                                 <FeatherIcon name="chevron-up" size={11} />
                               </button>
@@ -762,7 +762,7 @@ export function NodeInspector({
                                     setStageError(null);
                                   }
                                 }}
-                                className="p-1 rounded hover:bg-[#3c3c3c] text-[var(--text-secondary)] disabled:opacity-20 disabled:hover:bg-transparent"
+                                className="p-1 rounded hover:bg-[var(--bg-button-hover)] text-[var(--text-secondary)] disabled:opacity-20 disabled:hover:bg-transparent"
                               >
                                 <FeatherIcon name="chevron-down" size={11} />
                               </button>
@@ -772,7 +772,7 @@ export function NodeInspector({
                             type="button"
                             title="Edit stage"
                             onClick={() => onSelectStage?.(sid)}
-                            className="p-1 rounded hover:bg-[#3c3c3c] text-[var(--text-secondary)]"
+                            className="p-1 rounded hover:bg-[var(--bg-button-hover)] text-[var(--text-secondary)]"
                           >
                             <FeatherIcon name="edit-2" size={11} />
                           </button>
@@ -781,7 +781,7 @@ export function NodeInspector({
                               type="button"
                               title="Delete stage"
                               onClick={() => onDeleteStage(sid)}
-                              className="p-1 rounded hover:bg-[#3c3c3c] text-[var(--text-secondary)] hover:text-[var(--color-error)]"
+                              className="p-1 rounded hover:bg-[var(--bg-button-hover)] text-[var(--text-secondary)] hover:text-[var(--color-error)]"
                             >
                               <FeatherIcon name="trash-2" size={11} />
                             </button>
@@ -965,11 +965,11 @@ export function NodeInspector({
           <div
             data-testid="inspector-injected-meta"
             className="PropertiesBox"
-            style={{ borderLeft: "3px solid #ab47bc" }}
+            style={{ borderLeft: "3px solid var(--text-validator)" }}
           >
             <div
               className="PropertiesBoxHeader flex items-center gap-1.5"
-              style={{ color: "#ce93d8" }}
+              style={{ color: "var(--text-validator)" }}
             >
               <FeatherIcon name="cpu" size={12} />
               <span>
@@ -989,8 +989,8 @@ export function NodeInspector({
                 <div
                   className="rounded p-1.5 [overflow-wrap:anywhere]"
                   style={{
-                    backgroundColor: "rgba(171, 71, 188, 0.1)",
-                    border: "1px solid rgba(171, 71, 188, 0.35)",
+                    backgroundColor: "var(--bg-validator-subtle)",
+                    border: "1px solid var(--border-validator)",
                     color: "var(--text-primary)",
                   }}
                 >
@@ -1032,8 +1032,8 @@ export function NodeInspector({
                   key={idx}
                   className="rounded p-1.5 text-xs font-mono whitespace-pre-wrap [overflow-wrap:anywhere]"
                   style={{
-                    backgroundColor: "rgba(255, 193, 7, 0.1)",
-                    border: "1px solid rgba(255, 193, 7, 0.35)",
+                    backgroundColor: "var(--bg-warning-subtle)",
+                    border: "1px solid var(--border-warning)",
                     color: "var(--text-primary)",
                   }}
                 >
@@ -1205,7 +1205,7 @@ export function NodeInspector({
             {isCreatingStageForNode && (
               <div
                 data-testid="inline-create-stage-for-node"
-                className="mt-2 p-2 rounded bg-[#242424] border border-[#404040] space-y-1.5"
+                className="mt-2 p-2 rounded bg-[var(--bg-panel-secondary)] border border-[var(--border-default)] space-y-1.5"
               >
                 <div className="text-[11px] font-semibold text-[var(--text-secondary)]">
                   Create New Stage
@@ -1281,10 +1281,10 @@ export function NodeInspector({
               style={{
                 color:
                   nodeDiff.status === "not_in_run"
-                    ? "#ff8a80"
+                    ? "var(--color-diff-removed)"
                     : nodeDiff.status === "new_in_run"
-                      ? "#00d8ff"
-                      : "#ffcc80",
+                      ? "var(--color-diff-added)"
+                      : "var(--color-diff-changed)",
               }}
             >
               <FeatherIcon
@@ -1307,21 +1307,21 @@ export function NodeInspector({
             </div>
             <div className="PropertiesBoxContent space-y-1.5 text-xs">
               {nodeDiff.status === "not_in_run" ? (
-                <div style={{ color: "#ff8a80" }}>
+                <div style={{ color: "var(--color-diff-removed)" }}>
                   This operation is in the current workflow, but was not executed in this run.
                 </div>
               ) : nodeDiff.status === "new_in_run" ? (
-                <div style={{ color: "#00d8ff" }}>
+                <div style={{ color: "var(--color-diff-added)" }}>
                   This operation was executed in this run, but is not present in the current workflow.
                 </div>
               ) : (
                 <>
                   {nodeDiff.opChanged && (
                     <div className="font-mono text-[11px]">
-                      <div style={{ color: "#ff8a80" }}>
+                      <div style={{ color: "var(--color-diff-removed)" }}>
                         - Run op: {nodeDiff.runOp}
                       </div>
-                      <div style={{ color: "#80cbc4" }}>
+                      <div style={{ color: "var(--text-code)" }}>
                         + Editor op: {nodeDiff.editorOp}
                       </div>
                     </div>
@@ -1332,7 +1332,7 @@ export function NodeInspector({
                       className="rounded p-1.5 font-mono text-[11px]"
                       style={{
                         backgroundColor: "var(--bg-canvas)",
-                        border: "1px solid rgba(255, 167, 38, 0.35)",
+                        border: "1px solid var(--border-warning)",
                       }}
                     >
                       <div
@@ -1343,14 +1343,14 @@ export function NodeInspector({
                       </div>
                       <div
                         className="truncate"
-                        style={{ color: "#ff8a80" }}
+                        style={{ color: "var(--color-diff-removed)" }}
                         title={JSON.stringify(entry.runValue ?? null)}
                       >
                         - Run: {JSON.stringify(entry.runValue ?? null)}
                       </div>
                       <div
                         className="truncate"
-                        style={{ color: "#80cbc4" }}
+                        style={{ color: "var(--text-code)" }}
                         title={JSON.stringify(entry.editorValue ?? null)}
                       >
                         + Editor: {JSON.stringify(entry.editorValue ?? null)}
@@ -1401,7 +1401,7 @@ export function NodeInspector({
             {isAddingExtraInput && (
               <div
                 data-testid="inline-add-extra-input-form"
-                className="p-2 rounded bg-[#242424] border border-[#404040] space-y-2 mb-2"
+                className="p-2 rounded bg-[var(--bg-panel-secondary)] border border-[var(--border-default)] space-y-2 mb-2"
               >
                 <div className="text-xs font-semibold">New Dynamic Input</div>
                 <div>
@@ -1485,7 +1485,7 @@ export function NodeInspector({
                 No input parameters.
               </p>
             ) : (
-              <div className="divide-y divide-[#3c3c3c]">
+              <div className="divide-y divide-[var(--border-subtle)]">
                 {[...primaryRows, ...defaultRows].map(({ port, rawVal, ref, starred, isDynamicExtra, primary }, index) => {
                   const record = records?.find(p => p.direction === "input" && p.port === port.name);
                   const agentConfig = Boolean(opEntry?.agent_role || isValidatorNode) && ["provider", "model"].includes(port.name);
@@ -1537,8 +1537,8 @@ export function NodeInspector({
                             <span
                               className="text-[9px] px-1 py-0.2 rounded font-mono"
                               style={{
-                                backgroundColor: "rgba(0, 216, 255, 0.15)",
-                                color: "#00d8ff",
+                                backgroundColor: "var(--bg-info-subtle)",
+                                color: "var(--color-info)",
                               }}
                             >
                               extra
@@ -1722,7 +1722,7 @@ export function NodeInspector({
               </span>
             )}
           </div>
-          <div className="PropertiesBoxContent divide-y divide-[#3c3c3c]">
+          <div className="PropertiesBoxContent divide-y divide-[var(--border-subtle)]">
             {ports.outputs.length === 0 ? (
               <p
                 className="text-xs py-1"

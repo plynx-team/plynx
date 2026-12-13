@@ -76,8 +76,8 @@ export function WorkflowPicker() {
           className="m-2 rounded border px-3 py-2 text-xs"
           style={{
             borderColor: "var(--color-error)",
-            backgroundColor: "rgba(244, 67, 54, 0.15)",
-            color: "#ff8a80",
+            backgroundColor: "var(--bg-error-subtle)",
+            color: "var(--color-status-failed)",
           }}
         >
           {error}

@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { renderWithTheme as render } from "../test/renderWithTheme";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { CheckpointState, DecisionOccurrence, OpEntry, RunState, Workflow } from "../api/types.gen";

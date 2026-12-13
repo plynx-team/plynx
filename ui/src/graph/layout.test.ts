@@ -211,7 +211,7 @@ describe("graph layout utilities (Task 6.8)", () => {
     runState.nodes.pick.status = "FAILED";
     const [failedEdge] = buildGraphElements(SAMPLE_WORKFLOW, { opsMap, runState }).edges;
     expect(failedEdge.animated).toBe(false);
-    expect(failedEdge.style).toMatchObject({ stroke: "#f44336", strokeWidth: 3.5, strokeOpacity: 0.9 });
+    expect(failedEdge.style).toMatchObject({ stroke: "var(--color-status-failed)", strokeWidth: 3.5, strokeOpacity: 0.9 });
 
     runState.nodes.echo.status = "PENDING";
     runState.nodes.pick.status = "BLOCKED";

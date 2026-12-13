@@ -180,8 +180,8 @@ export function CheckpointCard({
             className="rounded p-2 text-xs"
             style={{
               border: "1px solid var(--color-error)",
-              backgroundColor: "rgba(244, 67, 54, 0.15)",
-              color: "#ff8a80",
+              backgroundColor: "var(--bg-error-subtle)",
+              color: "var(--color-status-failed)",
             }}
           >
             {error}
@@ -219,7 +219,7 @@ export function CheckpointCard({
                   <div
                     key={nid}
                     className="pl-2 py-0.5 rounded"
-                    style={{ backgroundColor: "rgba(56, 193, 114, 0.1)" }}
+                    style={{ backgroundColor: "var(--bg-success-subtle)" }}
                   >
                     <span className="font-bold">+ {nid}</span> {String(op ?? "")}
                     {inputs && typeof inputs === "object" ? Object.entries(inputs).map(([port, value]) => (
@@ -249,7 +249,7 @@ export function CheckpointCard({
                   <div
                     key={target}
                     className="pl-2 py-0.5 rounded whitespace-pre-wrap"
-                    style={{ backgroundColor: "rgba(255, 167, 38, 0.1)" }}
+                    style={{ backgroundColor: "var(--bg-warning-subtle)" }}
                   >
                     <span className="font-bold">~ {target}</span> &larr;{" "}
                     {inputSource(value)}
@@ -332,8 +332,8 @@ export function CheckpointCard({
           className="rounded p-2 text-xs"
           style={{
             border: "1px solid var(--color-error)",
-            backgroundColor: "rgba(244, 67, 54, 0.15)",
-            color: "#ff8a80",
+            backgroundColor: "var(--bg-error-subtle)",
+            color: "var(--color-status-failed)",
           }}
         >
           {error}

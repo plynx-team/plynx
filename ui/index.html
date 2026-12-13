@@ -3,6 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <script>
+      (() => {
+        let preference;
+        try {
+          preference = localStorage.getItem("plynx:ui:theme");
+        } catch {
+          // Storage can be disabled by the browser.
+        }
+        const night = preference === "night" ||
+          (preference !== "day" && window.matchMedia?.("(prefers-color-scheme: dark)").matches);
+        document.documentElement.dataset.theme = night ? "night" : "day";
+        document.documentElement.style.colorScheme = night ? "dark" : "light";
+      })();
+    </script>
     <link rel="shortcut icon" href="/favicon.png" />
     <title>PLynx</title>
   </head>

@@ -38,7 +38,7 @@ function renderInline(text: string, allowLinks: boolean): React.ReactNode {
       parts.push(
         <code
           key={match.index}
-          className="rounded bg-[var(--bg-panel-secondary)] border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-xs text-[#80cbc4]"
+          className="rounded bg-[var(--bg-panel-secondary)] border border-[var(--border-subtle)] px-1.5 py-0.5 font-mono text-xs text-[var(--text-code)]"
         >
           {token.slice(1, -1)}
         </code>,
