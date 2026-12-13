@@ -128,6 +128,13 @@ class EventLog:
             return self._last_seq + 1
         return self._read_last_seq_from_tail_unlocked(file_size) + 1
 
+    def last_sequence(self) -> int:
+        """Return the last recorded event sequence, or 0 if no events exist."""
+        try:
+            return self._read_last_seq_from_tail_unlocked(self.path.stat().st_size)
+        except FileNotFoundError:
+            return 0
+
     def append(
         self,
         event_type: EventType,

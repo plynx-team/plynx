@@ -336,6 +336,7 @@ export async function uploadFile(file: File): Promise<UploadResponse> {
 
 export interface SubscribeRunEventsOptions {
   follow?: boolean;
+  after?: number | null;
   logOffset?: number;
 }
 
@@ -355,6 +356,7 @@ export function subscribeRunEvents(
 ): () => void {
   const params = new URLSearchParams();
   if (options?.follow) params.set("follow", "true");
+  if (options?.after != null) params.set("last_event_id", String(options.after));
   if (options?.logOffset !== undefined) {
     params.set("log_offset", String(options.logOffset));
   }

@@ -179,6 +179,7 @@ export interface RunState {
   checkpoints: Array<CheckpointState>;
   decisions: Array<DecisionOccurrence>;
   recorded_ports: Array<RecordedPort>;
+  event_seq?: number | null;
   stage_gates: Record<string, StageGateState>;
   workflow_snapshot?: Workflow | null;
   layout_snapshot?: WorkflowLayout | null;

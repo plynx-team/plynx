@@ -863,12 +863,18 @@ class RunStore:
             if interrupted and interrupted[0]:
                 self._discard_duplicate(conn, run_id, interrupted[0])
             # A task may be canceled after run creation or activation and before dispatch.
+            now = time.time()
             abandoned = conn.execute(
                 "UPDATE runs SET status='FAILED', error='engine_died', finished_at=? "
                 "WHERE id=? AND owner_token=? AND status='RUNNING'",
-                (time.time(), run_id, token),
+                (now, run_id, token),
             )
             if abandoned.rowcount:
+                conn.execute(
+                    "UPDATE node_runs SET status='FAILED', error='engine_died', finished_at=? "
+                    "WHERE run_id=? AND status IN ('RUNNING', 'BUILDING_ENVIRONMENT')",
+                    (now, run_id),
+                )
                 self.event_log(run_id).append(
                     "run_status",
                     RunStatusData(run_id=run_id, status=RunStatus.FAILED, error="engine_died"),
@@ -1638,6 +1644,30 @@ class RunStore:
             return None
         return RunStatus(str(row["status"]))
 
+    def read_node_manifest(self, run_id: str, node_id: str, name: str) -> bytes | None:
+        """Read a node manifest from a consistent reset generation."""
+        path = self.node_dir(run_id, node_id) / name
+        while True:
+            self.recover_reset(run_id)
+            with self._connect() as conn:
+                before = conn.execute(
+                    "SELECT COALESCE(MAX(sequence), 0) FROM decisions WHERE run_id=? AND kind='node_reset'",
+                    (run_id,),
+                ).fetchone()[0]
+            try:
+                data: bytes | None = path.read_bytes()
+            except FileNotFoundError:
+                data = None
+            if (self.run_dir(run_id) / node_reset.JOURNAL).exists():
+                continue
+            with self._connect() as conn:
+                after = conn.execute(
+                    "SELECT COALESCE(MAX(sequence), 0) FROM decisions WHERE run_id=? AND kind='node_reset'",
+                    (run_id,),
+                ).fetchone()[0]
+            if before == after:
+                return data
+
     def get_run_state(
         self,
         run_id: str,
@@ -1649,9 +1679,11 @@ class RunStore:
         """Read SQLite and active manifests from the same reset generation."""
         while True:
             self.recover_reset(run_id)
+            event_seq = self.event_log(run_id).last_sequence()
             state = self._read_run_state(run_id, accepted_snapshot, owner_token)
             if state is None:
                 return None
+            state.event_seq = event_seq
             if include_recorded_ports:
                 from plynx.cas.blob_store import BlobStore
                 from plynx.store.recorded_ports import recorded_ports

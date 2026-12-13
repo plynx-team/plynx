@@ -465,4 +465,53 @@ describe("RunDetail reload behavior (Task 6.13)", () => {
     const parentLink = screen.getByRole("link", { name: parentId });
     expect(parentLink).toHaveAttribute("href", `#/runs/${parentId}`);
   });
+
+  it("passes snapshot event_seq as SSE after cursor to avoid replaying history", async () => {
+    const runId = "20261212_191500_seqrun";
+    const doneState: RunState = {
+      id: runId,
+      workflow_path: "workflows/foo_or_woo.yaml",
+      workflow_sha256: "abc",
+      status: "SUCCESS",
+      event_seq: 17,
+      run_inputs: {},
+      input_sources: {},
+      decisions: [],
+      recorded_ports: [],
+      input_review_mode: "missing",
+      owner_pid: null,
+      cancel_requested: false,
+      pinned: false,
+      created_at: 1731800000,
+      started_at: 1731800001,
+      finished_at: 1731800002,
+      error: null,
+      nodes: {
+        pick: { node_id: "pick", status: "SUCCESS", cache_hit: false, attempt: 1, warnings: [] },
+        echo: { node_id: "echo", status: "SUCCESS", cache_hit: false, attempt: 1, warnings: [] },
+      },
+      checkpoints: [],
+      stage_gates: {},
+      workflow_snapshot: MOCK_DOC.workflow,
+    };
+    vi.mocked(client.fetchOps).mockResolvedValue(MOCK_OPS);
+    vi.mocked(client.fetchWorkflow).mockResolvedValue(MOCK_DOC);
+    vi.mocked(client.fetchRunState).mockResolvedValue(doneState);
+    vi.mocked(client.subscribeRunEvents).mockReturnValue(() => {});
+
+    render(
+      <RouterProvider>
+        <RunDetail runId={runId} />
+      </RouterProvider>,
+    );
+
+    await waitFor(() => {
+      expect(client.subscribeRunEvents).toHaveBeenCalledWith(
+        runId,
+        expect.any(Function),
+        expect.any(Function),
+        { follow: true, after: 17 },
+      );
+    });
+  });
 });

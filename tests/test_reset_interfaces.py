@@ -218,3 +218,56 @@ def test_cli_non_interactive_reset_and_parent_lineage_output(
     inspect = runner.invoke(main, ["runs", child_id])
     assert inspect.exit_code == 0, inspect.output
     assert f"Parent:   {rid}" in inspect.output
+
+
+def test_api_preview_busy_event_seq_overlapping_retry_and_node_manifest_guard(
+    tmp_path: Path, waiting: tuple[RunStore, str]
+) -> None:
+    store, rid = waiting
+    store.event_log(rid).append("run_status", {"run_id": rid, "status": "WAITING_FOR_USER"})
+    with TestClient(create_app(tmp_path)) as client:
+        # GET /runs/{id} reports the latest event sequence for SSE cursoring.
+        run_resp = client.get(f"/api/v1/runs/{rid}")
+        assert run_resp.status_code == 200
+        assert run_resp.json()["event_seq"] == 1
+
+        # Preview rejects a RUNNING run with HTTP 409.
+        store.update_run_status(rid, RunStatus.RUNNING)
+        busy_preview = client.post(f"/api/v1/runs/{rid}/reset/preview", json={"roots": ["pick"]})
+        assert busy_preview.status_code == 409
+        store.update_run_status(rid, RunStatus.WAITING_FOR_USER)
+
+        # Overlapping roots canonicalize and retrying with the original overlapping list succeeds.
+        preview = client.post(
+            f"/api/v1/runs/{rid}/reset/preview", json={"roots": ["pick", "deliver"]}
+        )
+        assert preview.status_code == 200
+        plan = preview.json()
+        assert plan["roots"] == ["pick"]
+        assert plan["downstream_nodes"] == ["deliver"]
+        writes = [{"node_id": "deliver", "op": "standard_io/http:HttpPostJson"}]
+        apply_body = {
+            "roots": ["pick", "deliver"],
+            "plan_id": plan["plan_id"],
+            "acknowledged_writes": writes,
+        }
+        first = client.post(f"/api/v1/runs/{rid}/reset/apply", json=apply_body)
+        assert first.status_code == 200
+        retry = client.post(f"/api/v1/runs/{rid}/reset/apply", json=apply_body)
+        assert retry.status_code == 200
+        assert retry.json()["receipt"] == first.json()["receipt"]
+
+        # Output and agent-turn endpoints return 409 run_busy while a live reset holds the journal.
+        token = store.claim_run(rid, "reset")
+        journal = store.run_dir(rid) / ".node-reset.json"
+        journal.write_text("{}", encoding="utf-8")
+        try:
+            out_resp = client.get(f"/api/v1/runs/{rid}/nodes/pick/outputs/choice")
+            turns_resp = client.get(f"/api/v1/runs/{rid}/nodes/pick/agent-turns")
+            assert out_resp.status_code == 409
+            assert out_resp.json()["error"]["code"] == "run_busy"
+            assert turns_resp.status_code == 409
+            assert turns_resp.json()["error"]["code"] == "run_busy"
+        finally:
+            journal.unlink()
+            store.release_ownership(rid, token)

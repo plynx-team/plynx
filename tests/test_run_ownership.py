@@ -408,3 +408,53 @@ def test_cancel_during_handoff_yields_waiting_run_cleanly(tmp_path: Path) -> Non
         assert final.error is None
 
     asyncio.run(exercise())
+
+
+def test_task_cancellation_preserves_waiting_run_and_marks_running_nodes_failed(
+    tmp_path: Path,
+) -> None:
+    store, registry = RunStore(tmp_path), PackRegistry(tmp_path)
+    scheduler = Scheduler(store, LocalExecutor(tmp_path), registry)
+
+    async def cancel_waiting() -> None:
+        wf = parse_workflow_yaml(
+            b"nodes:\n  pick: {op: 'standard_io/interactive:AskChoice', inputs: {options_csv: 'a,b'}}\n"
+        )
+        task = asyncio.create_task(
+            scheduler.run(
+                wf, workflow_path="flow.yaml", options=SchedulerOptions(poll_interval=0.01)
+            )
+        )
+        run_id = ""
+        for _ in range(400):
+            runs = store.list_runs()
+            if runs and runs[0].status == RunStatus.WAITING_FOR_USER:
+                run_id = runs[0].id
+                break
+            await asyncio.sleep(0.01)
+        assert run_id
+
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        state = store.get_run_state(run_id)
+        assert state is not None
+        assert state.status == RunStatus.WAITING_FOR_USER
+        assert state.error is None
+        assert state.owner_pid is None
+
+    asyncio.run(cancel_waiting())
+
+    # Cancelling while RUNNING marks both the run and active node FAILED (engine_died).
+    rid = _create(store, RunStatus.FAILED)
+    token = store.claim_run(rid, "resume")
+    store.begin_resume(rid, token)
+    store.update_node_status(rid, "a", NodeStatus.RUNNING, attempt=1)
+    store.release_ownership(rid, token)
+    failed = store.get_run_state(rid)
+    assert failed is not None
+    assert failed.status == RunStatus.FAILED
+    assert failed.error == "engine_died"
+    assert failed.nodes["a"].status == NodeStatus.FAILED
+    assert failed.nodes["a"].error == "engine_died"

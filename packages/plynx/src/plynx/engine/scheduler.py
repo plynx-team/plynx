@@ -2570,11 +2570,19 @@ class Scheduler:
         execution = _RunExecution(self, workflow, run_id, concurrency, opts)
         try:
             return await execution.execute(resume=resume, existing_state=existing_state)
-        except BaseException as exc:
+        except asyncio.CancelledError:
             tasks = [*execution.running_tasks, *execution.gate_tasks]
             for task in tasks:
                 task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+        except Exception as exc:
+            tasks = [*execution.running_tasks, *execution.gate_tasks]
+            for task in tasks:
+                task.cancel()
+            if tasks:
+                await asyncio.gather(*tasks, return_exceptions=True)
             error = f"Unexpected engine error: {type(exc).__name__}: {exc}"
             finished = time.time()
             for nid, status in execution.node_statuses.items():
@@ -2586,11 +2594,17 @@ class Scheduler:
                         error=error,
                         finished_at=finished,
                     )
-            self.store.update_run_status(
-                run_id, RunStatus.FAILED, finished_at=finished, error=error
+            await asyncio.to_thread(
+                self.store.update_run_status,
+                run_id,
+                RunStatus.FAILED,
+                finished_at=finished,
+                error=error,
             )
-            self.store.event_log(run_id).append(
-                "run_status", RunStatusData(run_id=run_id, status=RunStatus.FAILED, error=error)
+            await asyncio.to_thread(
+                self.store.event_log(run_id).append,
+                "run_status",
+                RunStatusData(run_id=run_id, status=RunStatus.FAILED, error=error),
             )
             raise
 

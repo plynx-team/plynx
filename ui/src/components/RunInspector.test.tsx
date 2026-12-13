@@ -335,4 +335,61 @@ describe("Shared stage inspection", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("Reset plan changed; preview the run again");
     });
   });
+
+  it("keeps open forms visible on PENDING runs and shows reset and duplication decisions in Stage Activity", () => {
+    const pendingWithHistory: RunState = {
+      ...run,
+      status: "PENDING",
+      decisions: [
+        {
+          sequence: 1,
+          occurrence_id: "dup-1",
+          kind: "duplicated_from",
+          label: "Duplicated from 20261212_180000_parent",
+          fields: [],
+          questions: [],
+          answer: null,
+          input_sources: {},
+          created_at: 1,
+          decided_at: 1,
+          outcome: "applied",
+          historical_detail: "recorded",
+        },
+        {
+          sequence: 2,
+          occurrence_id: "reset-1",
+          kind: "node_reset",
+          reset: {
+            roots: ["first"],
+            affected_nodes: ["first", "second"],
+            external_writes: [],
+            cleared_inputs: {},
+          },
+          fields: [],
+          questions: [],
+          answer: null,
+          input_sources: {},
+          created_at: 2,
+          decided_at: 2,
+          outcome: "applied",
+          historical_detail: "recorded",
+        },
+        ...decisions,
+      ],
+    };
+
+    render(<RunInspector {...props} runState={pendingWithHistory} viewMode="stepper" />);
+    // Open checkpoints on PENDING run stay visible under Needs your attention.
+    const cards = screen.getAllByTestId("checkpoint-card-cp_0");
+    expect(cards).toHaveLength(2);
+    expect(cards[0]).toBeVisible();
+
+    fireEvent.click(screen.getByText("Technical details"));
+    const history = within(screen.getByRole("region", { name: "Activity" }));
+    expect(history.getByText("Run duplicated")).toBeVisible();
+    expect(history.getByText("20261212_180000_parent")).toBeVisible();
+    expect(history.getByText("Operations reset")).toBeVisible();
+    expect(history.getByText("Roots: first")).toBeVisible();
+    expect(history.getByText("Affected: first, second")).toBeVisible();
+  });
 });

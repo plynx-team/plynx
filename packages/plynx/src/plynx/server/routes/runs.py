@@ -890,8 +890,10 @@ async def get_node_output(
             "Node path must stay inside the run directory",
         )
 
-    result_path = node_dir / "result.json"
-    if not result_path.is_file():
+    raw_bytes = await asyncio.to_thread(
+        state.store.read_node_manifest, resolved_id, node_id, "result.json"
+    )
+    if raw_bytes is None:
         return error_response(
             404,
             "output_not_found",
@@ -899,7 +901,6 @@ async def get_node_output(
         )
 
     try:
-        raw_bytes = await asyncio.to_thread(result_path.read_bytes)
         manifest = ResultManifest.from_json(raw_bytes)
     except Exception as exc:
         return error_response(500, "result_parse_error", str(exc))
@@ -962,12 +963,13 @@ async def get_node_agent_turns(
             "Node path must stay inside the run directory",
         )
 
-    turns_path = node_dir / "agent_turns.json"
-    if not turns_path.is_file():
+    raw_bytes = await asyncio.to_thread(
+        state.store.read_node_manifest, resolved_id, node_id, "agent_turns.json"
+    )
+    if raw_bytes is None:
         return AgentTurnsResponse(turns=[])
 
     try:
-        raw_bytes = await asyncio.to_thread(turns_path.read_bytes)
         manifest = AgentTurnsManifest.from_json(raw_bytes)
     except Exception as exc:
         return error_response(500, "agent_turns_parse_error", str(exc))

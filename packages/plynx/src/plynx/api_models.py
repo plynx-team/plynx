@@ -319,6 +319,7 @@ class RunState(BaseModel):
     checkpoints: list[CheckpointState] = Field(default_factory=list)
     decisions: list[DecisionOccurrence] = Field(default_factory=list)
     recorded_ports: list[RecordedPort] = Field(default_factory=list)
+    event_seq: int | None = None
     stage_gates: dict[str, StageGateState] = Field(default_factory=dict)
     workflow_snapshot: Workflow | None = None
     layout_snapshot: WorkflowLayout | None = None

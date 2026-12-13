@@ -8,7 +8,14 @@ from contextlib import contextmanager
 
 from plynx_sdk.protocol import SideEffect
 
-from plynx.api_models import DecisionOccurrence, NodeResetDetail, ResetPlan, ResetWrite
+from plynx.api_models import (
+    DecisionOccurrence,
+    NodeResetDetail,
+    NodeStatus,
+    ResetPlan,
+    ResetWrite,
+    RunStatus,
+)
 from plynx.registry import OpRegistry
 from plynx.store import RunNotFoundError, RunOwnershipError, RunStore
 from plynx.store.decisions import fingerprint
@@ -33,6 +40,11 @@ def plan_reset(
     state = store.get_run_state(run_id, accepted_snapshot=True)
     if state is None:
         raise RunNotFoundError(f"Run {run_id!r} not found")
+    if state.status == RunStatus.RUNNING:
+        raise RunOwnershipError(f"Run {run_id!r} is {state.status}")
+    for nid, node_state in state.nodes.items():
+        if node_state.status in (NodeStatus.RUNNING, NodeStatus.BUILDING_ENVIRONMENT):
+            raise RunOwnershipError(f"Run {run_id!r} has active node {nid!r}")
     workflow = state.workflow_snapshot
     assert workflow is not None  # The store requires a committed snapshot for this read.
     active_nodes = {
@@ -51,6 +63,7 @@ def plan_reset(
 
     active_workflow = workflow.model_copy(update={"nodes": active_nodes})
     ancestors = compute_ancestors(active_workflow)
+    roots -= {nid for nid in roots if ancestors.get(nid, set()) & roots}
     affected_nodes = {
         nid for nid, upstream in ancestors.items() if nid in roots or upstream & roots
     }
@@ -91,7 +104,7 @@ def plan_reset(
         run_id=state.id,
         roots=sorted(roots),
         downstream_nodes=sorted(affected_nodes - roots),
-        validators=list(validators),
+        validators=[nid for nid in validators if nid not in roots],
         stage_input_fields=stage_input_fields,
         stage_approvals=[
             sid
@@ -109,6 +122,7 @@ def plan_reset(
                     "workflow_snapshot",
                     "layout_snapshot",
                     "recorded_ports",
+                    "event_seq",
                     "pinned",
                     "owner_pid",
                 },
@@ -165,7 +179,10 @@ def apply_reset(
 
     def prior_receipt() -> DecisionOccurrence | None:
         receipt = store.reset_receipt(run_id, plan_id)
-        if receipt and (receipt.reset is None or receipt.reset.roots != sorted(set(node_ids))):
+        if receipt and (
+            receipt.reset is None
+            or not (set(receipt.reset.roots) <= set(node_ids) <= set(receipt.reset.affected_nodes))
+        ):
             raise RunOwnershipError("Reset confirmation belongs to a different selection")
         if receipt and receipt.reset:
             check_writes(receipt.reset.external_writes)

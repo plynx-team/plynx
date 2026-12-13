@@ -133,7 +133,7 @@ export function RunDetail({ runId }: { runId: string }) {
             if (needsRunSnapshot(event, snapshot)) void triggerResync();
           },
           triggerResync,
-          { follow: true },
+          { follow: true, ...(initial.event_seq != null ? { after: initial.event_seq } : {}) },
         );
       })
       .catch((err: unknown) => {

@@ -975,7 +975,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
               }
             },
             triggerResync,
-            { follow: true },
+            { follow: true, ...(initial.event_seq != null ? { after: initial.event_seq } : {}) },
           );
         }
       })

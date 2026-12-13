@@ -8,6 +8,19 @@ function DecisionAnswer({ decision }: { decision: DecisionOccurrence }) {
   const { answer, kind, outcome, questions, fields } = decision;
   const answers = answer !== null && typeof answer === "object" ? answer as Record<string, unknown> : {};
   if (kind === "dag_changed") return null;
+  if (kind === "duplicated_from") {
+    const source = decision.label?.replace(/^Duplicated from\s+/, "");
+    return source ? <p>Source run: <code>{source}</code></p> : null;
+  }
+  if (kind === "node_reset" && decision.reset) {
+    const { roots, affected_nodes } = decision.reset;
+    return (
+      <div className="space-y-0.5">
+        <p>Roots: {roots.join(", ")}</p>
+        {affected_nodes.length > roots.length && <p>Affected: {affected_nodes.join(", ")}</p>}
+      </div>
+    );
+  }
   if (outcome !== "answered" && outcome !== "superseded") return <p>{outcome}</p>;
   if (outcome === "superseded" && answer == null) return <p>{outcome}</p>;
   const badge = outcome === "superseded" ? <p className="opacity-75">superseded</p> : null;
@@ -34,6 +47,8 @@ function DecisionAnswer({ decision }: { decision: DecisionOccurrence }) {
 function decisionTitle(decision: DecisionOccurrence) {
   switch (decision.kind) {
     case "dag_changed": return "Change applied";
+    case "node_reset": return "Operations reset";
+    case "duplicated_from": return "Run duplicated";
     case "input": return decision.outcome === "answered" ? "Stage inputs submitted" : "Stage inputs";
     case "approval": return "Stage approval";
     case "checkpoint":

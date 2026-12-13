@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from plynx.api_models import InputPortSpec, NodeStatus, OpEntry, OutputPortSpec, RunStatus
 from plynx.engine.reset import ResetPlanError, plan_reset
-from plynx.store import RunStore, StoreError
+from plynx.store import RunOwnershipError, RunStore, StoreError
 from plynx.workflow.models import execution_node_ids, parse_workflow_yaml
 from plynx_sdk.protocol import SideEffect
 
@@ -118,15 +118,15 @@ def test_reset_follows_accepted_data_edges_and_preserves_independent_write(
     assert {path: path.read_bytes() for path in rdir.rglob("*") if path.is_file()} == files_before
 
 
-def test_overlapping_roots_are_unique_and_order_independent(
+def test_overlapping_roots_are_deduplicated_and_order_independent(
     accepted_run: tuple[RunStore, FakeRegistry, str],
 ) -> None:
     store, registry, run_id = accepted_run
     plan = plan_reset(store, registry, run_id, ["producer", "local", "producer"])
-    assert plan.roots == ["local", "producer"]
-    assert plan.downstream_nodes == ["delivery", "injected"]
+    assert plan.roots == ["producer"]
+    assert plan.downstream_nodes == ["delivery", "injected", "local"]
     assert plan == plan_reset(store, registry, run_id, ["local", "producer"])
-    assert plan.plan_id != plan_reset(store, registry, run_id, ["producer"]).plan_id
+    assert plan == plan_reset(store, registry, run_id, ["producer"])
 
 
 @pytest.mark.parametrize(
@@ -151,11 +151,27 @@ def test_validator_can_be_selected_without_resetting_stage_nodes(
     store, registry, run_id = accepted_run
     validator = "__stage_validator__prepare"
     plan = plan_reset(store, registry, run_id, [validator])
-    assert plan.roots == plan.validators == [validator]
+    assert plan.roots == [validator]
+    assert plan.validators == []
     assert plan.downstream_nodes == []
     assert plan.stage_approvals == ["prepare"]
     assert [field.ref for field in plan.stage_input_fields["prepare"]] == [f"${validator}.text"]
     assert plan.external_writes == []
+
+
+def test_preview_rejects_running_or_active_nodes(
+    accepted_run: tuple[RunStore, FakeRegistry, str],
+) -> None:
+    store, registry, run_id = accepted_run
+    store.update_run_status(run_id, RunStatus.RUNNING)
+    with pytest.raises(RunOwnershipError, match="RUNNING"):
+        plan_reset(store, registry, run_id, ["producer"])
+
+    store.update_run_status(run_id, RunStatus.WAITING_FOR_USER)
+    for active in (NodeStatus.RUNNING, NodeStatus.BUILDING_ENVIRONMENT):
+        store.update_node_status(run_id, "sibling", active)
+        with pytest.raises(RunOwnershipError, match="active node 'sibling'"):
+            plan_reset(store, registry, run_id, ["producer"])
 
 
 def test_preview_changes_when_observed_state_changes(

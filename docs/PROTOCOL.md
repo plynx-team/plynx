@@ -508,9 +508,9 @@ Blob store: `.plynx/cache/blobs/<first 2 hex>/<sha256>`, mode read-only. Link or
 
 ### Node reset
 
-`plynx.engine.reset.plan_reset(store, registry, run_id, node_ids)` reads the run and returns a `ResetPlan`. It uses `.workflow.accepted.yaml` and checks its digest against `runs.workflow_sha256`. Older runs can use `workflow.snapshot.yaml` when the accepted file is absent and the digest matches. A pending patch application must finish before the run can be previewed.
+`plynx.engine.reset.plan_reset(store, registry, run_id, node_ids)` reads an idle run (not `RUNNING` and with no `RUNNING` or `BUILDING_ENVIRONMENT` nodes) and returns a `ResetPlan`. It uses `.workflow.accepted.yaml` and checks its digest against `runs.workflow_sha256`. Older runs can use `workflow.snapshot.yaml` when the accepted file is absent and the digest matches. A pending patch application must finish before the run can be previewed.
 
-`roots` contains the unique selected IDs. `downstream_nodes` contains other active ordinary nodes reached through output references. `validators` contains runtime validators that are selected, own an affected stage, or reference an affected output. The plan groups affected editable fields in `stage_input_fields`, lists affected stages requiring approval in `stage_approvals`, and names each affected write in `external_writes` as `{node_id, op}`. The roots, downstream nodes, and writes are sorted by node ID. Validators, fields, and approvals follow workflow stage order, with fields in stage form order.
+`roots` contains the minimal unique selected IDs, omitting selected ordinary nodes that are already data descendants of another selected root. `downstream_nodes` contains other active ordinary nodes reached through output references. `validators` contains additional affected runtime validators (not already in `roots`) that own an affected stage or reference an affected output. The plan groups affected editable fields in `stage_input_fields`, lists affected stages requiring approval in `stage_approvals`, and names each affected write in `external_writes` as `{node_id, op}`. The roots, downstream nodes, and writes are sorted by node ID. Validators, fields, and approvals follow workflow stage order, with fields in stage form order.
 
 `plan_id` hashes the plan and observed run state, including the accepted snapshot digest, node attempts, inputs, and decisions. Recompute the plan for the same run and selection and compare identifiers before using a preview. A changed identifier requires a fresh preview.
 
@@ -554,7 +554,7 @@ Checkpoint and stage notifications identify each request by occurrence. Resume e
 
 `node_log` is not stored in `events.jsonl`. The server creates it by tailing the log files and batches at most one event per 50 ms per node.
 
-SSE (`GET /api/v1/runs/{run_id}/stream`): frames `id: <seq>`, `event: <type>`, `data: <json>`. `Last-Event-ID` resumes after that `seq`. `node_log` frames have no `id`. A client opening a page first calls `GET /runs/{id}` (full state from SQLite) and `GET .../logs/...` (history), then connects the stream. The inspector uses `?follow=true` to keep receiving events after terminal states.
+SSE (`GET /api/v1/runs/{run_id}/stream`): frames `id: <seq>`, `event: <type>`, `data: <json>`. `Last-Event-ID` resumes after that `seq`. `node_log` frames have no `id`. A client opening a page first calls `GET /runs/{id}` (full state from SQLite, including `event_seq`) and `GET .../logs/...` (history), then connects the stream with `last_event_id` set to `event_seq`. The inspector uses `?follow=true` to keep receiving events after terminal states.
 
 ## 10. REST API
 
