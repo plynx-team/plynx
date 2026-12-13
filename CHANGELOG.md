@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
-## [Unreleased]
+## [2.3.0] - 2026-12-13
 
 ### Added
 
@@ -18,22 +18,31 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Changed
 
+- Cache keys now hash transitive intra-pack static imports, ancestor package initializers, bundled non-Python package data, and `pyproject.toml` alongside `uv.lock`, so edits to helper modules or pack dependencies invalidate stale cache entries.
+- Graph patch confirmation now offers **Approve Patch**, **Ignore** (`--ignore-patch <stage_id>`, continues without applying the patch), and **Reject** (`--reject-patch <stage_id>`, fails the validator and run).
 - In Graph run inspection, selecting an operation or stage validator scopes the properties dock to that node's own properties and open checkpoints instead of wrapping them under the stage panel and **Technical details**. Deselecting returns to the active stage, while Stepper view is unchanged.
+- Run Inspection renders the `Inspecting Run #<id>` bar as an in-flow header spanning the center workspace up to the Properties pane instead of floating over the graph canvas.
 - CLI, API and browser runs use an explicit run value, the authored stage preset, or the operation default, in that order. The stage-fields API exposes presets and run history records when a preset supplies the value. Relabeling or unpinning an exposed input in Graph preserves the node's literal.
 - The document review demo exposes document text and features a Markdown review brief. The maintenance handoff exposes the sample ticket export and features the repaired draft notice. The stage example labels Message first, and Foo or Woo features the selected answer.
 - The interactive wizard collects category and role in one checkpoint and uses the approved summary as the onboarding report body.
 - The podcast demo exposes script text and voice, uses one script file for narration and the transcript, and features the mixed WAV and Markdown show notes.
 - The groove demo exposes chord progression, drum pattern, BPM and bars. Its sequencer takes BPM and bar count from the chord score. The Bach demo exposes source MIDI and tempo. Both feature the piano roll and mastered WAV. The art demo exposes palette, zoom and title and features the filtered Mandelbrot poster.
+- The data bundle demo exposes the sample CSV as a preset and features the generated directory and a Markdown audit with the bundle’s actual file count.
 
 ### Fixed
 
+- Preserved multiline text and line breaks across run views (checkpoint questions, stage inputs, submitted inputs, node inspector values, and stage excerpts).
+- Fixed a terminal run ownership release race so follow-up actions (`reset`, `duplicate`, `resume`, rename) cannot observe a finished run still held by an exited owner.
+- Fixed a race between node status event persistence and stage gate opening by writing SQLite and `events.jsonl` before updating in-memory node status.
 - Podcast narration and show notes preserve leading spaces and trailing newlines in the shared script file.
-
-- The data bundle demo exposes the sample CSV as a preset and features the generated directory and a Markdown audit with the bundle’s actual file count.
 
 ### Removed
 
 - The interactive wizard replaces `examples/workflows/staged.yaml` as the public stage approval demo.
+
+### Upgrading
+
+- Use `uv tool upgrade plynx` for a uv tool install or `python -m pip install --upgrade plynx` for a pip install. `plynx` 2.3.0 requires `plynx-sdk>=2.3.0,<3.0.0` in the engine environment. Existing SQLite run databases (v1–v7) migrate in place on startup.
 
 ## [2.2.0] - 2026-12-06
 
