@@ -71,9 +71,15 @@ class AcousticPianoSynth(Op):
         Returns:
             Dictionary containing stereo 16-bit PCM `audio`.
         """
+        print(f"Parsing MIDI file: {Path(midi).name}", flush=True)
         score = read_midi(Path(midi))
         melodic_notes = [n for n in score.notes if n.channel != DRUM_CHANNEL]
         total_dur = max(1.0, score.duration_sec) + 2.5
+        print(
+            f"Synthesizing {len(melodic_notes)} piano notes "
+            f"({total_dur:.2f}s @ {sample_rate} Hz, brightness={brightness:.2f})...",
+            flush=True,
+        )
 
         total_samples = int(total_dur * sample_rate)
         left = np.zeros(total_samples, dtype=np.float32)
@@ -133,6 +139,7 @@ class AcousticPianoSynth(Op):
             right[start_s:end_s] += note_wave * pan_r
 
         out_path = _write_stereo_wav(Path("piano_track.wav"), left, right, sample_rate)
+        print(f"Wrote {out_path.name}", flush=True)
         return {"audio": out_path}
 
 
@@ -184,10 +191,16 @@ class PolySynth(Op):
         Returns:
             Dictionary containing stereo 16-bit PCM `audio`.
         """
+        print(f"Parsing MIDI file: {Path(midi).name}", flush=True)
         score = read_midi(Path(midi))
         melodic_notes = [n for n in score.notes if n.channel != DRUM_CHANNEL]
         release_sec = release_ms / 1000.0
         total_dur = max(1.0, score.duration_sec) + release_sec + 0.5
+        print(
+            f"Synthesizing {len(melodic_notes)} notes with '{waveform}' voice "
+            f"({total_dur:.2f}s @ {sample_rate} Hz, cutoff={cutoff_hz:.0f} Hz)...",
+            flush=True,
+        )
         total_samples = int(total_dur * sample_rate)
 
         left = np.zeros(total_samples, dtype=np.float32)
@@ -262,6 +275,7 @@ class PolySynth(Op):
         right = _one_pole_lowpass(right, cutoff_hz, sample_rate)
 
         out_path = _write_stereo_wav(Path(f"polysynth_{waveform}.wav"), left, right, sample_rate)
+        print(f"Wrote {out_path.name}", flush=True)
         return {"audio": out_path}
 
 
@@ -300,9 +314,15 @@ class DrumSynth(Op):
         Returns:
             Dictionary containing stereo 16-bit PCM `audio`.
         """
+        print(f"Parsing MIDI file: {Path(midi).name}", flush=True)
         score = read_midi(Path(midi))
         drum_notes = [n for n in score.notes if n.channel == DRUM_CHANNEL]
         total_dur = max(1.0, score.duration_sec) + 1.0
+        print(
+            f"Synthesizing {len(drum_notes)} drum hits with '{kit}' kit "
+            f"({total_dur:.2f}s @ {sample_rate} Hz)...",
+            flush=True,
+        )
         total_samples = int(total_dur * sample_rate)
 
         left = np.zeros(total_samples, dtype=np.float32)
@@ -403,6 +423,7 @@ class DrumSynth(Op):
             right = _one_pole_lowpass(right, 6500.0, sample_rate)
 
         out_path = _write_stereo_wav(Path(f"drums_{kit}.wav"), left, right, sample_rate)
+        print(f"Wrote {out_path.name}", flush=True)
         return {"audio": out_path}
 
 

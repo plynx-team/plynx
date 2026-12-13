@@ -31,7 +31,14 @@ class PedalboardMastering(Op):
         gain_db: Annotated[float, Range(-12.0, 12.0)] = 1.5,
         limiter_threshold_db: Annotated[float, Range(-6.0, 0.0)] = -0.5,
     ) -> Outputs:
+        print(f"Reading audio for mastering: {Path(audio).name}", flush=True)
         audio_data, sample_rate = _read_audio(audio)
+        print(
+            f"Applying mastering chain (EQ {presence_boost_db:+.1f} dB @ {presence_freq_hz:.0f} Hz, "
+            f"comp {compressor_threshold_db:.1f} dB / {compressor_ratio:.1f}:1, "
+            f"limiter {limiter_threshold_db:.1f} dB)...",
+            flush=True,
+        )
 
         board = Pedalboard(
             [
@@ -54,6 +61,7 @@ class PedalboardMastering(Op):
 
         out_path = Path("mastered_track.wav")
         _write_audio(out_path, effected, sample_rate)
+        print(f"Wrote {out_path.name} ({sample_rate} Hz)", flush=True)
         return {"mastered_audio": out_path}
 
 

@@ -111,6 +111,10 @@ class ToneSynth(Op):
     ) -> Outputs:
         sample_rate = 44100
         total_samples = int(sample_rate * duration_sec)
+        print(
+            f"Synthesizing {duration_sec:.2f}s {waveform} tone at {frequency} Hz...",
+            flush=True,
+        )
         samples: list[float] = []
         fade_len = int(sample_rate * 0.02)  # 20ms anti-click fade
 
@@ -140,6 +144,7 @@ class ToneSynth(Op):
 
         out_path = Path("tone.wav")
         _write_pcm16_wav(out_path, samples, sample_rate)
+        print(f"Wrote {out_path.name} ({total_samples} samples, {sample_rate} Hz)", flush=True)
         return {"audio": out_path}
 
 
@@ -180,6 +185,10 @@ class PresetAudioLoop(Op):
     ) -> Outputs:
         sample_rate = 44100
         total_samples = int(sample_rate * duration_sec)
+        print(
+            f"Synthesizing '{preset}' loop ({duration_sec:.2f}s at {tempo_bpm} BPM, root {root_hz:.1f} Hz)...",
+            flush=True,
+        )
         samples = [0.0] * total_samples
         ratio = root_hz / 261.63
 
@@ -260,6 +269,7 @@ class PresetAudioLoop(Op):
 
         out_path = Path("preset_loop.wav")
         _write_pcm16_wav(out_path, samples, sample_rate)
+        print(f"Wrote {out_path.name} ({total_samples} samples, {sample_rate} Hz)", flush=True)
         return {"audio": out_path}
 
 
@@ -280,7 +290,13 @@ class AudioEchoFilter(Op):
         decay: Annotated[float, Range(0.1, 0.9)] = 0.4,
         repeats: Annotated[int, Range(1, 6)] = 3,
     ) -> Outputs:
+        print(f"Reading audio file: {Path(audio).name}", flush=True)
         sample_rate, ch_samples = _read_pcm16_wav(audio)
+        print(
+            f"Applying echo (delay={delay_ms}ms, decay={decay:.2f}, repeats={repeats}) "
+            f"across {len(ch_samples)} ch...",
+            flush=True,
+        )
         delay_samples = int(sample_rate * (delay_ms / 1000.0))
         extra_len = delay_samples * repeats
 
@@ -302,6 +318,7 @@ class AudioEchoFilter(Op):
 
         out_path = Path("echo.wav")
         _write_pcm16_wav(out_path, out_channels, sample_rate)
+        print(f"Wrote {out_path.name} ({sample_rate} Hz, peak={peak:.3f})", flush=True)
         return {"filtered_audio": out_path}
 
 

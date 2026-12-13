@@ -43,6 +43,7 @@ class DetectLanguage(Op):
     def run(self, text: str, expected_language: str = "en") -> Outputs:
         stripped = text.strip()
         expected = expected_language.strip().lower()
+        print(f"Analyzing text ({len(stripped)} chars)...", flush=True)
 
         if not stripped:
             language = "unknown"
@@ -121,6 +122,10 @@ class TranslateText(AgentOp):
         )
         combined_prompt = (
             f"{base_instruction}\n\n{prompt.strip()}" if prompt.strip() else base_instruction
+        )
+        print(
+            f"Translating text ({len(text)} chars) into {target_language} via provider '{provider}'...",
+            flush=True,
         )
         res = self.run_agent(
             prompt_file=prompt_file,

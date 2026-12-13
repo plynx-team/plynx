@@ -69,12 +69,17 @@ class TextToSpeech(Op):
             script_path = Path(script)
             if not script_path.is_file():
                 raise FileNotFoundError(f"Script file not found: {script_path}")
+            print(f"Reading script file: {script_path.name}", flush=True)
             content = script_path.read_text(encoding="utf-8")
 
         if not content.strip():
             raise ValueError("Provide non-empty 'text' or a 'script' file for speech synthesis.")
 
         out_path = Path("voiceover.wav")
+        print(
+            f"Synthesizing speech ({len(content)} chars, voice={voice}, rate={rate} wpm)...",
+            flush=True,
+        )
         with tempfile.NamedTemporaryFile("w", encoding="utf-8", suffix=".txt", delete=False) as tf:
             tf.write(content)
             temp_text_path = Path(tf.name)
@@ -101,6 +106,7 @@ class TextToSpeech(Op):
         finally:
             temp_text_path.unlink(missing_ok=True)
 
+        print(f"Wrote {out_path.name} ({out_path.stat().st_size} bytes)", flush=True)
         return {
             "voiceover": out_path,
             "character_count": len(content),

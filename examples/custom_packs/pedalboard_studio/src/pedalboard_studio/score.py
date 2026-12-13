@@ -257,6 +257,10 @@ class ChordProgressionScore(Op):
             MIDI file, tempo in BPM, bar count, note count, and duration in seconds.
         """
         tokens = _parse_progression_tokens(progression)
+        print(
+            f"Parsing chord progression '{progression}' in key {key} ({len(tokens)} chords)...",
+            flush=True,
+        )
         key_root, is_minor_key = _parse_key(key)
         chords = [_parse_chord_token(tok, key_root, is_minor_key, octave) for tok in tokens]
 
@@ -387,6 +391,11 @@ class ChordProgressionScore(Op):
         )
         out_path = Path("chord_progression.mid")
         write_midi(out_path, score)
+        print(
+            f"Wrote {out_path.name} ({bars} bars, {voicing_style}, {bpm} BPM, "
+            f"{len(notes)} notes, {bar_sec * bars:.2f}s)",
+            flush=True,
+        )
         return {
             "midi": out_path,
             "bpm": bpm,
@@ -472,6 +481,11 @@ class StepSequencer(Op):
         if not parsed_tracks:
             raise ValueError("StepSequencer pattern must contain at least one 'track: steps' line.")
 
+        print(
+            f"Parsing step sequencer pattern ({len(parsed_tracks)} tracks, {bars} bars, {bpm} BPM)...",
+            flush=True,
+        )
+
         for track_name, grid in parsed_tracks:
             if track_name in _DRUM_MAP:
                 drum_pitch = _DRUM_MAP[track_name]
@@ -543,6 +557,10 @@ class StepSequencer(Op):
         score = MidiScore(notes=notes, tempo_bpm=float(bpm), title="Step Sequencer Pattern")
         out_path = Path("sequencer_pattern.mid")
         write_midi(out_path, score)
+        print(
+            f"Wrote {out_path.name} ({len(notes)} notes, {total_duration:.2f}s)",
+            flush=True,
+        )
         return {
             "midi": out_path,
             "note_count": len(notes),
@@ -594,6 +612,7 @@ class MidiMerge(Op):
             if val is not None:
                 input_paths.append(Path(val))
 
+        print(f"Reading {len(input_paths)} MIDI file(s) to merge...", flush=True)
         scores = [read_midi(p) for p in input_paths]
         master_bpm = scores[0].tempo_bpm if scores else 120.0
 
@@ -640,6 +659,11 @@ class MidiMerge(Op):
         )
         out_path = Path("merged.mid")
         write_midi(out_path, merged)
+        print(
+            f"Merged {len(scores)} track(s) ({len(merged_notes)} notes, {master_bpm:.0f} BPM) "
+            f"-> {out_path.name}",
+            flush=True,
+        )
         return {
             "midi": out_path,
             "track_count": len(scores),
@@ -685,9 +709,15 @@ class MidiTransform(Op):
         Returns:
             Dictionary containing `midi`, `metadata`, `note_count`, and `duration_sec`.
         """
+        print(f"Parsing MIDI file: {Path(midi).name}", flush=True)
         src_score = read_midi(Path(midi))
         orig_bpm = max(20.0, float(src_score.tempo_bpm))
         target_bpm = float(tempo_bpm) if tempo_bpm > 0 else orig_bpm
+        print(
+            f"Transforming score ({orig_bpm:.0f} -> {target_bpm:.0f} BPM, "
+            f"transpose={transpose_semitones:+d}, dynamics={dynamics})...",
+            flush=True,
+        )
         time_scale = orig_bpm / target_bpm
 
         bar_duration_sec = (60.0 / target_bpm) * 4.0
@@ -765,6 +795,11 @@ class MidiTransform(Op):
         }
         meta_path = Path("score_metadata.json")
         meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        print(
+            f"Wrote {out_midi.name} and {meta_path.name} "
+            f"({len(scaled_notes)} notes, {total_span:.2f}s)",
+            flush=True,
+        )
 
         return {
             "midi": out_midi,
