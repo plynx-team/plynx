@@ -563,11 +563,9 @@ function GraphCanvasInner({
           }
         }}
         onEdgeClick={(_event, edge) => {
-          if (!readOnly) {
-            onSelectNode?.(undefined);
-            onSelectStage?.(undefined);
-            onSelectEdge?.(edge.id);
-          }
+          onSelectNode?.(undefined);
+          onSelectStage?.(undefined);
+          onSelectEdge?.(edge.id);
         }}
         onPaneClick={() => {
           onSelectNode?.(undefined);

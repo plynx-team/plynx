@@ -90,6 +90,7 @@ function RunInspection({
     }
   }, [runLayoutMode]);
 
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string>();
   const [selectedStageId, setSelectedStageId] = useState<string>();
   const [logsRevision, setLogsRevision] = useState(0);
   const logsNodeId = logsRevision ? selectedNodeId : undefined;
@@ -127,12 +128,14 @@ function RunInspection({
   )) ?? activeStage;
 
   function selectStage(stageId: string | undefined) {
+    setSelectedEdgeId(undefined);
     setSelectedStageId(stageId);
     onSelectNode(undefined);
     setLogsRevision(0);
   }
 
   function selectOperation(nodeId: string | undefined) {
+    setSelectedEdgeId(undefined);
     onSelectNode(nodeId);
     setLogsRevision(previous => nodeId ? previous + 1 : 0);
   }
@@ -204,6 +207,8 @@ function RunInspection({
           ) : (
             <GraphView
               workflow={snapshotWorkflow}
+              selectedEdgeId={selectedEdgeId}
+              onSelectEdge={setSelectedEdgeId}
               layout={snapshotLayout}
               runLayoutMode={runLayoutMode}
               runState={runState}
