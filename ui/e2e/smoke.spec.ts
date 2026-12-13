@@ -57,7 +57,7 @@ test.describe("PLynx UI Smoke Test", () => {
     // 4. Click Runs nav link
     await page.getByRole("link", { name: "Runs", exact: true }).click();
     await expect(page).toHaveURL(/.*#\/runs/);
-    await expect(page.getByPlaceholder("Filter by run ID or workflow...")).toBeVisible();
+    await expect(page.getByPlaceholder("Filter by title, run ID or workflow...")).toBeVisible();
 
     // 5. Click Workflows nav link to return
     await page.getByRole("link", { name: "Workflows", exact: true }).click();
@@ -135,7 +135,7 @@ test.describe("PLynx UI Smoke Test", () => {
     await expect(logs).toBeVisible();
     await expect(logs.getByTestId("logs-resize-handle")).toBeVisible();
     await expect(inspector.getByTestId("logs-panel")).toHaveCount(0);
-    await expect(logs.getByRole("tab", { name: "stdout" })).toHaveAttribute("aria-selected", "true");
+    await expect(logs.getByRole("tab", { name: "All" })).toHaveAttribute("aria-selected", "true");
     await expect(logs.getByText("--- attempt 2 ---", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Download" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Copy" })).toBeVisible();
