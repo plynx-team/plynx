@@ -414,7 +414,9 @@ def test_checkpoint_draft_cannot_answer_after_cancel_resume_or_supersession(tmp_
     old = store.create_checkpoint(rid, "n", "cp_0", "Pick?", options=["yes", "no"])
     store.request_cancel(rid)
     assert not store.answer_checkpoint(rid, "n", "cp_0", "yes", occurrence_id=old.occurrence_id)
-    reopened = store.claim_run_for_resume(rid)
+    store.update_run_status(rid, RunStatus.CANCELED)
+    token = store.claim_run(rid, "resume")
+    reopened = store.begin_resume(rid, token)
     fresh = reopened.checkpoints[0]
     assert fresh.checkpoint_id == old.checkpoint_id and fresh.occurrence_id != old.occurrence_id
     assert [d.outcome for d in reopened.decisions] == ["canceled", "open"]

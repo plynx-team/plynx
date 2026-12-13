@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -17,8 +17,8 @@ from plynx import __version__
 from plynx.engine import Executor, create_executor
 from plynx.registry import OpRegistry, PackRegistry, find_workspace_root
 from plynx.server.routes import ops_router, runs_router, workflows_router
-from plynx.server.state import ServerState
-from plynx.store import RunStore
+from plynx.server.state import ServerState, error_response
+from plynx.store import RunOwnershipError, RunStore
 
 DEFAULT_STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 MAX_UPLOAD_SIZE_BYTES: int = 100 * 1024 * 1024  # 100 MiB
@@ -88,6 +88,10 @@ def create_app(
         await state.shutdown_active_runs()
 
     app = FastAPI(title="PLynx", version=__version__, lifespan=_lifespan)
+
+    @app.exception_handler(RunOwnershipError)
+    async def ownership_conflict(_request: Request, exc: RunOwnershipError) -> Response:
+        return error_response(409, "run_busy", str(exc))
 
     origins = allowed_origins if allowed_origins is not None else (DEV_ORIGINS if dev_mode else [])
     if origins:

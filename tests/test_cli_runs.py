@@ -95,7 +95,6 @@ def test_prefix_resolution_unique_and_ambiguous_in_runs_and_resume(
         status=RunStatus.WAITING_FOR_USER,
         owner_pid=None,
     )
-    store.release_ownership(r1)
     r2 = store.create_run(
         workflow_path="workflows/foo_or_woo.yaml",
         workflow_bytes=wf_bytes,
@@ -104,7 +103,6 @@ def test_prefix_resolution_unique_and_ambiguous_in_runs_and_resume(
         status=RunStatus.FAILED,
         owner_pid=None,
     )
-    store.release_ownership(r2)
     r3 = store.create_run(
         workflow_path="workflows/foo_or_woo.yaml",
         workflow_bytes=wf_bytes,
@@ -113,7 +111,6 @@ def test_prefix_resolution_unique_and_ambiguous_in_runs_and_resume(
         status=RunStatus.SUCCESS,
         owner_pid=None,
     )
-    store.release_ownership(r3)
 
     runner = CliRunner()
 

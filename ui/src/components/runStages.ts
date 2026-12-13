@@ -54,7 +54,7 @@ export function getRunStages(workflow: Workflow, run?: RunState | null): RunStag
   }
   for (const id of Object.keys(run?.stage_gates ?? {})) stageIds.add(id);
 
-  const active = run && !run.cancel_requested && ["RUNNING", "WAITING_FOR_USER"].includes(run.status);
+  const active = run && !run.cancel_requested && ["PENDING", "RUNNING", "WAITING_FOR_USER"].includes(run.status);
   const decisions = run?.decisions ?? [];
   const occurrences = new Map(decisions.map(d => [`${d.kind}:${d.occurrence_id}`, d]));
   const actions = new Map<string, StageAction[]>();
@@ -82,7 +82,7 @@ export function getRunStages(workflow: Workflow, run?: RunState | null): RunStag
   // SSE can announce an action before the next SQLite snapshot supplies its sequence.
   const requestFor = ({ kind, id }: StageAction) => occurrences.get(`${kind}:${id}`);
   let priorBlocker: string | undefined;
-  return [...stageIds].map(id => {
+  return [...stageIds].map((id, stageIndex) => {
     const definition = workflow.stages?.[id];
     const title = definition?.title || (id === DEFAULT_STAGE_ID ? DEFAULT_STAGE_TITLE : id);
     const nodes = members.get(id) ?? [];
@@ -142,7 +142,15 @@ export function getRunStages(workflow: Workflow, run?: RunState | null): RunStag
 
     return {
       id, title, definition, nodes, validator, actions: ready, status, blocker, completed, total, running, failedNode,
-      decisions: decisions.filter(d => (d.stage_id ?? (d.node_id ? stageOfNode(workflow, d.node_id) : null)) === id)
+      decisions: decisions.filter(d => {
+        if (d.kind === "node_reset" && d.reset) {
+          return d.reset.affected_nodes.some(node => stageOfNode(workflow, node) === id);
+        }
+        if (d.kind === "duplicated_from") {
+          return stageIndex === 0;
+        }
+        return (d.stage_id ?? (d.node_id ? stageOfNode(workflow, d.node_id) : null)) === id;
+      })
         .sort((a, b) => a.sequence - b.sequence),
     };
   });

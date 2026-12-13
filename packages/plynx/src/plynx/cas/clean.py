@@ -19,6 +19,7 @@ from plynx_sdk.protocol import (
 
 from plynx.cas.blob_store import BlobStore, make_writable
 from plynx.cas.materialize import safe_rmtree
+from plynx.store.node_reset import ARCHIVES
 from plynx.store.run_store import RunStore
 
 if TYPE_CHECKING:
@@ -51,6 +52,18 @@ def _extract_shas_from_result_json(raw_json: str) -> Iterable[str]:
 
 
 def _collect_node_dir_referenced_shas(node_dir: Path) -> set[str]:
+    # Reset renames active entries into an immutable archive. Read the source
+    # before listing destinations so a concurrent rename cannot hide a manifest.
+    referenced = _collect_attempt_shas(node_dir)
+    archives = node_dir / ARCHIVES
+    if archives.is_dir():
+        for attempt in archives.iterdir():
+            if attempt.is_dir():
+                referenced.update(_collect_attempt_shas(attempt))
+    return referenced
+
+
+def _collect_attempt_shas(node_dir: Path) -> set[str]:
     """Collect blob sha256 hashes referenced by ``result.json`` and ``inputs.json``."""
     referenced: set[str] = set()
     res_file = node_dir / "result.json"
@@ -88,27 +101,27 @@ def clean(
     active_blob_store = blob_store or BlobStore.from_workspace(workspace_root)
     cutoff_ts = time.time() - (days * 86400.0)
 
-    # 1. Identify old unpinned runs (excluding active runs: RUNNING, WAITING_FOR_USER, PENDING)
-    old_unpinned_runs: list[str] = []
+    # A reset can claim an old terminal run before it becomes PENDING.
+    expired = """pinned=0 AND owner_token IS NULL AND owner_kind IS NOT 'reset' AND handoff_token IS NULL
+                 AND status NOT IN ('RUNNING','WAITING_FOR_USER','PENDING') AND created_at < ?"""
     with active_store._connect() as conn:
-        rows = conn.execute(
-            """
-            SELECT id FROM runs
-            WHERE pinned = 0
-              AND status NOT IN ('RUNNING', 'WAITING_FOR_USER', 'PENDING')
-              AND created_at < ?
-            """,
-            (cutoff_ts,),
-        ).fetchall()
-        old_unpinned_runs = [str(r["id"]) for r in rows]
-
-    runs_deleted = len(old_unpinned_runs)
-    if not dry_run:
-        for run_id in old_unpinned_runs:
-            run_dir = active_store.run_dir(run_id)
-            if run_dir.exists():
-                safe_rmtree(run_dir)
-            active_store.delete_run(run_id)
+        expired_ids = [
+            row[0] for row in conn.execute(f"SELECT id FROM runs WHERE {expired}", (cutoff_ts,))
+        ]
+        deleted_ids: set[str] = set()
+        for rid in expired_ids:
+            if not dry_run:
+                conn.execute("BEGIN IMMEDIATE")
+            if conn.execute(
+                f"SELECT 1 FROM runs WHERE id=? AND {expired}", (rid, cutoff_ts)
+            ).fetchone():
+                if not dry_run:
+                    run_dir = active_store.run_dir(rid)
+                    if run_dir.exists():
+                        safe_rmtree(run_dir)
+                    conn.execute("DELETE FROM runs WHERE id=?", (rid,))
+                deleted_ids.add(rid)
+            conn.commit()
 
     # 2. Identify stale cache_index rows (older than cutoff_ts)
     stale_cache_keys: list[str] = []
@@ -137,19 +150,8 @@ def clean(
             for sha in _extract_shas_from_result_json(str(r["result_json"])):
                 referenced_shas.add(sha)
 
-    # Mark from surviving runs (pinned OR created_at >= cutoff_ts OR active status)
-    surviving_run_ids: set[str] = set()
     with active_store._connect() as conn:
-        surv_rows = conn.execute(
-            """
-            SELECT id FROM runs
-            WHERE pinned = 1
-               OR created_at >= ?
-               OR status IN ('RUNNING', 'WAITING_FOR_USER', 'PENDING')
-            """,
-            (cutoff_ts,),
-        ).fetchall()
-        surviving_run_ids = {str(r["id"]) for r in surv_rows}
+        surviving_run_ids = {row[0] for row in conn.execute("SELECT id FROM runs")} - deleted_ids
 
     if active_store.runs_dir.is_dir():
         for run_dir in active_store.runs_dir.iterdir():
@@ -190,7 +192,7 @@ def clean(
                     prefix_dir.rmdir()
 
     return CleanResult(
-        runs_deleted=runs_deleted,
+        runs_deleted=len(deleted_ids),
         cache_entries_deleted=cache_entries_deleted,
         blobs_deleted=blobs_deleted,
         bytes_reclaimed=bytes_reclaimed,

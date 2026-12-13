@@ -258,6 +258,22 @@ describe("applyRunEvent reducer", () => {
     });
     expect(state.nodes.ingest.warnings).toEqual([]);
   });
+
+  it("clears stale run error on run_status PENDING", () => {
+    const failed = {
+      ...createInitialRunState("r1"),
+      status: "FAILED" as const,
+      error: "Failed node(s): pick",
+    };
+    const pending = applyRunEvent(failed, {
+      seq: 2,
+      ts: 30,
+      type: "run_status",
+      data: { run_id: "r1", status: "PENDING" },
+    });
+    expect(pending.status).toBe("PENDING");
+    expect(pending.error).toBeNull();
+  });
 });
 
 it("preserves decision history and the replacement draft when old checkpoint events replay", () => {

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass
+from pathlib import Path
 
-from plynx.api_models import BaselineDriftAlert, NodeExecutionStat, NodeStatus
+from plynx.api_models import BaselineDriftAlert, NodeExecutionStat, NodeStatus, RunSummary
+from plynx.store.duplication import INHERITED_SNAPSHOT
 from plynx.store.run_store import RunStore
 from plynx.workflow.models import (
     NodeRef,
@@ -93,10 +95,10 @@ def _nearest_baseline_downstream_ops(
     return out if out else [None]
 
 
-def extract_run_splice_signatures(
+def _node_splice_signatures(
     baseline: Workflow,
     snapshot: Workflow,
-) -> set[SpliceSignature]:
+) -> set[tuple[str, SpliceSignature]]:
     """Compute unique structural splice tuples comparing ``snapshot`` against ``baseline``."""
     baseline_ids = set(baseline.nodes.keys())
     injected_ids = [
@@ -104,7 +106,7 @@ def extract_run_splice_signatures(
         for nid, spec in snapshot.nodes.items()
         if nid not in baseline_ids or (spec.meta is not None and bool(spec.meta.injected_by))
     ]
-    signatures: set[SpliceSignature] = set()
+    signatures: set[tuple[str, SpliceSignature]] = set()
     for inj_nid in injected_ids:
         inj_op = snapshot.nodes[inj_nid].op
         upstreams = _nearest_baseline_upstream_ops(inj_nid, snapshot, baseline_ids)
@@ -112,13 +114,26 @@ def extract_run_splice_signatures(
         for u_op in upstreams:
             for d_op in downstreams:
                 signatures.add(
-                    SpliceSignature(
-                        injected_op=inj_op,
-                        upstream_op=u_op,
-                        downstream_op=d_op,
+                    (
+                        inj_nid,
+                        SpliceSignature(
+                            injected_op=inj_op,
+                            upstream_op=u_op,
+                            downstream_op=d_op,
+                        ),
                     )
                 )
     return signatures
+
+
+def extract_run_splice_signatures(
+    baseline: Workflow, snapshot: Workflow, *, inherited: Workflow | None = None
+) -> set[SpliceSignature]:
+    """Count a structural edit once per run and discount the same inherited node edit."""
+    signatures = _node_splice_signatures(baseline, snapshot)
+    if inherited is not None:
+        signatures -= _node_splice_signatures(baseline, inherited)
+    return {signature for _, signature in signatures}
 
 
 def _load_baseline_workflow_for_run(
@@ -142,8 +157,7 @@ def _load_baseline_workflow_for_run(
     return None
 
 
-def _load_snapshot_workflow_for_run(store: RunStore, run_id: str) -> Workflow | None:
-    snap = store.run_dir(run_id) / "workflow.snapshot.yaml"
+def _load_snapshot(snap: Path) -> Workflow | None:
     if not snap.is_file():
         return None
     try:
@@ -161,23 +175,29 @@ def detect_baseline_drift(
 ) -> list[BaselineDriftAlert]:
     """Detect recurring structural splice tuples in ``K`` of the last ``N`` runs per workflow."""
     recent_runs = store.list_runs(limit=200, workflow_path=workflow_path)
-    by_workflow: dict[str, list[str]] = {}
+    by_workflow: dict[str, list[RunSummary]] = {}
     for run in recent_runs:
         group = by_workflow.setdefault(run.workflow_path, [])
         if len(group) < window_runs:
-            group.append(run.id)
+            group.append(run)
 
     alerts: list[BaselineDriftAlert] = []
-    for wf_path, run_ids in sorted(by_workflow.items()):
+    for wf_path, runs in sorted(by_workflow.items()):
         counts: Counter[SpliceSignature] = Counter()
         inspected = 0
-        for rid in run_ids:
-            snap_wf = _load_snapshot_workflow_for_run(store, rid)
-            base_wf = _load_baseline_workflow_for_run(store, rid, wf_path)
+        for run in runs:
+            directory = store.run_dir(run.id)
+            snap_wf = _load_snapshot(directory / "workflow.snapshot.yaml")
+            base_wf = _load_baseline_workflow_for_run(store, run.id, wf_path)
             if snap_wf is None or base_wf is None:
                 continue
+            inherited = None
+            if run.parent_run_id:
+                inherited = _load_snapshot(directory / INHERITED_SNAPSHOT)
+                if inherited is None:
+                    continue
             inspected += 1
-            for sig in extract_run_splice_signatures(base_wf, snap_wf):
+            for sig in extract_run_splice_signatures(base_wf, snap_wf, inherited=inherited):
                 counts[sig] += 1
 
         if inspected < min_occurrences:

@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 from typing import BinaryIO
 
+from plynx_sdk.protocol import ResultDirectoryValue, ResultFileValue, ResultManifest
+
 
 def hash_file(path: Path) -> tuple[str, int]:
     """Compute the SHA-256 hex digest and size in bytes of a file.
@@ -117,6 +119,17 @@ class BlobStore:
     def exists(self, sha256: str) -> bool:
         """Check if a blob exists in the store."""
         return self.blob_path(sha256).is_file()
+
+    def has_result_outputs(self, result: ResultManifest) -> bool:
+        """Return whether each file and directory entry in a result is available."""
+        for output in result.outputs.values():
+            if isinstance(output, ResultFileValue) and not self.exists(output.sha256):
+                return False
+            if isinstance(output, ResultDirectoryValue) and any(
+                not self.exists(entry.sha256) for entry in output.entries
+            ):
+                return False
+        return True
 
     def get_size(self, sha256: str) -> int:
         """Return the size in bytes of a stored blob."""

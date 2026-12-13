@@ -403,8 +403,8 @@ describe("RunDetail reload behavior (Task 6.13)", () => {
       );
     });
 
-    // Terminal FAILED run must NOT open SSE or render dead interactive checkpoint cards
-    expect(client.subscribeRunEvents).not.toHaveBeenCalled();
+    // A terminal inspector follows subsequent resets but hides inactive forms.
+    expect(client.subscribeRunEvents).toHaveBeenCalledWith(runId, expect.any(Function), expect.any(Function), { follow: true });
     expect(screen.queryByTestId("checkpoint-card-cp_0")).not.toBeInTheDocument();
 
     // Clicking Resume Run claims ownership, re-fetches SQLite state, and connects SSE
@@ -413,7 +413,105 @@ describe("RunDetail reload behavior (Task 6.13)", () => {
     await waitFor(() => {
       expect(client.resumeRun).toHaveBeenCalledWith(runId);
       expect(screen.getByTestId("run-status-badge")).toHaveTextContent("RUNNING");
-      expect(client.subscribeRunEvents).toHaveBeenCalledTimes(1);
+      expect(client.subscribeRunEvents).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("hides Cancel Run on idle PENDING runs and links to parent_run_id", async () => {
+    const runId = "20261212_190000_child1";
+    const parentId = "20261212_185000_parent";
+    const pendingChild: RunState = {
+      id: runId,
+      parent_run_id: parentId,
+      workflow_path: "workflows/foo_or_woo.yaml",
+      workflow_sha256: "abc",
+      status: "PENDING",
+      run_inputs: {},
+      input_sources: {},
+      decisions: [],
+      recorded_ports: [],
+      input_review_mode: "missing",
+      owner_pid: null,
+      cancel_requested: false,
+      pinned: false,
+      created_at: 1731800000,
+      started_at: null,
+      finished_at: null,
+      error: null,
+      nodes: {
+        pick: { node_id: "pick", status: "PENDING", cache_hit: false, attempt: 0, warnings: [] },
+        echo: { node_id: "echo", status: "PENDING", cache_hit: false, attempt: 0, warnings: [] },
+      },
+      checkpoints: [],
+      stage_gates: {},
+      workflow_snapshot: MOCK_DOC.workflow,
+    };
+    vi.mocked(client.fetchOps).mockResolvedValue(MOCK_OPS);
+    vi.mocked(client.fetchWorkflow).mockResolvedValue(MOCK_DOC);
+    vi.mocked(client.fetchRunState).mockResolvedValue(pendingChild);
+    vi.mocked(client.subscribeRunEvents).mockReturnValue(() => {});
+
+    render(
+      <RouterProvider>
+        <RunDetail runId={runId} />
+      </RouterProvider>,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByTestId("run-status-badge")).toHaveTextContent("PENDING");
+    });
+    expect(screen.queryByRole("button", { name: "Cancel Run" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resume Run" })).toBeVisible();
+    const parentLink = screen.getByRole("link", { name: parentId });
+    expect(parentLink).toHaveAttribute("href", `#/runs/${parentId}`);
+  });
+
+  it("passes snapshot event_seq as SSE after cursor to avoid replaying history", async () => {
+    const runId = "20261212_191500_seqrun";
+    const doneState: RunState = {
+      id: runId,
+      workflow_path: "workflows/foo_or_woo.yaml",
+      workflow_sha256: "abc",
+      status: "SUCCESS",
+      event_seq: 17,
+      run_inputs: {},
+      input_sources: {},
+      decisions: [],
+      recorded_ports: [],
+      input_review_mode: "missing",
+      owner_pid: null,
+      cancel_requested: false,
+      pinned: false,
+      created_at: 1731800000,
+      started_at: 1731800001,
+      finished_at: 1731800002,
+      error: null,
+      nodes: {
+        pick: { node_id: "pick", status: "SUCCESS", cache_hit: false, attempt: 1, warnings: [] },
+        echo: { node_id: "echo", status: "SUCCESS", cache_hit: false, attempt: 1, warnings: [] },
+      },
+      checkpoints: [],
+      stage_gates: {},
+      workflow_snapshot: MOCK_DOC.workflow,
+    };
+    vi.mocked(client.fetchOps).mockResolvedValue(MOCK_OPS);
+    vi.mocked(client.fetchWorkflow).mockResolvedValue(MOCK_DOC);
+    vi.mocked(client.fetchRunState).mockResolvedValue(doneState);
+    vi.mocked(client.subscribeRunEvents).mockReturnValue(() => {});
+
+    render(
+      <RouterProvider>
+        <RunDetail runId={runId} />
+      </RouterProvider>,
+    );
+
+    await waitFor(() => {
+      expect(client.subscribeRunEvents).toHaveBeenCalledWith(
+        runId,
+        expect.any(Function),
+        expect.any(Function),
+        { follow: true, after: 17 },
+      );
     });
   });
 });

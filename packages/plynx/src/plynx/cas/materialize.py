@@ -30,7 +30,6 @@ from plynx.api_models import CheckpointState
 from plynx.cas.blob_store import BlobStore, make_writable
 from plynx.cas.ingest import ingest_directory, materialize_directory
 from plynx.config import load_workspace_config, resolve_effective_agent_config
-from plynx.engine.env import load_dotenv_file
 from plynx.registry import OpRegistry
 from plynx.workflow.models import NodeRef, NodeSpec
 
@@ -323,6 +322,8 @@ def materialize_inputs(
     if op_entry is not None and op_entry.agent_role is not None:
         if effective_graph_edit_policy is None:
             effective_graph_edit_policy = op_entry.allow_graph_edits
+        from plynx.engine.env import load_dotenv_file
+
         ws_cfg = load_workspace_config(workspace_root)
         merged_env = dict(os.environ)
         merged_env.update(load_dotenv_file(workspace_root / ".env"))

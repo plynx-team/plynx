@@ -1,6 +1,8 @@
+import { RunLayoutToggle } from "../components/RunToolbarControls";
+import type { ReactNode } from "react";
 import type { Workflow } from "../api/types.gen";
 import {
-  ControlButton,
+  ToolbarButton,
   ControlPanel,
   ControlSeparator,
 } from "../components/ControlPanel";
@@ -13,6 +15,7 @@ export interface WorkflowEditorToolbarProps {
   onToggleViewMode: (mode: EditorViewMode) => void;
   workflow: Workflow | null;
   workflowPath: string;
+  runActions?: ReactNode;
   saving: boolean;
   isDirty: boolean;
   isInspectingRun: boolean;
@@ -42,6 +45,7 @@ export function WorkflowEditorToolbar({
   onToggleViewMode,
   workflow,
   workflowPath,
+  runActions,
   saving,
   isDirty,
   isInspectingRun,
@@ -65,9 +69,11 @@ export function WorkflowEditorToolbar({
   runLayoutMode = "relayout",
   onChangeRunLayoutMode,
 }: WorkflowEditorToolbarProps) {
+  const canEdit = Boolean(workflow) && !isInspectingRun;
+  const canEditNode = canEdit && Boolean(selectedNodeId && workflow?.nodes?.[selectedNodeId]);
   return (
-    <ControlPanel>
-      <div className="control-toggle" role="tablist">
+    <ControlPanel label="Workflow actions">
+      <div className="control-toggle" role="tablist" aria-label="Workflow view mode">
         <button
           type="button"
           role="tab"
@@ -96,93 +102,94 @@ export function WorkflowEditorToolbar({
 
       <ControlSeparator />
 
-      <ControlButton
+      <ToolbarButton
         icon="save"
-        text={saving ? "Saving..." : "Save"}
+        text="Save"
         data-testid="btn-save-workflow"
         variant={isDirty ? "primary" : "default"}
-        disabled={!workflow || saving || isInspectingRun}
+        available={canEdit && !saving}
         onClick={onSave}
       />
 
-      <ControlButton
+      <ToolbarButton
         icon="rotate-ccw"
         text="Undo"
         data-testid="btn-undo"
-        disabled={!canUndo}
+        available={canUndo}
         onClick={onUndo}
         title="Undo (Ctrl+Z / ⌘Z)"
       />
 
-      <ControlButton
+      <ToolbarButton
         icon="rotate-cw"
         text="Redo"
         data-testid="btn-redo"
-        disabled={!canRedo}
+        available={canRedo}
         onClick={onRedo}
         title="Redo (Ctrl+Shift+Z / ⌘⇧Z)"
       />
 
-      <ControlButton
+      <ToolbarButton
         icon="play"
         text="Run Workflow"
         data-testid="btn-run-workflow"
         variant="primary"
+        available={Boolean(workflow)}
         onClick={onRunClick}
       />
 
-      <ControlButton
+      <ToolbarButton
         icon="layout"
         text="Auto Layout"
         data-testid="btn-auto-layout"
-        disabled={!workflow || isInspectingRun}
+        available={canEdit}
         onClick={onAutoLayout}
       />
 
-      <ControlButton
+      <ToolbarButton
         icon="layers"
         text="+ Stage"
         data-testid="btn-add-stage"
-        disabled={!workflow || isInspectingRun}
+        available={canEdit}
         onClick={onOpenAddStage}
       />
 
-      <ControlSeparator />
+      {runActions}
 
-      <ControlButton
+      <ToolbarButton
         icon="copy"
         text="Duplicate Node"
         data-testid="btn-duplicate-node"
-        disabled={!selectedNodeId || isInspectingRun}
+        available={canEditNode}
         onClick={onDuplicateNode}
       />
 
-      <ControlButton
+      <ToolbarButton
         icon="trash-2"
         text="Delete Node"
         data-testid="btn-delete-node"
         variant="danger"
-        disabled={!selectedNodeId || isInspectingRun}
+        available={canEditNode}
         onClick={onDeleteNode}
       />
 
       {selectedStageId && (
-        <ControlButton
+        <ToolbarButton
           icon="trash-2"
           text="Delete Stage"
           data-testid="btn-delete-stage-toolbar"
           variant="danger"
-          disabled={stageCount <= 1 || isInspectingRun}
+          available={canEdit && stageCount > 1}
           onClick={() => onDeleteStage(selectedStageId)}
         />
       )}
 
       {selectedEdgeId && (
-        <ControlButton
+        <ToolbarButton
           icon="scissors"
           text="Disconnect Edge"
           data-testid="btn-delete-edge"
-          disabled={isInspectingRun}
+          available={canEdit}
           onClick={onDeleteEdge}
         />
       )}
@@ -190,39 +197,7 @@ export function WorkflowEditorToolbar({
       {isInspectingRun && viewMode === "graph" && onChangeRunLayoutMode && (
         <>
           <ControlSeparator />
-          <div
-            data-testid="run-layout-mode-toggle"
-            className="control-toggle"
-            role="group"
-            aria-label="Run DAG layout mode"
-          >
-            <button
-              type="button"
-              data-testid="layout-mode-original"
-              aria-pressed={runLayoutMode === "original"}
-              onClick={() => onChangeRunLayoutMode("original")}
-              className={`control-button first ${
-                runLayoutMode === "original" ? "selected" : ""
-              }`}
-              title="Original layout: lock baseline nodes to layout.snapshot.json and auto-place added nodes between upstream and downstream"
-            >
-              <FeatherIcon name="anchor" size={13} />
-              <span className="control-button-text">Original</span>
-            </button>
-            <button
-              type="button"
-              data-testid="layout-mode-relayout"
-              aria-pressed={runLayoutMode === "relayout"}
-              onClick={() => onChangeRunLayoutMode("relayout")}
-              className={`control-button last ${
-                runLayoutMode === "relayout" ? "selected" : ""
-              }`}
-              title="Re-layout full run DAG with client-side Dagre auto-layout"
-            >
-              <FeatherIcon name="shuffle" size={13} />
-              <span className="control-button-text">Re-Layout</span>
-            </button>
-          </div>
+          <RunLayoutToggle mode={runLayoutMode} onChange={onChangeRunLayoutMode} />
         </>
       )}
 

@@ -520,6 +520,7 @@ nodes:
       await expect(results.getByRole("link", { name: "Download Message file" })).toHaveCount(0);
     } finally {
       releaseUpload();
+      await page.unrouteAll({ behavior: "wait" });
       fs.unlinkSync(file);
       fs.rmSync(path.resolve("..", ".plynx", "uploads", uploadName), { force: true });
     }
@@ -697,6 +698,14 @@ nodes:
     await page.getByTestId("view-toggle-graph").click();
     await expect(page.getByTestId("view-toggle-graph")).toHaveAttribute("aria-selected", "true");
     await expect(page.getByTestId("graph-view")).toBeVisible();
+
+    const toolbar = page.getByRole("group", { name: "Run actions" });
+    const original = toolbar.getByRole("button", { name: "Original", exact: true });
+    const relayout = toolbar.getByRole("button", { name: "Re-Layout", exact: true });
+    await expect(relayout).toHaveAttribute("aria-pressed", "true");
+    await original.click();
+    await expect(original).toHaveAttribute("aria-pressed", "true");
+    await relayout.click();
 
     // Stage group nodes and workflow nodes render
     await expect(page.getByTestId("stage-group-ask")).toBeVisible();

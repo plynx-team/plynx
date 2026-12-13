@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import shlex
 import shutil
 import subprocess
@@ -766,7 +767,7 @@ def _load_mock_turn(
     payload_copy = dict(turn_payload)
     stdout_only = bool(payload_copy.pop("_stdout_only", False))
     explicit_sid = _extract_session_id(payload_copy)
-    session_id = explicit_sid or resume_session_id or f"mock_session_{node_id or '0'}"
+    session_id = explicit_sid or resume_session_id or f"mock_session_{secrets.token_hex(16)}"
     payload_copy.pop("session_id", None)
 
     # Allow mock scripts to write files inside workdir via optional "_files" helper
@@ -838,7 +839,7 @@ def execute_provider_turn(
     goose_generated_sid: str | None = None
     if provider == AgentProvider.GOOSE and not effective_sid:
         safe_nid = re.sub(r"[^a-zA-Z0-9_-]", "_", node_id or "node")
-        goose_generated_sid = f"plynx_{safe_nid}_{os.getpid()}"
+        goose_generated_sid = f"plynx_{safe_nid}_{secrets.token_hex(16)}"
 
     cmd = build_provider_command(
         provider,

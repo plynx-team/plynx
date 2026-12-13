@@ -14,6 +14,7 @@ import {
   getPortIconColor,
   getPortIconName,
 } from "../components/FeatherIcon";
+import { ResetReceipts } from "../components/OperationReset";
 import { PropertiesBarAside } from "../components/PropertiesBarAside";
 import {
   MAX_TEXT_PREVIEW_BYTES,
@@ -942,6 +943,9 @@ export function NodeInspector({
         {onClose && <button type="button" aria-label="Close operation inspector" className="control-button" onClick={onClose}><FeatherIcon name="x" size={14} /></button>}
       </div>
 
+      {runState && nodeRunState && (
+        <ResetReceipts run={runState} nodeId={nodeId} />
+      )}
       {operationTab && (
         <div role="group" aria-label="Operation properties" className="flex gap-1 py-2">
           {(["Inputs", "Outputs"] as const).map(tab => (

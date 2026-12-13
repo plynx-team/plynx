@@ -22,6 +22,8 @@ from plynx.api_models import (
     InputPortSpec,
     NodeStatus,
     OpEntry,
+    ResetApplyResponse,
+    ResetWrite,
     RunListResponse,
     RunStatus,
     StageGateKind,
@@ -37,6 +39,7 @@ from plynx.cli.interaction import (
     run_with_cancel_signals,
 )
 from plynx.engine import LocalExecutor, Scheduler, SchedulerOptions, create_executor
+from plynx.engine.reset import ResetPlanError, apply_reset, plan_reset
 from plynx.registry import (
     OpRegistry,
     PackRegistry,
@@ -44,7 +47,7 @@ from plynx.registry import (
     find_workspace_root,
     summarize_op_description,
 )
-from plynx.store import AmbiguousRunIdError, RunNotFoundError, RunStore, StoreError
+from plynx.store import AmbiguousRunIdError, RunStore, StoreError
 from plynx.store.run_store import PATCH_APPROVAL_OPTIONS, atomic_write_text
 from plynx.store.telemetry import compute_run_stats, detect_baseline_drift
 from plynx.workflow.models import (
@@ -124,7 +127,7 @@ def _resolve_run_id_or_exit(store: RunStore, prefix: str) -> str:
         for candidate in exc.candidates:
             click.echo(f"  {candidate}", err=True)
         sys.exit(1)
-    except RunNotFoundError as exc:
+    except StoreError as exc:
         click.echo(f"error: {exc}", err=True)
         sys.exit(1)
 
@@ -404,6 +407,161 @@ def run_cmd(
     sys.exit(1)
 
 
+@main.command("duplicate")
+@click.argument("run_id")
+def duplicate_cmd(run_id: str) -> None:
+    """Copy an idle run and print the child run ID."""
+    store = RunStore(find_workspace_root())
+    source_id = _resolve_run_id_or_exit(store, run_id)
+    try:
+        child_id = store.duplicate_run(source_id)
+    except (StoreError, OSError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(child_id)
+
+
+@main.command("reset")
+@click.argument("run_id")
+@click.argument("nodes", nargs=-1, required=True)
+@click.option("--preview", is_flag=True, help="Show the reset plan and exit.")
+@click.option(
+    "--plan-id",
+    type=str,
+    default=None,
+    help="Apply a previously previewed plan non-interactively.",
+)
+@click.option(
+    "acknowledge_writes",
+    "--acknowledge-write",
+    multiple=True,
+    help="Acknowledge an affected external-write node (repeatable; used with --plan-id).",
+)
+@click.option(
+    "--non-interactive",
+    is_flag=True,
+    default=False,
+    help="Never prompt for confirmation (requires --preview or --plan-id).",
+)
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    default=False,
+    help="Emit the reset preview or apply receipt as JSON.",
+)
+def reset_cmd(
+    run_id: str,
+    nodes: tuple[str, ...],
+    preview: bool,
+    plan_id: str | None,
+    acknowledge_writes: tuple[str, ...],
+    non_interactive: bool,
+    as_json: bool,
+) -> None:
+    """Reset selected nodes and their consumers in an existing run."""
+    if preview and plan_id is not None:
+        raise click.UsageError("--preview cannot be combined with --plan-id")
+    if acknowledge_writes and plan_id is None:
+        raise click.UsageError("--acknowledge-write requires --plan-id")
+
+    root = find_workspace_root()
+    store = RunStore(root)
+    registry = PackRegistry(root)
+    resolved_id = _resolve_run_id_or_exit(store, run_id)
+    try:
+        if plan_id is not None:
+            store.recover_reset(resolved_id)
+            prior = store.reset_receipt(resolved_id, plan_id)
+            if prior is not None and prior.reset is not None:
+                expected_writes = prior.reset.external_writes
+            else:
+                expected_writes = plan_reset(store, registry, resolved_id, nodes).external_writes
+            writes_by_node = {w.node_id: w for w in expected_writes}
+            acked = [
+                writes_by_node.get(nid, ResetWrite(node_id=nid, op=""))
+                for nid in dict.fromkeys(acknowledge_writes)
+            ]
+            receipt = apply_reset(
+                store,
+                registry,
+                resolved_id,
+                nodes,
+                plan_id,
+                acknowledged_writes=acked,
+            )
+        else:
+            plan = plan_reset(store, registry, resolved_id, nodes)
+            if preview:
+                if as_json:
+                    click.echo(json.dumps(plan.model_dump(mode="json"), indent=2))
+                else:
+                    click.echo(f"Reset preview {plan.plan_id} for run {resolved_id}")
+                    for label, ids in (
+                        ("Selected roots", plan.roots),
+                        ("Affected consumers", plan.downstream_nodes),
+                        ("Validators", plan.validators),
+                        (
+                            "Stage inputs",
+                            [f.ref for fields in plan.stage_input_fields.values() for f in fields],
+                        ),
+                        ("Stage approvals", plan.stage_approvals),
+                        (
+                            "External writes",
+                            [f"{w.node_id} ({w.op})" for w in plan.external_writes],
+                        ),
+                    ):
+                        click.echo(f"{label}: {', '.join(ids) or 'none'}")
+                return
+            if is_non_interactive(non_interactive):
+                raise click.ClickException(
+                    "Non-interactive reset requires --preview or --plan-id <id> "
+                    "(and --acknowledge-write <node> for external writes)"
+                )
+            click.echo(f"Reset preview {plan.plan_id} for run {resolved_id}")
+            for label, ids in (
+                ("Selected roots", plan.roots),
+                ("Affected consumers", plan.downstream_nodes),
+                ("Validators", plan.validators),
+                (
+                    "Stage inputs",
+                    [f.ref for fields in plan.stage_input_fields.values() for f in fields],
+                ),
+                ("Stage approvals", plan.stage_approvals),
+                ("External writes", [f"{w.node_id} ({w.op})" for w in plan.external_writes]),
+            ):
+                click.echo(f"{label}: {', '.join(ids) or 'none'}")
+            if not click.confirm("Apply this reset plan?"):
+                click.echo("Reset declined.")
+                return
+            if plan.external_writes:
+                click.echo("Resuming can repeat these external writes:")
+                for write in plan.external_writes:
+                    click.echo(f"  {write.node_id} ({write.op})")
+                if not click.confirm("Acknowledge these writes and reset?"):
+                    click.echo("Reset declined.")
+                    return
+            receipt = apply_reset(
+                store,
+                registry,
+                resolved_id,
+                plan.roots,
+                plan.plan_id,
+                acknowledged_writes=plan.external_writes,
+            )
+
+        if as_json:
+            state = store.get_run_state(resolved_id, include_recorded_ports=True)
+            assert state is not None
+            payload = ResetApplyResponse(receipt=receipt, run=state)
+            click.echo(json.dumps(payload.model_dump(mode="json"), indent=2))
+            return
+        click.echo(f"Reset receipt: {receipt.occurrence_id} (decision {receipt.sequence})")
+        click.echo(f"Run {resolved_id}: {store.get_run_status(resolved_id)}")
+        click.echo(f"To continue, run plynx resume {resolved_id}")
+    except (ResetPlanError, StoreError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
 @main.command("resume")
 @click.argument("run_id")
 @click.option("set_pairs", "--set", multiple=True, help="Set scalar input (node.port=value).")
@@ -485,7 +643,7 @@ def resume_cmd(
     max_injected_nodes: int | None,
     non_interactive: bool,
 ) -> None:
-    """Continue a failed, canceled, or waiting run, reusing completed node outputs."""
+    """Continue a pending, failed, canceled, or waiting run, reusing completed node outputs."""
     overlap_patches = set(approve_patches) & set(reject_patches)
     if overlap_patches:
         for sid in sorted(overlap_patches):
@@ -527,15 +685,6 @@ def resume_cmd(
         cli_inputs = _parse_run_inputs(
             stored_state.workflow_snapshot, registry, workspace_root, set_pairs, input_pairs
         )
-        for key, value in cli_inputs.items():
-            node = stored_state.nodes.get(key.partition(".")[0])
-            if (
-                node
-                and node.status == NodeStatus.SUCCESS
-                and (key not in stored_state.run_inputs or stored_state.run_inputs[key] != value)
-            ):
-                raise click.ClickException(f"Cannot change {key!r} on a completed node")
-
     gates = []
     for sid in dict.fromkeys(approve_stages):
         gate = stored_state.stage_gates.get(sid)
@@ -585,7 +734,7 @@ def resume_cmd(
             run_inputs=cli_inputs,
             answers=answers,
             non_interactive=effective_non_interactive,
-            no_cache=True,
+            no_cache=None,
             agent_provider=agent_provider,
             agent_model=agent_model,
             max_injected_nodes=max_injected_nodes,
@@ -612,7 +761,15 @@ def resume_cmd(
             on_node_status=_print_node_status,
         )
         return await scheduler.resume(
-            resolved_id, options=opts, gates=gates, patch_answers=patch_answers
+            resolved_id,
+            options=opts,
+            gates=gates,
+            patch_answers=patch_answers,
+            observed_answers={
+                key: cp.occurrence_id or key
+                for cp in stored_state.checkpoints
+                if (key := f"{cp.node_id}.{cp.checkpoint_id}") in answers
+            },
         )
 
     try:
@@ -846,6 +1003,8 @@ def runs_cmd(
             return
         created_str = datetime.fromtimestamp(state.created_at, tz=UTC).strftime("%Y-%m-%d %H:%M:%S")
         click.echo(f"Run:      {state.id}")
+        if state.parent_run_id:
+            click.echo(f"Parent:   {state.parent_run_id}")
         click.echo(f"Status:   {state.status.value}")
         click.echo(f"Workflow: {state.workflow_path}")
         click.echo(f"Created:  {created_str} UTC")

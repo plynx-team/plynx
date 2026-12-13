@@ -24,6 +24,8 @@ function getRunStatusIcon(status: RunStatus): {
   spin?: boolean;
 } {
   switch (status) {
+    case "PENDING":
+      return { icon: "clock", color: "var(--text-tertiary)" };
     case "RUNNING":
       return { icon: "loader", color: "#00d8ff", spin: true };
     case "WAITING_FOR_USER":

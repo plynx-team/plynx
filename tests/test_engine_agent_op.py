@@ -10,19 +10,30 @@ from __future__ import annotations
 
 import asyncio
 import json
+import sys
 import time
 from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
 from fastapi.testclient import TestClient
+from plynx.api_models import (
+    CheckpointResolvedEvent,
+    NodeCheckpointEvent,
+    RunState,
+    RunStatus,
+    StageApprovalEvent,
+    StageGateStatus,
+    StageResolvedEvent,
+)
 from plynx.cli import main as cli_main
 from plynx.config import load_workspace_config, resolve_effective_agent_config
 from plynx.engine import LocalExecutor, Scheduler, SchedulerOptions
+from plynx.engine.reset import apply_reset, plan_reset
 from plynx.registry import PackRegistry
 from plynx.server import create_app
 from plynx.store import RunStore
-from plynx.workflow.models import parse_workflow_yaml
+from plynx.workflow.models import Stage, parse_workflow_yaml
 from plynx_sdk.protocol import AgentProvider, AgentTurnsManifest, InputsManifest
 
 
@@ -408,3 +419,106 @@ def test_agent_concurrency_semaphore_limits_parallel_agent_ops(tmp_path: Path) -
             (store.node_dir(final_state.id, nid) / "result.json").read_text(encoding="utf-8")
         )
         assert res_json["outputs"]["peak_seen"]["value"] == 1
+
+
+def test_reset_agent_resumes_fresh_with_warm_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    provider = Path(__file__).parent / "fakes" / "reset_provider.py"
+    monkeypatch.setenv(
+        "PLYNX_AGENT_CUSTOM_COMMAND",
+        f'"{sys.executable}" "{provider}" --session={{session_id}} "{{prompt_file}}"',
+    )
+    wf = parse_workflow_yaml("""
+stages:
+  prepare: {require_approval: true}
+  finish: {}
+nodes:
+  ask: {op: 'standard_io/agent:AgentText', stage: prepare, inputs: {provider: custom, prompt: Choose}}
+  sibling: {op: 'standard_io/text:Concat', stage: prepare, inputs: {a: Independent}}
+  echo: {op: 'standard_io/text:Concat', stage: finish, inputs: {a: $ask.text}}
+""")
+    store, registry = RunStore(tmp_path), PackRegistry(tmp_path)
+    scheduler = Scheduler(store, LocalExecutor(tmp_path), registry)
+    options = SchedulerOptions(non_interactive=True)
+    initial = asyncio.run(scheduler.run(wf, options=options))
+    rid = initial.id
+    node_dir = store.node_dir(rid, "ask")
+
+    def resume() -> RunState:
+        return asyncio.run(scheduler.resume(rid, options=options))
+
+    def answer_and_approve(waiting: RunState) -> RunState:
+        (cp,) = waiting.checkpoints
+        assert cp.answer is None and cp.checkpoint_id == "cp_0"
+        assert store.answer_checkpoint(
+            rid, "ask", cp.checkpoint_id, '{"confirm":"yes"}', occurrence_id=cp.occurrence_id
+        )
+        gate = resume().stage_gates["prepare"]
+        assert gate.status == StageGateStatus.WAITING
+        # Reopening a run while the same approval is pending preserves its notification.
+        assert resume().stage_gates["prepare"] == gate
+        assert store.approve_stage_gate(
+            rid, "prepare", kind=gate.kind, occurrence_id=gate.occurrence_id
+        )
+        done = resume()
+        assert done.id == rid and done.status == RunStatus.SUCCESS
+        return done
+
+    def sessions() -> list[str | None]:
+        turns = AgentTurnsManifest.from_json((node_dir / "agent_turns.json").read_bytes())
+        return [turn.session_id for turn in turns.turns]
+
+    assert initial.status == RunStatus.WAITING_FOR_USER
+    (original_session,) = sessions()
+    assert original_session
+    first = answer_and_approve(initial)
+    assert sessions() == [original_session, original_session]
+    assert first.nodes["ask"].cache_key and store.get_cache_entry(first.nodes["ask"].cache_key)
+    assert not first.nodes["echo"].cache_hit
+
+    # Warm the unanswered key too, using a real one-turn provider with the same inputs.
+    single_turn = tmp_path / "single_turn.py"
+    single_turn.write_text(
+        'print(\'{"status":"completed","outputs":{"text":"unused"}}\')', encoding="utf-8"
+    )
+    with monkeypatch.context() as warm:
+        warm.setenv("PLYNX_AGENT_CUSTOM_COMMAND", f'"{sys.executable}" "{single_turn}"')
+        warm_flow = wf.model_copy(
+            update={"nodes": {"ask": wf.nodes["ask"]}, "stages": {"prepare": Stage()}}
+        )
+        cached = asyncio.run(scheduler.run(warm_flow, options=options))
+        assert cached.status == RunStatus.SUCCESS and not cached.nodes["ask"].cache_hit
+        assert cached.nodes["ask"].cache_key != first.nodes["ask"].cache_key
+
+    plan = plan_reset(store, registry, rid, ["ask"])
+    apply_reset(store, registry, rid, plan.roots, plan.plan_id)
+    fresh = resume()
+    assert fresh.status == RunStatus.WAITING_FOR_USER
+    assert fresh.checkpoints[0].occurrence_id != initial.checkpoints[0].occurrence_id
+    assert fresh.checkpoints[0].questions != initial.checkpoints[0].questions
+    (new_session,) = sessions()
+    assert new_session and new_session != original_session
+    assert store.reset_execution_state(rid)[0] == {"ask"}
+
+    second = answer_and_approve(fresh)
+    assert sessions() == [new_session, new_session]
+    assert second.nodes["ask"].attempt == 2 and not second.nodes["ask"].cache_hit
+    assert second.nodes["ask"].cache_key == first.nodes["ask"].cache_key
+    assert second.nodes["echo"].cache_hit and second.nodes["echo"].attempt == 0
+    assert second.nodes["sibling"] == first.nodes["sibling"]
+    assert store.reset_execution_state(rid)[0] == set()
+
+    events = store.event_log(rid).read_after(0)
+    checkpoints = [s.checkpoints[0].occurrence_id for s in (first, second)]
+    gates = [s.stage_gates["prepare"].occurrence_id for s in (first, second)]
+    assert gates[0] != gates[1]
+
+    assert [
+        e.data.occurrence_id for e in events if isinstance(e, NodeCheckpointEvent)
+    ] == checkpoints
+    assert [
+        e.data.occurrence_id for e in events if isinstance(e, CheckpointResolvedEvent)
+    ] == checkpoints
+    assert [e.data.occurrence_id for e in events if isinstance(e, StageApprovalEvent)] == gates
+    assert [e.data.occurrence_id for e in events if isinstance(e, StageResolvedEvent)] == gates

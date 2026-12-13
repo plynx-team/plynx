@@ -910,6 +910,24 @@ class AgentOp(Op):
             user_answers=user_answers,
         )
 
+        if user_answers is not None and not resume_session_id and manifest.turns:
+            # A fresh provider session needs the questions behind replayed answers.
+            exchanges = []
+            for prior in reversed(manifest.turns):
+                if prior.status != AgentTurnStatus.NEEDS_INPUT:
+                    break
+                exchanges.append(
+                    {
+                        "questions": [q.to_dict() for q in prior.questions],
+                        "answers": prior.user_answers,
+                    }
+                )
+            full_prompt += (
+                "\n## Prior questions and answers\n"
+                + json.dumps(exchanges[::-1], ensure_ascii=False)
+                + "\n"
+            )
+
         started_at = time.time()
         adapter_res = execute_provider_turn(
             resolved_provider,

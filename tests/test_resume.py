@@ -161,7 +161,7 @@ nodes:
     assert failed_state.nodes["flaky"].attempt == 1
     assert failed_state.nodes["downstream"].status == NodeStatus.BLOCKED
     assert failed_state.nodes["downstream"].attempt == 0
-    old_owner_pid = failed_state.owner_pid
+    assert failed_state.owner_pid is None
 
     exec_lines_before = sorted(counter_file.read_text(encoding="utf-8").splitlines())
     assert exec_lines_before == ["side", "up"]
@@ -185,8 +185,7 @@ nodes:
     assert final_state is not None
     assert final_state.status == RunStatus.SUCCESS
     assert final_state.error is None
-    assert final_state.owner_pid is not None
-    assert final_state.owner_pid != old_owner_pid
+    assert final_state.owner_pid is None
     assert final_state.nodes["upstream"].attempt == 1
     assert final_state.nodes["side"].attempt == 1
     assert final_state.nodes["flaky"].attempt == 2
@@ -310,7 +309,7 @@ def test_claim_run_rejects_live_other_owner_and_succeeded_run(tmp_path: Path) ->
             status=RunStatus.RUNNING,
         )
         with pytest.raises(RunOwnershipError):
-            store.claim_run_for_resume(running_id, owner_pid=os.getpid())
+            store.claim_run(running_id, "resume")
     finally:
         sleeper.kill()
         sleeper.wait()
@@ -322,7 +321,7 @@ def test_claim_run_rejects_live_other_owner_and_succeeded_run(tmp_path: Path) ->
         status=RunStatus.SUCCESS,
     )
     with pytest.raises(StoreError):
-        store.claim_run_for_resume(done_id)
+        store.claim_run(done_id, "resume")
 
 
 def test_resume_non_interactive_stage_input_gate_with_set_and_input(
@@ -542,12 +541,12 @@ nodes:
     assert gate is not None
     flags = ["resume", run_id, "--non-interactive", "--approve-stage", "review"]
     # The owner can observe a gate resolution immediately, even when another CLI cannot resume.
-    store.claim_run_for_resume(run_id, owner_pid=os.getpid())
+    claim = store.claim_run(run_id, "resume")
     busy = _run_cli(tmp_path, *flags)
     assert busy.returncode == 1 and "owned by live process" in busy.stderr
     assert store.get_stage_gate(run_id, "review") == gate
     store.update_run_status(run_id, RunStatus.WAITING_FOR_USER)
-    store.release_ownership(run_id, expected_pid=os.getpid())
+    store.release_ownership(run_id, claim)
 
     snapshot = store.run_dir(run_id) / "workflow.snapshot.yaml"
     original = snapshot.read_bytes()
@@ -758,3 +757,48 @@ nodes:
         (store.node_dir(run_id_2, "finish") / "result.json").read_text(encoding="utf-8")
     )
     assert finish_2.outputs["text"] == ScalarValue(value="raw")
+
+
+def test_cli_reset_changes_answer_and_reuses_unchanged_consumer(tmp_path: Path) -> None:
+    (tmp_path / "plynx.yaml").touch()
+    flow = tmp_path / "workflow.yaml"
+    flow.write_text(
+        """nodes:
+  pick: {op: 'standard_io/interactive:AskChoice', inputs: {options_csv: 'amber,indigo'}}
+  file: {op: 'standard_io/demo:WriteText', inputs: {text: $pick.choice}}
+  root: {op: 'standard_io/demo:Echo', inputs: {text: same}}
+  consumer: {op: 'standard_io/demo:WriteText', inputs: {text: $root.text}}
+  keep: {op: 'standard_io/demo:Echo', inputs: {text: independent}}
+""",
+        encoding="utf-8",
+    )
+    first = _run_cli(tmp_path, "run", str(flow), "--non-interactive")
+    assert first.returncode == 2, first.stderr
+    store = RunStore(tmp_path)
+    (run,) = store.list_runs()
+    rid = run.id
+    resume = ("resume", rid, "--non-interactive")
+    answered = _run_cli(tmp_path, *resume, "--answer", "pick.cp_0=amber")
+    assert answered.returncode == 0, answered.stderr
+    before = store.get_run_state(rid)
+    assert before and before.status == RunStatus.SUCCESS
+    reset = _run_cli(tmp_path, "reset", rid, "pick", "root", stdin_text="y\n")
+    assert reset.returncode == 0, reset.stderr
+    paused = _run_cli(tmp_path, *resume)
+    assert paused.returncode == 2, paused.stderr
+    resumed = _run_cli(tmp_path, *resume, "--answer", "pick.cp_0=indigo")
+    assert resumed.returncode == 0, resumed.stderr
+    state = store.get_run_state(rid)
+    assert state and state.id == before.id and state.status == RunStatus.SUCCESS
+    assert state.nodes["keep"] == before.nodes["keep"]
+    assert state.nodes["root"].attempt == 1 and not state.nodes["root"].cache_hit
+    assert state.nodes["consumer"].attempt == 0 and state.nodes["consumer"].cache_hit
+    old, receipt, new = state.decisions
+    assert (old.kind, old.outcome, old.answer) == ("checkpoint", "superseded", "amber")
+    assert (new.kind, new.outcome, new.answer) == ("checkpoint", "answered", "indigo")
+    assert old.occurrence_id != new.occurrence_id
+    assert receipt.kind == "node_reset" and receipt.occurrence_id in reset.stdout
+    directory = store.node_dir(rid, "file")
+    archive = directory / "attempts" / receipt.occurrence_id
+    assert (archive / "workdir" / "out.txt").read_bytes() == b"amber"
+    assert (directory / "workdir" / "out.txt").read_bytes() == b"indigo"

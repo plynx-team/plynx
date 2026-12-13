@@ -265,7 +265,7 @@ describe("WorkflowEditor palette & node operations (Task 6.9)", () => {
     fireEvent.click(runItem);
 
     // Selecting a run activates Run Inspection Mode:
-    // 1. HUD banner appears with Return to Editor button
+    // 1. The blue panel shows run status and the toolbar offers Return to Editor
     // 2. Operations palette collapses automatically
     // 3. Node displays the run's SUCCESS status AND a DIFF badge because "hello" !== "older-run-value"
     await waitFor(() => {
@@ -312,13 +312,11 @@ describe("WorkflowEditor palette & node operations (Task 6.9)", () => {
         expect(screen.getByTestId("graph-node-echo")).toBeInTheDocument();
       });
 
-      const undoBtn = screen.getByTestId("btn-undo");
-      const redoBtn = screen.getByTestId("btn-redo");
       const saveBtn = screen.getByTestId("btn-save-workflow");
 
       // Initially, clean state: cannot undo, cannot redo, not dirty
-      expect(undoBtn).toBeDisabled();
-      expect(redoBtn).toBeDisabled();
+      expect(screen.queryByTestId("btn-undo")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("btn-redo")).not.toBeInTheDocument();
       expect(saveBtn).not.toHaveClass("primary");
 
       // Add a Concat node
@@ -328,27 +326,27 @@ describe("WorkflowEditor palette & node operations (Task 6.9)", () => {
       });
 
       // After adding node: can undo, cannot redo, dirty
-      expect(undoBtn).not.toBeDisabled();
-      expect(redoBtn).toBeDisabled();
+      expect(screen.queryByTestId("btn-undo")).toBeVisible();
+      expect(screen.queryByTestId("btn-redo")).not.toBeInTheDocument();
       expect(saveBtn).toHaveClass("primary");
 
       // Click Undo button
-      fireEvent.click(undoBtn);
+      fireEvent.click(screen.getByTestId("btn-undo"));
       await waitFor(() => {
         expect(screen.queryByTestId("graph-node-concat")).not.toBeInTheDocument();
       });
       // Back to initial snapshot: cannot undo, can redo, not dirty!
-      expect(undoBtn).toBeDisabled();
-      expect(redoBtn).not.toBeDisabled();
+      expect(screen.queryByTestId("btn-undo")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("btn-redo")).toBeVisible();
       expect(saveBtn).not.toHaveClass("primary");
 
       // Click Redo button
-      fireEvent.click(redoBtn);
+      fireEvent.click(screen.getByTestId("btn-redo"));
       await waitFor(() => {
         expect(screen.getByTestId("graph-node-concat")).toBeInTheDocument();
       });
-      expect(undoBtn).not.toBeDisabled();
-      expect(redoBtn).toBeDisabled();
+      expect(screen.queryByTestId("btn-undo")).toBeVisible();
+      expect(screen.queryByTestId("btn-redo")).not.toBeInTheDocument();
       expect(saveBtn).toHaveClass("primary");
 
       // Test keyboard shortcut Ctrl+Z (or Cmd+Z) for Undo
@@ -356,16 +354,16 @@ describe("WorkflowEditor palette & node operations (Task 6.9)", () => {
       await waitFor(() => {
         expect(screen.queryByTestId("graph-node-concat")).not.toBeInTheDocument();
       });
-      expect(undoBtn).toBeDisabled();
-      expect(redoBtn).not.toBeDisabled();
+      expect(screen.queryByTestId("btn-undo")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("btn-redo")).toBeVisible();
 
       // Test keyboard shortcut Ctrl+Shift+Z for Redo
       fireEvent.keyDown(window, { key: "z", ctrlKey: true, shiftKey: true });
       await waitFor(() => {
         expect(screen.getByTestId("graph-node-concat")).toBeInTheDocument();
       });
-      expect(undoBtn).not.toBeDisabled();
-      expect(redoBtn).toBeDisabled();
+      expect(screen.queryByTestId("btn-undo")).toBeVisible();
+      expect(screen.queryByTestId("btn-redo")).not.toBeInTheDocument();
 
       // Test keyboard shortcut Ctrl+Y for Redo after undoing
       fireEvent.keyDown(window, { key: "z", metaKey: true });
@@ -376,8 +374,8 @@ describe("WorkflowEditor palette & node operations (Task 6.9)", () => {
       await waitFor(() => {
         expect(screen.getByTestId("graph-node-concat")).toBeInTheDocument();
       });
-      expect(undoBtn).not.toBeDisabled();
-      expect(redoBtn).toBeDisabled();
+      expect(screen.queryByTestId("btn-undo")).toBeVisible();
+      expect(screen.queryByTestId("btn-redo")).not.toBeInTheDocument();
     });
 
     it("does not trigger canvas undo when typing in an input element", async () => {
@@ -618,9 +616,9 @@ describe("WorkflowEditor palette & node operations (Task 6.9)", () => {
       const errBanner = screen.getByTestId("run-error-banner");
       expect(errBanner).toHaveTextContent("Fatal execution crash in echo node");
 
-      // Mutating buttons are disabled in run inspection mode
-      expect(screen.getByTestId("btn-save-workflow")).toBeDisabled();
-      expect(screen.getByTestId("btn-auto-layout")).toBeDisabled();
+      // Mutating buttons are hidden in run inspection mode
+      expect(screen.queryByTestId("btn-save-workflow")).not.toBeInTheDocument();
+      expect(screen.queryByTestId("btn-auto-layout")).not.toBeInTheDocument();
 
       // Terminal runs expose a direct failure link and no actionable checkpoints.
       expect(screen.getByRole("button", { name: "View failure logs" })).toBeVisible();

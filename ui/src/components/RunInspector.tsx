@@ -16,7 +16,6 @@ import {
 import { computeWorkflowRunDiff, type WorkflowRunDiff } from "../graph/runDiff";
 import { StageStatus } from "../stepper/StageCard";
 import { StepperView } from "../stepper/StepperView";
-import { FeatherIcon } from "./FeatherIcon";
 import { PropertiesBarAside } from "./PropertiesBarAside";
 import { RunActionDraftContext, type RunActionDrafts } from "./runActionDrafts";
 import { getRunStages, stageOfNode } from "./runStages";
@@ -45,11 +44,7 @@ export interface RunInspectorProps {
   onCheckpointAnswered?: () => void;
   /** Optional header strip above LogsPanel showing selected node id + status. */
   showLogsHeader?: boolean;
-  /** Optional controlled run DAG layout mode (when hosted in an external toolbar). */
   runLayoutMode?: RunLayoutMode;
-  onChangeRunLayoutMode?: (mode: RunLayoutMode) => void;
-  /** Render the inline Graph layout toggle inside RunInspector (default true). */
-  showLayoutToggle?: boolean;
 }
 
 /**
@@ -83,13 +78,8 @@ function RunInspection({
   onApproved,
   onCheckpointAnswered,
   showLogsHeader = false,
-  runLayoutMode: controlledLayoutMode,
-  onChangeRunLayoutMode,
-  showLayoutToggle = true,
+  runLayoutMode = "relayout",
 }: RunInspectorProps) {
-  const [internalLayoutMode, setInternalLayoutMode] =
-    useState<RunLayoutMode>("relayout");
-  const runLayoutMode = controlledLayoutMode ?? internalLayoutMode;
   const [fitTrigger, setFitTrigger] = useState<number>(0);
   const prevLayoutModeRef = useRef<RunLayoutMode>(runLayoutMode);
 
@@ -127,14 +117,6 @@ function RunInspection({
     onPreviewArtifact(
       buildOutputPreviewTarget(runState.id, nodeId, output, recorded),
     );
-  };
-
-  const handleLayoutModeChange = (mode: RunLayoutMode) => {
-    if (onChangeRunLayoutMode) {
-      onChangeRunLayoutMode(mode);
-    } else {
-      setInternalLayoutMode(mode);
-    }
   };
 
   const stages = getRunStages(snapshotWorkflow, runState);
@@ -200,49 +182,6 @@ function RunInspection({
             ? "Workflow Stages (Stepper)"
             : "Workflow DAG (Graph)"}
         </h2>
-
-        {/* Client-side layout toggle in standalone Graph view */}
-        {showLayoutToggle && viewMode === "graph" && snapshotWorkflow && (
-          <div
-            data-testid="run-layout-mode-toggle"
-            className="absolute top-2.5 right-2.5 z-20 flex items-center rounded shadow-md overflow-hidden text-[11px]"
-            style={{
-              backgroundColor: "var(--bg-panel)",
-              border: "1px solid var(--border-subtle)",
-            }}
-          >
-            <button
-              type="button"
-              data-testid="layout-mode-original"
-              aria-pressed={runLayoutMode === "original"}
-              onClick={() => handleLayoutModeChange("original")}
-              className={`px-2.5 py-1 flex items-center gap-1 transition-colors ${
-                runLayoutMode === "original"
-                  ? "bg-[var(--color-primary)] text-white font-semibold"
-                  : "hover:bg-white/5 text-[var(--text-secondary)]"
-              }`}
-              title="Original layout: lock baseline nodes to layout.snapshot.json and auto-place added nodes between upstream and downstream"
-            >
-              <FeatherIcon name="anchor" size={11} />
-              <span>Original</span>
-            </button>
-            <button
-              type="button"
-              data-testid="layout-mode-relayout"
-              aria-pressed={runLayoutMode === "relayout"}
-              onClick={() => handleLayoutModeChange("relayout")}
-              className={`px-2.5 py-1 flex items-center gap-1 transition-colors ${
-                runLayoutMode === "relayout"
-                  ? "bg-[var(--color-primary)] text-white font-semibold"
-                  : "hover:bg-white/5 text-[var(--text-secondary)]"
-              }`}
-              title="Re-layout full run DAG with client-side Dagre auto-layout"
-            >
-              <FeatherIcon name="shuffle" size={11} />
-              <span>Re-Layout</span>
-            </button>
-          </div>
-        )}
 
         <div
           className={`flex-1 min-h-0 ${
