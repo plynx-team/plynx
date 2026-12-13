@@ -257,3 +257,96 @@ def test_harness_missing_op_or_bad_inputs_exits_2(tmp_path: Path) -> None:
     empty_dir.mkdir()
     proc_no_inputs = _run_harness_subprocess(pack_src, "demo_pack.ops:ConcatOp", empty_dir)
     assert proc_no_inputs.returncode == 2
+
+
+def test_harness_log_mux_framing_and_stream_compatibility(tmp_path: Path) -> None:
+    """PLYNX_LOG_MUX=1 wraps sys.stdout/stderr with fileno/encoding/buffer and escapes \\x1e."""
+    pack_src = tmp_path / "mux_pack_src"
+    pkg = pack_src / "mux_pack"
+    pkg.mkdir(parents=True)
+    (pkg / "__init__.py").write_text("", encoding="utf-8")
+    (pkg / "ops.py").write_text(
+        """from __future__ import annotations
+
+import subprocess
+import sys
+import threading
+from typing import TypedDict
+
+from plynx_sdk import Op
+
+
+class MuxCompatOp(Op):
+    TITLE = "Mux compatibility check"
+
+    class Outputs(TypedDict):
+        ok: bool
+
+    def run(self) -> Outputs:
+        assert sys.stdout.encoding == "utf-8"
+        assert sys.stdout.errors == "replace"
+        assert sys.stdout.isatty() is False
+        assert sys.stderr.encoding == "utf-8"
+        assert sys.stderr.errors == "replace"
+        assert sys.stderr.isatty() is False
+        assert isinstance(sys.stdout.fileno(), int)
+        assert isinstance(sys.stderr.fileno(), int)
+
+        print("line 1", flush=True)
+        print("err 1", file=sys.stderr, flush=True)
+        print("literal:\\x1ePLYNX:stderr:not-a-frame", flush=True)
+        sys.stdout.buffer.write(b"from-buffer\\n")
+        sys.stdout.buffer.flush()
+        subprocess.run(
+            [sys.executable, "-c", "print('from-subprocess')"],
+            stdout=sys.stdout,
+            stderr=sys.stderr,
+            check=True,
+        )
+
+        def _worker() -> None:
+            print("from-thread", flush=True)
+
+        t = threading.Thread(target=_worker)
+        t.start()
+        t.join()
+        sys.stdout.write("trailing-without-newline")
+        return {"ok": True}
+""",
+        encoding="utf-8",
+    )
+
+    node_dir = tmp_path / "node_mux"
+    node_dir.mkdir()
+    (node_dir / "inputs.json").write_text(InputsManifest().to_json(), encoding="utf-8")
+
+    env = os.environ.copy()
+    existing_pp = env.get("PYTHONPATH", "")
+    env["PYTHONPATH"] = f"{pack_src}{os.pathsep}{existing_pp}" if existing_pp else str(pack_src)
+    env["PLYNX_LOG_MUX"] = "1"
+
+    proc = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "plynx_sdk.harness",
+            "--op",
+            "mux_pack.ops:MuxCompatOp",
+            "--dir",
+            str(node_dir),
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert proc.returncode == 0, f"stderr={proc.stderr}\nstdout={proc.stdout}"
+    assert "\x1ePLYNX:stdout:line 1\n" in proc.stdout
+    assert "\x1ePLYNX:stderr:err 1\n" in proc.stdout
+    # Literal \x1e inside user text is escaped as \x1e\x1f so it cannot spoof a frame.
+    assert "\x1ePLYNX:stdout:literal:\x1e\x1fPLYNX:stderr:not-a-frame\n" in proc.stdout
+    assert "\x1ePLYNX:stdout:from-buffer\n" in proc.stdout
+    assert "from-subprocess\n" in proc.stdout
+    assert "\x1ePLYNX:stdout:from-thread\n" in proc.stdout
+    assert "\x1ePLYNX:stdout:trailing-without-newline\n" in proc.stdout
+    assert proc.stderr == ""

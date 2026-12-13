@@ -632,6 +632,43 @@ def _summarize_prompt(domain_text: str, max_len: int = 160) -> str:
     return collapsed[: max_len - 3] + "..."
 
 
+def _format_turn_duration(started_at: float, finished_at: float) -> str:
+    secs = max(0.0, finished_at - started_at)
+    if secs < 1.0:
+        return f"{round(secs * 1000)}ms"
+    return f"{secs:.2f}s"
+
+
+def _format_agent_turn_summary(record: AgentTurnRecord) -> str:
+    """Format a concise 1-line summary for ``logs/<node_id>.combined.jsonl``."""
+    duration = _format_turn_duration(record.started_at, record.finished_at)
+    base = f"Turn {record.turn_index + 1} ({record.provider.value}) · {record.status.value} · {duration}"
+    if record.status == AgentTurnStatus.NEEDS_INPUT:
+        count = len(record.questions)
+        suffix = "1 question" if count == 1 else f"{count} questions"
+        return f"{base} · {suffix}"
+    if record.status == AgentTurnStatus.PROPOSE_PATCH and record.graph_patch is not None:
+        parts: list[str] = []
+        added = list(record.graph_patch.add_nodes.keys())
+        rewired = list(record.graph_patch.rewire_inputs.keys())
+        if added:
+            parts.append(f"+{len(added)} node" if len(added) == 1 else f"+{len(added)} nodes")
+        if rewired:
+            parts.append(f"rewire {len(rewired)}")
+        reason = _summarize_prompt(record.graph_patch.reason, max_len=120)
+        detail = (
+            f"{', '.join(parts)}: {reason}" if parts and reason else (reason or ", ".join(parts))
+        )
+        return f"{base} · {detail}" if detail else base
+    if record.status == AgentTurnStatus.FAILED:
+        err = _summarize_prompt(record.error or "", max_len=160)
+        return f"{base} · {err}" if err else base
+    if record.outputs:
+        keys = ", ".join(record.outputs.keys())
+        return f"{base} · outputs: {keys}"
+    return base
+
+
 def _build_full_turn_prompt(
     *,
     node_dir: Path,
@@ -1034,30 +1071,43 @@ class AgentOp(Op):
         )
         manifest.turns.append(record)
         save_agent_turns(node_dir, manifest)
-        if status == AgentTurnStatus.NEEDS_INPUT:
-            print(
-                f"[agent] Turn {idx}: status=needs_input ({len(questions)} question(s)); "
-                "pausing for user checkpoint",
-                flush=True,
-            )
-        elif status == AgentTurnStatus.PROPOSE_PATCH and graph_patch is not None:
-            print(
-                f"[agent] Turn {idx}: status=propose_patch "
-                f"(add_nodes={list(graph_patch.add_nodes.keys())}, "
-                f"rewire_inputs={list(graph_patch.rewire_inputs.keys())}) — {graph_patch.reason}",
-                flush=True,
-            )
-        elif status == AgentTurnStatus.FAILED:
-            print(
-                f"[agent] Turn {idx}: status=failed — {error_msg}",
-                flush=True,
-            )
-        else:
-            print(
-                f"[agent] Turn {idx}: status=completed "
-                f"(outputs={list((outputs_payload or {}).keys())})",
-                flush=True,
-            )
+        from plynx_sdk.log_mux import emit_mux_agent_turn
+
+        turn_summary = _format_agent_turn_summary(record)
+        emitted_mux = emit_mux_agent_turn(
+            {
+                "turn_index": record.turn_index,
+                "provider": record.provider.value,
+                "status": record.status.value,
+                "text": turn_summary,
+            }
+        )
+        if not emitted_mux:
+            if status == AgentTurnStatus.NEEDS_INPUT:
+                print(
+                    f"[agent] Turn {idx}: status=needs_input ({len(questions)} question(s)); "
+                    "pausing for user checkpoint",
+                    flush=True,
+                )
+            elif status == AgentTurnStatus.PROPOSE_PATCH and graph_patch is not None:
+                print(
+                    f"[agent] Turn {idx}: status=propose_patch "
+                    f"(add_nodes={list(graph_patch.add_nodes.keys())}, "
+                    f"rewire_inputs={list(graph_patch.rewire_inputs.keys())}) — "
+                    f"{graph_patch.reason}",
+                    flush=True,
+                )
+            elif status == AgentTurnStatus.FAILED:
+                print(
+                    f"[agent] Turn {idx}: status=failed — {error_msg}",
+                    flush=True,
+                )
+            else:
+                print(
+                    f"[agent] Turn {idx}: status=completed "
+                    f"(outputs={list((outputs_payload or {}).keys())})",
+                    flush=True,
+                )
         return record
 
     def _ask_turn_questions(

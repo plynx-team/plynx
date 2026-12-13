@@ -1,10 +1,11 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import "@testing-library/jest-dom/vitest";
-import { render, screen, waitFor, cleanup } from "@testing-library/react";
+import { act, render, screen, waitFor, cleanup, fireEvent } from "@testing-library/react";
 import { RunList } from "./RunList";
 import { RouterProvider } from "../router/Router";
 import * as client from "../api/client";
-import type { RunSummary } from "../api/types.gen";
+import type { RunEvent, RunSummary } from "../api/types.gen";
+import { createInitialRunState } from "../api/reducer";
 
 afterEach(() => {
   cleanup();
@@ -78,7 +79,7 @@ describe("RunList component", () => {
     expect(header?.children.length).toBe(6);
     expect(header?.children[0].textContent).toBe("Workflow");
     expect(header?.children[1].textContent).toBe("Status");
-    expect(header?.children[2].textContent).toBe("Run ID");
+    expect(header?.children[2].textContent).toBe("Run");
     expect(header?.children[3].textContent).toBe("Duration");
     expect(header?.children[4].textContent).toBe("Created");
     expect(header?.children[5].textContent).toBe("Actions");
@@ -92,6 +93,38 @@ describe("RunList component", () => {
     expect(row.children[1].textContent).toContain("SUCCESS");
     expect(row.children[2].textContent).toContain("run-abc-123");
     expect(screen.getByTestId("view-run-run-abc-123")).toBeInTheDocument();
+  });
+
+  it("displays live titles without a visible run ID badge and filters by title", async () => {
+    const id = "20261213-120000-active";
+    const initial = { ...createInitialRunState(id), title: "Initial title", event_seq: 3 };
+    vi.mocked(client.fetchRuns).mockResolvedValue({ runs: [initial, ...mockRuns] });
+    vi.spyOn(client, "fetchRunState").mockResolvedValue(initial);
+    let onEvent: ((event: RunEvent) => void) | undefined;
+    vi.spyOn(client, "subscribeRunEvents").mockImplementation((_id, callback) => {
+      onEvent = callback;
+      return () => {};
+    });
+    render(<RouterProvider><RunList /></RouterProvider>);
+    expect(await screen.findByText("Initial title")).toBeVisible();
+    await waitFor(() => expect(onEvent).toBeDefined());
+    act(() => onEvent?.({
+      type: "run_status", ts: 1, seq: 4,
+      data: { run_id: id, status: "RUNNING", title: "Live report" },
+    }));
+    expect(screen.getByText("Live report")).toBeVisible();
+    expect(screen.queryByText("#120000-active")).not.toBeInTheDocument();
+    expect(screen.queryByText(id)).not.toBeInTheDocument();
+    const search = screen.getByPlaceholderText("Filter by title, run ID or workflow...");
+    fireEvent.change(search, { target: { value: "Live report" } });
+    expect(screen.queryByTestId(`run-card-${mockRuns[0].id}`)).not.toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "" } });
+    act(() => onEvent?.({
+      type: "run_status", ts: 2, seq: 5,
+      data: { run_id: id, status: "WAITING_FOR_USER", title: null },
+    }));
+    expect(screen.queryByText("Live report")).not.toBeInTheDocument();
+    expect(screen.getByText(id)).toBeVisible();
   });
 
   it("handles empty runs state", async () => {

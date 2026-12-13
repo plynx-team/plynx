@@ -22,7 +22,7 @@ packages/
   plynx-sdk/              stdlib-only. Imported inside node environments.
     pyproject.toml
     src/plynx_sdk/
-      __init__.py         exports Op, AgentOp, StageValidatorOp, op, warn, Media, Range, Directory, checkpoint types, protocol enums
+      __init__.py         exports Op, AgentOp, StageValidatorOp, op, warn, set_run_title, Media, Range, Directory, checkpoint types, protocol enums
       op.py               Op base class and @op decorator
       agent.py            AgentOp, StageValidatorOp, turn schema generation, output materialization, agent_turns.json
       adapters.py         non-interactive CLI coding harness adapters (claude, cursor-agent, codex, gemini, opencode, goose, aider, custom, mock)
@@ -31,6 +31,7 @@ packages/
       harness.py          child entrypoint: python -m plynx_sdk.harness
       checkpoint.py       CheckpointInterrupt, checkpoint() / checkpoint_batch() replay logic
       anomaly.py          warn() per-attempt warning collection
+      run_title.py        set_run_title() per-attempt display metadata
   plynx/                  engine, CLI, server
     pyproject.toml
     src/plynx/
@@ -133,8 +134,8 @@ One operation owns a run at a time. A SQLite write transaction checks eligibilit
 
 - **Watching:** the server tails `.plynx/runs/<run_id>/events.jsonl` and the log files and emits SSE. A run started from the CLI is visible in the UI.
 - **Answering and cancelling:** a client writes the answer or `cancel_requested` row. The owner polls SQLite every 200 ms. First answer wins (`UPDATE ... WHERE answer IS NULL`).
-- **Waiting scheduler handoff.** Reset and duplication can reserve a waiting scheduler's next release. The reservation blocks new dispatch and form submissions while the scheduler exits its checkpoint and stage waiters. Their unanswered occurrences stay open. The acquiring operation checks eligibility again on acquisition and reset recomputes its confirmed plan while holding the claim.
-- **Dead owner.** Server startup and `plynx runs` mark an active run with a dead scheduler `FAILED` (`engine_died`). They clear abandoned reset reservations and preparation claims while preserving decisions.
+- **Waiting scheduler handoff.** Reset, duplication and rename can reserve a waiting scheduler's next release. The reservation blocks new dispatch and form submissions while the scheduler exits its checkpoint and stage waiters. Their unanswered occurrences stay open. The acquiring operation checks eligibility again on acquisition and reset recomputes its confirmed plan while holding the claim.
+- **Dead owner.** Server startup and `plynx runs` mark an active run with a dead scheduler `FAILED` (`engine_died`). They clear abandoned handoff reservations and preparation claims while preserving decisions.
 
 ## Statuses (single source)
 
@@ -165,6 +166,7 @@ One operation owns a run at a time. A SQLite write transaction checks eligibilit
 
 ## Key behaviors
 
+- **Run titles.** A mutable display title is stored in SQLite and mirrored in the run manifest. Operation titles take effect on success, cache hit or checkpoint pause. Later updates win, with simultaneous updates applied in node ID order.
 - **Cache key:** `sha256(op_entrypoint + file_sha256 + uv_lock_sha256 + inputs_hash + params_hash)`. Exact canonicalization in PROTOCOL.md. Identical output bytes end the cascade (early cutoff).
 - **Checkpoints:** `self.checkpoint(...)` raises an interrupt on first call. The child writes `checkpoint.json` and exits 10. After an answer, the node is re-run from the top and the call returns the stored answer. See [guides/author_pack.md](guides/author_pack.md) for the idempotency rule. `self.checkpoint_batch([...])` asks several questions in one pause (one exit 10, one resume) and returns a map of question id to answer. A checkpoint answer is not remembered between fresh runs.
 - **Warnings:** `self.warn(message)` records a non-fatal anomaly. The harness writes `warnings` to `outputs.json`, the engine copies them to `result.json`, and they are kept on cache hits. A warning never changes the exit code.
@@ -199,5 +201,5 @@ One operation owns a run at a time. A SQLite write transaction checks eligibilit
 | 6 | `events.jsonl` per run is the SSE source. SQLite polling is the cross-process bus. |
 | 7 | CLI is `click`. UI uses Tailwind and native React state with no component library. |
 | 8 | Exit 137 is dropped. Engine-initiated kill is `CANCELED`. Other non-zero exits or signals are `FAILED`. |
-| 9 | `plynx run --no-cache` exists as the escape hatch for the cache-key blind spot (shared helper edits). |
+| 9 | `plynx run --no-cache` bypasses lookup for changes outside the cache key, such as dynamic imports or environment variables. |
 | 10 | CI runs on Linux, macOS, Windows via GitHub Actions (`.github/workflows/ci.yml`). |

@@ -113,7 +113,7 @@ test("inspect the same failed image run in Day and Night", async ({ page, reques
 
   await page.getByRole("button", { name: "View failure logs" }).click();
   await capture("logs", async () => {
-    await expect(page.getByRole("tab", { name: "stderr" })).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByRole("tab", { name: "All" })).toHaveAttribute("aria-selected", "true");
     await expect(page.getByTestId("logs-panel")).toContainText("UnicodeDecodeError");
   });
 });

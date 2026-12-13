@@ -40,6 +40,7 @@ class AudioStats(Op):
         stats: JsonFile
 
     def run(self, audio: AudioWav) -> Outputs:
+        print(f"Analyzing audio file: {Path(audio).name}", flush=True)
         audio_data, sample_rate = _read_audio(audio)
         n_channels, total_samples = audio_data.shape
 
@@ -69,8 +70,14 @@ class AudioStats(Op):
             "clipping_detected": bool(peak_amp >= 0.999),
         }
 
+        print(
+            f"Stats: {duration_sec:.2f}s, {sample_rate} Hz, {n_channels} ch, "
+            f"peak={peak_db:.2f} dBFS, rms={rms_db:.2f} dBFS",
+            flush=True,
+        )
         out_path = Path("audio_stats.json")
         out_path.write_text(json.dumps(stats, indent=2), encoding="utf-8")
+        print(f"Wrote {out_path.name}", flush=True)
         return {"stats": out_path}
 
 
@@ -109,7 +116,13 @@ class MidiPianoRoll(Op):
         Returns:
             Dictionary containing `piano_roll` (ImageFile), `note_count`, and `duration_sec`.
         """
+        print(f"Parsing MIDI file: {Path(midi).name}", flush=True)
         score = read_midi(Path(midi))
+        print(
+            f"Rendering {width}x{height} piano roll "
+            f"({len(score.notes)} notes, {score.tempo_bpm:.0f} BPM, {score.duration_sec:.1f}s)...",
+            flush=True,
+        )
         img = Image.new("RGB", (width, height), color=(15, 16, 22))
         draw = ImageDraw.Draw(img)
 
@@ -134,6 +147,7 @@ class MidiPianoRoll(Op):
             )
             out_path = Path("piano_roll.png")
             img.save(str(out_path), "PNG")
+            print(f"Saved {out_path.name} (empty score)", flush=True)
             return {"piano_roll": out_path, "note_count": 0, "duration_sec": 0.0}
 
         min_pitch = max(0, min(n.pitch for n in score.notes) - 2)
@@ -210,6 +224,7 @@ class MidiPianoRoll(Op):
 
         out_path = Path("piano_roll.png")
         img.save(str(out_path), "PNG")
+        print(f"Saved {out_path.name}", flush=True)
         return {
             "piano_roll": out_path,
             "note_count": len(score.notes),

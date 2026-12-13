@@ -47,7 +47,7 @@ function getStatusIcon(status?: NodeStatus): {
     case "BLOCKED":
       return { icon: "slash", color: "var(--color-status-canceled)" };
     case "PENDING":
-      return { icon: "clock", color: "var(--color-status-created)" };
+      return { icon: "clock", color: "var(--color-status-pending)" };
     default:
       return { icon: "cpu", color: "var(--color-primary)" };
   }

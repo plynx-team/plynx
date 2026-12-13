@@ -39,6 +39,47 @@ export interface RunStage {
 }
 
 const isRunning = (node: StageNode) => node.state?.status === "RUNNING" || node.state?.status === "BUILDING_ENVIRONMENT";
+const ACTIVE_RUN_STATUSES = ["PENDING", "RUNNING", "WAITING_FOR_USER"];
+
+function isRunActive(run: RunState | null | undefined): run is RunState {
+  return Boolean(run && !run.cancel_requested && ACTIVE_RUN_STATUSES.includes(run.status));
+}
+
+function isOpenCheckpoint(
+  checkpoint: CheckpointState,
+  occurrences: ReadonlyMap<string, DecisionOccurrence>,
+): boolean {
+  return checkpoint.answered_at == null &&
+    (occurrences.get(`checkpoint:${checkpointOccurrence(checkpoint)}`)?.outcome ?? "open") === "open";
+}
+
+function compareDecisionOrder(
+  aSequence: number | undefined,
+  aTime: number,
+  bSequence: number | undefined,
+  bTime: number,
+): number {
+  if (aSequence !== undefined || bSequence !== undefined) {
+    return (aSequence ?? Infinity) - (bSequence ?? Infinity);
+  }
+  return aTime - bTime;
+}
+
+export function getOpenNodeCheckpoints(
+  run: RunState | null | undefined,
+  nodeId: string,
+): CheckpointState[] {
+  if (!isRunActive(run)) return [];
+  const occurrences = new Map((run.decisions ?? []).map(d => [`${d.kind}:${d.occurrence_id}`, d]));
+  return (run.checkpoints ?? [])
+    .filter(cp => cp.node_id === nodeId && isOpenCheckpoint(cp, occurrences))
+    .sort((a, b) => compareDecisionOrder(
+      occurrences.get(`checkpoint:${checkpointOccurrence(a)}`)?.sequence,
+      a.created_at,
+      occurrences.get(`checkpoint:${checkpointOccurrence(b)}`)?.sequence,
+      b.created_at,
+    ));
+}
 
 export function getRunStages(workflow: Workflow, run?: RunState | null): RunStage[] {
   const stageIds = new Set(getOrderedStageIds(workflow));
@@ -54,7 +95,7 @@ export function getRunStages(workflow: Workflow, run?: RunState | null): RunStag
   }
   for (const id of Object.keys(run?.stage_gates ?? {})) stageIds.add(id);
 
-  const active = run && !run.cancel_requested && ["PENDING", "RUNNING", "WAITING_FOR_USER"].includes(run.status);
+  const active = isRunActive(run);
   const decisions = run?.decisions ?? [];
   const occurrences = new Map(decisions.map(d => [`${d.kind}:${d.occurrence_id}`, d]));
   const actions = new Map<string, StageAction[]>();
@@ -71,7 +112,7 @@ export function getRunStages(workflow: Workflow, run?: RunState | null): RunStag
       }
     }
     for (const checkpoint of run.checkpoints) {
-      if (checkpoint.answered_at == null) {
+      if (isOpenCheckpoint(checkpoint, occurrences)) {
         const id = checkpointOccurrence(checkpoint);
         const owner = occurrences.get(`checkpoint:${id}`)?.stage_id ?? stageOfNode(workflow, checkpoint.node_id);
         addAction(owner, { kind: "checkpoint", id, time: checkpoint.created_at, checkpoint });
@@ -99,14 +140,12 @@ export function getRunStages(workflow: Workflow, run?: RunState | null): RunStag
     const failedNode = work.find(node => node.state?.status === "FAILED");
     const ready = (actions.get(id) ?? [])
       .filter(action => (requestFor(action)?.outcome ?? "open") === "open")
-      .sort((a, b) => {
-        const aSequence = requestFor(a)?.sequence;
-        const bSequence = requestFor(b)?.sequence;
-        if (aSequence !== undefined || bSequence !== undefined) {
-          return (aSequence ?? Infinity) - (bSequence ?? Infinity);
-        }
-        return a.time - b.time;
-      });
+      .sort((a, b) => compareDecisionOrder(
+        requestFor(a)?.sequence,
+        a.time,
+        requestFor(b)?.sequence,
+        b.time,
+      ));
     const total = live.length;
     const gate = run?.stage_gates[id];
     const approved = !definition?.require_approval || run?.status === "SUCCESS" ||

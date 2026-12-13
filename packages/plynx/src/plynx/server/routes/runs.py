@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import os
 import re
 import secrets
+import shutil
+import tempfile
 import time
+import zipfile
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -17,23 +22,30 @@ from plynx_sdk.protocol import (
     AgentTurnsManifest,
     CheckpointQuestion,
     ProtocolError,
+    ResultDirectoryValue,
     ResultFileValue,
     ResultManifest,
     validate_batch_answers,
+    validate_relative_path,
 )
 from pydantic import ValidationError
+from starlette.background import BackgroundTask
 
 from plynx.api_models import (
     SINGLE_QUESTION_ID,
     AgentTurnsResponse,
     AnswerCheckpointRequest,
     CheckpointState,
+    CombinedLogEntry,
+    CombinedLogSource,
+    CombinedLogsResponse,
     CreateRunRequest,
     CreateRunResponse,
     DuplicateRunResponse,
     InputSource,
     NodeLogData,
     NodeLogEvent,
+    NodeLogStream,
     ResetApplyRequest,
     ResetApplyResponse,
     ResetPlan,
@@ -47,6 +59,7 @@ from plynx.api_models import (
     StageGateKind,
     StageGateStatus,
     StageInputsRequest,
+    UpdateRunRequest,
     is_batch_checkpoint,
 )
 from plynx.cas import BlobStore
@@ -61,6 +74,7 @@ from plynx.server.state import (
 )
 from plynx.store import RunNotFoundError, RunOwnershipError, StoreError
 from plynx.store.decisions import fingerprint
+from plynx.store.event_log import serialize_run_event
 from plynx.store.run_store import StageOccurrenceConflict
 from plynx.store.telemetry import compute_run_stats, detect_baseline_drift
 from plynx.workflow.models import (
@@ -72,7 +86,16 @@ from plynx.workflow.stage_inputs import StageInputError, launch_inputs, resolve_
 from plynx.workflow.validator import get_stage_fields, validate_workflow
 
 SSE_POLL_INTERVAL_SECONDS: float = 0.1
+MAX_DIRECTORY_ZIP_BYTES: int = 200 * 1024 * 1024
 _PORT_NAME_RE: re.Pattern[str] = re.compile(r"^[a-z][a-z0-9_]*$")
+_ZIP_DEFAULT_DATE_TIME: tuple[int, int, int, int, int, int] = (2026, 1, 1, 0, 0, 0)
+_ZIP_REGULAR_FILE_ATTR: int = 0o100644 << 16
+
+
+def _safe_unlink(path: Path) -> None:
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(path)
+
 
 router = APIRouter()
 
@@ -185,9 +208,76 @@ class _LogTailer:
                 data=NodeLogData(
                     run_id=self.run_id,
                     node_id=nid,
-                    stream=stream_name,  # type: ignore[arg-type]
+                    stream=NodeLogStream(stream_name),
                     offset=cur_offset,
                     lines=text.splitlines(),
+                ),
+            )
+            payload = json.dumps(
+                log_event.model_dump(mode="json", exclude_none=True),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            frames.append(_format_sse_frame(event_type="node_log", data_json=payload, seq=None))
+            self.log_offsets[key] = new_offset
+            self.last_emit_times[key] = now
+
+        combined_suffix = ".combined.jsonl"
+        for combined_file in sorted(self.logs_dir.glob("*.combined.jsonl")):
+            name = combined_file.name
+            if not name.endswith(combined_suffix):
+                continue
+            nid = name[: -len(combined_suffix)]
+            if not nid:
+                continue
+            key = (nid, NodeLogStream.COMBINED.value)
+
+            if key not in self.log_offsets:
+                if self.initial_log_offset == 0 or (
+                    self.initial_log_offset is None and self.after_seq == 0
+                ):
+                    self.log_offsets[key] = 0
+                else:
+                    try:
+                        self.log_offsets[key] = combined_file.stat().st_size
+                    except OSError:
+                        self.log_offsets[key] = 0
+
+            cur_offset = self.log_offsets[key]
+            last_emit = self.last_emit_times.get(key, 0.0)
+            if not force_flush and (now - last_emit < 0.050):
+                continue
+
+            try:
+                with open(combined_file, "rb") as f:
+                    f.seek(0, 2)
+                    size = f.tell()
+                    if size <= cur_offset:
+                        continue
+                    f.seek(cur_offset)
+                    raw_bytes = f.read()
+            except OSError:
+                continue
+
+            if not raw_bytes:
+                continue
+
+            if not force_flush:
+                last_nl = raw_bytes.rfind(b"\n")
+                if last_nl == -1:
+                    continue
+                new_offset = cur_offset + last_nl + 1
+            else:
+                new_offset = cur_offset + len(raw_bytes)
+
+            log_event = NodeLogEvent(
+                ts=time.time(),
+                data=NodeLogData(
+                    run_id=self.run_id,
+                    node_id=nid,
+                    stream=NodeLogStream.COMBINED,
+                    offset=cur_offset,
+                    lines=[],
                 ),
             )
             payload = json.dumps(
@@ -232,11 +322,7 @@ async def _stream_run_events_generator(
         for ev in events:
             if ev.seq is not None:
                 after_seq = ev.seq
-            payload = json.dumps(
-                ev.model_dump(mode="json", exclude_none=True),
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
+            payload = serialize_run_event(ev)
             yield _format_sse_frame(event_type=ev.type, data_json=payload, seq=ev.seq)
 
         is_terminal = run_status is None or run_status in TERMINAL_RUN_STATUSES
@@ -253,11 +339,7 @@ async def _stream_run_events_generator(
                     after_seq = ev.seq
                 if isinstance(ev, RunStatusEvent):
                     last_trailing_status = ev.data.status
-                payload = json.dumps(
-                    ev.model_dump(mode="json", exclude_none=True),
-                    ensure_ascii=False,
-                    separators=(",", ":"),
-                )
+                payload = serialize_run_event(ev)
                 yield _format_sse_frame(event_type=ev.type, data_json=payload, seq=ev.seq)
             if (
                 last_trailing_status is not None
@@ -354,6 +436,22 @@ async def get_run(
     return run_state
 
 
+@router.patch("/runs/{run_id}", response_model=RunState)
+async def update_run(run_id: str, body: UpdateRunRequest, state: ServerStateDep) -> Any:
+    """Set or clear the display title of an idle run."""
+    resolved_id, err = await state.resolve_run_id_or_error(run_id)
+    if err is not None:
+        return err
+    assert resolved_id is not None
+    try:
+        await asyncio.to_thread(state.store.set_run_title, resolved_id, body.title)
+    except RunOwnershipError as exc:
+        return error_response(409, "run_not_renameable", str(exc))
+    except RunNotFoundError as exc:
+        return error_response(404, "run_not_found", str(exc))
+    return await get_run(resolved_id, state)
+
+
 def _restore_legacy_gate_fields(run: RunState, state: ServerState) -> None:
     """Reconstruct a migrated open input form from its run snapshot."""
     if run.workflow_snapshot is None:
@@ -380,7 +478,12 @@ async def create_run_endpoint(
     state: ServerStateDep,
 ) -> Any:
     """Start a new workflow run asynchronously and return ``{ run_id }``."""
-    launch_hash = fingerprint(body.model_dump(mode="json")) if body.occurrence_id else None
+    launch_hash = None
+    if body.occurrence_id:
+        # Keep launch receipts created before the optional title field compatible.
+        launch_hash = fingerprint(
+            body.model_dump(mode="json", exclude={"title"} if body.title is None else None)
+        )
     if launch_hash and body.occurrence_id:
         try:
             prior = await asyncio.to_thread(
@@ -478,6 +581,7 @@ async def create_run_endpoint(
             layout_bytes=layout_bytes,
             node_ids=execution_node_ids(wf_model),
             run_inputs=initial_inputs,
+            title=body.title,
         )
     except StageOccurrenceConflict as exc:
         if body.occurrence_id and launch_hash:
@@ -787,6 +891,105 @@ async def _submit_stage(
     return receipt
 
 
+@router.get("/runs/{run_id}/nodes/{node_id}/logs/all", response_model=CombinedLogsResponse)
+async def get_node_combined_logs(
+    run_id: str,
+    node_id: str,
+    state: ServerStateDep,
+    after_seq: int = Query(default=0, ge=0),
+) -> Any:
+    """Return ordered combined stdout/stderr/agent/attempt log entries after ``after_seq``."""
+    if not RUNTIME_NODE_ID_PATTERN.match(node_id):
+        return error_response(
+            400,
+            "invalid_node_id",
+            f"Node ID {node_id!r} is invalid: must match {RUNTIME_NODE_ID_PATTERN.pattern}",
+        )
+
+    resolved_id, err = await state.resolve_run_id_or_error(run_id)
+    if err is not None:
+        return err
+    assert resolved_id is not None
+
+    logs_dir = state.store.run_dir(resolved_id) / "logs"
+    resolved_logs_dir = logs_dir.resolve()
+    combined_path = (logs_dir / f"{node_id}.combined.jsonl").resolve()
+    stdout_path = (logs_dir / f"{node_id}.stdout.log").resolve()
+    stderr_path = (logs_dir / f"{node_id}.stderr.log").resolve()
+    try:
+        combined_path.relative_to(resolved_logs_dir)
+        stdout_path.relative_to(resolved_logs_dir)
+        stderr_path.relative_to(resolved_logs_dir)
+    except ValueError:
+        return error_response(
+            400,
+            "invalid_node_id",
+            "Log path must stay inside the logs directory",
+        )
+
+    def _read_combined() -> CombinedLogsResponse:
+        if combined_path.is_file():
+            raw = combined_path.read_bytes()
+            last_nl = raw.rfind(b"\n")
+            if last_nl == -1:
+                return CombinedLogsResponse(entries=[], next_seq=0, ordered=True)
+            entries: list[CombinedLogEntry] = []
+            last_seen_seq = 0
+            for raw_line in raw[: last_nl + 1].splitlines():
+                if not raw_line.strip():
+                    continue
+                try:
+                    entry = CombinedLogEntry.model_validate_json(raw_line)
+                except (ValidationError, ValueError):
+                    continue
+                if entry.seq > last_seen_seq:
+                    last_seen_seq = entry.seq
+                if entry.seq > after_seq:
+                    entries.append(entry)
+            return CombinedLogsResponse(
+                entries=entries,
+                next_seq=last_seen_seq,
+                ordered=True,
+            )
+
+        stdout_exists = stdout_path.is_file()
+        stderr_exists = stderr_path.is_file()
+        if not stdout_exists and not stderr_exists:
+            return CombinedLogsResponse(entries=[], next_seq=0, ordered=True)
+
+        synthesized: list[CombinedLogEntry] = []
+        seq_num = 0
+        for path, src in (
+            (stdout_path, CombinedLogSource.STDOUT),
+            (stderr_path, CombinedLogSource.STDERR),
+        ):
+            if not path.is_file():
+                continue
+            try:
+                mtime = path.stat().st_mtime
+                text = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            for line in text.splitlines():
+                seq_num += 1
+                if seq_num > after_seq:
+                    synthesized.append(
+                        CombinedLogEntry(
+                            seq=seq_num,
+                            ts=mtime,
+                            source=src,
+                            text=line,
+                        )
+                    )
+        return CombinedLogsResponse(
+            entries=synthesized,
+            next_seq=seq_num,
+            ordered=False,
+        )
+
+    return await asyncio.to_thread(_read_combined)
+
+
 @router.get("/runs/{run_id}/nodes/{node_id}/logs/{stream}")
 async def get_node_logs(
     run_id: str,
@@ -929,6 +1132,75 @@ async def get_node_output(
             media_type=media_type,
             filename=filename,
             content_disposition_type="attachment" if download else "inline",
+        )
+
+    if isinstance(output_val, ResultDirectoryValue):
+        if not download:
+            return JSONResponse(content=output_val.to_dict())
+
+        total_bytes = sum(entry.size_bytes for entry in output_val.entries)
+        if total_bytes > MAX_DIRECTORY_ZIP_BYTES:
+            return error_response(
+                413,
+                "directory_too_large",
+                (
+                    f"Directory output '{name}' is {total_bytes} bytes, "
+                    "exceeding the 200 MiB .zip download limit"
+                ),
+            )
+
+        blob_store = BlobStore.from_workspace(state.workspace_root)
+        resolved_entries: list[tuple[str, Path]] = []
+        for entry in sorted(output_val.entries, key=lambda e: e.path):
+            try:
+                clean_path = validate_relative_path(
+                    entry.path,
+                    field_name="path",
+                    context=f"Directory output '{name}'",
+                )
+            except ProtocolError as exc:
+                return error_response(400, "invalid_directory_entry", str(exc))
+            blob_path = blob_store.blob_path(entry.sha256)
+            if not blob_path.is_file():
+                return error_response(
+                    404,
+                    "blob_not_found",
+                    f"Blob {entry.sha256} for directory entry '{clean_path}' not found in store",
+                )
+            resolved_entries.append((clean_path, blob_path))
+
+        def _assemble_directory_zip() -> Path:
+            fd, raw_tmp = tempfile.mkstemp(prefix=f".plynx-dir-{name}-", suffix=".zip")
+            os.close(fd)
+            tmp_path = Path(raw_tmp)
+            try:
+                with zipfile.ZipFile(tmp_path, mode="w", compression=zipfile.ZIP_STORED) as zf:
+                    for rel_path, entry_blob_path in resolved_entries:
+                        zinfo = zipfile.ZipInfo(
+                            filename=rel_path,
+                            date_time=_ZIP_DEFAULT_DATE_TIME,
+                        )
+                        zinfo.create_system = 3
+                        zinfo.compress_type = zipfile.ZIP_STORED
+                        zinfo.external_attr = _ZIP_REGULAR_FILE_ATTR
+                        with entry_blob_path.open("rb") as src, zf.open(zinfo, "w") as dst:
+                            shutil.copyfileobj(src, dst, length=65536)
+            except BaseException:
+                _safe_unlink(tmp_path)
+                raise
+            return tmp_path
+
+        try:
+            tmp_zip_path = await asyncio.to_thread(_assemble_directory_zip)
+        except FileNotFoundError as exc:
+            return error_response(404, "blob_not_found", str(exc))
+
+        return FileResponse(
+            tmp_zip_path,
+            media_type="application/zip",
+            filename=f"{name}.zip",
+            content_disposition_type="attachment",
+            background=BackgroundTask(_safe_unlink, tmp_zip_path),
         )
 
     return JSONResponse(content=output_val.to_dict())

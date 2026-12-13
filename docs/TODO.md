@@ -12,7 +12,6 @@ Deferred by the owner. None of this is in v2.0.0. Do not start it without being 
 
 - `Executor.launch()` implementation for an external engine.
 - Remember checkpoint answers across fresh runs (a memory store).
-- Hash the whole pack source tree into the cache key (closes the shared-helper blind spot).
 - Dynamic fan-out (`map:`) and list nodes.
 - `include:` and sub-workflows.
 - Step debugger and breakpoints.

@@ -1,7 +1,11 @@
 import { describe, expect, it, vi, afterEach } from "vitest";
 import { render, screen, fireEvent, cleanup } from "@testing-library/react";
+import "@testing-library/jest-dom/vitest";
 import {
   ArtifactPreviewDialog,
+  DirectoryPreviewer,
+  MAX_DIRECTORY_PREVIEW_ROWS,
+  MAX_DIRECTORY_ZIP_BYTES,
   MAX_MEDIA_PREVIEW_BYTES,
   MAX_TEXT_PREVIEW_BYTES,
   canPreviewArtifact,
@@ -75,14 +79,18 @@ describe("detectPreviewKind", () => {
 });
 
 describe("canPreviewArtifact", () => {
-  it("blocks directories, binary files, and oversized text/media files", () => {
+  it("allows directories and blocks binary files and oversized text/media files", () => {
     expect(canPreviewArtifact({ outputType: "directory" })).toEqual({
-      previewable: false,
-      reason: "Directory output cannot be previewed inline.",
+      previewable: true,
     });
-    expect(canPreviewArtifact({ kind: "directory" })).toEqual({
-      previewable: false,
-      reason: "Directory output cannot be previewed inline.",
+    expect(
+      canPreviewArtifact({
+        kind: "directory",
+        filename: "bundle.zip",
+        sizeBytes: MAX_DIRECTORY_ZIP_BYTES + 1,
+      }),
+    ).toEqual({
+      previewable: true,
     });
     expect(canPreviewArtifact({ filename: "deck.pptx" })).toEqual({
       previewable: false,
@@ -433,5 +441,125 @@ describe("ArtifactPreviewDialog component (Task 6.7)", () => {
     expect(
       JSON.parse(window.localStorage.getItem("plynx:ui:previewModalBounds") ?? "{}"),
     ).toEqual({ width: 420, height: 280, maximized: false });
+  });
+
+  it("renders DirectoryPreviewer empty state and 200-row capped table with path filter", () => {
+    const { rerender } = render(
+      <DirectoryPreviewer
+        manifest={{
+          kind: "directory",
+          tree_sha256: "a".repeat(64),
+          entries: [],
+        }}
+      />,
+    );
+    expect(screen.getByTestId("directory-preview-empty")).toHaveTextContent(
+      "Empty directory (0 files)",
+    );
+    expect(screen.getByTestId("directory-preview-summary")).toHaveTextContent(
+      "0 files · 0 B",
+    );
+    expect(screen.queryByTestId("directory-preview-filter")).toBeNull();
+
+    const entries = Array.from({ length: 250 }, (_, idx) => ({
+      path: `dir/file_${String(249 - idx).padStart(3, "0")}.txt`,
+      sha256: "b".repeat(64),
+      size_bytes: 1024,
+    }));
+    rerender(
+      <DirectoryPreviewer
+        manifest={{
+          kind: "directory",
+          tree_sha256: "deadbeef1234" + "0".repeat(52),
+          entries,
+        }}
+      />,
+    );
+
+    expect(screen.getByTestId("directory-preview-summary")).toHaveTextContent(
+      "250 files · 250 KiB",
+    );
+    expect(screen.getByTestId("directory-preview-tree-sha")).toHaveTextContent(
+      "deadbeef1234",
+    );
+    const table = screen.getByTestId("directory-preview-table");
+    expect(table.querySelectorAll("tbody tr")).toHaveLength(
+      MAX_DIRECTORY_PREVIEW_ROWS,
+    );
+    expect(table.querySelector("tbody tr td")?.textContent).toBe(
+      "dir/file_000.txt",
+    );
+    expect(screen.getByTestId("directory-preview-truncated")).toHaveTextContent(
+      "+ 50 more files not shown (all 250 files are included in .zip download)",
+    );
+
+    const filterInput = screen.getByTestId("directory-preview-filter");
+    fireEvent.change(filterInput, { target: { value: "file_24" } });
+    const filteredRows = screen
+      .getByTestId("directory-preview-table")
+      .querySelectorAll("tbody tr");
+    expect(filteredRows).toHaveLength(10);
+    expect(screen.queryByTestId("directory-preview-truncated")).toBeNull();
+  });
+
+  it("shows Download .zip for directory outputs and disables download above 200 MiB while keeping Preview enabled", () => {
+    const smallManifest = JSON.stringify({
+      kind: "directory",
+      tree_sha256: "1".repeat(64),
+      entries: [
+        { path: "notes/a.txt", sha256: "2".repeat(64), size_bytes: 512 },
+      ],
+    });
+    const { rerender } = render(
+      <ArtifactPreviewDialog
+        title="exporter.bundle"
+        url="/api/v1/runs/1/nodes/exporter/outputs/bundle"
+        filename="bundle.zip"
+        outputKind="directory"
+        sizeBytes={512}
+        initialContent={smallManifest}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("directory-previewer")).toBeInTheDocument();
+    const downloadLink = screen.getByRole("link", { name: "Download .zip" });
+    expect(downloadLink).toHaveAttribute(
+      "href",
+      "/api/v1/runs/1/nodes/exporter/outputs/bundle?download=1",
+    );
+    expect(downloadLink).toHaveAttribute("download", "bundle.zip");
+
+    const hugeManifest = JSON.stringify({
+      kind: "directory",
+      tree_sha256: "3".repeat(64),
+      entries: [
+        {
+          path: "weights/large.bin",
+          sha256: "4".repeat(64),
+          size_bytes: MAX_DIRECTORY_ZIP_BYTES + 1,
+        },
+      ],
+    });
+    rerender(
+      <ArtifactPreviewDialog
+        title="exporter.huge_bundle"
+        url="/api/v1/runs/1/nodes/exporter/outputs/huge_bundle"
+        filename="huge_bundle.zip"
+        outputKind="directory"
+        sizeBytes={MAX_DIRECTORY_ZIP_BYTES + 1}
+        initialContent={hugeManifest}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId("directory-previewer")).toBeInTheDocument();
+    expect(screen.getByText("weights/large.bin")).toBeInTheDocument();
+    const disabledBtn = screen.getByTestId("preview-download-disabled");
+    expect(disabledBtn).toBeDisabled();
+    expect(disabledBtn).toHaveAttribute(
+      "title",
+      "Directory exceeds 200 MiB .zip download limit",
+    );
   });
 });

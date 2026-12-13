@@ -110,6 +110,7 @@ class AudioWaveformVisualizer(Op):
         height: Annotated[int, Range(100, 800)] = 240,
         theme: Literal["emerald", "cyan", "violet", "amber"] = "emerald",
     ) -> Outputs:
+        print(f"Reading WAV file: {Path(audio).name}", flush=True)
         _sample_rate, ch_samples = _read_wav_channels(Path(audio))
         n_channels = len(ch_samples)
         colors = THEMES.get(theme, THEMES["emerald"])
@@ -121,9 +122,15 @@ class AudioWaveformVisualizer(Op):
         draw.rectangle([(0, 0), (width - 1, height - 1)], outline=(40, 40, 48), width=1)
 
         total_samples = len(ch_samples[0]) if n_channels > 0 and len(ch_samples[0]) > 0 else 0
+        print(
+            f"Rendering {width}x{height} waveform "
+            f"({n_channels} ch, {total_samples} samples, theme={theme})...",
+            flush=True,
+        )
         if total_samples == 0:
             out_path = Path("waveform.png")
             img.save(str(out_path), "PNG")
+            print(f"Saved {out_path.name} (empty audio)", flush=True)
             return {"waveform": out_path}
 
         panel_height = height // n_channels
@@ -167,6 +174,7 @@ class AudioWaveformVisualizer(Op):
 
         out_path = Path("waveform.png")
         img.save(str(out_path), "PNG")
+        print(f"Saved {out_path.name}", flush=True)
         return {"waveform": out_path}
 
 
@@ -187,6 +195,7 @@ class MediaMetadataInspector(Op):
         audio: AudioWav | None = None,
         title: str = "Media Inspection Report",
     ) -> Outputs:
+        print(f"Inspecting media artifacts for '{title}'...", flush=True)
         data: dict[str, Any] = {
             "has_image": image is not None,
             "has_audio": audio is not None,
@@ -210,6 +219,10 @@ class MediaMetadataInspector(Op):
                 fmt = im.format or "PNG"
                 mode = im.mode
             file_kb = round(img_path.stat().st_size / 1024.0, 2)
+            print(
+                f"Parsed image {img_path.name}: {w}x{h} {mode} ({fmt}, {file_kb} KB)",
+                flush=True,
+            )
             data["image"] = {
                 "filename": img_path.name,
                 "width": w,
@@ -236,6 +249,11 @@ class MediaMetadataInspector(Op):
                 dur = round(frames / float(rate), 2)
                 width_bytes = wf.getsampwidth()
             file_kb = round(aud_path.stat().st_size / 1024.0, 2)
+            print(
+                f"Parsed audio {aud_path.name}: {dur}s, {rate} Hz, {ch} ch, "
+                f"{width_bytes * 8}-bit ({file_kb} KB)",
+                flush=True,
+            )
             data["audio"] = {
                 "filename": aud_path.name,
                 "channels": ch,
@@ -259,6 +277,7 @@ class MediaMetadataInspector(Op):
 
         out_meta = Path("metadata.json")
         out_meta.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        print(f"Wrote {out_summary.name} and {out_meta.name}", flush=True)
 
         return {
             "summary": out_summary,

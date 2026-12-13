@@ -15,7 +15,7 @@ from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from io import StringIO
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from plynx_sdk.agent import load_agent_turns
 from plynx_sdk.protocol import (
@@ -23,6 +23,7 @@ from plynx_sdk.protocol import (
     CheckpointAnswer,
     CheckpointManifest,
     CheckpointQuestion,
+    CombinedLogSource,
     GraphEditPolicy,
     GraphPatchPayload,
     InputFileValue,
@@ -76,8 +77,10 @@ from plynx.cas import (
     materialize_inputs,
     write_result_manifest,
 )
+from plynx.cas.cache_key import SourceHashCache
 from plynx.config import load_workspace_config, resolve_max_injected_nodes
 from plynx.engine.executor import ExecutionRequest, Executor, NodeResult
+from plynx.engine.runner import append_node_log_line
 from plynx.registry import OpRegistry, PackRegistry, summarize_op_description
 from plynx.store.event_log import EventLog
 from plynx.store.run_store import (
@@ -89,6 +92,7 @@ from plynx.store.run_store import (
     StoreError,
     atomic_write_text,
     generate_run_id,
+    is_patch_approval_options,
 )
 from plynx.workflow.models import (
     NodeRef,
@@ -120,6 +124,18 @@ NodeStatusCallback = Callable[[str, NodeStatus, int], None]
 _LOG_TAIL_MAX_LINES = 100
 _PREVIEW_TEXT_MAX_BYTES = 2048
 _TEXT_MEDIA_PREFIXES = ("text/", "application/json", "application/yaml")
+_T = TypeVar("_T")
+
+
+async def _await_finalizer(work: Coroutine[Any, Any, _T]) -> _T:
+    """Keep the claim until the worker finishes, even if its caller is canceled."""
+    task = asyncio.create_task(work)
+    try:
+        return await asyncio.shield(task)
+    finally:
+        while not task.done():
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.shield(task)
 
 
 def _encode_answer(cp: CheckpointManifest, candidate: CheckpointAnswer) -> str | None:
@@ -203,6 +219,7 @@ class SchedulerOptions:
     stage_approval_callback: StageApprovalCallback | None = None
     stage_inputs_callback: StageInputsCallback | None = None
     on_node_status: NodeStatusCallback | None = None
+    title: str | None = None
 
 
 @dataclass
@@ -230,16 +247,20 @@ class _RunExecution:
         active_run_id: str,
         concurrency: int,
         opts: SchedulerOptions,
+        owner_token: str | None,
     ) -> None:
         self.scheduler = scheduler
         self.store = scheduler.store
         self.workflow = workflow
         self.active_run_id = active_run_id
+        self.owner_token = owner_token
         self.opts = opts
         self.event_log: EventLog = self.store.event_log(active_run_id)
+        self.source_hash_cache = SourceHashCache()
         self.resolved_answers: dict[str, CheckpointAnswer] = dict(opts.answers)
         self.current_run_status = RunStatus.RUNNING
         self.run_status_lock = asyncio.Lock()
+        self.pending_titles: dict[str, str] = {}
 
         self.node_ids: list[str] = []
         self.node_statuses: dict[str, NodeStatus] = {}
@@ -398,8 +419,10 @@ class _RunExecution:
             return op_entry.allow_graph_edits
         return GraphEditPolicy.FORBIDDEN
 
-    async def execute(self, *, resume: bool, existing_state: RunState | None) -> RunState:
-        """Execute the workflow run from start to finish."""
+    async def execute(
+        self, *, resume: bool, existing_state: RunState | None
+    ) -> tuple[RunStatus, str | None]:
+        """Run the workflow and determine its final status and error."""
         await asyncio.to_thread(
             self.event_log.append,
             "run_status",
@@ -425,7 +448,7 @@ class _RunExecution:
             self.runnable_nodes.discard(done_nid)
         self.pending_discard.clear()
 
-        return await self._finalize_run()
+        return await self._final_status()
 
     async def _init_nodes_state(
         self,
@@ -487,7 +510,7 @@ class _RunExecution:
                 node
                 and node.error
                 and node.error.startswith("Patch application failed:")
-                and checkpoints[-1].options == PATCH_APPROVAL_OPTIONS
+                and is_patch_approval_options(checkpoints[-1].options)
                 and (self.store.node_dir(self.active_run_id, nid) / "graph_patch.json").is_file()
             ):
                 waiting.add(nid)
@@ -714,6 +737,19 @@ class _RunExecution:
 
         return True
 
+    async def _apply_run_title(self, nid: str, title: str | None) -> None:
+        if title is None:
+            return
+        self.pending_titles[nid] = title
+        # Let other nodes reporting in this event loop turn join the batch.
+        await asyncio.sleep(0)
+        async with self.run_status_lock:
+            pending, self.pending_titles = self.pending_titles, {}
+            for _, next_title in sorted(pending.items()):
+                await asyncio.to_thread(
+                    self.store.update_run_title_owned, self.active_run_id, next_title
+                )
+
     async def _emit_node_status(
         self,
         nid: str,
@@ -728,17 +764,7 @@ class _RunExecution:
         started_at: float | None = None,
         finished_at: float | None = None,
     ) -> None:
-        self.node_statuses[nid] = status
-        if status == NodeStatus.SUCCESS:
-            self.bypass_cache.discard(nid)
-        self.node_cache_hits[nid] = cache_hit
-        self.node_errors[nid] = error
         warnings_list = list(warnings) if warnings is not None else None
-        if warnings_list is not None:
-            self.node_warnings[nid] = list(warnings_list)
-        elif status in (NodeStatus.PENDING, NodeStatus.RUNNING):
-            self.node_warnings[nid] = []
-
         await asyncio.to_thread(
             self.store.update_node_status,
             self.active_run_id,
@@ -767,6 +793,17 @@ class _RunExecution:
                 warnings=warnings_list or [],
             ),
         )
+        # Update in-memory status only after SQLite and events.jsonl are durably written
+        # so concurrent tasks (e.g. stage gate opening) never observe a status before its event.
+        self.node_statuses[nid] = status
+        if status == NodeStatus.SUCCESS:
+            self.bypass_cache.discard(nid)
+        self.node_cache_hits[nid] = cache_hit
+        self.node_errors[nid] = error
+        if warnings_list is not None:
+            self.node_warnings[nid] = list(warnings_list)
+        elif status in (NodeStatus.PENDING, NodeStatus.RUNNING):
+            self.node_warnings[nid] = []
         if self.opts.on_node_status is not None:
             self.opts.on_node_status(nid, status, attempt)
 
@@ -855,8 +892,10 @@ class _RunExecution:
             finished_at=cached_result.finished_at,
             outputs=cached_result.outputs,
             warnings=list(cached_result.warnings),
+            run_title=cached_result.run_title,
         )
         await asyncio.to_thread(write_result_manifest, node_dir, hit_manifest)
+        await self._apply_run_title(nid, hit_manifest.run_title)
         self.completed_outputs[nid] = dict(cached_result.outputs)
         await self._emit_node_status(
             nid,
@@ -997,10 +1036,7 @@ class _RunExecution:
 
     def _append_gate_log_sync(self, nid: str, message: str) -> None:
         logs_dir = self.store.run_dir(self.active_run_id) / "logs"
-        logs_dir.mkdir(parents=True, exist_ok=True)
-        log_path = logs_dir / f"{nid}.stdout.log"
-        with log_path.open("a", encoding="utf-8", newline="\n") as handle:
-            handle.write(f"[gate] {message}\n")
+        append_node_log_line(logs_dir, nid, CombinedLogSource.STDOUT, f"[gate] {message}")
 
     async def _run_node_attempt(self, nid: str, node_dir: Path) -> tuple[bool, bool]:
         """Run one attempt for ``nid``. Returns ``(finished, mark_done)``."""
@@ -1107,7 +1143,12 @@ class _RunExecution:
             is_cacheable = (
                 False if is_validator else (op_entry.cacheable if op_entry is not None else True)
             )
-            cache_key = self.scheduler._compute_node_cache_key(nid, spec, inputs_manifest)
+            cache_key = await asyncio.to_thread(
+                self.scheduler._compute_node_cache_key,
+                spec,
+                inputs_manifest,
+                self.source_hash_cache,
+            )
 
             if (
                 not self.opts.no_cache
@@ -1187,6 +1228,9 @@ class _RunExecution:
                         )
                         return True, True
 
+                    await self._apply_run_title(
+                        nid, result.outputs.run_title if result.outputs is not None else None
+                    )
                     self.pending_patches[nid] = _PendingGraphPatch(
                         node_id=nid,
                         node_dir=node_dir,
@@ -1208,6 +1252,7 @@ class _RunExecution:
                     cache_key,
                     is_cacheable=is_cacheable,
                 )
+                await self._apply_run_title(nid, result_manifest.run_title)
                 self.completed_outputs[nid] = dict(result_manifest.outputs)
                 await self._emit_node_status(
                     nid,
@@ -1246,6 +1291,7 @@ class _RunExecution:
         """Persist a new checkpoint, emit its event, and await resolution."""
         cp = result.checkpoint
         assert cp is not None
+        await self._apply_run_title(nid, cp.run_title)
         question_states = [CheckpointQuestionState(**asdict(q)) for q in cp.questions]
         saved = await asyncio.to_thread(
             self.store.create_checkpoint,
@@ -1283,7 +1329,7 @@ class _RunExecution:
             patch_path = node_dir / "graph_patch.json"
             outputs_path = node_dir / "outputs.json"
             if (
-                pending_cp.options == PATCH_APPROVAL_OPTIONS
+                is_patch_approval_options(pending_cp.options)
                 and patch_path.is_file()
                 and outputs_path.is_file()
             ):
@@ -1512,11 +1558,14 @@ class _RunExecution:
                 return False
 
             chosen = self.resolved_answers.get(f"{patch_nid}.{cp_id}")
-            if chosen == "Reject":
+            if chosen in ("Ignore", "Reject"):
+                is_reject = chosen == "Reject"
                 await asyncio.to_thread(
                     self._append_gate_log_sync,
                     patch_nid,
-                    "Graph patch rejected by user.",
+                    "Graph patch rejected by user; failing run."
+                    if is_reject
+                    else "Graph patch ignored by user; continuing without patch.",
                 )
                 outs = pending.result.outputs.outputs if pending.result.outputs else {}
                 res_manifest = await asyncio.to_thread(
@@ -1527,7 +1576,10 @@ class _RunExecution:
                     pending.cache_key,
                     is_cacheable=False,
                 )
-                reject_warnings = [*res_manifest.warnings, "Graph patch rejected by user."]
+                decision_warning = (
+                    "Graph patch rejected by user." if is_reject else "Graph patch ignored by user."
+                )
+                decision_warnings = [*res_manifest.warnings, decision_warning]
                 self.completed_outputs[patch_nid] = dict(res_manifest.outputs)
                 self.runnable_nodes.discard(patch_nid)
 
@@ -1540,14 +1592,19 @@ class _RunExecution:
                         for n in self.stage_regular_nodes.get(val_stage, [])
                     )
                 )
-                if stage_has_unrepaired_failure:
+                if is_reject or stage_has_unrepaired_failure:
+                    fail_error = (
+                        "Graph patch rejected by user."
+                        if is_reject
+                        else "Graph patch ignored while stage had failed node(s)."
+                    )
                     await self._emit_node_status(
                         patch_nid,
                         NodeStatus.FAILED,
                         attempt=pending.attempt,
                         exit_code=1,
-                        error="Graph patch rejected while stage had failed node(s).",
-                        warnings=reject_warnings,
+                        error=fail_error,
+                        warnings=decision_warnings,
                         started_at=pending.result.started_at,
                         finished_at=time.time(),
                     )
@@ -1558,11 +1615,13 @@ class _RunExecution:
                         cache_key=pending.cache_key,
                         attempt=pending.attempt,
                         exit_code=0,
-                        warnings=reject_warnings,
+                        warnings=decision_warnings,
                         started_at=pending.result.started_at,
                         finished_at=time.time(),
                     )
-                await self._archive_patch_file(pending.node_dir, "rejected")
+                await self._archive_patch_file(
+                    pending.node_dir, "rejected" if is_reject else "ignored"
+                )
                 self.sorter.done(patch_nid)
                 return True
 
@@ -1801,12 +1860,13 @@ class _RunExecution:
         if await asyncio.to_thread(self.store.handoff_requested, self.active_run_id):
             return False
         progressed = False
+        active_running = set(self.running_tasks.values())
         for sid in self.stage_order:
             stage = self.workflow.stages[sid]
             s_idx = self.stage_index[sid]
             prior_finished = all(
                 all(
-                    self.node_statuses.get(n) == NodeStatus.SUCCESS
+                    n not in active_running and self.node_statuses.get(n) == NodeStatus.SUCCESS
                     for n in self._active_stage_nodes(prev_sid)
                 )
                 and (
@@ -1831,7 +1891,10 @@ class _RunExecution:
             if sid in self.opened_approval_gates:
                 break
             nodes_in_stage = self._active_stage_nodes(sid)
-            if not all(self.node_statuses.get(n) == NodeStatus.SUCCESS for n in nodes_in_stage):
+            if not all(
+                n not in active_running and self.node_statuses.get(n) == NodeStatus.SUCCESS
+                for n in nodes_in_stage
+            ):
                 break
 
             await self._open_stage_gate(sid, StageGateKind.APPROVAL, stage.title or sid)
@@ -1979,7 +2042,7 @@ class _RunExecution:
                         else:
                             self.approved_approval_gates.add(gate_sid)
 
-    async def _finalize_run(self) -> RunState:
+    async def _final_status(self) -> tuple[RunStatus, str | None]:
         handoff = await asyncio.to_thread(self.store.handoff_requested, self.active_run_id)
         if self.cancel_event.is_set() and not handoff:
             try:
@@ -2040,45 +2103,35 @@ class _RunExecution:
             and await asyncio.to_thread(self.store.handoff_requested, self.active_run_id)
         ):
             final_status = RunStatus.WAITING_FOR_USER
-        finished_ts = (
-            time.time()
-            if final_status in (RunStatus.SUCCESS, RunStatus.FAILED, RunStatus.CANCELED)
-            else None
-        )
         run_error: str | None = None
         if final_status == RunStatus.FAILED:
             failed_nodes = [nid for nid, st in active_statuses.items() if st == NodeStatus.FAILED]
             run_error = f"Failed node(s): {', '.join(failed_nodes)}"
 
-        await asyncio.to_thread(
-            self.store.update_run_status,
-            self.active_run_id,
-            final_status,
-            finished_at=finished_ts,
-            error=run_error,
-        )
-        if final_status != self.current_run_status or final_status in (
-            RunStatus.SUCCESS,
-            RunStatus.FAILED,
-            RunStatus.CANCELED,
-        ):
-            await asyncio.to_thread(
-                self.event_log.append,
-                "run_status",
-                RunStatusData(run_id=self.active_run_id, status=final_status, error=run_error),
-            )
+        return final_status, run_error
 
-        final_state = await asyncio.to_thread(self.store.get_run_state, self.active_run_id)
+    def _commit_final_status(
+        self, status: RunStatus, error: str | None, finished_at: float | None
+    ) -> None:
+        self.store.update_run_status(
+            self.active_run_id, status, finished_at=finished_at, error=error
+        )
+        try:
+            if finished_at is not None or status != self.current_run_status:
+                self.event_log.append(
+                    "run_status",
+                    RunStatusData(run_id=self.active_run_id, status=status, error=error),
+                )
+        finally:
+            # The polling loop has exited, including when yielding a waiting run.
+            if self.owner_token is not None:
+                self.store.release_ownership(self.active_run_id, self.owner_token)
+
+    def _finalize_run(self, status: RunStatus, error: str | None) -> RunState:
+        terminal = status in (RunStatus.SUCCESS, RunStatus.FAILED, RunStatus.CANCELED)
+        self._commit_final_status(status, error, time.time() if terminal else None)
+        final_state = self.store.get_run_state(self.active_run_id)
         assert final_state is not None
-
-        await asyncio.to_thread(
-            enforce_cache_budget,
-            self.store.workspace_root,
-            store=self.store,
-            blob_store=self.scheduler.blob_store,
-        )
-        # The caller releases its claim as it returns this final state.
-        final_state.owner_pid = None
         return final_state
 
 
@@ -2351,7 +2404,7 @@ class Scheduler:
                 prepared,
             )
         finally:
-            self.store.release_ownership(resolved_id, claim)
+            await asyncio.to_thread(self.store.release_ownership, resolved_id, claim)
 
     async def _resume_claimed(
         self,
@@ -2454,7 +2507,7 @@ class Scheduler:
             run_inputs=merged_inputs,
         )
         return await self._execute_claimed(
-            workflow, resolved_id, merged_opts, existing_state, resume=True
+            workflow, resolved_id, merged_opts, existing_state, resume=True, owner_token=claim
         )
 
     async def prepare_resume(
@@ -2544,12 +2597,13 @@ class Scheduler:
                     run_inputs=opts.run_inputs,
                     run_id=active_id,
                     owner_token=token,
+                    title=opts.title,
                 )
             return await self._execute_claimed(
-                workflow, active_id, opts, existing_state, resume=False
+                workflow, active_id, opts, existing_state, resume=False, owner_token=token
             )
         finally:
-            self.store.release_ownership(active_id, token)
+            await asyncio.to_thread(self.store.release_ownership, active_id, token)
 
     async def _execute_claimed(
         self,
@@ -2559,6 +2613,7 @@ class Scheduler:
         existing_state: RunState | None,
         *,
         resume: bool,
+        owner_token: str | None,
     ) -> RunState:
         ws_concurrency = load_workspace_config(self.store.workspace_root).concurrency
         concurrency = (
@@ -2567,9 +2622,11 @@ class Scheduler:
         if concurrency < 1:
             concurrency = 1
 
-        execution = _RunExecution(self, workflow, run_id, concurrency, opts)
+        execution = _RunExecution(self, workflow, run_id, concurrency, opts, owner_token)
         try:
-            return await execution.execute(resume=resume, existing_state=existing_state)
+            status, run_error = await execution.execute(
+                resume=resume, existing_state=existing_state
+            )
         except asyncio.CancelledError:
             tasks = [*execution.running_tasks, *execution.gate_tasks]
             for task in tasks:
@@ -2585,8 +2642,8 @@ class Scheduler:
                 await asyncio.gather(*tasks, return_exceptions=True)
             error = f"Unexpected engine error: {type(exc).__name__}: {exc}"
             finished = time.time()
-            for nid, status in execution.node_statuses.items():
-                if status in (NodeStatus.RUNNING, NodeStatus.BUILDING_ENVIRONMENT):
+            for nid, node_status in execution.node_statuses.items():
+                if node_status in (NodeStatus.RUNNING, NodeStatus.BUILDING_ENVIRONMENT):
                     await execution._emit_node_status(
                         nid,
                         NodeStatus.FAILED,
@@ -2594,19 +2651,21 @@ class Scheduler:
                         error=error,
                         finished_at=finished,
                     )
-            await asyncio.to_thread(
-                self.store.update_run_status,
-                run_id,
-                RunStatus.FAILED,
-                finished_at=finished,
-                error=error,
-            )
-            await asyncio.to_thread(
-                self.store.event_log(run_id).append,
-                "run_status",
-                RunStatusData(run_id=run_id, status=RunStatus.FAILED, error=error),
+            await _await_finalizer(
+                asyncio.to_thread(execution._commit_final_status, RunStatus.FAILED, error, finished)
             )
             raise
+
+        final_state = await _await_finalizer(
+            asyncio.to_thread(execution._finalize_run, status, run_error)
+        )
+        await asyncio.to_thread(
+            enforce_cache_budget,
+            self.store.workspace_root,
+            store=self.store,
+            blob_store=self.blob_store,
+        )
+        return final_state
 
     def _build_inputs_manifest(
         self,
@@ -2644,9 +2703,9 @@ class Scheduler:
 
     def _compute_node_cache_key(
         self,
-        node_id: str,
         spec: NodeSpec,
         inputs: InputsManifest,
+        source_hash_cache: SourceHashCache,
     ) -> str:
         op_entry = self.registry.get(spec.op)
         if op_entry is not None:
@@ -2663,6 +2722,7 @@ class Scheduler:
                     op_source_file=source_file,
                     inputs=inputs,
                     pack_dir=pack_dir,
+                    source_cache=source_hash_cache,
                 )
 
         file_and_dir = {
@@ -2716,6 +2776,7 @@ class Scheduler:
             finished_at=result.finished_at,
             outputs=result_outputs,
             warnings=list(result.outputs.warnings) if result.outputs is not None else [],
+            run_title=result.outputs.run_title if result.outputs is not None else None,
         )
         write_result_manifest(node_dir, result_manifest)
         if is_cacheable:

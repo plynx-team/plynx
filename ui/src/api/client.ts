@@ -2,6 +2,7 @@ import type {
   AgentTurnsResponse,
   AnswerCheckpointRequest,
   ApiErrorDetail,
+  CombinedLogsResponse,
   CreateRunRequest,
   CreateRunResponse,
   DuplicateRunResponse,
@@ -16,6 +17,7 @@ import type {
   RunListResponse,
   RunState,
   RunStatsResponse,
+  UpdateRunRequest,
   UploadResponse,
   ValidateWorkflowRequest,
   ValidateWorkflowResponse,
@@ -189,6 +191,17 @@ export async function createRun(
   return (await response.json()) as CreateRunResponse;
 }
 
+export async function updateRunTitle(runId: string, title: string | null): Promise<RunState> {
+  const body: UpdateRunRequest = { title };
+  const response = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw await stageError(response);
+  return response.json();
+}
+
 export async function cancelRun(runId: string): Promise<void> {
   const response = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}/cancel`, {
     method: "POST",
@@ -302,6 +315,24 @@ export async function fetchNodeLogs(
     ? text.split(/\r?\n/).filter((line, idx, arr) => !(idx === arr.length - 1 && line === ""))
     : [];
   return { lines, offset: nextOffset };
+}
+
+export async function fetchNodeCombinedLogs(
+  runId: string,
+  nodeId: string,
+  afterSeq = 0,
+): Promise<CombinedLogsResponse> {
+  const response = await fetch(
+    `/api/v1/runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(
+      nodeId,
+    )}/logs/all?after_seq=${afterSeq}`,
+  );
+  if (!response.ok) {
+    throw new Error(
+      `Failed to fetch combined logs for node ${nodeId} (${response.status})`,
+    );
+  }
+  return (await response.json()) as CombinedLogsResponse;
 }
 
 export async function fetchNodeAgentTurns(

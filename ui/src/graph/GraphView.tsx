@@ -611,9 +611,13 @@ function GraphCanvasInner({
             const status = (node.data as { nodeState?: { status?: string } })
               ?.nodeState?.status;
             if (status === "SUCCESS") return "var(--color-status-success)";
-            if (status === "RUNNING") return "var(--color-status-running)";
+            if (status === "RUNNING" || status === "BUILDING_ENVIRONMENT")
+              return "var(--color-status-running)";
             if (status === "FAILED") return "var(--color-status-failed)";
             if (status === "WAITING_FOR_USER") return "var(--color-status-in-queue)";
+            if (status === "CANCELED" || status === "BLOCKED")
+              return "var(--color-status-canceled)";
+            if (status === "PENDING") return "var(--color-status-pending)";
             return "var(--text-tertiary)";
           }}
           maskColor="color-mix(in srgb, var(--bg-app) 60%, transparent)"

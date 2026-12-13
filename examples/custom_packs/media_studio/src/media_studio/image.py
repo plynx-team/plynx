@@ -70,6 +70,11 @@ class MandelbrotFractal(Op):
         center_x: Annotated[float, Range(-2.5, 1.5)] = -0.7436439,
         center_y: Annotated[float, Range(-1.5, 1.5)] = 0.1318259,
     ) -> Outputs:
+        print(
+            f"Rendering {width}x{height} Mandelbrot fractal "
+            f"(palette={palette}, max_iter={max_iter}, zoom={zoom:.2f})...",
+            flush=True,
+        )
         img = Image.new("RGB", (width, height), (15, 15, 15))
         pixels = img.load()
         assert pixels is not None
@@ -104,6 +109,8 @@ class MandelbrotFractal(Op):
         out_path = Path("mandelbrot.png")
         out_path.parent.mkdir(parents=True, exist_ok=True)
         img.save(out_path, format="PNG")
+        self.set_run_title(f"Mandelbrot · {palette} · {zoom:g}x")
+        print(f"Saved {out_path.name}", flush=True)
         return {"image": out_path}
 
 
@@ -127,6 +134,11 @@ class GeometricPattern(Op):
         primary_color: str = "#2680eb",
         secondary_color: str = "#00d8ff",
     ) -> Outputs:
+        print(
+            f"Generating {width}x{height} '{pattern}' pattern "
+            f"({primary_color} -> {secondary_color})...",
+            flush=True,
+        )
         c1 = _parse_hex_color(primary_color, (38, 128, 235))
         c2 = _parse_hex_color(secondary_color, (0, 216, 255))
 
@@ -180,6 +192,7 @@ class GeometricPattern(Op):
         out_path = Path("pattern.png")
         out_path.parent.mkdir(parents=True, exist_ok=True)
         img.save(out_path, format="PNG")
+        print(f"Saved {out_path.name}", flush=True)
         return {"image": out_path}
 
 
@@ -200,7 +213,12 @@ class ImageFilterOp(Op):
             "grayscale", "sepia", "invert", "blur", "contour", "edge_enhance"
         ] = "sepia",
     ) -> Outputs:
+        print(f"Loading image: {Path(image).name}", flush=True)
         src = Image.open(image).convert("RGB")
+        print(
+            f"Applying '{filter_type}' filter to {src.size[0]}x{src.size[1]} image...",
+            flush=True,
+        )
 
         if filter_type == "grayscale":
             out = ImageOps.grayscale(src).convert("RGB")
@@ -221,6 +239,7 @@ class ImageFilterOp(Op):
         out_path = Path("filtered.png")
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out.save(out_path, format="PNG")
+        print(f"Saved {out_path.name}", flush=True)
         return {"filtered_image": out_path}
 
 
@@ -242,6 +261,7 @@ class CardOrPoster(Op):
         badge: str = "PROD",
         border_color: str = "#2680eb",
     ) -> Outputs:
+        print(f"Loading artwork: {Path(image).name}", flush=True)
         src = Image.open(image).convert("RGBA")
         base_w, base_h = src.size
 
@@ -251,6 +271,10 @@ class CardOrPoster(Op):
         footer_h = 56
         card_w = base_w + pad * 2
         card_h = base_h + header_h + footer_h + pad * 2
+        print(
+            f"Composing {card_w}x{card_h} card '{title}' (badge={badge.upper()})...",
+            flush=True,
+        )
 
         card = Image.new("RGBA", (card_w, card_h), (26, 26, 28, 255))
         draw = ImageDraw.Draw(card)
@@ -279,6 +303,9 @@ class CardOrPoster(Op):
         out_path = Path("card.png")
         out_path.parent.mkdir(parents=True, exist_ok=True)
         card.save(out_path, format="PNG")
+        run_title = f"{title} ({badge.upper()})" if badge.strip() else title
+        self.set_run_title(run_title)
+        print(f"Saved {out_path.name}", flush=True)
         return {"card": out_path}
 
 

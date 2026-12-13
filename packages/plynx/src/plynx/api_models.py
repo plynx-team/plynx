@@ -17,6 +17,9 @@ from plynx_sdk.protocol import (
 )
 from plynx_sdk.protocol import CheckpointQuestion, validate_batch_answers
 from plynx_sdk.protocol import (
+    CombinedLogSource as CombinedLogSource,
+)
+from plynx_sdk.protocol import (
     GraphEditPolicy as GraphEditPolicy,
 )
 from plynx_sdk.protocol import (
@@ -25,10 +28,26 @@ from plynx_sdk.protocol import (
 from plynx_sdk.protocol import (
     ValidatorMode as ValidatorMode,
 )
-from pydantic import BaseModel, ConfigDict, Field
+from plynx_sdk.run_title import MAX_RUN_TITLE_LEN
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from plynx import __version__
 from plynx.workflow.models import Workflow
+
+
+def normalize_run_title(title: str | None) -> str | None:
+    """Validate and trim a title supplied by a user."""
+    if title is None:
+        return None
+    if any(ord(char) < 32 for char in title):
+        raise ValueError("Run title must be a single line without control characters")
+    title = title.strip()
+    if len(title) > MAX_RUN_TITLE_LEN:
+        raise ValueError(f"Run title must be at most {MAX_RUN_TITLE_LEN} characters")
+    return title or None
+
+
+_UserRunTitle = Annotated[str | None, AfterValidator(normalize_run_title)]
 
 
 class NodeStatus(StrEnum):
@@ -71,6 +90,14 @@ class StageGateKind(StrEnum):
 
     INPUT = "input"
     APPROVAL = "approval"
+
+
+class NodeLogStream(StrEnum):
+    """Stream identifier carried by SSE ``node_log`` events."""
+
+    STDOUT = "stdout"
+    STDERR = "stderr"
+    COMBINED = "combined"
 
 
 PortType = Literal["str", "int", "float", "bool", "json", "file", "directory"]
@@ -207,6 +234,7 @@ class RunSummary(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
+    title: str | None = None
     parent_run_id: str | None = None
     workflow_path: str
     workflow_sha256: str
@@ -301,6 +329,7 @@ class RunState(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
+    title: str | None = None
     parent_run_id: str | None = None
     workflow_path: str
     workflow_sha256: str
@@ -337,6 +366,7 @@ class RunStatusData(BaseModel):
 
     run_id: str
     status: RunStatus
+    title: str | None = None
     error: str | None = None
 
 
@@ -413,9 +443,34 @@ class NodeLogData(BaseModel):
 
     run_id: str
     node_id: str
-    stream: LogStream
+    stream: NodeLogStream
     offset: int = Field(ge=0)
     lines: list[str]
+
+
+class CombinedLogEntry(BaseModel):
+    """Single ordered entry in ``logs/<node_id>.combined.jsonl`` and ``GET .../logs/all``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    seq: int = Field(ge=1)
+    ts: float
+    source: CombinedLogSource
+    text: str
+    turn_index: int | None = None
+    provider: str | None = None
+    status: AgentTurnStatus | None = None
+    attempt: int | None = None
+
+
+class CombinedLogsResponse(BaseModel):
+    """Response body for ``GET /runs/{run_id}/nodes/{node_id}/logs/all``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    entries: list[CombinedLogEntry] = Field(default_factory=list)
+    next_seq: int = Field(default=0, ge=0)
+    ordered: bool = True
 
 
 class RunStatusEvent(BaseModel):
@@ -676,6 +731,7 @@ class CreateRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     workflow_path: str
+    title: _UserRunTitle = None
     input_review_mode: InputReviewMode = "missing"
     reviewed_stage: str | None = None
     occurrence_id: str | None = Field(default=None, min_length=1, max_length=128)
@@ -686,6 +742,14 @@ class CreateRunRequest(BaseModel):
     max_injected_nodes: int | None = Field(default=None, ge=0)
     workflow: Workflow | None = None
     layout: WorkflowLayout | None = None
+
+
+class UpdateRunRequest(BaseModel):
+    """Request body for ``PATCH /runs/{id}``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: _UserRunTitle = None
 
 
 class CreateRunResponse(BaseModel):

@@ -281,7 +281,7 @@ describe("Phase 4 Stage Validator, Patch Diff, & Drift UI (FEAT-AGT-3)", () => {
           checkpoint_id: "cp_patch_0",
           node_id: "__stage_validator__s1",
           question: "Proposed Graph Patch",
-          options: ["Approve Patch", "Reject"],
+          options: ["Approve Patch", "Ignore", "Reject"],
           allow_freeform: false,
           questions: [],
           graph_patch: {
@@ -376,7 +376,7 @@ describe("Phase 4 Stage Validator, Patch Diff, & Drift UI (FEAT-AGT-3)", () => {
           checkpoint_id: "cp_patch_1",
           node_id: "__stage_validator__s1",
           question: "Stage 's1' validator proposed a graph patch",
-          options: ["Approve Patch", "Reject"],
+          options: ["Approve Patch", "Ignore", "Reject"],
           allow_freeform: false,
           questions: [],
           graph_patch: {
@@ -414,6 +414,7 @@ describe("Phase 4 Stage Validator, Patch Diff, & Drift UI (FEAT-AGT-3)", () => {
     const preview = screen.getByTestId("patch-diff-preview-cp_patch_1");
     expect(preview).not.toHaveAttribute("open");
     expect(screen.getByRole("button", { name: "Approve Patch" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Ignore" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Reject" })).toBeVisible();
     fireEvent.click(screen.getByText(/Graph changes \(1 node added, 1 input rewired/));
     expect(preview).toHaveAttribute("open");

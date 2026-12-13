@@ -20,6 +20,8 @@
   --color-status-created: var(--text-secondary);
   --color-status-deprecated: var(--color-status-failed);
   --color-diff-added: var(--color-info);
+  --bg-run-canvas: var(--bg-canvas);
+  --bg-run-header: var(--bg-header);
   --color-primary-subtle: color-mix(in srgb, var(--color-primary) 18%, transparent);
   --bg-error-subtle: color-mix(in srgb, var(--color-error) 15%, transparent);
   --bg-info-subtle: color-mix(in srgb, var(--color-info) 15%, transparent);
@@ -67,8 +69,6 @@
   --bg-button: #303030;
   --bg-button-hover: #3d3d3d;
   --bg-overlay: rgb(0 0 0 / 75%);
-  --bg-run-canvas: #0d0f13;
-  --bg-run-header: #131820;
 
   --border-subtle: #363636;
   --border-default: #404040;
@@ -92,6 +92,7 @@
   --color-error: #f44336;
   --color-info: #00d8ff;
   --color-status-ready: #48bb78;
+  --color-status-pending: #a5b4fc;
   --color-status-failed: #ff8076;
   --color-status-canceled: #d946ef;
   --color-status-static: #ecc94b;
@@ -134,8 +135,6 @@
   --bg-button: #f8f8f8;
   --bg-button-hover: #e8e8e8;
   --bg-overlay: rgb(0 0 0 / 30%);
-  --bg-run-canvas: var(--bg-canvas);
-  --bg-run-header: var(--bg-header);
 
   --border-subtle: #e2e2e2;
   --border-default: #d4d4d4;
@@ -159,6 +158,7 @@
   --color-error: #ab3026;
   --color-info: #00677b;
   --color-status-ready: #216b3b;
+  --color-status-pending: #4338ca;
   --color-status-failed: var(--color-error);
   --color-status-canceled: #8b248f;
   --color-status-static: #705900;
@@ -668,9 +668,12 @@ textarea:read-only {
   line-height: 1.4;
 }
 
-.status-badge.PENDING,
 .status-badge.CREATED {
   color: var(--color-status-created);
+}
+
+.status-badge.PENDING {
+  color: var(--color-status-pending);
 }
 
 .status-badge.READY,
@@ -825,10 +828,16 @@ textarea:read-only {
   overflow: hidden;
 }
 
-.node-running-status-pending > .flow-node-header,
-.node-running-status-building_environment > .flow-node-header,
+.node-running-status-pending > .flow-node-header {
+  background-color: color-mix(in srgb, var(--color-status-pending) 22%, var(--bg-panel));
+}
+
+.node-running-status-building_environment > .flow-node-header {
+  background-color: color-mix(in srgb, var(--color-status-running) 22%, var(--bg-panel));
+}
+
 .node-running-status-in_queue > .flow-node-header {
-  background-color: var(--bg-card-hover);
+  background-color: color-mix(in srgb, var(--color-status-in-queue) 22%, var(--bg-panel));
 }
 
 .node-running-status-running > .flow-node-header {

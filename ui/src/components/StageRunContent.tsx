@@ -3,6 +3,11 @@ import type { RecordedPort, RunState } from "../api/types.gen";
 import { buildOutputPreviewTarget, type ArtifactPreviewTarget } from "../graph/NodeInspector";
 import { describeRecordedPort } from "../graph/recordedPorts";
 import { canPreviewArtifact, detectPreviewKind } from "../previewers/ArtifactPreviewDialog";
+import {
+  MAX_DIRECTORY_ZIP_BYTES,
+  formatDirectorySummary,
+  summarizeDirectoryValue,
+} from "../previewers/DirectoryPreviewer";
 import { displayValue } from "../utils/displayValue";
 import { extractSafeHttpUrl } from "../utils/url";
 import { StageTextExcerpt, excerpt } from "./StageTextExcerpt";
@@ -38,11 +43,15 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
   const media = "media" in manifest && typeof manifest.media === "string" ? manifest.media : undefined;
   const filename = "filename" in manifest && typeof manifest.filename === "string" ? manifest.filename : undefined;
   const sizeBytes = "size_bytes" in manifest && typeof manifest.size_bytes === "number" ? manifest.size_bytes : undefined;
+  const isDirectory = kind === "directory";
+  const dirSummary = isDirectory ? summarizeDirectoryValue(manifest) : null;
+  const dirExceedsZipLimit =
+    isDirectory && dirSummary !== null && dirSummary.totalBytes > MAX_DIRECTORY_ZIP_BYTES;
   const target = record?.status === "produced" ? {
     ...buildOutputPreviewTarget(
       runId,
       record.node_id,
-      { name: record.port, type: kind === "file" ? "file" : kind === "directory" ? "directory" : "json", media },
+      { name: record.port, type: kind === "file" ? "file" : isDirectory ? "directory" : "json", media },
       record,
     ),
     title: label,
@@ -51,7 +60,7 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
     kind: typeof kind === "string" ? kind : undefined,
     mediaType: media,
     filename,
-    sizeBytes,
+    sizeBytes: isDirectory ? dirSummary?.totalBytes : sizeBytes,
   });
   const preview = kind === "file" && previewGuard.previewable ? detectPreviewKind(media, filename) : undefined;
   const textFile =
@@ -64,7 +73,7 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
       preview === "text" ||
       /\.(txt|md|csv|tsv|log)$/i.test(filename ?? ""));
   const downloadHref = target
-    ? (kind === "file" || !previewGuard.previewable ? `${target.url}?download=1` : target.url)
+    ? (kind === "file" || isDirectory || !previewGuard.previewable ? `${target.url}?download=1` : target.url)
     : undefined;
   const renderedScalar = kind === "scalar" && "value" in manifest ? displayValue(scalarValue) : "";
   const isInlineScalar =
@@ -90,15 +99,28 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
           <FeatherIcon name="eye" size={11} /> Preview
         </button>
       )}
-      <a
-        className="control-button m-0 h-[22px] min-h-[22px] gap-1 px-2 py-0 text-[11px]"
-        href={downloadHref}
-        download={target.filename}
-        aria-label={`Download ${label}`}
-      >
-        <FeatherIcon name="download" size={11} />
-        {kind === "directory" ? "Download manifest" : "Download"}
-      </a>
+      {isDirectory && dirExceedsZipLimit ? (
+        <button
+          type="button"
+          disabled
+          title="Directory exceeds 200 MiB .zip download limit"
+          aria-label={`Download ${label}`}
+          className="control-button m-0 h-[22px] min-h-[22px] gap-1 px-2 py-0 text-[11px] opacity-50 cursor-not-allowed"
+        >
+          <FeatherIcon name="download" size={11} />
+          Download .zip
+        </button>
+      ) : (
+        <a
+          className="control-button m-0 h-[22px] min-h-[22px] gap-1 px-2 py-0 text-[11px]"
+          href={downloadHref}
+          download={target.filename}
+          aria-label={`Download ${label}`}
+        >
+          <FeatherIcon name="download" size={11} />
+          {isDirectory ? "Download .zip" : "Download"}
+        </a>
+      )}
     </div>
   ) : null;
 
@@ -163,7 +185,20 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
               className="flex max-h-24 flex-wrap items-center justify-between gap-2 overflow-hidden rounded border border-[var(--border-subtle)] bg-[var(--bg-panel-secondary)] px-2.5 py-1.5 text-xs text-[var(--text-primary)]"
             >
               <div className="min-w-0">
-                {previewGuard.previewable ? (
+                {isDirectory ? (
+                  <>
+                    <p className="font-mono">
+                      {dirSummary
+                        ? formatDirectorySummary(dirSummary.entryCount, dirSummary.totalBytes)
+                        : "Directory output"}
+                    </p>
+                    {dirExceedsZipLimit && (
+                      <p className="text-[11px] text-[var(--text-secondary)]">
+                        Directory exceeds 200 MiB .zip download limit.
+                      </p>
+                    )}
+                  </>
+                ) : previewGuard.previewable ? (
                   <p><code>{filename ?? displayValue("path" in manifest ? manifest.path : undefined)}</code></p>
                 ) : (
                   <>

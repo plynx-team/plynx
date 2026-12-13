@@ -665,13 +665,13 @@ def test_warning_anomaly_confirm_approve_and_reject_flows(
     )
     assert sup_op["agent_role"] == "validator"
 
-    # Verify checkpoint carries options=["Approve Patch", "Reject"] and structured graph_patch
+    # Verify checkpoint carries options=["Approve Patch", "Ignore", "Reject"] and structured graph_patch
     open_cps = [
         cp for cp in paused_state.checkpoints if cp.node_id == val_id and cp.answered_at is None
     ]
     assert len(open_cps) == 1
     cp = open_cps[0]
-    assert cp.options == ["Approve Patch", "Reject"]
+    assert cp.options == ["Approve Patch", "Ignore", "Reject"]
     assert cp.graph_patch is not None
     assert "translate_fr" in cp.graph_patch.add_nodes
 
@@ -712,7 +712,7 @@ def test_warning_anomaly_confirm_approve_and_reject_flows(
     assert isinstance(sum_val, ScalarValue)
     assert sum_val.value == "SUMMARY: Hello tout le monde"
 
-    # Run 2: Test answering "Reject" on warning-only stage -> declines patch and continues run to SUCCESS!
+    # Run 2: Test answering "Ignore" on warning-only stage -> skips patch and continues run to SUCCESS!
     r_pause2 = runner.invoke(cli_main, ["run", "--non-interactive", "--no-cache", str(wf_file)])
     assert r_pause2.exit_code == 2
     run2_id = store.list_runs(limit=1)[0].id
@@ -722,27 +722,57 @@ def test_warning_anomaly_confirm_approve_and_reject_flows(
         c for c in state2_paused.checkpoints if c.node_id == val_id and c.answered_at is None
     )
 
-    r_reject = runner.invoke(
+    r_ignore = runner.invoke(
         cli_main,
         [
             "resume",
             run2_id,
             "--non-interactive",
             "--answer",
-            f"{val_id}.{cp2.checkpoint_id}=Reject",
+            f"{val_id}.{cp2.checkpoint_id}=Ignore",
         ],
     )
-    assert r_reject.exit_code == 0, r_reject.output
+    assert r_ignore.exit_code == 0, r_ignore.output
     state2_final = store.get_run_state(run2_id)
     assert state2_final is not None
     assert state2_final.status == RunStatus.SUCCESS
     assert "translate_fr" not in state2_final.nodes
+    assert (store.node_dir(run2_id, val_id) / "graph_patch.ignored.json").is_file()
     sum2_res = ResultManifest.from_json(
         (store.node_dir(run2_id, "summarize") / "result.json").read_bytes()
     )
     sum2_val = sum2_res.outputs["summary"]
     assert isinstance(sum2_val, ScalarValue)
     assert sum2_val.value == "SUMMARY: Bonjour tout le monde"
+
+    # Run 3: Test answering "Reject" on warning-only stage -> fails validator, blocks downstream, and fails run!
+    r_pause3 = runner.invoke(cli_main, ["run", "--non-interactive", "--no-cache", str(wf_file)])
+    assert r_pause3.exit_code == 2
+    run3_id = store.list_runs(limit=1)[0].id
+    state3_paused = store.get_run_state(run3_id)
+    assert state3_paused is not None
+    cp3 = next(
+        c for c in state3_paused.checkpoints if c.node_id == val_id and c.answered_at is None
+    )
+
+    r_reject = runner.invoke(
+        cli_main,
+        [
+            "resume",
+            run3_id,
+            "--non-interactive",
+            "--answer",
+            f"{val_id}.{cp3.checkpoint_id}=Reject",
+        ],
+    )
+    assert r_reject.exit_code == 1, r_reject.output
+    state3_final = store.get_run_state(run3_id)
+    assert state3_final is not None
+    assert state3_final.status == RunStatus.FAILED
+    assert "translate_fr" not in state3_final.nodes
+    assert state3_final.nodes[val_id].status == NodeStatus.FAILED
+    assert state3_final.nodes["summarize"].status == NodeStatus.BLOCKED
+    assert (store.node_dir(run3_id, val_id) / "graph_patch.rejected.json").is_file()
 
 
 def test_failure_interception_both_fallback_bypass_and_retry_rewire_plus_reject(

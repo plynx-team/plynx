@@ -13,6 +13,7 @@ from plynx_sdk.anomaly import warn as _warn
 from plynx_sdk.checkpoint import checkpoint as _checkpoint
 from plynx_sdk.checkpoint import checkpoint_batch as _checkpoint_batch
 from plynx_sdk.protocol import AnswerValue, CheckpointQuestion, SideEffect
+from plynx_sdk.run_title import set_run_title as _set_run_title
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -104,6 +105,10 @@ class Op:
     ) -> dict[str, AnswerValue]:
         """Ask several questions in one pause or return the replayed answers by question id."""
         return _checkpoint_batch(questions)
+
+    def set_run_title(self, title: str) -> None:
+        """Set the display title of the current run when this attempt succeeds or pauses."""
+        _set_run_title(title)
 
     def warn(self, message: str) -> None:
         """Record a non-fatal anomaly for this attempt (written to ``warnings`` in outputs)."""

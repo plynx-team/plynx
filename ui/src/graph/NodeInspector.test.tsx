@@ -676,7 +676,7 @@ describe("NodeInspector component (Task 6.11)", () => {
     );
   });
 
-  it("hides Preview and InlineOutputPreview without calling fetch for binary, directory, and >2 MiB text outputs", () => {
+  it("skips fetch for binary, directory, and >2 MiB text outputs, showing directory summary with Preview and Download .zip", () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const opsWithArtifacts: Record<string, OpEntry> = {
       ...OPS_MAP,
@@ -697,6 +697,7 @@ describe("NodeInspector component (Task 6.11)", () => {
           { name: "archive", type: "file", media: null },
           { name: "raw_blob", type: "file", media: "application/octet-stream" },
           { name: "bundle", type: "directory", media: null },
+          { name: "huge_bundle", type: "directory", media: null },
           { name: "big_log", type: "file", media: "text/plain" },
         ],
         allow_extra_inputs: false,
@@ -756,7 +757,31 @@ describe("NodeInspector component (Task 6.11)", () => {
           direction: "output",
           port: "bundle",
           status: "produced",
-          value: { kind: "directory", tree_sha256: "d".repeat(64), entries: [] },
+          value: {
+            kind: "directory",
+            tree_sha256: "d".repeat(64),
+            entries: [
+              { path: "a.txt", sha256: "1".repeat(64), size_bytes: 512 },
+              { path: "b.txt", sha256: "2".repeat(64), size_bytes: 1536 },
+            ],
+          },
+        },
+        {
+          node_id: "art",
+          direction: "output",
+          port: "huge_bundle",
+          status: "produced",
+          value: {
+            kind: "directory",
+            tree_sha256: "f".repeat(64),
+            entries: [
+              {
+                path: "big.bin",
+                sha256: "3".repeat(64),
+                size_bytes: 200 * 1024 * 1024 + 1,
+              },
+            ],
+          },
         },
         {
           node_id: "art",
@@ -787,7 +812,7 @@ describe("NodeInspector component (Task 6.11)", () => {
 
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    for (const port of ["deck", "archive", "raw_blob", "bundle", "big_log"]) {
+    for (const port of ["deck", "archive", "raw_blob", "big_log"]) {
       expect(screen.queryByTestId(`inspector-preview-output-${port}`)).toBeNull();
       expect(screen.queryByTestId(`inline-output-preview-art.${port}`)).toBeNull();
       const dl = screen.getByTestId(`inspector-download-output-${port}`);
@@ -802,11 +827,34 @@ describe("NodeInspector component (Task 6.11)", () => {
     );
     expect(screen.getAllByText("Binary file cannot be previewed.")).toHaveLength(3);
     expect(
-      screen.getByText("Directory output cannot be previewed inline."),
-    ).toBeInTheDocument();
-    expect(
       screen.getByText("File exceeds 2 MiB preview limit."),
     ).toBeInTheDocument();
+
+    // Directory output shows Preview + Download .zip and compact summary (no InlineOutputPreview fetch)
+    expect(screen.queryByTestId("inline-output-preview-art.bundle")).toBeNull();
+    expect(screen.getByTestId("inspector-preview-output-bundle")).toBeInTheDocument();
+    const bundleDl = screen.getByTestId("inspector-download-output-bundle");
+    expect(bundleDl).toHaveAttribute(
+      "href",
+      `/api/v1/runs/${RUN_STATE.id}/nodes/art/outputs/bundle?download=1`,
+    );
+    expect(bundleDl).toHaveAttribute("download", "bundle.zip");
+    expect(bundleDl).toHaveTextContent("Download .zip");
+    expect(screen.getByTestId("inspector-directory-summary-bundle")).toHaveTextContent(
+      "2 files · 2 KiB",
+    );
+
+    // >200 MiB directory keeps Preview enabled and disables Download .zip
+    expect(screen.getByTestId("inspector-preview-output-huge_bundle")).toBeInTheDocument();
+    const hugeDl = screen.getByTestId("inspector-download-output-huge_bundle");
+    expect(hugeDl).toBeDisabled();
+    expect(hugeDl).toHaveAttribute(
+      "title",
+      "Directory exceeds 200 MiB .zip download limit",
+    );
+    expect(screen.getByTestId("inspector-directory-summary-huge_bundle")).toHaveTextContent(
+      "1 file · 200 MiB",
+    );
 
     fetchSpy.mockRestore();
   });

@@ -1,8 +1,9 @@
 import { renderWithTheme as render } from "../test/renderWithTheme";
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpEntry, WorkflowDocument } from "../api/types.gen";
+import { createInitialRunState } from "../api/reducer";
 import { RouterProvider } from "../router/Router";
 import { WorkflowEditor } from "./WorkflowEditor";
 
@@ -16,6 +17,7 @@ vi.mock("../api/client", () => ({
   createRun: vi.fn().mockResolvedValue({ run_id: "test-run-id" }),
   resumeRun: vi.fn().mockResolvedValue({ run_id: "test-run-id" }),
   subscribeRunEvents: vi.fn().mockReturnValue(() => {}),
+  updateRunTitle: vi.fn(),
 }));
 
 import * as client from "../api/client";
@@ -284,6 +286,37 @@ describe("WorkflowEditor palette & node operations (Task 6.9)", () => {
     );
     // Operations palette is hidden while inspecting a run (Option A)
     expect(screen.queryByTestId("op-palette")).not.toBeInTheDocument();
+
+    const runId = "20261120-120000-run1";
+    const hud = within(screen.getByTestId("run-mode-hud"));
+    vi.mocked(client.updateRunTitle).mockResolvedValue({
+      ...createInitialRunState(runId), status: "SUCCESS", title: "Previous report",
+    });
+    fireEvent.click(hud.getByRole("button", { name: "Rename run" }));
+    fireEvent.keyDown(hud.getByRole("textbox", { name: "Run title" }), { key: "Escape" });
+    expect(hud.queryByRole("textbox", { name: "Run title" })).not.toBeInTheDocument();
+    expect(client.updateRunTitle).not.toHaveBeenCalled();
+    fireEvent.click(hud.getByRole("button", { name: "Rename run" }));
+    fireEvent.change(hud.getByRole("textbox", { name: "Run title" }), {
+      target: { value: "Previous report" },
+    });
+    fireEvent.click(hud.getByRole("button", { name: "Save title" }));
+    expect(await hud.findByText("Previous report")).toBeVisible();
+    expect(client.updateRunTitle).toHaveBeenCalledWith(runId, "Previous report");
+    expect(runItem).toHaveTextContent("Previous report");
+
+    // In-place rename from the left RunsHistoryPane updates both the list item and HUD
+    vi.mocked(client.updateRunTitle).mockResolvedValue({
+      ...createInitialRunState(runId), status: "SUCCESS", title: "Sidebar renamed",
+    });
+    const historyItem = within(runItem);
+    fireEvent.click(historyItem.getByRole("button", { name: "Rename run" }));
+    fireEvent.change(historyItem.getByRole("textbox", { name: "Run title" }), {
+      target: { value: "Sidebar renamed" },
+    });
+    fireEvent.click(historyItem.getByRole("button", { name: "Save title" }));
+    expect(await hud.findByText("Sidebar renamed")).toBeVisible();
+    expect(runItem).toHaveTextContent("Sidebar renamed");
 
     // Clicking Return to Editor restores Clean Blueprint mode and re-displays Operations palette
     fireEvent.click(screen.getByTestId("btn-return-to-editor"));

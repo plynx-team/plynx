@@ -19,13 +19,14 @@ import {
 } from "../utils/resizable";
 import { ControlButton, ControlPanel, ControlSeparator } from "./ControlPanel";
 import { FeatherIcon } from "./FeatherIcon";
+import { MAX_RUN_TITLE_LENGTH } from "./RunTitle";
 import { StageInputForm } from "./StageInputForm";
 
 export interface RunInputsFormProps {
   workflowPath: string;
   asModal?: boolean;
   onClose?: () => void;
-  onRunStarted?: (runId: string) => void;
+  onRunStarted?: (runId: string, title?: string | null) => void;
   inMemoryWorkflow?: Workflow | null;
   inMemoryLayout?: WorkflowLayout | null;
 }
@@ -43,13 +44,14 @@ export function RunInputsForm({
   const [stage, setStage] = useState<StageFields>();
   const [occurrenceId, setOccurrenceId] = useState("");
   const [noCache, setNoCache] = useState(false);
+  const [title, setTitle] = useState("");
   const [formDirty, setFormDirty] = useState(false);
   const [formBusy, setFormBusy] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const isDirty = formDirty || noCache;
+  const isDirty = formDirty || noCache || title !== "";
   const isBusy = formBusy || submitting;
   const { onBackdropPointerDownCapture, onBackdropClick } = useModalDismiss({
     isOpen: asModal,
@@ -92,6 +94,7 @@ export function RunInputsForm({
     try {
       const res = await createRun({
         workflow_path: workflowPath,
+        title: title || undefined,
         workflow: inMemoryWorkflow ?? undefined,
         layout: inMemoryLayout ?? undefined,
         input_review_mode: "review",
@@ -100,7 +103,7 @@ export function RunInputsForm({
         inputs,
         no_cache: noCache,
       });
-      if (onRunStarted) onRunStarted(res.run_id);
+      if (onRunStarted) onRunStarted(res.run_id, title.trim() || null);
       else navigate(`/runs/${res.run_id}`);
     } finally {
       setSubmitting(false);
@@ -183,6 +186,17 @@ export function RunInputsForm({
             onDirtyChange={setFormDirty}
             onBusyChange={setFormBusy}
           >
+            <label className="flex items-center gap-2 text-xs">
+              <span>Run title</span>
+              <input
+                type="text"
+                className="h-7 min-w-0 flex-1 px-2 text-xs"
+                placeholder="Optional (defaults to run ID)"
+                maxLength={MAX_RUN_TITLE_LENGTH}
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+              />
+            </label>
             <label className="flex items-center gap-2 text-xs cursor-pointer">
               <input
                 type="checkbox"

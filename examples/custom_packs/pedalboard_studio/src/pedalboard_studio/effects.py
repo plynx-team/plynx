@@ -70,7 +70,13 @@ class PedalboardToneFilter(Op):
         highpass_cutoff_hz: Annotated[float, Range(20.0, 500.0)] = 55.0,
         lowpass_cutoff_hz: Annotated[float, Range(2000.0, 22000.0)] = 14000.0,
     ) -> Outputs:
+        print(f"Reading audio: {Path(audio).name}", flush=True)
         audio_data, sample_rate = _read_audio(audio)
+        print(
+            f"Applying tone filter (HPF={highpass_cutoff_hz:.1f} Hz, "
+            f"LPF={lowpass_cutoff_hz:.1f} Hz) at {sample_rate} Hz...",
+            flush=True,
+        )
 
         board = Pedalboard(
             [
@@ -82,6 +88,7 @@ class PedalboardToneFilter(Op):
 
         out_path = Path("filtered_tone.wav")
         _write_audio(out_path, effected, sample_rate)
+        print(f"Wrote {out_path.name}", flush=True)
         return {"filtered_audio": out_path}
 
 
@@ -104,7 +111,13 @@ class PedalboardChorus(Op):
         feedback: Annotated[float, Range(0.0, 0.8)] = 0.15,
         mix: Annotated[float, Range(0.0, 1.0)] = 0.35,
     ) -> Outputs:
+        print(f"Reading audio: {Path(audio).name}", flush=True)
         audio_data, sample_rate = _read_audio(audio)
+        print(
+            f"Applying chorus (rate={rate_hz:.2f} Hz, depth={depth:.2f}, mix={mix:.2f}) "
+            f"at {sample_rate} Hz...",
+            flush=True,
+        )
 
         board = Pedalboard(
             [
@@ -121,6 +134,7 @@ class PedalboardChorus(Op):
 
         out_path = Path("chorus.wav")
         _write_audio(out_path, effected, sample_rate)
+        print(f"Wrote {out_path.name}", flush=True)
         return {"chorus_audio": out_path}
 
 
@@ -141,7 +155,13 @@ class PedalboardDelay(Op):
         feedback: Annotated[float, Range(0.0, 0.9)] = 0.22,
         mix: Annotated[float, Range(0.0, 1.0)] = 0.20,
     ) -> Outputs:
+        print(f"Reading audio: {Path(audio).name}", flush=True)
         audio_data, sample_rate = _read_audio(audio)
+        print(
+            f"Applying delay ({delay_seconds:.2f}s, feedback={feedback:.2f}, mix={mix:.2f}) "
+            f"at {sample_rate} Hz...",
+            flush=True,
+        )
 
         board = Pedalboard(
             [
@@ -156,6 +176,7 @@ class PedalboardDelay(Op):
 
         out_path = Path("delay.wav")
         _write_audio(out_path, effected, sample_rate)
+        print(f"Wrote {out_path.name}", flush=True)
         return {"delayed_audio": out_path}
 
 
@@ -178,7 +199,13 @@ class PedalboardReverb(Op):
         dry_level: Annotated[float, Range(0.0, 1.0)] = 0.82,
         width: Annotated[float, Range(0.0, 1.0)] = 1.0,
     ) -> Outputs:
+        print(f"Reading audio: {Path(audio).name}", flush=True)
         audio_data, sample_rate = _read_audio(audio)
+        print(
+            f"Applying reverb (room={room_size:.2f}, damping={damping:.2f}, wet={wet_level:.2f}) "
+            f"at {sample_rate} Hz...",
+            flush=True,
+        )
 
         board = Pedalboard(
             [
@@ -195,6 +222,7 @@ class PedalboardReverb(Op):
 
         out_path = Path("reverb.wav")
         _write_audio(out_path, effected, sample_rate)
+        print(f"Wrote {out_path.name}", flush=True)
         return {"reverb_audio": out_path}
 
 
@@ -250,6 +278,11 @@ class AudioMixer(Op):
             Dictionary containing `mixed_audio` and `total_duration_sec`.
         """
         primary_audio, sample_rate = _read_audio_preserve_channels(Path(track_1))
+        print(
+            f"Reading primary track: {Path(track_1).name} "
+            f"({primary_audio.shape[0]} ch, {sample_rate} Hz)",
+            flush=True,
+        )
 
         bg_entries: list[tuple[np.ndarray, float]] = []
         if track_2 is not None:
@@ -288,6 +321,12 @@ class AudioMixer(Op):
             total_samples = max(1, primary_span, bg_max)
 
         primary_layer = np.zeros((out_channels, total_samples), dtype=np.float32)
+        print(
+            f"Mixing {1 + len(normalized_bg)} track(s) into {out_channels} ch "
+            f"({total_samples / float(sample_rate):.2f}s, "
+            f"ducking={'on' if ducking_enabled else 'off'})...",
+            flush=True,
+        )
         p_end = min(total_samples, lead_in_samples + primary_audio.shape[1])
         if p_end > lead_in_samples:
             primary_layer[:, lead_in_samples:p_end] = primary_audio[
@@ -334,6 +373,7 @@ class AudioMixer(Op):
 
         out_path = Path("mixed_audio.wav")
         _write_audio(out_path, mixed, sample_rate)
+        print(f"Wrote {out_path.name} (peak={peak:.3f})", flush=True)
         return {
             "mixed_audio": out_path,
             "total_duration_sec": round(total_samples / float(sample_rate), 3),

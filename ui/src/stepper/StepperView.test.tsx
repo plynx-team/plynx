@@ -501,7 +501,7 @@ describe("StepperView component (Task 6.3)", () => {
     expect(screen.queryByTestId("stepper-badge-write-prep")).toBeNull();
   });
 
-  it("hides Preview and skips fetch in Stepper stage outputs for binary, directory, and >2 MiB text files while keeping Download", () => {
+  it("hides Preview for binary and >2 MiB text files while showing directory summary, Preview, and Download .zip without fetching", () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch");
     const wfDoc: WorkflowDocument = {
       workflow: {
@@ -516,6 +516,7 @@ describe("StepperView component (Task 6.3)", () => {
               { ref: "$exporter.archive", label: "Archive" },
               { ref: "$exporter.blob", label: "Raw Blob" },
               { ref: "$exporter.dir", label: "Output Dir" },
+              { ref: "$exporter.huge_dir", label: "Huge Dir" },
               { ref: "$exporter.big_log", label: "Huge Log" },
             ],
           },
@@ -572,7 +573,31 @@ describe("StepperView component (Task 6.3)", () => {
           port: "dir",
           direction: "output",
           status: "produced",
-          value: { kind: "directory", tree_sha256: "4".repeat(64), entries: [] },
+          value: {
+            kind: "directory",
+            tree_sha256: "4".repeat(64),
+            entries: [
+              { path: "a.png", sha256: "a".repeat(64), size_bytes: 2048 },
+              { path: "b.png", sha256: "b".repeat(64), size_bytes: 1024 },
+            ],
+          },
+        },
+        {
+          node_id: "exporter",
+          port: "huge_dir",
+          direction: "output",
+          status: "produced",
+          value: {
+            kind: "directory",
+            tree_sha256: "6".repeat(64),
+            entries: [
+              {
+                path: "weights.bin",
+                sha256: "c".repeat(64),
+                size_bytes: 200 * 1024 * 1024 + 1,
+              },
+            ],
+          },
         },
         {
           node_id: "exporter",
@@ -604,18 +629,33 @@ describe("StepperView component (Task 6.3)", () => {
 
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    for (const label of ["Slides", "Archive", "Raw Blob", "Output Dir", "Huge Log"]) {
+    for (const label of ["Slides", "Archive", "Raw Blob", "Huge Log"]) {
       expect(card.queryByRole("button", { name: `Preview ${label}` })).toBeNull();
       const downloadLink = card.getByRole("link", { name: `Download ${label}` });
       expect(downloadLink.getAttribute("href")).toMatch(/\?download=1$/);
     }
 
+    // Normal directory keeps Preview + Download .zip (?download=1)
+    expect(card.getByRole("button", { name: "Preview Output Dir" })).toBeVisible();
+    const dirDownload = card.getByRole("link", { name: "Download Output Dir" });
+    expect(dirDownload.getAttribute("href")).toMatch(/\?download=1$/);
+    expect(dirDownload).toHaveAttribute("download", "dir.zip");
+    expect(dirDownload).toHaveTextContent("Download .zip");
+    expect(card.getByText("2 files · 3 KiB")).toBeVisible();
+
+    // >200 MiB directory keeps Preview enabled while disabling Download .zip
+    expect(card.getByRole("button", { name: "Preview Huge Dir" })).toBeVisible();
+    const hugeDirDownload = card.getByRole("button", { name: "Download Huge Dir" });
+    expect(hugeDirDownload).toBeDisabled();
+    expect(hugeDirDownload).toHaveAttribute(
+      "title",
+      "Directory exceeds 200 MiB .zip download limit",
+    );
+    expect(card.getByText("1 file · 200 MiB")).toBeVisible();
+
     expect(card.getByText("slides.pptx")).toBeVisible();
     expect(card.getByText("bundle.zip")).toBeVisible();
     expect(card.getByText("huge.log")).toBeVisible();
-    expect(
-      card.getByText("Directory output cannot be previewed inline."),
-    ).toBeVisible();
     expect(
       card.getByText("File exceeds 2 MiB preview limit."),
     ).toBeVisible();

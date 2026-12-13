@@ -31,7 +31,7 @@ plynx run --non-interactive workflows/my_flow.yaml
 
 - Reuse registered operations. Give each node one inspectable result. Separate expensive computation from formatting so edits can reuse cached results.
 - Expose only 1–4 primary operator inputs in `stages.<id>.inputs`; bind defaults on `nodes.<id>.inputs` or rely on Python port defaults for advanced filter/tuning knobs so Stepper stays uncluttered.
-- Feature 1–2 primary deliverables per stage in `stages.<id>.outputs` (omit intermediate debug or count ports; they remain inspectable via *View all outputs*). For a typed file, put `$node.port` directly in the stage outputs and add a workspace export only when the user requests a local copy.
+- Feature 1–2 primary deliverables per stage in `stages.<id>.outputs` (omit intermediate debug or count ports; they remain inspectable via *View all outputs*). For a typed file, put `$node.port` directly in the stage outputs and add a workspace export only when the user requests a local copy. Use `Directory` only when the file count or filenames are dynamic or unknown at authoring time (for example, `N` generated images, split audio stems or exported trees). Never use `Directory` as a grab-bag for fixed known outputs; declare separate typed file ports so stages can feature (`★`) and preview each artifact directly.
 - Put external writes in a later stage. Set `require_approval: true` on the preceding review stage. Its gate opens **after** its nodes finish.
 - Test a normal input, a recoverable anomaly and a case that needs human input. Give the stage validator an outcome and the evidence it should check.
 
@@ -141,11 +141,13 @@ def count_files(folder: Directory) -> int:
 - Discovery reads the Python AST. Use literal metadata, decorator arguments and port defaults, or `SideEffect` enum members for side effects. Check `valid` and `error` with `plynx ops --pack <pack_name> --json`.
 - Use `SideEffect.NONE` for local computation, `READ` for external queries and `WRITE` for external mutations. `WRITE` implies `CACHEABLE = False`. Disable caching on a `READ` op that needs fresh data.
 - Class inputs are `run` parameters; use concise `1–2` word `snake_case` port names (`repo`, `state`, `limit`) and give optional filter/tuning ports sensible Python defaults. Declare outputs with `Outputs(TypedDict)`, and never emit duplicate scalar and file output ports for the same payload unless downstream wiring requires both.
-- For variadic inputs use `ALLOW_EXTRA_INPUTS = True` and typed `**extra`. Use typed file outputs such as `MarkdownFile`, `JsonFile`, `CsvFile` or `TextFile`, `Directory` for a directory, and `Url` for a link. Read inputs without modifying them. Write output files inside the current `workdir/` and return their paths. The scalar/JSON limit is 1 MiB.
+- For variadic inputs use `ALLOW_EXTRA_INPUTS = True` and typed `**extra`. Use typed file outputs such as `MarkdownFile`, `JsonFile`, `CsvFile` or `TextFile`, `Url` for a link, and `Directory` only when file count or filenames are dynamic or unknown at authoring time (such as `N` generated images, split WAV stems or exported trees). Never use `Directory` as a grab-bag for fixed known outputs—declare separate typed file ports so stages can feature and preview each artifact directly. Read inputs without modifying them. Write output files inside the current `workdir/` and return their paths. The scalar/JSON limit is 1 MiB.
 - `self.checkpoint(...)` asks one question. `self.checkpoint_batch([...])` returns a map from question IDs to answers. The ID `default` is reserved for single questions. Answering replays `run()` from the top. Keep earlier steps idempotent and let checkpoint interrupts propagate.
 - Use `self.warn(...)` when downstream can consume the output. Raise when the operation cannot produce its promised result. Stage validators can inspect the warning or failure log.
 - `AgentOp` can inherit `run()` and materialize its declared outputs, or implement `run()` with `self.run_agent(...)` or `self.agent_turn(...)`. Recorded turns replay from `agent_turns.json`.
-- Execution cache keys include the op entrypoint and source, lockfile, inputs, scalar parameters and checkpoint answers. Use `plynx run --no-cache` when shared helpers or environment variables change.
+- Execution cache keys include the op entrypoint and source, statically imported helpers within the pack, bundled package data, `pyproject.toml`, `uv.lock` when present, inputs, scalar parameters and checkpoint answers. Use `plynx run --no-cache` when an untracked dependency changes, such as a dynamically imported module, a host binary or an environment variable.
+
+Use `self.set_run_title(title)` in an operation class or `plynx_sdk.set_run_title(title)` in an `@op` function to name the run from its inputs or results. The SDK collapses whitespace, ignores blank titles and adds an ellipsis when truncating to 120 characters. The title takes effect when the attempt succeeds or pauses at a checkpoint. Cache hits replay the recorded title.
 
 ## Run
 
@@ -159,7 +161,9 @@ def count_files(folder: Directory) -> int:
 | Checkpoint | Ask the user. Use `--answer node.cp_0=value`. For a batch, use `--answer node.cp_0.question_id=value` or `--answers file.json`. |
 | Input gate | Read `fields` and the stored `run_inputs`. Supply missing values with `--set` or `--input`. |
 | Approval gate | Show the stage outputs and what will run next. Obtain explicit user confirmation before `--approve-stage <stage_id>`. |
-| Validator patch | Show the `graph_patch` reason, nodes and wiring. Obtain explicit user confirmation before `--approve-patch <stage_id>`. Use `--reject-patch <stage_id>` to decline it. |
+| Validator patch | Show the `graph_patch` reason, nodes and wiring. Obtain explicit user confirmation before `--approve-patch <stage_id>`. Use `--ignore-patch <stage_id>` to continue without applying it, or `--reject-patch <stage_id>` to reject it and fail the run. |
+
+Use `plynx run --title TEXT` to name a new run and `plynx runs <run_id> --title TEXT` to rename an idle one. Pass an empty string to clear it. Use the run ID for commands and paths. Reset preserves the title and a duplicate starts untitled.
 
 A busy resume exits 1 before applying inputs or decisions. Inspect the run again after the active operation finishes. Repeat inspection on each pause. Obtain explicit confirmation before replaying external writes with `run-node --allow-side-effects`. Report `[DRIFT]` alerts from `plynx runs` or `plynx runs --stats` and ask whether to promote the repair before editing the baseline YAML.
 

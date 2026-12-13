@@ -740,23 +740,46 @@ nodes:
     )
     assert closed.exit_code == 1 and "no open graph patch" in closed.stderr
 
-    # Run 2: pause -> --reject-patch s1
+    # Run 2: pause -> --ignore-patch s1 continues without applying the patch
     r2 = runner.invoke(cli_main, ["run", "--non-interactive", "--no-cache", str(wf_file)])
     assert r2.exit_code == 2, r2.output
     run_id_2 = next(r.id for r in store.list_runs(limit=2) if r.id != run_id_1)
 
-    rejected = runner.invoke(
-        cli_main, ["resume", run_id_2, "--non-interactive", "--reject-patch", "s1"]
+    ignored = runner.invoke(
+        cli_main, ["resume", run_id_2, "--non-interactive", "--ignore-patch", "s1"]
     )
-    assert rejected.exit_code == 0, rejected.output
+    assert ignored.exit_code == 0, ignored.output
     st2 = store.get_run_state(run_id_2)
     assert st2 is not None and st2.status == RunStatus.SUCCESS
     assert "norm" not in st2.nodes
-    assert (store.node_dir(run_id_2, val_nid) / "graph_patch.rejected.json").is_file()
+    assert (store.node_dir(run_id_2, val_nid) / "graph_patch.ignored.json").is_file()
     finish_2 = ResultManifest.from_json(
         (store.node_dir(run_id_2, "finish") / "result.json").read_text(encoding="utf-8")
     )
     assert finish_2.outputs["text"] == ScalarValue(value="raw")
+
+    # Run 3: pause -> --reject-patch s1 fails the validator, blocks downstream, and fails the run
+    r3 = runner.invoke(cli_main, ["run", "--non-interactive", "--no-cache", str(wf_file)])
+    assert r3.exit_code == 2, r3.output
+    run_id_3 = next(r.id for r in store.list_runs(limit=3) if r.id not in (run_id_1, run_id_2))
+
+    conflict_ignore = runner.invoke(
+        cli_main,
+        ["resume", run_id_3, "--non-interactive", "--ignore-patch", "s1", "--reject-patch", "s1"],
+    )
+    assert conflict_ignore.exit_code == 1
+    assert "cannot be passed to both" in conflict_ignore.stderr
+
+    rejected = runner.invoke(
+        cli_main, ["resume", run_id_3, "--non-interactive", "--reject-patch", "s1"]
+    )
+    assert rejected.exit_code == 1, rejected.output
+    st3 = store.get_run_state(run_id_3)
+    assert st3 is not None and st3.status == RunStatus.FAILED
+    assert "norm" not in st3.nodes
+    assert st3.nodes[val_nid].status == NodeStatus.FAILED
+    assert st3.nodes["finish"].status == NodeStatus.BLOCKED
+    assert (store.node_dir(run_id_3, val_nid) / "graph_patch.rejected.json").is_file()
 
 
 def test_cli_reset_changes_answer_and_reuses_unchanged_consumer(tmp_path: Path) -> None:

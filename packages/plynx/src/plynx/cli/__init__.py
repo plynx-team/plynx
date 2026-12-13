@@ -28,6 +28,7 @@ from plynx.api_models import (
     RunStatus,
     StageGateKind,
     StageGateStatus,
+    normalize_run_title,
 )
 from plynx.cli.interaction import (
     is_non_interactive,
@@ -47,8 +48,8 @@ from plynx.registry import (
     find_workspace_root,
     summarize_op_description,
 )
-from plynx.store import AmbiguousRunIdError, RunStore, StoreError
-from plynx.store.run_store import PATCH_APPROVAL_OPTIONS, atomic_write_text
+from plynx.store import AmbiguousRunIdError, RunOwnershipError, RunStore, StoreError
+from plynx.store.run_store import atomic_write_text, is_patch_approval_options
 from plynx.store.telemetry import compute_run_stats, detect_baseline_drift
 from plynx.workflow.models import (
     Workflow,
@@ -244,8 +245,16 @@ def validate_cmd(workflow: Path) -> None:
 _CLI_AGENT_PROVIDER_CHOICES = tuple(p.value for p in AgentProvider if p != AgentProvider.DEFAULT)
 
 
+def _parse_run_title(value: str | None) -> str | None:
+    try:
+        return normalize_run_title(value)
+    except ValueError as exc:
+        raise click.BadParameter(str(exc), param_hint="--title") from exc
+
+
 @main.command("run")
 @click.argument("workflow", type=click.Path(path_type=Path))
+@click.option("--title", help="Display title for this run.")
 @click.option("set_pairs", "--set", multiple=True, help="Set scalar input (node.port=value).")
 @click.option("input_pairs", "--input", multiple=True, help="Set file/dir input (node.port=path).")
 @click.option(
@@ -295,6 +304,7 @@ _CLI_AGENT_PROVIDER_CHOICES = tuple(p.value for p in AgentProvider if p != Agent
 @click.option("--no-cache", is_flag=True, default=False, help="Bypass the content cache.")
 def run_cmd(
     workflow: Path,
+    title: str | None,
     set_pairs: tuple[str, ...],
     input_pairs: tuple[str, ...],
     answers_file: Path | None,
@@ -307,6 +317,7 @@ def run_cmd(
     no_cache: bool,
 ) -> None:
     """Execute a workflow in-process."""
+    run_title = _parse_run_title(title)
     if not workflow.is_file():
         click.echo(f"error: workflow file not found: {workflow}", err=True)
         sys.exit(1)
@@ -356,6 +367,7 @@ def run_cmd(
         prompt_lock = asyncio.Lock()
         opts = SchedulerOptions(
             concurrency=concurrency,
+            title=run_title,
             run_inputs=run_inputs,
             input_review_mode="missing" if effective_non_interactive else "review",
             answers=answers,
@@ -595,13 +607,19 @@ def reset_cmd(
     "approve_patches",
     "--approve-patch",
     multiple=True,
-    help="Approve a waiting stage validator graph patch (<stage_id>).",
+    help="Approve and apply a waiting stage validator graph patch (<stage_id>).",
+)
+@click.option(
+    "ignore_patches",
+    "--ignore-patch",
+    multiple=True,
+    help="Ignore a waiting stage validator graph patch and continue without it (<stage_id>).",
 )
 @click.option(
     "reject_patches",
     "--reject-patch",
     multiple=True,
-    help="Reject a waiting stage validator graph patch (<stage_id>).",
+    help="Reject a waiting stage validator graph patch and fail the run (<stage_id>).",
 )
 @click.option("--concurrency", type=int, default=None, help="Maximum concurrent nodes.")
 @click.option(
@@ -636,6 +654,7 @@ def resume_cmd(
     answer_pairs: tuple[str, ...],
     approve_stages: tuple[str, ...],
     approve_patches: tuple[str, ...],
+    ignore_patches: tuple[str, ...],
     reject_patches: tuple[str, ...],
     concurrency: int | None,
     agent_provider: str | None,
@@ -644,13 +663,21 @@ def resume_cmd(
     non_interactive: bool,
 ) -> None:
     """Continue a pending, failed, canceled, or waiting run, reusing completed node outputs."""
-    overlap_patches = set(approve_patches) & set(reject_patches)
-    if overlap_patches:
-        for sid in sorted(overlap_patches):
-            click.echo(
-                f"error: stage {sid!r} cannot be passed to both --approve-patch and --reject-patch",
-                err=True,
-            )
+    patch_flag_sets = (
+        ("--approve-patch", set(approve_patches)),
+        ("--ignore-patch", set(ignore_patches)),
+        ("--reject-patch", set(reject_patches)),
+    )
+    has_patch_conflict = False
+    for i, (flag_a, set_a) in enumerate(patch_flag_sets):
+        for flag_b, set_b in patch_flag_sets[i + 1 :]:
+            for sid in sorted(set_a & set_b):
+                click.echo(
+                    f"error: stage {sid!r} cannot be passed to both {flag_a} and {flag_b}",
+                    err=True,
+                )
+                has_patch_conflict = True
+    if has_patch_conflict:
         sys.exit(1)
 
     try:
@@ -705,7 +732,11 @@ def resume_cmd(
         )
 
     patch_answers: list[tuple[CheckpointState, str]] = []
-    for decision, stages in (("Approve Patch", approve_patches), ("Reject", reject_patches)):
+    for decision, stages in (
+        ("Approve Patch", approve_patches),
+        ("Ignore", ignore_patches),
+        ("Reject", reject_patches),
+    ):
         for sid in dict.fromkeys(stages):
             cp = next(
                 (
@@ -713,7 +744,7 @@ def resume_cmd(
                     for cp in stored_state.checkpoints
                     if cp.node_id == stage_validator_node_id(sid)
                     and cp.answer is None
-                    and cp.options == PATCH_APPROVAL_OPTIONS
+                    and is_patch_approval_options(cp.options)
                     and cp.graph_patch is not None
                 ),
                 None,
@@ -897,6 +928,7 @@ def run_node_cmd(node_dir: Path, op_override: str | None, allow_side_effects: bo
     default=False,
     help="Report per-node execution stats, cache-hit rates, injections, and baseline drift.",
 )
+@click.option("--title", help="Rename an idle run. Pass an empty title to clear it.")
 @click.option(
     "--workflow",
     "workflow_filter",
@@ -915,10 +947,14 @@ def runs_cmd(
     run_id: str | None,
     limit: int,
     stats: bool,
+    title: str | None,
     workflow_filter: str | None,
     as_json: bool,
 ) -> None:
-    """List recent runs, inspect one run, or report execution telemetry (--stats)."""
+    """List runs, inspect or rename a run, or report execution telemetry."""
+    if title is not None and (run_id is None or stats):
+        raise click.UsageError("--title requires RUN_ID and cannot be combined with --stats")
+    run_title = _parse_run_title(title)
     workspace_root = find_workspace_root()
     _maybe_print_interactive_update_notice(workspace_root, as_json=as_json)
     store = RunStore(workspace_root)
@@ -994,6 +1030,11 @@ def runs_cmd(
 
     if run_id is not None:
         resolved_id = _resolve_run_id_or_exit(store, run_id)
+        if title is not None:
+            try:
+                store.set_run_title(resolved_id, run_title)
+            except RunOwnershipError as exc:
+                raise click.ClickException(str(exc)) from exc
         state = store.get_run_state(resolved_id)
         if state is None:
             click.echo(f"error: run {resolved_id!r} not found", err=True)
@@ -1003,6 +1044,8 @@ def runs_cmd(
             return
         created_str = datetime.fromtimestamp(state.created_at, tz=UTC).strftime("%Y-%m-%d %H:%M:%S")
         click.echo(f"Run:      {state.id}")
+        if state.title:
+            click.echo(f"Title:    {state.title}")
         if state.parent_run_id:
             click.echo(f"Parent:   {state.parent_run_id}")
         click.echo(f"Status:   {state.status.value}")
@@ -1041,13 +1084,14 @@ def runs_cmd(
     if drift_alerts:
         click.echo("")
 
-    headers = ("ID", "STATUS", "WORKFLOW", "CREATED", "ERROR")
-    rows: list[tuple[str, str, str, str, str]] = []
+    headers = ("ID", "TITLE", "STATUS", "WORKFLOW", "CREATED", "ERROR")
+    rows: list[tuple[str, str, str, str, str, str]] = []
     for run in runs:
         created_str = datetime.fromtimestamp(run.created_at, tz=UTC).strftime("%Y-%m-%d %H:%M:%S")
         rows.append(
             (
                 run.id,
+                run.title or "-",
                 run.status.value,
                 run.workflow_path,
                 created_str,

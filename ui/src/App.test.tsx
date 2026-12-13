@@ -76,7 +76,7 @@ describe("App component shell", () => {
     render(<App />);
 
     await waitFor(() => {
-      expect(screen.getAllByText("run-target-999").length).toBeGreaterThan(0);
+      expect(screen.getByText("run-target-999")).toBeDefined();
       expect(screen.getByText("n1")).toBeDefined();
     });
   });

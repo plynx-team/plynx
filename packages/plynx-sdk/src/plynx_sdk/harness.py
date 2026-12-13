@@ -34,6 +34,8 @@ from typing import (
 from plynx_sdk.agent import AgentOp, StageValidatorOp, agent_context
 from plynx_sdk.anomaly import warning_context
 from plynx_sdk.checkpoint import CheckpointInterrupt, checkpoint_context
+from plynx_sdk.log_mux import emit_mux_agent_turn as emit_mux_agent_turn
+from plynx_sdk.log_mux import log_mux_context
 from plynx_sdk.op import Op
 from plynx_sdk.protocol import (
     InputDirectoryValue,
@@ -46,6 +48,7 @@ from plynx_sdk.protocol import (
     ProtocolError,
     ScalarValue,
 )
+from plynx_sdk.run_title import title_context
 from plynx_sdk.types import DirectoryMarker, Media, Range
 
 EXIT_SUCCESS = 0
@@ -468,6 +471,11 @@ def _build_outputs_map(
 
 def run_harness(op_spec: str, node_dir: Path) -> int:
     """Execute one node attempt inside ``node_dir`` and return the protocol exit code."""
+    with log_mux_context():
+        return _run_harness_inner(op_spec, node_dir)
+
+
+def _run_harness_inner(op_spec: str, node_dir: Path) -> int:
     resolved_node_dir = node_dir.resolve()
     inputs_path = resolved_node_dir / "inputs.json"
     if not inputs_path.is_file():
@@ -494,6 +502,7 @@ def run_harness(op_spec: str, node_dir: Path) -> int:
         replay = json.loads(cursor.read_bytes()) if cursor.is_file() else {}
         with (
             warning_context() as warnings,
+            title_context() as run_title,
             checkpoint_context(
                 answers=inputs_manifest.checkpoint_answers,
                 start_index=replay.get("next_checkpoint", 0),
@@ -535,6 +544,7 @@ def run_harness(op_spec: str, node_dir: Path) -> int:
             finished_at=finished_at,
             outputs=outputs_map,
             warnings=list(warnings),
+            run_title=run_title.title,
         )
         _atomic_write_text(resolved_node_dir / "outputs.json", outputs_manifest.to_json())
     except (ProtocolError, HarnessProtocolError, OSError) as exc:

@@ -8,6 +8,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from plynx.api_models import (
@@ -384,3 +385,40 @@ def test_canceled_review_requires_new_occurrence_after_resume(tmp_path: Path) ->
         assert final.nodes["n"].attempt == 1
 
     asyncio.run(scenario())
+
+
+def test_stage_approval_waits_for_all_stage_node_events_to_persist(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """stage_approval must never be appended before every node's SUCCESS event is persisted."""
+    store = RunStore(tmp_path)
+    original_update = store.update_node_status
+
+    def delayed_update(run_id: str, node_id: str, status: NodeStatus, **kwargs: Any) -> None:
+        if node_id == "s1_slow" and status == NodeStatus.SUCCESS:
+            time.sleep(0.08)
+        original_update(run_id, node_id, status, **kwargs)
+
+    monkeypatch.setattr(store, "update_node_status", delayed_update)
+    executor = FakeExecutor(scripts={"s1_fast": FakeNodeScript(delay=0.02)})
+    scheduler = Scheduler(store, executor)
+    wf = _two_stage_gated_workflow()
+
+    final = asyncio.run(
+        scheduler.run(
+            wf,
+            options=SchedulerOptions(concurrency=4, no_cache=True, non_interactive=True),
+        )
+    )
+    assert final.status == RunStatus.WAITING_FOR_USER
+    events = store.event_log(final.id).read_after(0)
+    approval_seq = next(e.seq for e in events if isinstance(e, StageApprovalEvent))
+    node_success_seqs = [
+        e.seq
+        for e in events
+        if isinstance(e, NodeStatusEvent)
+        and e.data.node_id in ("s1_fast", "s1_slow")
+        and e.data.status == NodeStatus.SUCCESS
+    ]
+    assert len(node_success_seqs) == 2
+    assert max(node_success_seqs) < approval_seq

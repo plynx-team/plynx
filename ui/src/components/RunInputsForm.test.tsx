@@ -111,6 +111,22 @@ describe("RunInputsForm component", () => {
     expect(screen.getByPlaceholderText("Default: 1")).toBeDefined();
   });
 
+  it("sends the optional run title with the launch request", async () => {
+    vi.mocked(client.fetchStageFields).mockResolvedValue([]);
+    render(
+      <RouterProvider>
+        <RunInputsForm workflowPath="workflows/process.yaml" />
+      </RouterProvider>,
+    );
+    const input = await screen.findByRole("textbox", { name: "Run title" });
+    expect(input).toHaveAttribute("maxlength", "120");
+    fireEvent.change(input, { target: { value: "January report" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start Run" }));
+    await waitFor(() => expect(client.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "January report" }),
+    ));
+  });
+
   it("supports drag-and-drop file upload on compact single-row picker and collapses Optional inputs (N) when > 3 fields (P2.4)", async () => {
     vi.spyOn(client, "uploadFile").mockResolvedValue({
       path: ".plynx/uploads/dropped.csv",

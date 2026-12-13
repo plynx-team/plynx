@@ -17,6 +17,10 @@ export type ValidatorMode = "on_anomaly" | "on_failure" | "always";
 
 export type AgentProvider = "default" | "claude" | "cursor" | "codex" | "gemini" | "opencode" | "goose" | "aider" | "custom" | "mock";
 
+export type CombinedLogSource = "stdout" | "stderr" | "agent" | "attempt";
+
+export type NodeLogStream = "stdout" | "stderr" | "combined";
+
 export type PortType = "str" | "int" | "float" | "bool" | "json" | "file" | "directory";
 
 export type LogStream = "stdout" | "stderr";
@@ -145,6 +149,7 @@ export interface StageGateState {
 /** Summary row for a run in ``GET /runs``. */
 export interface RunSummary {
   id: string;
+  title?: string | null;
   parent_run_id?: string | null;
   workflow_path: string;
   workflow_sha256: string;
@@ -161,6 +166,7 @@ export interface RunSummary {
 /** Full state of a run returned by ``GET /runs/{id}``. */
 export interface RunState {
   id: string;
+  title?: string | null;
   parent_run_id?: string | null;
   workflow_path: string;
   workflow_sha256: string;
@@ -189,6 +195,7 @@ export interface RunState {
 export interface RunStatusData {
   run_id: string;
   status: RunStatus;
+  title?: string | null;
   error?: string | null;
 }
 
@@ -247,9 +254,28 @@ export interface StageResolvedData {
 export interface NodeLogData {
   run_id: string;
   node_id: string;
-  stream: "stdout" | "stderr";
+  stream: NodeLogStream;
   offset: number;
   lines: Array<string>;
+}
+
+/** Single ordered entry in ``logs/<node_id>.combined.jsonl`` and ``GET .../logs/all``. */
+export interface CombinedLogEntry {
+  seq: number;
+  ts: number;
+  source: CombinedLogSource;
+  text: string;
+  turn_index?: number | null;
+  provider?: string | null;
+  status?: AgentTurnStatus | null;
+  attempt?: number | null;
+}
+
+/** Response body for ``GET /runs/{run_id}/nodes/{node_id}/logs/all``. */
+export interface CombinedLogsResponse {
+  entries: Array<CombinedLogEntry>;
+  next_seq: number;
+  ordered: boolean;
 }
 
 /** Event emitted when the overall run status changes. */
@@ -479,6 +505,7 @@ export interface UploadResponse {
 /** Request body for ``POST /runs``. */
 export interface CreateRunRequest {
   workflow_path: string;
+  title?: string | null;
   input_review_mode?: "missing" | "review";
   reviewed_stage?: string | null;
   occurrence_id?: string | null;
@@ -489,6 +516,11 @@ export interface CreateRunRequest {
   max_injected_nodes?: number | null;
   workflow?: Workflow | null;
   layout?: WorkflowLayout | null;
+}
+
+/** Request body for ``PATCH /runs/{id}``. */
+export interface UpdateRunRequest {
+  title?: string | null;
 }
 
 /** Response body for ``POST /runs``. */

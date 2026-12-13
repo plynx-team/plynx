@@ -47,6 +47,7 @@ class ShowNotesGenerator(Op):
         """
         full_transcript = transcript
         if script is not None:
+            print(f"Reading transcript script: {Path(script).name}", flush=True)
             full_transcript = Path(script).read_text(encoding="utf-8")
 
         chapter_rows: list[str] = []
@@ -111,8 +112,16 @@ class ShowNotesGenerator(Op):
                 ]
             )
 
+        print(
+            f"Compiling show notes for '{title}' "
+            f"({parsed_count} chapters, {len(full_transcript)} transcript chars)...",
+            flush=True,
+        )
         out_path = Path("show_notes.md")
         out_path.write_text("\n".join(md_content), encoding="utf-8")
+        run_title = f"{podcast_name}: {title}" if podcast_name.strip() else title
+        self.set_run_title(run_title)
+        print(f"Wrote {out_path.name}", flush=True)
 
         return {
             "show_notes": out_path,

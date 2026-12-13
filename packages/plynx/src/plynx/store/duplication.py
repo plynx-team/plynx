@@ -106,6 +106,7 @@ def stage_files(
     manifest = json.loads((source / "run_manifest.json").read_bytes())
     manifest.update(
         run_id=child_id,
+        title=None,
         parent_run_id=state.id,
         created_at=created_at,
         workflow_sha256=state.workflow_sha256,

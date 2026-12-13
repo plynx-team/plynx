@@ -601,3 +601,58 @@ nodes:
     assert child is not None and child.status == RunStatus.SUCCESS
     assert not child.nodes["pick"].cache_hit
     assert child.nodes["echo"].cache_hit
+
+
+def test_duplicate_preserves_combined_logs_ordered(tmp_path: Path) -> None:
+    """plynx duplicate copies combined.jsonl so GET .../logs/all returns ordered=True on child."""
+    import httpx
+    from plynx.server import create_app
+
+    store = RunStore(tmp_path)
+    registry = PackRegistry(tmp_path)
+    workflow = parse_workflow_yaml(
+        b"""
+version: 1
+nodes:
+  echo:
+    op: standard_io/demo:Echo
+    inputs:
+      text: hello-dup
+"""
+    )
+    parent = asyncio.run(
+        Scheduler(store, LocalExecutor(tmp_path), registry).run(
+            workflow,
+            workflow_path="flow.yaml",
+            options=SchedulerOptions(non_interactive=True),
+        )
+    )
+    assert parent.status == RunStatus.SUCCESS
+
+    parent_combined = store.run_dir(parent.id) / "logs" / "echo.combined.jsonl"
+    assert parent_combined.is_file()
+    parent_combined.write_text(
+        '{"seq":1,"ts":100.0,"source":"stdout","text":"from-parent"}\n',
+        encoding="utf-8",
+    )
+
+    child_id = store.duplicate_run(parent.id)
+    child_combined = store.run_dir(child_id) / "logs" / "echo.combined.jsonl"
+    assert child_combined.is_file()
+    assert child_combined.read_text(encoding="utf-8") == parent_combined.read_text(encoding="utf-8")
+
+    app = create_app(tmp_path)
+
+    async def _check() -> None:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.get(f"/runs/{child_id}/nodes/echo/logs/all")
+            assert resp.status_code == 200
+            data = resp.json()
+            assert data["ordered"] is True
+            assert data["next_seq"] == 1
+            assert [(e["seq"], e["source"], e["text"]) for e in data["entries"]] == [
+                (1, "stdout", "from-parent")
+            ]
+
+    asyncio.run(_check())

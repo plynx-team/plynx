@@ -23,7 +23,7 @@ export interface WorkflowEditorModalsProps {
   showRunModal: boolean;
   runWithoutSaving: boolean;
   onCloseRunModal: () => void;
-  onRunStarted: (newRunId: string) => void;
+  onRunStarted: (newRunId: string, title?: string | null) => void;
   previewTarget: ArtifactPreviewTarget | null;
   onClosePreview: () => void;
   showAddStageModal: boolean;
@@ -223,6 +223,7 @@ export function WorkflowEditorModals({
           filename={previewTarget.filename}
           mediaType={previewTarget.mediaType}
           sizeBytes={previewTarget.sizeBytes}
+          outputKind={previewTarget.outputKind}
           onClose={onClosePreview}
         />
       )}

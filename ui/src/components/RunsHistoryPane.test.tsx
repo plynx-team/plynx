@@ -1,11 +1,14 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as client from "../api/client";
+import { createInitialRunState } from "../api/reducer";
 import type { RunSummary } from "../api/types.gen";
 import { RunsHistoryPane } from "./RunsHistoryPane";
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 const SAMPLE_RUNS: Array<RunSummary> = Array.from({ length: 8 }, (_, idx) => ({
@@ -21,6 +24,51 @@ const SAMPLE_RUNS: Array<RunSummary> = Array.from({ length: 8 }, (_, idx) => ({
 }));
 
 describe("RunsHistoryPane component (Task 6.19)", () => {
+  it("shows title without a visible run ID badge and defaults to run ID when untitled", () => {
+    const run = SAMPLE_RUNS[0];
+    const props = { selectedRunId: run.id, onSelectRun: vi.fn() };
+    const { rerender } = render(<RunsHistoryPane {...props} runs={[{ ...run, title: "Draft report" }]} />);
+    expect(screen.getByText("Draft report")).toBeVisible();
+    expect(screen.queryByText(run.id)).not.toBeInTheDocument();
+    expect(screen.queryByText("#100000-run0")).not.toBeInTheDocument();
+    rerender(<RunsHistoryPane {...props} runs={[{ ...run, title: null }]} />);
+    expect(screen.queryByText("Draft report")).not.toBeInTheDocument();
+    expect(screen.getByText(run.id)).toBeVisible();
+  });
+
+  it("renames only the selected idle run in place via the pencil button", async () => {
+    const idleRun = SAMPLE_RUNS[2];
+    const otherRun = SAMPLE_RUNS[1];
+    const onSelectRun = vi.fn();
+    const onRunRenamed = vi.fn();
+    const updated = { ...createInitialRunState(idleRun.id), status: "SUCCESS" as const, title: "Groove 128 BPM" };
+    vi.spyOn(client, "updateRunTitle").mockResolvedValue(updated);
+
+    render(
+      <RunsHistoryPane
+        runs={[otherRun, idleRun]}
+        selectedRunId={idleRun.id}
+        onSelectRun={onSelectRun}
+        onRunRenamed={onRunRenamed}
+      />,
+    );
+
+    const otherItem = screen.getByTestId(`run-history-item-${otherRun.id}`);
+    const selectedItem = screen.getByTestId(`run-history-item-${idleRun.id}`);
+    expect(within(otherItem).queryByRole("button", { name: "Rename run" })).not.toBeInTheDocument();
+
+    fireEvent.click(within(selectedItem).getByRole("button", { name: "Rename run" }));
+    expect(onSelectRun).not.toHaveBeenCalled();
+
+    const input = within(selectedItem).getByRole("textbox", { name: "Run title" });
+    fireEvent.change(input, { target: { value: "Groove 128 BPM" } });
+    fireEvent.click(within(selectedItem).getByRole("button", { name: "Save title" }));
+
+    await waitFor(() => expect(client.updateRunTitle).toHaveBeenCalledWith(idleRun.id, "Groove 128 BPM"));
+    expect(onRunRenamed).toHaveBeenCalledWith(updated);
+    expect(onSelectRun).not.toHaveBeenCalled();
+  });
+
   it("renders Working Draft row and compact run preview in editor mode", () => {
     const onSelectRun = vi.fn();
     render(
@@ -105,5 +153,22 @@ describe("RunsHistoryPane component (Task 6.19)", () => {
 
     // "Show all N runs…" button should NOT be rendered
     expect(screen.queryByTestId("runs-show-all-btn")).not.toBeInTheDocument();
+  });
+
+  it("uses dedicated semantic status colors for Pending and Canceled icons", () => {
+    const pending = { ...SAMPLE_RUNS[0], id: "run-pending", status: "PENDING" as const };
+    const canceled = { ...SAMPLE_RUNS[1], id: "run-canceled", status: "CANCELED" as const };
+    render(
+      <RunsHistoryPane
+        runs={[pending, canceled]}
+        selectedRunId={null}
+        onSelectRun={vi.fn()}
+        fullHeight={true}
+      />,
+    );
+    const pendingIcon = screen.getByTestId("run-history-item-run-pending").querySelector("svg");
+    const canceledIcon = screen.getByTestId("run-history-item-run-canceled").querySelector("svg");
+    expect(pendingIcon?.style.color).toBe("var(--color-status-pending)");
+    expect(canceledIcon?.style.color).toBe("var(--color-status-canceled)");
   });
 });

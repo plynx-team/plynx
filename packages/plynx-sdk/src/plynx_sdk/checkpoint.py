@@ -22,6 +22,7 @@ from plynx_sdk.protocol import (
     ProtocolError,
     validate_batch_answers,
 )
+from plynx_sdk.run_title import current_run_title
 
 
 class CheckpointInterrupt(BaseException):
@@ -33,6 +34,8 @@ class CheckpointInterrupt(BaseException):
 
     def __init__(self, manifest: CheckpointManifest) -> None:
         super().__init__(f"Checkpoint {manifest.checkpoint_id}: {manifest.display_question()}")
+        if (title := current_run_title()) is not None:
+            manifest.run_title = title
         self.manifest = manifest
 
 
@@ -98,9 +101,10 @@ def _next_slot() -> tuple[str, dict[str, CheckpointAnswer], Path | None]:
 
 
 def _interrupt(manifest: CheckpointManifest, node_dir: Path | None) -> CheckpointInterrupt:
+    interrupt = CheckpointInterrupt(manifest)
     if node_dir is not None:
         _atomic_write_checkpoint(node_dir / "checkpoint.json", manifest.to_json())
-    return CheckpointInterrupt(manifest)
+    return interrupt
 
 
 def checkpoint(

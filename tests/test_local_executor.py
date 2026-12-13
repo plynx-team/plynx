@@ -409,3 +409,232 @@ def test_local_executor_exit_code_table_logs_timeout_and_cancel(tmp_path: Path) 
         assert res_cancel.error == "canceled"
 
     asyncio.run(_run_and_cancel())
+
+
+def _create_mux_fixture_pack(base_dir: Path) -> Path:
+    pack_dir = base_dir / "custom_packs" / "mux_pack"
+    src_dir = pack_dir / "src" / "mux_pack"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    (src_dir / "__init__.py").write_text("", encoding="utf-8")
+    (src_dir / "ops.py").write_text(
+        '''from __future__ import annotations
+
+import os
+import sys
+from typing import TypedDict
+
+from plynx_sdk import AgentOp, Op
+
+
+class OrderedAgentFailureOp(AgentOp):
+    """Writes stdout -> stderr -> mock agent turn -> stdout -> raises RuntimeError."""
+
+    TITLE = "Ordered Agent Failure"
+    ALLOW_EXTRA_INPUTS = False
+
+    class Outputs(TypedDict):
+        text: str
+
+    def run(self, provider: str = "mock", model: str = "") -> Outputs:
+        print("stdout 1", flush=True)
+        print("stderr 1", file=sys.stderr, flush=True)
+        self.run_agent(
+            prompt="Run a mock turn",
+            provider=provider,
+            model=model,
+            mock_responses={"status": "completed", "outputs": {"text": "agent-ok"}},
+        )
+        print("stdout 2", flush=True)
+        raise RuntimeError("boom after agent turn")
+
+
+class HugeAndRawFdOp(Op):
+    """Writes >100 KiB lines without newlines and mid-line raw FD 1 bytes."""
+
+    TITLE = "Huge and Raw FD"
+
+    class Outputs(TypedDict):
+        ok: bool
+
+    def run(self) -> Outputs:
+        os.write(1, b"raw-prefix")
+        print("framed-after-raw", flush=True)
+        sys.stdout.write("A" * 110_000)
+        sys.stdout.flush()
+        sys.stderr.write("E" * 110_000)
+        sys.stderr.flush()
+        os.write(1, b"B" * 110_000)
+        return {"ok": True}
+''',
+        encoding="utf-8",
+    )
+    (pack_dir / "pyproject.toml").write_text(
+        '[project]\nname = "mux-pack"\nversion = "0.1.0"\nrequires-python = ">=3.11"\n',
+        encoding="utf-8",
+    )
+    return pack_dir
+
+
+def test_local_executor_combined_log_ordering_agent_single_emission_and_rest_api(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    """stdout -> stderr -> AgentOp mock turn -> stdout -> RuntimeError preserves exact order."""
+    import json
+
+    import httpx
+    from plynx.server import create_app
+    from plynx.store import RunStore
+
+    _create_mux_fixture_pack(tmp_path)
+    monkeypatch.setattr("plynx.engine.runner.is_direct_builtin_pack", lambda _: True)  # type: ignore[attr-defined]
+
+    store = RunStore(tmp_path)
+    run_id = store.create_run(
+        workflow_path="workflows/mux.yaml",
+        workflow_bytes=b"version: 1\nnodes: {}\n",
+        node_ids=["agent_fail"],
+    )
+    node_dir = store.node_dir(run_id, "agent_fail")
+    logs_dir = store.run_dir(run_id) / "logs"
+
+    executor = LocalExecutor(tmp_path)
+    res = asyncio.run(
+        executor.run(
+            ExecutionRequest(
+                run_id=run_id,
+                node_id="agent_fail",
+                op="mux_pack/ops:OrderedAgentFailureOp",
+                attempt=1,
+                node_dir=node_dir,
+                inputs=InputsManifest(),
+            )
+        )
+    )
+    assert res.status == NodeStatus.FAILED
+    assert res.error is not None and "RuntimeError: boom after agent turn" in res.error
+
+    stdout_text = (logs_dir / "agent_fail.stdout.log").read_text(encoding="utf-8")
+    stderr_text = (logs_dir / "agent_fail.stderr.log").read_text(encoding="utf-8")
+    combined_raw = (logs_dir / "agent_fail.combined.jsonl").read_text(encoding="utf-8")
+
+    # Zero framing bytes leak into stdout.log or stderr.log.
+    assert "\x1ePLYNX:" not in stdout_text
+    assert "\x1ePLYNX:" not in stderr_text
+    assert "stdout 1" in stdout_text
+    assert "stdout 2" in stdout_text
+    # Agent turn summary is emitted once as an agent entry, never duplicated in stdout.log.
+    assert "status=completed" not in stdout_text
+    assert "stderr 1" in stderr_text
+    assert "RuntimeError: boom after agent turn" in stderr_text
+
+    records = [json.loads(line) for line in combined_raw.splitlines() if line.strip()]
+    seqs = [r["seq"] for r in records]
+    assert seqs == list(range(1, len(records) + 1))
+
+    idx_out1 = [
+        i for i, r in enumerate(records) if r["source"] == "stdout" and r["text"] == "stdout 1"
+    ]
+    idx_err1 = [
+        i for i, r in enumerate(records) if r["source"] == "stderr" and r["text"] == "stderr 1"
+    ]
+    idx_agent = [i for i, r in enumerate(records) if r["source"] == "agent"]
+    idx_out2 = [
+        i for i, r in enumerate(records) if r["source"] == "stdout" and r["text"] == "stdout 2"
+    ]
+    idx_tb = [
+        i
+        for i, r in enumerate(records)
+        if r["source"] == "stderr" and "RuntimeError: boom after agent turn" in r["text"]
+    ]
+    assert len(idx_out1) == 1
+    assert len(idx_err1) == 1
+    assert len(idx_agent) == 1
+    assert len(idx_out2) == 1
+    assert len(idx_tb) == 1
+    assert idx_out1[0] < idx_err1[0] < idx_agent[0] < idx_out2[0] < idx_tb[0]
+
+    agent_entry = records[idx_agent[0]]
+    assert agent_entry["turn_index"] == 0
+    assert agent_entry["provider"] == "mock"
+    assert agent_entry["status"] == "completed"
+    assert agent_entry["text"].startswith("Turn 1 (mock) · completed · ")
+
+    # Verify REST GET /runs/{run_id}/nodes/{node_id}/logs/all matches exact sequence and supports after_seq.
+    app = create_app(tmp_path)
+
+    async def _check_api() -> None:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            resp = await client.get(f"/runs/{run_id}/nodes/agent_fail/logs/all")
+            assert resp.status_code == 200
+            body = resp.json()
+            assert body["ordered"] is True
+            assert body["next_seq"] == len(records)
+            assert [e["seq"] for e in body["entries"]] == seqs
+            assert [e["source"] for e in body["entries"]] == [r["source"] for r in records]
+
+            mid = records[idx_agent[0]]["seq"]
+            resp_after = await client.get(
+                f"/runs/{run_id}/nodes/agent_fail/logs/all?after_seq={mid}"
+            )
+            assert resp_after.status_code == 200
+            after_body = resp_after.json()
+            assert after_body["ordered"] is True
+            assert after_body["next_seq"] == len(records)
+            assert all(e["seq"] > mid for e in after_body["entries"])
+            assert any(e["text"] == "stdout 2" for e in after_body["entries"])
+
+    asyncio.run(_check_api())
+
+
+def test_local_executor_large_no_newline_line_and_midline_raw_fd_write(
+    tmp_path: Path, monkeypatch: object
+) -> None:
+    """Large >100 KiB lines without newlines and mid-line raw FD 1 writes never fail or leak framing."""
+    import json
+
+    _create_mux_fixture_pack(tmp_path)
+    monkeypatch.setattr("plynx.engine.runner.is_direct_builtin_pack", lambda _: True)  # type: ignore[attr-defined]
+
+    node_dir = tmp_path / ".plynx" / "runs" / "r_huge" / "nodes" / "huge"
+    logs_dir = tmp_path / ".plynx" / "runs" / "r_huge" / "logs"
+
+    executor = LocalExecutor(tmp_path)
+    res = asyncio.run(
+        executor.run(
+            ExecutionRequest(
+                run_id="r_huge",
+                node_id="huge",
+                op="mux_pack/ops:HugeAndRawFdOp",
+                attempt=1,
+                node_dir=node_dir,
+                inputs=InputsManifest(),
+            )
+        )
+    )
+    assert res.status == NodeStatus.SUCCESS, res.error
+
+    stdout_text = (logs_dir / "huge.stdout.log").read_text(encoding="utf-8")
+    stderr_text = (logs_dir / "huge.stderr.log").read_text(encoding="utf-8")
+    assert "\x1ePLYNX:" not in stdout_text
+    assert "\x1ePLYNX:" not in stderr_text
+    assert "raw-prefix" in stdout_text
+    assert "framed-after-raw" in stdout_text
+    assert stdout_text.count("A") == 110_000
+    assert stdout_text.count("B") == 110_000
+    assert stderr_text.count("E") == 110_000
+
+    records = [
+        json.loads(line)
+        for line in (logs_dir / "huge.combined.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert [r["seq"] for r in records] == list(range(1, len(records) + 1))
+    out_texts = [r["text"] for r in records if r["source"] == "stdout"]
+    err_texts = [r["text"] for r in records if r["source"] == "stderr"]
+    assert "raw-prefix" in out_texts
+    assert "framed-after-raw" in out_texts
+    assert out_texts.index("raw-prefix") < out_texts.index("framed-after-raw")
+    assert "".join(out_texts).count("A") == 110_000
+    assert "".join(out_texts).count("B") == 110_000
+    assert "".join(err_texts).count("E") == 110_000

@@ -208,8 +208,9 @@ The engine cannot enforce every rule below; breaking them can produce stale cach
 3. **Keep scalar/JSON outputs under 1 MiB.** Write larger data to a file.
 4. **Stay cross-platform.** Use `pathlib.Path` instead of OS-specific shell commands (`rm`, `cp`, `grep`).
 5. **Make `checkpoint()` calls replay-safe.** After a user answers a checkpoint, the engine replays the node from the start of `run()`. Keep work before `checkpoint()` cheap and side-effect-free, call checkpoints in a deterministic order, and never catch `BaseException` or use bare `except:` around `checkpoint()`.
-6. **Know the cache key scope.** Cache keys hash: op entrypoint, op source **file bytes**, pack `uv.lock`, input file/directory hashes, scalar parameters, and checkpoint answers. They do **not** hash shared helper modules, environment variables, system time, or network state:
-   - After editing a shared helper module, run once with `plynx run --no-cache`.
+6. **Know the cache key scope.** Cache keys include the op entrypoint and source, statically imported helpers within the pack, package initializers, bundled package data, `pyproject.toml`, `uv.lock` when present, input hashes, scalar parameters, and checkpoint answers.
+   - Keep bundled data in the Python package, such as `src/my_pack/templates/`. Loose files in the pack root and unimported sibling Python modules do not affect the key.
+   - Use `plynx run --no-cache` when a result depends on changes outside the hash, such as dynamic imports via `importlib`, host binaries, environment variables, system time, or network state.
    - Set `CACHEABLE = False` (or `cacheable=False`) for non-deterministic ops.
 7. **Handle secrets via environment variables.** Read secrets from `.env` or host env (configured with `env_passthrough` in `plynx.yaml`). Never write secrets to outputs, files, or logs.
 8. **Let exceptions propagate.** Log to stdout/stderr with `print` or `logging`. Do not call `sys.exit(2)` or `sys.exit(10)` manually.

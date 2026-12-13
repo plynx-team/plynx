@@ -5,18 +5,26 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hashlib
+import json
 import os
+import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import BinaryIO, Final
+from typing import Any, BinaryIO, Final
 
 from plynx_sdk.protocol import (
+    LOG_MUX_ENV,
+    LOG_MUX_ESCAPE_ENCODED,
+    LOG_MUX_ESCAPE_RAW,
     AgentProvider,
+    AgentTurnStatus,
     CheckpointManifest,
+    CombinedLogSource,
     OutputsManifest,
     ProtocolError,
 )
@@ -34,6 +42,13 @@ from plynx.registry.pack_registry import (
 from plynx.store.run_store import atomic_write_text
 
 ENV_READY_SENTINEL: Final[str] = ".plynx_env_ready"
+_PIPE_READ_CHUNK_BYTES: Final[int] = 8192
+_MAX_PARTIAL_LINE_BYTES: Final[int] = 64 * 1024
+_MUX_FRAME_RE: Final[re.Pattern[bytes]] = re.compile(rb"\x1ePLYNX:(stdout|stderr|agent):")
+_MAX_MUX_HEADER_LEN: Final[int] = len(b"\x1ePLYNX:stderr:")
+_MUX_ESCAPE_RAW_BYTES: Final[bytes] = LOG_MUX_ESCAPE_RAW.encode("utf-8")
+_MUX_ESCAPE_ENCODED_BYTES: Final[bytes] = LOG_MUX_ESCAPE_ENCODED.encode("utf-8")
+_GATE_TRIGGERED_MARKER: Final[str] = "validator triggered"
 
 
 def _is_env_ready(env_dir: Path) -> bool:
@@ -136,11 +151,124 @@ def _resolve_logs_dir(node_dir: Path) -> Path:
     return node_dir / "logs"
 
 
-def _prepare_log_files(logs_dir: Path, node_id: str, attempt: int) -> tuple[Path, Path]:
+def _format_combined_entry(
+    *,
+    seq: int,
+    ts: float,
+    source: CombinedLogSource,
+    text: str,
+    turn_index: int | None = None,
+    provider: str | None = None,
+    status: AgentTurnStatus | None = None,
+    attempt: int | None = None,
+) -> bytes:
+    record: dict[str, Any] = {
+        "seq": seq,
+        "ts": ts,
+        "source": source.value,
+        "text": text,
+    }
+    if turn_index is not None:
+        record["turn_index"] = turn_index
+    if provider is not None:
+        record["provider"] = provider
+    if status is not None:
+        record["status"] = status.value
+    if attempt is not None:
+        record["attempt"] = attempt
+    return (json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n").encode("utf-8")
+
+
+def _scan_combined_log_state(combined_path: Path) -> tuple[int, int]:
+    """Return ``(last_seq, prior_attempts)`` from an existing ``combined.jsonl`` file."""
+    if not combined_path.is_file():
+        return 0, 0
+    try:
+        raw = combined_path.read_bytes()
+    except OSError:
+        return 0, 0
+    last_nl = raw.rfind(b"\n")
+    if last_nl == -1:
+        return 0, 0
+
+    last_seq = 0
+    max_attempt = 0
+    has_non_trigger_content = False
+    for raw_line in raw[: last_nl + 1].splitlines():
+        if not raw_line.strip():
+            continue
+        try:
+            obj = json.loads(raw_line.decode("utf-8", errors="replace"))
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        seq = obj.get("seq")
+        if isinstance(seq, int) and not isinstance(seq, bool) and seq > last_seq:
+            last_seq = seq
+        src = obj.get("source")
+        if src == CombinedLogSource.ATTEMPT.value:
+            att = obj.get("attempt")
+            if isinstance(att, int) and not isinstance(att, bool) and att > max_attempt:
+                max_attempt = att
+        else:
+            txt = obj.get("text")
+            if not (
+                src == CombinedLogSource.STDOUT.value
+                and isinstance(txt, str)
+                and txt.startswith("[gate] ")
+                and _GATE_TRIGGERED_MARKER in txt
+            ):
+                has_non_trigger_content = True
+
+    prior_attempts = max_attempt if max_attempt > 0 else (1 if has_non_trigger_content else 0)
+    return last_seq, prior_attempts
+
+
+def append_node_log_line(
+    logs_dir: Path,
+    node_id: str,
+    source: CombinedLogSource,
+    message: str,
+) -> None:
+    """Append ``message`` to the per-stream log file (if stdout/stderr) and ``combined.jsonl``."""
+    logs_dir.mkdir(parents=True, exist_ok=True)
+    if source in (CombinedLogSource.STDOUT, CombinedLogSource.STDERR):
+        stream_path = logs_dir / f"{node_id}.{source.value}.log"
+        with stream_path.open("ab") as handle:
+            handle.write((message.rstrip("\n") + "\n").encode("utf-8"))
+    combined_path = logs_dir / f"{node_id}.combined.jsonl"
+    last_seq, _ = _scan_combined_log_state(combined_path)
+    lines = message.rstrip("\n").splitlines() or [""]
+    now = time.time()
+    with combined_path.open("ab") as handle:
+        for line in lines:
+            last_seq += 1
+            handle.write(
+                _format_combined_entry(
+                    seq=last_seq,
+                    ts=now,
+                    source=source,
+                    text=line,
+                )
+            )
+
+
+def _prepare_log_files(logs_dir: Path, node_id: str, attempt: int) -> tuple[Path, Path, Path, int]:
     logs_dir.mkdir(parents=True, exist_ok=True)
     stdout_path = logs_dir / f"{node_id}.stdout.log"
     stderr_path = logs_dir / f"{node_id}.stderr.log"
-    separator = f"--- attempt {attempt} ---\n".encode()
+    combined_path = logs_dir / f"{node_id}.combined.jsonl"
+
+    last_seq, prior_attempts = _scan_combined_log_state(combined_path)
+    legacy_prior = (not combined_path.is_file() or last_seq == 0) and (
+        (stdout_path.is_file() and stdout_path.stat().st_size > 0)
+        or (stderr_path.is_file() and stderr_path.stat().st_size > 0)
+    )
+    effective_prior = max(prior_attempts, 1 if legacy_prior else 0)
+    should_record_attempt = attempt > 1 or effective_prior > 0
+    effective_attempt = max(attempt, effective_prior + 1) if should_record_attempt else attempt
+    separator = f"--- attempt {effective_attempt} ---\n".encode()
 
     for path in (stdout_path, stderr_path):
         if attempt > 1 or (path.is_file() and path.stat().st_size > 0):
@@ -149,7 +277,306 @@ def _prepare_log_files(logs_dir: Path, node_id: str, attempt: int) -> tuple[Path
         elif not path.exists():
             path.write_bytes(b"")
 
-    return stdout_path, stderr_path
+    if should_record_attempt:
+        last_seq += 1
+        with combined_path.open("ab") as handle:
+            handle.write(
+                _format_combined_entry(
+                    seq=last_seq,
+                    ts=time.time(),
+                    source=CombinedLogSource.ATTEMPT,
+                    text=f"--- attempt {effective_attempt} ---",
+                    attempt=effective_attempt,
+                )
+            )
+    elif not combined_path.exists():
+        combined_path.write_bytes(b"")
+
+    return stdout_path, stderr_path, combined_path, last_seq
+
+
+def _safe_partial_cut(buf: bytearray, limit: int, *, in_framed: bool) -> int:
+    """Choose a flush boundary <= ``limit`` that avoids splitting frames, escapes, or UTF-8."""
+    cut = min(len(buf), limit)
+    if cut <= 0:
+        return 0
+    if in_framed:
+        if buf[cut - 1] == 0x1E:
+            cut -= 1
+    else:
+        search_start = max(0, cut - _MAX_MUX_HEADER_LEN)
+        rs_idx = buf.rfind(b"\x1e", search_start, cut)
+        if rs_idx != -1 and rs_idx > 0:
+            cut = rs_idx
+    # Avoid splitting a multibyte UTF-8 sequence when possible.
+    if 0 < cut < len(buf) and (buf[cut] & 0xC0) == 0x80:
+        back = cut
+        while back > 0 and (cut - back) < 4 and (buf[back] & 0xC0) == 0x80:
+            back -= 1
+        if back > 0:
+            cut = back
+    return cut
+
+
+class _NodeLogWriter:
+    """Synchronized demultiplexing writer for ``stdout.log``, ``stderr.log``, and ``combined.jsonl``."""
+
+    def __init__(
+        self,
+        stdout_path: Path,
+        stderr_path: Path,
+        combined_path: Path,
+        *,
+        start_seq: int,
+    ) -> None:
+        self._lock = threading.Lock()
+        self._stdout_handle = stdout_path.open("ab")
+        try:
+            self._stderr_handle = stderr_path.open("ab")
+        except BaseException:
+            self._stdout_handle.close()
+            raise
+        try:
+            self._combined_handle = combined_path.open("ab")
+        except BaseException:
+            self._stdout_handle.close()
+            self._stderr_handle.close()
+            raise
+        self._seq = start_seq
+
+    def _write_combined_locked(
+        self,
+        *,
+        source: CombinedLogSource,
+        text: str,
+        turn_index: int | None = None,
+        provider: str | None = None,
+        status: AgentTurnStatus | None = None,
+    ) -> None:
+        self._seq += 1
+        self._combined_handle.write(
+            _format_combined_entry(
+                seq=self._seq,
+                ts=time.time(),
+                source=source,
+                text=text,
+                turn_index=turn_index,
+                provider=provider,
+                status=status,
+            )
+        )
+
+    def _write_stream_locked(
+        self,
+        source: CombinedLogSource,
+        payload: bytes,
+        *,
+        has_newline: bool,
+    ) -> None:
+        target = self._stdout_handle if source == CombinedLogSource.STDOUT else self._stderr_handle
+        target.write(payload + (b"\n" if has_newline else b""))
+        text_bytes = payload[:-1] if (has_newline and payload.endswith(b"\r")) else payload
+        self._write_combined_locked(
+            source=source,
+            text=text_bytes.decode("utf-8", errors="replace"),
+        )
+
+    def _write_agent_frame_locked(self, payload: bytes) -> None:
+        decoded = payload.decode("utf-8", errors="replace")
+        turn_index: int | None = None
+        provider: str | None = None
+        status: AgentTurnStatus | None = None
+        text = decoded
+        try:
+            parsed = json.loads(decoded)
+        except json.JSONDecodeError:
+            parsed = None
+        if isinstance(parsed, dict):
+            raw_text = parsed.get("text")
+            if isinstance(raw_text, str):
+                text = raw_text
+            raw_idx = parsed.get("turn_index")
+            if isinstance(raw_idx, int) and not isinstance(raw_idx, bool):
+                turn_index = raw_idx
+            raw_provider = parsed.get("provider")
+            if isinstance(raw_provider, str):
+                provider = raw_provider
+            raw_status = parsed.get("status")
+            if isinstance(raw_status, str):
+                with contextlib.suppress(ValueError):
+                    status = AgentTurnStatus(raw_status)
+        self._write_combined_locked(
+            source=CombinedLogSource.AGENT,
+            text=text,
+            turn_index=turn_index,
+            provider=provider,
+            status=status,
+        )
+
+    def process_fd1_segment(
+        self,
+        raw_segment: bytes,
+        *,
+        has_newline: bool,
+        continued_source: CombinedLogSource | None,
+    ) -> CombinedLogSource | None:
+        """Demultiplex one FD 1 line or partial chunk; return updated ``continued_source``."""
+        with self._lock:
+            pos = 0
+            n = len(raw_segment)
+            if continued_source is not None:
+                m = _MUX_FRAME_RE.search(raw_segment)
+                if m is None:
+                    unescaped = raw_segment.replace(
+                        _MUX_ESCAPE_ENCODED_BYTES, _MUX_ESCAPE_RAW_BYTES
+                    )
+                    self._write_stream_locked(continued_source, unescaped, has_newline=has_newline)
+                    return None if has_newline else continued_source
+                if m.start() > 0:
+                    head = raw_segment[: m.start()].replace(
+                        _MUX_ESCAPE_ENCODED_BYTES, _MUX_ESCAPE_RAW_BYTES
+                    )
+                    self._write_stream_locked(continued_source, head, has_newline=True)
+                pos = m.start()
+
+            while True:
+                m = _MUX_FRAME_RE.search(raw_segment, pos)
+                if m is None:
+                    tail = raw_segment[pos:]
+                    if tail or (pos == 0 and has_newline):
+                        self._write_stream_locked(
+                            CombinedLogSource.STDOUT, tail, has_newline=has_newline
+                        )
+                    return None
+
+                if m.start() > pos:
+                    prefix = raw_segment[pos : m.start()]
+                    self._write_stream_locked(CombinedLogSource.STDOUT, prefix, has_newline=True)
+
+                tag = m.group(1)
+                next_m = _MUX_FRAME_RE.search(raw_segment, m.end())
+                frame_end = next_m.start() if next_m is not None else n
+                is_last = next_m is None
+                frame_has_nl = has_newline if is_last else True
+                raw_payload = raw_segment[m.end() : frame_end]
+                if frame_has_nl and raw_payload.endswith(b"\r"):
+                    raw_payload = raw_payload[:-1]
+                payload = raw_payload.replace(_MUX_ESCAPE_ENCODED_BYTES, _MUX_ESCAPE_RAW_BYTES)
+
+                if tag == b"agent":
+                    self._write_agent_frame_locked(payload)
+                    if is_last:
+                        return None
+                else:
+                    src = CombinedLogSource.STDOUT if tag == b"stdout" else CombinedLogSource.STDERR
+                    self._write_stream_locked(src, payload, has_newline=frame_has_nl)
+                    if is_last:
+                        return None if has_newline else src
+                pos = frame_end
+
+    def process_fd2_segment(self, raw_segment: bytes, *, has_newline: bool) -> None:
+        """Write one unframed FD 2 line or partial chunk to ``stderr.log`` and ``combined.jsonl``."""
+        with self._lock:
+            self._write_stream_locked(
+                CombinedLogSource.STDERR, raw_segment, has_newline=has_newline
+            )
+
+    def flush(self) -> None:
+        with self._lock:
+            self._stdout_handle.flush()
+            self._stderr_handle.flush()
+            self._combined_handle.flush()
+
+    def close(self) -> None:
+        with self._lock:
+            for handle in (self._stdout_handle, self._stderr_handle, self._combined_handle):
+                with contextlib.suppress(OSError):
+                    handle.flush()
+                with contextlib.suppress(OSError):
+                    handle.close()
+
+
+async def _pump_fd1(reader: asyncio.StreamReader | None, writer: _NodeLogWriter) -> None:
+    if reader is None:
+        return
+    buf = bytearray()
+    continued_source: CombinedLogSource | None = None
+    while True:
+        chunk = await reader.read(_PIPE_READ_CHUNK_BYTES)
+        if not chunk:
+            break
+        buf.extend(chunk)
+        flushed = False
+        while True:
+            nl_idx = buf.find(b"\n")
+            if nl_idx == -1:
+                break
+            line_bytes = bytes(buf[:nl_idx])
+            del buf[: nl_idx + 1]
+            continued_source = writer.process_fd1_segment(
+                line_bytes,
+                has_newline=True,
+                continued_source=continued_source,
+            )
+            flushed = True
+        while len(buf) >= _MAX_PARTIAL_LINE_BYTES:
+            cut = _safe_partial_cut(
+                buf, _MAX_PARTIAL_LINE_BYTES, in_framed=continued_source is not None
+            )
+            if cut <= 0:
+                break
+            seg_bytes = bytes(buf[:cut])
+            del buf[:cut]
+            continued_source = writer.process_fd1_segment(
+                seg_bytes,
+                has_newline=False,
+                continued_source=continued_source,
+            )
+            flushed = True
+        if flushed:
+            writer.flush()
+    if buf:
+        writer.process_fd1_segment(
+            bytes(buf),
+            has_newline=False,
+            continued_source=continued_source,
+        )
+        buf.clear()
+        writer.flush()
+
+
+async def _pump_fd2(reader: asyncio.StreamReader | None, writer: _NodeLogWriter) -> None:
+    if reader is None:
+        return
+    buf = bytearray()
+    while True:
+        chunk = await reader.read(_PIPE_READ_CHUNK_BYTES)
+        if not chunk:
+            break
+        buf.extend(chunk)
+        flushed = False
+        while True:
+            nl_idx = buf.find(b"\n")
+            if nl_idx == -1:
+                break
+            line_bytes = bytes(buf[:nl_idx])
+            del buf[: nl_idx + 1]
+            writer.process_fd2_segment(line_bytes, has_newline=True)
+            flushed = True
+        while len(buf) >= _MAX_PARTIAL_LINE_BYTES:
+            cut = _safe_partial_cut(buf, _MAX_PARTIAL_LINE_BYTES, in_framed=True)
+            if cut <= 0:
+                break
+            seg_bytes = bytes(buf[:cut])
+            del buf[:cut]
+            writer.process_fd2_segment(seg_bytes, has_newline=False)
+            flushed = True
+        if flushed:
+            writer.flush()
+    if buf:
+        writer.process_fd2_segment(bytes(buf), has_newline=False)
+        buf.clear()
+        writer.flush()
 
 
 def _extract_stderr_error(stderr_path: Path) -> str | None:
@@ -405,7 +832,7 @@ class LocalExecutor:
         )
 
         logs_dir = _resolve_logs_dir(node_dir)
-        stdout_path, stderr_path = await asyncio.to_thread(
+        stdout_path, stderr_path, combined_path, last_seq = await asyncio.to_thread(
             _prepare_log_files,
             logs_dir,
             request.node_id,
@@ -432,6 +859,8 @@ class LocalExecutor:
                 self._append_stderr_line,
                 stderr_path,
                 msg,
+                logs_dir=logs_dir,
+                node_id=request.node_id,
             )
             return NodeResult(
                 status=NodeStatus.FAILED,
@@ -455,7 +884,13 @@ class LocalExecutor:
                     )
                 await request.notify_status(NodeStatus.RUNNING)
                 if env_err:
-                    await asyncio.to_thread(self._append_stderr_line, stderr_path, env_err)
+                    await asyncio.to_thread(
+                        self._append_stderr_line,
+                        stderr_path,
+                        env_err,
+                        logs_dir=logs_dir,
+                        node_id=request.node_id,
+                    )
                 return NodeResult(
                     status=NodeStatus.FAILED,
                     exit_code=2,
@@ -473,6 +908,9 @@ class LocalExecutor:
                 error="canceled",
             )
 
+        child_env["PYTHONUNBUFFERED"] = "1"
+        child_env[LOG_MUX_ENV] = "1"
+
         started_at = time.time()
         await request.notify_status(NodeStatus.RUNNING)
 
@@ -483,24 +921,52 @@ class LocalExecutor:
             direct_python=direct_python,
         )
 
-        stdout_handle = stdout_path.open("ab")
-        stderr_handle = stderr_path.open("ab")
+        writer = _NodeLogWriter(
+            stdout_path,
+            stderr_path,
+            combined_path,
+            start_seq=last_seq,
+        )
+        stdout_task: asyncio.Task[None] | None = None
+        stderr_task: asyncio.Task[None] | None = None
         try:
             proc = await spawn_async_process_group(
                 cmd,
                 cwd=workdir,
                 env=child_env,
-                stdout=stdout_handle,
-                stderr=stderr_handle,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
             )
+            stdout_task = asyncio.create_task(_pump_fd1(proc.stdout, writer))
+            stderr_task = asyncio.create_task(_pump_fd2(proc.stderr, writer))
             exit_code, killed_by_engine, kill_reason = await self._wait_for_process(
                 proc,
                 timeout=request.timeout,
                 cancel_event=request.cancel_event,
             )
+            if killed_by_engine:
+                try:
+                    await asyncio.wait_for(
+                        asyncio.gather(stdout_task, stderr_task),
+                        timeout=5.0,
+                    )
+                except TimeoutError:
+                    for pump_task in (stdout_task, stderr_task):
+                        if not pump_task.done():
+                            pump_task.cancel()
+                    await asyncio.gather(stdout_task, stderr_task, return_exceptions=True)
+            else:
+                await asyncio.gather(stdout_task, stderr_task)
+        except BaseException:
+            for pending_task in (stdout_task, stderr_task):
+                if pending_task is not None and not pending_task.done():
+                    pending_task.cancel()
+            active_pumps = [t for t in (stdout_task, stderr_task) if t is not None]
+            if active_pumps:
+                await asyncio.gather(*active_pumps, return_exceptions=True)
+            raise
         finally:
-            stdout_handle.close()
-            stderr_handle.close()
+            writer.close()
 
         finished_at = time.time()
         if finished_at < started_at:
@@ -525,7 +991,16 @@ class LocalExecutor:
         )
 
     @staticmethod
-    def _append_stderr_line(stderr_path: Path, message: str) -> None:
+    def _append_stderr_line(
+        stderr_path: Path,
+        message: str,
+        *,
+        logs_dir: Path | None = None,
+        node_id: str | None = None,
+    ) -> None:
+        if logs_dir is not None and node_id is not None:
+            append_node_log_line(logs_dir, node_id, CombinedLogSource.STDERR, message)
+            return
         with stderr_path.open("ab") as handle:
             handle.write((message.rstrip("\n") + "\n").encode("utf-8"))
 
@@ -693,6 +1168,7 @@ class LocalExecutor:
             return 1
 
         direct_python, env_dir, child_env = await self._resolve_child_env(pack_name, pack_dir)
+        child_env.pop(LOG_MUX_ENV, None)
 
         scratch_dir = Path(
             await asyncio.to_thread(

@@ -8,7 +8,7 @@ import {
 } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { applyRunEvent } from "../api/reducer";
+import { applyRunEvent, createInitialRunState } from "../api/reducer";
 import type {
   OpEntry,
   RunEvent,
@@ -25,9 +25,11 @@ vi.mock("../api/client", () => ({
   subscribeRunEvents: vi.fn(),
   cancelRun: vi.fn(),
   resumeRun: vi.fn(),
+  updateRunTitle: vi.fn(),
   answerCheckpoint: vi.fn(),
   approveStage: vi.fn(),
   fetchNodeLogs: vi.fn(),
+  fetchNodeCombinedLogs: vi.fn(),
 }));
 
 import * as client from "../api/client";
@@ -130,6 +132,44 @@ const MOCK_DOC: WorkflowDocument = {
 };
 
 describe("RunDetail reload behavior (Task 6.13)", () => {
+  it("updates the title during execution and lets an idle run clear it with Enter", async () => {
+    const runId = "active-run";
+    const running = { ...createInitialRunState(runId), title: "Launch title" };
+    vi.mocked(client.fetchOps).mockResolvedValue([]);
+    vi.mocked(client.fetchRunState).mockResolvedValue(running);
+    let dispatch: ((event: RunEvent) => void) | undefined;
+    vi.mocked(client.subscribeRunEvents).mockImplementation((_id, onEvent) => {
+      dispatch = onEvent;
+      return () => {};
+    });
+    render(<RouterProvider><RunDetail runId={runId} /></RouterProvider>);
+    expect(await screen.findByText("Launch title")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Rename run" })).not.toBeInTheDocument();
+    const live = { ...running, title: "Operation title" };
+    vi.mocked(client.fetchRunState).mockResolvedValue(live);
+    act(() => dispatch?.({
+      type: "run_status", ts: 1, seq: 1,
+      data: { run_id: runId, status: "RUNNING", title: "Operation title" },
+    }));
+    expect(await screen.findByText("Operation title")).toBeVisible();
+
+    const done = { ...live, status: "SUCCESS" as const };
+    vi.mocked(client.fetchRunState).mockResolvedValue(done);
+    vi.mocked(client.updateRunTitle).mockResolvedValue({ ...done, title: null });
+    act(() => dispatch?.({
+      type: "run_status", ts: 2, seq: 2, data: { run_id: runId, status: "SUCCESS" },
+    }));
+    fireEvent.click(await screen.findByRole("button", { name: "Rename run" }));
+    const input = screen.getByRole("textbox", { name: "Run title" });
+    expect(input).toHaveValue("Operation title");
+    fireEvent.change(input, { target: { value: "" } });
+    // Submitting the form is the browser's default action for Enter in the title field.
+    fireEvent.submit(input.closest("form")!);
+    await waitFor(() => expect(client.updateRunTitle).toHaveBeenCalledWith(runId, null));
+    expect(await screen.findByText(runId)).toBeVisible();
+    expect(screen.queryByText("Operation title")).not.toBeInTheDocument();
+  });
+
   it("hydrates from SQLite first during an active run, preserves Graph mode across reload, and applies live SSE", async () => {
     const runId = "20261118_003500_active";
     let sseHandler: ((ev: RunEvent) => void) | undefined;
