@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   fetchNodeAgentTurns,
+  fetchNodeCombinedLogs,
   fetchNodeLogs,
   subscribeRunEvents,
 } from "../api/client";
-import type { AgentTurnModel } from "../api/types.gen";
+import type { AgentTurnModel, CombinedLogEntry } from "../api/types.gen";
 import { MarkdownPreviewer } from "../previewers/MarkdownPreviewer";
 import { parseAnsi, stripAnsi } from "../utils/ansi";
 import {
@@ -56,9 +57,75 @@ function turnStatusStyle(status: AgentTurnModel["status"]): {
   };
 }
 
+function formatCombinedEntryPlain(entry: CombinedLogEntry): string {
+  if (entry.source === "attempt") {
+    return entry.text;
+  }
+  return `[${entry.source}] ${stripAnsi(entry.text)}`;
+}
+
+function sourceBadgeMeta(entry: CombinedLogEntry): {
+  label: string;
+  style: { color: string; borderColor: string; backgroundColor: string };
+} {
+  if (entry.source === "stderr") {
+    return {
+      label: "stderr",
+      style: {
+        color: "var(--color-warning)",
+        borderColor: "var(--border-warning)",
+        backgroundColor: "var(--bg-warning-subtle)",
+      },
+    };
+  }
+  if (entry.source === "agent") {
+    if (entry.status === "failed") {
+      return {
+        label: "Agent",
+        style: {
+          color: "var(--color-error)",
+          borderColor: "var(--color-error)",
+          backgroundColor: "var(--bg-error-subtle)",
+        },
+      };
+    }
+    return {
+      label: "Agent",
+      style: {
+        color: "var(--color-primary)",
+        borderColor: "var(--color-primary)",
+        backgroundColor: "var(--color-primary-subtle)",
+      },
+    };
+  }
+  return {
+    label: "stdout",
+    style: {
+      color: "var(--text-tertiary)",
+      borderColor: "var(--border-subtle)",
+      backgroundColor: "transparent",
+    },
+  };
+}
+
+function renderAnsiSegments(text: string) {
+  const segments = parseAnsi(text);
+  return segments.map((seg, sIdx) => (
+    <span
+      key={sIdx}
+      className={`${seg.color ?? ""} ${seg.bold ? "font-bold" : ""} ${
+        seg.dim ? "opacity-60" : ""
+      } ${seg.underline ? "underline" : ""}`}
+    >
+      {seg.text}
+    </span>
+  ));
+}
+
 export function LogsPanel({ runId, nodeId, onClose, initialTab = "all" }: LogsPanelProps) {
   const [activeTab, setActiveTab] = useState<LogsDrawerTab>(initialTab);
-  const [combinedLines, setCombinedLines] = useState<Array<string>>([]);
+  const [combinedEntries, setCombinedEntries] = useState<Array<CombinedLogEntry>>([]);
+  const [combinedOrdered, setCombinedOrdered] = useState<boolean>(true);
   const [stdoutLines, setStdoutLines] = useState<Array<string>>([]);
   const [stderrLines, setStderrLines] = useState<Array<string>>([]);
   const [agentTurns, setAgentTurns] = useState<Array<AgentTurnModel>>([]);
@@ -104,7 +171,8 @@ export function LogsPanel({ runId, nodeId, onClose, initialTab = "all" }: LogsPa
     let active = true;
     setLoading(true);
     setError(null);
-    setCombinedLines([]);
+    setCombinedEntries([]);
+    setCombinedOrdered(true);
     setStdoutLines([]);
     setStderrLines([]);
     setAgentTurns([]);
@@ -112,7 +180,7 @@ export function LogsPanel({ runId, nodeId, onClose, initialTab = "all" }: LogsPa
     void refreshAgentTurns(() => active);
 
     // The shared SSE connection can replay bytes already returned by REST.
-    // Read from each file's own cursor and coalesce events during an active read.
+    // Read from each cursor and coalesce events during an active read.
     function streamReader(stream: "stdout" | "stderr") {
       let offset = 0;
       let reading = false;
@@ -129,8 +197,7 @@ export function LogsPanel({ runId, nodeId, onClose, initialTab = "all" }: LogsPa
             if (!active) return;
             offset = chunk.offset;
             if (chunk.lines.length) {
-              append(previous => [...previous, ...chunk.lines]);
-              setCombinedLines(previous => [...previous, ...chunk.lines]);
+              append((previous) => [...previous, ...chunk.lines]);
             }
           }
         } catch (err) {
@@ -140,19 +207,76 @@ export function LogsPanel({ runId, nodeId, onClose, initialTab = "all" }: LogsPa
         }
       };
     }
+
+    function combinedReader() {
+      let afterSeq = 0;
+      let reading = false;
+      let pending = false;
+      return async () => {
+        if (typeof fetchNodeCombinedLogs !== "function") return;
+        pending = true;
+        if (reading) return;
+        reading = true;
+        try {
+          while (active && pending) {
+            pending = false;
+            const res = await fetchNodeCombinedLogs(runId, nodeId, afterSeq);
+            if (!active || !res) return;
+            setCombinedOrdered(res.ordered);
+            if (res.next_seq > afterSeq) {
+              afterSeq = res.next_seq;
+            }
+            if (Array.isArray(res.entries) && res.entries.length > 0) {
+              setCombinedEntries((previous) => {
+                const seen = new Set(previous.map((item) => item.seq));
+                const fresh = res.entries.filter((item) => !seen.has(item.seq));
+                return fresh.length > 0 ? [...previous, ...fresh] : previous;
+              });
+              if (res.entries.some((item) => item.source === "agent")) {
+                void refreshAgentTurns(() => active);
+              }
+            }
+          }
+        } catch (err) {
+          if (active) setError(err instanceof Error ? err.message : String(err));
+        } finally {
+          reading = false;
+        }
+      };
+    }
+
     const readers = { stdout: streamReader("stdout"), stderr: streamReader("stderr") };
-    const refreshLogs = () => Promise.all([readers.stdout(), readers.stderr()]);
-    const unsubscribe = subscribeRunEvents(runId, event => {
-      if (event.type === "node_log" && event.data.node_id === nodeId) {
-        void readers[event.data.stream]();
-      } else if ((event.type === "node_status" || event.type === "node_checkpoint" ||
-          event.type === "checkpoint_resolved") && event.data.node_id === nodeId) {
-        void refreshAgentTurns(() => active);
-      }
-    }, event => {
-      if (event.type === "open") void refreshLogs();
+    const readCombined = combinedReader();
+    const refreshLogs = () =>
+      Promise.all([readCombined(), readers.stdout(), readers.stderr()]);
+    const unsubscribe = subscribeRunEvents(
+      runId,
+      (event) => {
+        if (event.type === "node_log" && event.data.node_id === nodeId) {
+          if (event.data.stream === "stdout" || event.data.stream === "stderr") {
+            void readers[event.data.stream]();
+          }
+          void readCombined();
+        } else if (
+          (event.type === "node_status" ||
+            event.type === "node_checkpoint" ||
+            event.type === "checkpoint_resolved") &&
+          event.data.node_id === nodeId
+        ) {
+          void readCombined();
+          void refreshAgentTurns(() => active);
+        }
+      },
+      (event) => {
+        if (event.type === "open") {
+          void refreshLogs();
+          void refreshAgentTurns(() => active);
+        }
+      },
+    );
+    void refreshLogs().then(() => {
+      if (active) setLoading(false);
     });
-    void refreshLogs().then(() => { if (active) setLoading(false); });
 
     return () => {
       active = false;
@@ -160,11 +284,11 @@ export function LogsPanel({ runId, nodeId, onClose, initialTab = "all" }: LogsPa
     };
   }, [runId, nodeId, refreshAgentTurns]);
 
-  const activeLines = useMemo(() => {
+  const activeStreamLines = useMemo(() => {
     if (activeTab === "stdout") return stdoutLines;
     if (activeTab === "stderr") return stderrLines;
-    return combinedLines;
-  }, [activeTab, combinedLines, stdoutLines, stderrLines]);
+    return [];
+  }, [activeTab, stdoutLines, stderrLines]);
 
   useEffect(() => {
     if (
@@ -175,7 +299,7 @@ export function LogsPanel({ runId, nodeId, onClose, initialTab = "all" }: LogsPa
     ) {
       logContainerRef.current.scrollTop = logContainerRef.current.scrollHeight;
     }
-  }, [activeLines, activeTab, autoScroll, collapsed]);
+  }, [combinedEntries, activeStreamLines, activeTab, autoScroll, collapsed]);
 
   const handleSelectTab = (tab: LogsDrawerTab) => {
     setActiveTab(tab);
@@ -192,11 +316,18 @@ export function LogsPanel({ runId, nodeId, onClose, initialTab = "all" }: LogsPa
     return undefined;
   };
 
+  const getExportContent = () => {
+    if (activeTab === "agent_turns") {
+      return JSON.stringify({ schema: 1, turns: agentTurns }, null, 2);
+    }
+    if (activeTab === "all") {
+      return combinedEntries.map(formatCombinedEntryPlain).join("\n");
+    }
+    return stripAnsi(activeStreamLines.join("\n"));
+  };
+
   const handleDownload = () => {
-    const rawContent =
-      activeTab === "agent_turns"
-        ? JSON.stringify({ schema: 1, turns: agentTurns }, null, 2)
-        : stripAnsi(activeLines.join("\n"));
+    const rawContent = getExportContent();
     const mime =
       activeTab === "agent_turns"
         ? "application/json;charset=utf-8"
@@ -214,10 +345,7 @@ export function LogsPanel({ runId, nodeId, onClose, initialTab = "all" }: LogsPa
   };
 
   const handleCopy = async () => {
-    const rawContent =
-      activeTab === "agent_turns"
-        ? JSON.stringify({ schema: 1, turns: agentTurns }, null, 2)
-        : stripAnsi(activeLines.join("\n"));
+    const rawContent = getExportContent();
     try {
       await navigator.clipboard.writeText(rawContent);
       setCopied(true);
@@ -228,17 +356,25 @@ export function LogsPanel({ runId, nodeId, onClose, initialTab = "all" }: LogsPa
   };
 
   const allIndexedLines = useMemo(
-    () => activeLines.map((line, idx) => ({ line, originalIndex: idx + 1 })),
-    [activeLines],
+    () => activeStreamLines.map((line, idx) => ({ line, originalIndex: idx + 1 })),
+    [activeStreamLines],
   );
 
   const filteredLines = useMemo(() => {
     if (!filterQuery.trim()) return allIndexedLines;
     const q = filterQuery.toLowerCase();
     return allIndexedLines.filter(({ line }) =>
-      line.toLowerCase().includes(q),
+      stripAnsi(line).toLowerCase().includes(q),
     );
   }, [allIndexedLines, filterQuery]);
+
+  const filteredCombinedEntries = useMemo(() => {
+    if (!filterQuery.trim()) return combinedEntries;
+    const q = filterQuery.toLowerCase();
+    return combinedEntries.filter((entry) =>
+      stripAnsi(entry.text).toLowerCase().includes(q),
+    );
+  }, [combinedEntries, filterQuery]);
 
   return (
     <div data-testid="logs-panel" className="logs-drawer">
@@ -283,7 +419,7 @@ export function LogsPanel({ runId, nodeId, onClose, initialTab = "all" }: LogsPa
             className="text-[11px] font-mono"
             style={{ color: "var(--text-tertiary)" }}
           >
-            ({combinedLines.length} lines)
+            ({combinedEntries.length} lines)
           </span>
 
           {/* Stream & Agent Turns Tabs */}
@@ -584,44 +720,149 @@ export function LogsPanel({ runId, nodeId, onClose, initialTab = "all" }: LogsPa
             <p style={{ color: "var(--text-tertiary)" }}>
               Loading log output...
             </p>
+          ) : activeTab === "all" ? (
+            <>
+              {!combinedOrdered && (
+                <div
+                  data-testid="logs-legacy-order-notice"
+                  className="mb-2 rounded border px-2 py-1 font-sans text-[11px]"
+                  style={{
+                    borderColor: "var(--border-subtle)",
+                    backgroundColor: "var(--bg-panel)",
+                    color: "var(--text-secondary)",
+                  }}
+                >
+                  Cross-stream log order was not recorded for this legacy run (showing stdout then stderr).
+                </div>
+              )}
+              {filteredCombinedEntries.length === 0 ? (
+                <p style={{ color: "var(--text-tertiary)" }}>
+                  {combinedEntries.length === 0
+                    ? "No logs recorded for this node yet."
+                    : "No lines match the current filter."}
+                </p>
+              ) : (
+                <div className="space-y-0.5">
+                  {filteredCombinedEntries.map((entry) => {
+                    if (entry.source === "attempt") {
+                      return (
+                        <div
+                          key={entry.seq}
+                          data-testid={`log-entry-${entry.seq}`}
+                          data-log-source="attempt"
+                          className="flex items-center gap-2 py-1 my-1 text-[10px] select-none"
+                          style={{ color: "var(--text-tertiary)" }}
+                        >
+                          <span
+                            className="flex-1 border-t"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          />
+                          <span className="font-mono">{entry.text}</span>
+                          <span
+                            className="flex-1 border-t"
+                            style={{ borderColor: "var(--border-subtle)" }}
+                          />
+                        </div>
+                      );
+                    }
+
+                    const badge = sourceBadgeMeta(entry);
+                    if (entry.source === "agent") {
+                      return (
+                        <button
+                          key={entry.seq}
+                          type="button"
+                          data-testid={`log-entry-${entry.seq}`}
+                          data-log-source="agent"
+                          title="Open Agent Turns"
+                          onClick={() => handleSelectTab("agent_turns")}
+                          className="w-full text-left flex items-start gap-2 px-1 py-0.5 rounded hover:bg-[var(--bg-card-hover)] cursor-pointer"
+                        >
+                          <span
+                            className="w-7 shrink-0 text-right text-[10px] select-none pt-0.5"
+                            style={{ color: "var(--text-tertiary)" }}
+                          >
+                            {entry.seq}
+                          </span>
+                          <span
+                            className="w-12 shrink-0 text-center rounded border px-1 py-px text-[10px] font-mono select-none"
+                            style={badge.style}
+                          >
+                            {badge.label}
+                          </span>
+                          <span
+                            className="flex-1 whitespace-pre-wrap break-all"
+                            style={{
+                              color:
+                                entry.status === "failed"
+                                  ? "var(--color-error)"
+                                  : "var(--text-primary)",
+                            }}
+                          >
+                            {entry.text}
+                          </span>
+                          <FeatherIcon
+                            name="chevron-right"
+                            size={12}
+                            className="shrink-0 mt-0.5"
+                            style={{ color: "var(--text-tertiary)" }}
+                          />
+                        </button>
+                      );
+                    }
+
+                    return (
+                      <div
+                        key={entry.seq}
+                        data-testid={`log-entry-${entry.seq}`}
+                        data-log-source={entry.source}
+                        className="flex items-start gap-2 px-1 hover:bg-[var(--bg-card-hover)]"
+                      >
+                        <span
+                          className="w-7 shrink-0 text-right text-[10px] select-none pt-0.5"
+                          style={{ color: "var(--text-tertiary)" }}
+                        >
+                          {entry.seq}
+                        </span>
+                        <span
+                          className="w-12 shrink-0 text-center rounded border px-1 py-px text-[10px] font-mono select-none"
+                          style={badge.style}
+                        >
+                          {badge.label}
+                        </span>
+                        <div className="flex-1 whitespace-pre-wrap break-all">
+                          {renderAnsiSegments(entry.text)}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           ) : filteredLines.length === 0 ? (
             <p style={{ color: "var(--text-tertiary)" }}>
-              {activeLines.length === 0
+              {activeStreamLines.length === 0
                 ? "No logs recorded for this node yet."
                 : "No lines match the current filter."}
             </p>
           ) : (
             <div className="space-y-0.5">
-              {filteredLines.map(({ line, originalIndex }) => {
-                const segments = parseAnsi(line);
-                return (
-                  <div
-                    key={originalIndex}
-                    className="flex items-start gap-2.5 px-1 hover:bg-[var(--bg-card-hover)]"
+              {filteredLines.map(({ line, originalIndex }) => (
+                <div
+                  key={originalIndex}
+                  className="flex items-start gap-2.5 px-1 hover:bg-[var(--bg-card-hover)]"
+                >
+                  <span
+                    className="w-7 shrink-0 text-right text-[10px] select-none"
+                    style={{ color: "var(--text-tertiary)" }}
                   >
-                    <span
-                      className="w-7 shrink-0 text-right text-[10px] select-none"
-                      style={{ color: "var(--text-tertiary)" }}
-                    >
-                      {originalIndex}
-                    </span>
-                    <div className="flex-1 whitespace-pre-wrap break-all">
-                      {segments.map((seg, sIdx) => (
-                        <span
-                          key={sIdx}
-                          className={`${seg.color ?? ""} ${
-                            seg.bold ? "font-bold" : ""
-                          } ${seg.dim ? "opacity-60" : ""} ${
-                            seg.underline ? "underline" : ""
-                          }`}
-                        >
-                          {seg.text}
-                        </span>
-                      ))}
-                    </div>
+                    {originalIndex}
+                  </span>
+                  <div className="flex-1 whitespace-pre-wrap break-all">
+                    {renderAnsiSegments(line)}
                   </div>
-                );
-              })}
+                </div>
+              ))}
             </div>
           )}
         </div>

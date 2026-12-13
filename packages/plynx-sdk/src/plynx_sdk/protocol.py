@@ -30,6 +30,10 @@ AnswerValue = str | list[str]
 # Stored answer for one checkpoint: ``str`` for ``checkpoint()``, a map for ``checkpoint_batch()``.
 CheckpointAnswer = str | dict[str, AnswerValue]
 SINGLE_QUESTION_ID: Final[str] = "default"
+LOG_MUX_ENV: Final[str] = "PLYNX_LOG_MUX"
+LOG_MUX_PREFIX: Final[str] = "\x1ePLYNX:"
+LOG_MUX_ESCAPE_RAW: Final[str] = "\x1e"
+LOG_MUX_ESCAPE_ENCODED: Final[str] = "\x1e\x1f"
 
 _PORT_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 _CHECKPOINT_ID_RE: Final[re.Pattern[str]] = re.compile(r"^cp_[0-9]+$")
@@ -37,6 +41,15 @@ _CHECKPOINT_ID_RE: Final[re.Pattern[str]] = re.compile(r"^cp_[0-9]+$")
 
 class ProtocolError(ValueError):
     """Raised when an IPC manifest or value fails validation."""
+
+
+class CombinedLogSource(StrEnum):
+    """Source tag for entries in ``logs/<node_id>.combined.jsonl``."""
+
+    STDOUT = "stdout"
+    STDERR = "stderr"
+    AGENT = "agent"
+    ATTEMPT = "attempt"
 
 
 class AgentTurnStatus(StrEnum):

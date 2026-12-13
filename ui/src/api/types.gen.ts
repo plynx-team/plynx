@@ -17,6 +17,10 @@ export type ValidatorMode = "on_anomaly" | "on_failure" | "always";
 
 export type AgentProvider = "default" | "claude" | "cursor" | "codex" | "gemini" | "opencode" | "goose" | "aider" | "custom" | "mock";
 
+export type CombinedLogSource = "stdout" | "stderr" | "agent" | "attempt";
+
+export type NodeLogStream = "stdout" | "stderr" | "combined";
+
 export type PortType = "str" | "int" | "float" | "bool" | "json" | "file" | "directory";
 
 export type LogStream = "stdout" | "stderr";
@@ -250,9 +254,28 @@ export interface StageResolvedData {
 export interface NodeLogData {
   run_id: string;
   node_id: string;
-  stream: "stdout" | "stderr";
+  stream: NodeLogStream;
   offset: number;
   lines: Array<string>;
+}
+
+/** Single ordered entry in ``logs/<node_id>.combined.jsonl`` and ``GET .../logs/all``. */
+export interface CombinedLogEntry {
+  seq: number;
+  ts: number;
+  source: CombinedLogSource;
+  text: string;
+  turn_index?: number | null;
+  provider?: string | null;
+  status?: AgentTurnStatus | null;
+  attempt?: number | null;
+}
+
+/** Response body for ``GET /runs/{run_id}/nodes/{node_id}/logs/all``. */
+export interface CombinedLogsResponse {
+  entries: Array<CombinedLogEntry>;
+  next_seq: number;
+  ordered: boolean;
 }
 
 /** Event emitted when the overall run status changes. */

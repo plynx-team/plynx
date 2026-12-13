@@ -25,6 +25,11 @@ import {
   unwrapScalarOutput,
 } from "../previewers/ArtifactPreviewDialog";
 import { CsvPreviewer } from "../previewers/CsvPreviewer";
+import {
+  MAX_DIRECTORY_ZIP_BYTES,
+  formatDirectorySummary,
+  summarizeDirectoryValue,
+} from "../previewers/DirectoryPreviewer";
 import { ImagePreviewer } from "../previewers/ImagePreviewer";
 import { JsonPreviewer } from "../previewers/JsonPreviewer";
 import { MarkdownPreviewer } from "../previewers/MarkdownPreviewer";
@@ -129,8 +134,18 @@ export function buildOutputPreviewTarget(
       ? manifest.size_bytes
       : undefined;
 
-  const target: ArtifactPreviewTarget =
-    output.type === "file" || outputKind === "file"
+  const isDirectory = output.type === "directory" || outputKind === "directory";
+  const dirSummary = isDirectory ? summarizeDirectoryValue(manifest) : null;
+
+  const target: ArtifactPreviewTarget = isDirectory
+    ? {
+        title: `${nodeId}.${output.name}`,
+        url,
+        filename: `${output.name}.zip`,
+        outputKind: "directory",
+        ...(dirSummary ? { sizeBytes: dirSummary.totalBytes } : {}),
+      }
+    : output.type === "file" || outputKind === "file"
       ? {
           title: `${nodeId}.${output.name}`,
           url,
@@ -143,8 +158,8 @@ export function buildOutputPreviewTarget(
           mediaType: manifestMedia ?? "application/json",
           filename: manifestFilename ?? `${nodeId}-${output.name}.json`,
         };
-  if (sizeBytes !== undefined) target.sizeBytes = sizeBytes;
-  if (outputKind !== undefined) target.outputKind = outputKind;
+  if (!isDirectory && sizeBytes !== undefined) target.sizeBytes = sizeBytes;
+  if (!isDirectory && outputKind !== undefined) target.outputKind = outputKind;
   return target;
 }
 
@@ -1769,6 +1784,15 @@ export function NodeInspector({
                   isProduced && runState
                     ? buildOutputPreviewTarget(runState.id, nodeId, out, recordedMeta)
                     : null;
+                const isDirectoryOutput =
+                  out.type === "directory" || target?.outputKind === "directory";
+                const dirSummary = isDirectoryOutput
+                  ? summarizeDirectoryValue(recordedMeta?.value)
+                  : null;
+                const dirExceedsZipLimit =
+                  isDirectoryOutput &&
+                  dirSummary !== null &&
+                  dirSummary.totalBytes > MAX_DIRECTORY_ZIP_BYTES;
                 const previewGuard = canPreviewArtifact({
                   outputType: out.type,
                   kind: target?.outputKind,
@@ -1816,7 +1840,44 @@ export function NodeInspector({
 
                       <div className="OutputValueCell">
                         {target ? (
-                          previewGuard.previewable ? (
+                          isDirectoryOutput ? (
+                            <div className="inline-flex items-center gap-2">
+                              <button
+                                type="button"
+                                data-testid={`inspector-preview-output-${out.name}`}
+                                className="OutputItemPreview"
+                                onClick={event => {
+                                  event.currentTarget.focus();
+                                  onPreviewArtifact?.(target);
+                                }}
+                              >
+                                <FeatherIcon name="maximize-2" size={11} />
+                                <span>Preview</span>
+                              </button>
+                              {dirExceedsZipLimit ? (
+                                <button
+                                  type="button"
+                                  disabled
+                                  data-testid={`inspector-download-output-${out.name}`}
+                                  title="Directory exceeds 200 MiB .zip download limit"
+                                  className="OutputItemPreview opacity-50 cursor-not-allowed"
+                                >
+                                  <FeatherIcon name="download" size={11} />
+                                  <span>Download .zip</span>
+                                </button>
+                              ) : (
+                                <a
+                                  data-testid={`inspector-download-output-${out.name}`}
+                                  href={`${target.url}?download=1`}
+                                  download={target.filename}
+                                  className="OutputItemPreview"
+                                >
+                                  <FeatherIcon name="download" size={11} />
+                                  <span>Download .zip</span>
+                                </a>
+                              )}
+                            </div>
+                          ) : previewGuard.previewable ? (
                             <button
                               type="button"
                               data-testid={`inspector-preview-output-${out.name}`}
@@ -1858,7 +1919,25 @@ export function NodeInspector({
                         onUpdateStageFieldLabel={onUpdateStageFieldLabel} />
                     )}
                     {target &&
-                      (previewGuard.previewable ? (
+                      (isDirectoryOutput ? (
+                        <p
+                          data-testid={`inspector-directory-summary-${out.name}`}
+                          className="mt-1 text-[11px] font-mono"
+                          style={{ color: "var(--text-secondary)" }}
+                        >
+                          {dirSummary
+                            ? formatDirectorySummary(dirSummary.entryCount, dirSummary.totalBytes)
+                            : "Directory output"}
+                          {dirExceedsZipLimit && (
+                            <span
+                              className="ml-1.5 font-sans"
+                              style={{ color: "var(--text-tertiary)" }}
+                            >
+                              · Exceeds 200 MiB .zip download limit
+                            </span>
+                          )}
+                        </p>
+                      ) : previewGuard.previewable ? (
                         <InlineOutputPreview
                           target={target}
                           onPreviewArtifact={onPreviewArtifact}

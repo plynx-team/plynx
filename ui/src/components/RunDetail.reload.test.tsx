@@ -29,6 +29,7 @@ vi.mock("../api/client", () => ({
   answerCheckpoint: vi.fn(),
   approveStage: vi.fn(),
   fetchNodeLogs: vi.fn(),
+  fetchNodeCombinedLogs: vi.fn(),
 }));
 
 import * as client from "../api/client";

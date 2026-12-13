@@ -17,6 +17,9 @@ from plynx_sdk.protocol import (
 )
 from plynx_sdk.protocol import CheckpointQuestion, validate_batch_answers
 from plynx_sdk.protocol import (
+    CombinedLogSource as CombinedLogSource,
+)
+from plynx_sdk.protocol import (
     GraphEditPolicy as GraphEditPolicy,
 )
 from plynx_sdk.protocol import (
@@ -87,6 +90,14 @@ class StageGateKind(StrEnum):
 
     INPUT = "input"
     APPROVAL = "approval"
+
+
+class NodeLogStream(StrEnum):
+    """Stream identifier carried by SSE ``node_log`` events."""
+
+    STDOUT = "stdout"
+    STDERR = "stderr"
+    COMBINED = "combined"
 
 
 PortType = Literal["str", "int", "float", "bool", "json", "file", "directory"]
@@ -432,9 +443,34 @@ class NodeLogData(BaseModel):
 
     run_id: str
     node_id: str
-    stream: LogStream
+    stream: NodeLogStream
     offset: int = Field(ge=0)
     lines: list[str]
+
+
+class CombinedLogEntry(BaseModel):
+    """Single ordered entry in ``logs/<node_id>.combined.jsonl`` and ``GET .../logs/all``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    seq: int = Field(ge=1)
+    ts: float
+    source: CombinedLogSource
+    text: str
+    turn_index: int | None = None
+    provider: str | None = None
+    status: AgentTurnStatus | None = None
+    attempt: int | None = None
+
+
+class CombinedLogsResponse(BaseModel):
+    """Response body for ``GET /runs/{run_id}/nodes/{node_id}/logs/all``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    entries: list[CombinedLogEntry] = Field(default_factory=list)
+    next_seq: int = Field(default=0, ge=0)
+    ordered: bool = True
 
 
 class RunStatusEvent(BaseModel):

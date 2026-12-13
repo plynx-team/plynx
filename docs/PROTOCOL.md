@@ -508,8 +508,9 @@ The run-state response also includes `recorded_ports`. Each entry names a node, 
   layout.snapshot.json       only if the sidecar exists
   .node-reset.json           archive inventory during reset or crash recovery
   events.jsonl               append-only event log (section 9)
-  logs/<node_id>.stdout.log  append-only; "--- attempt N ---" line between attempts
+  logs/<node_id>.stdout.log      append-only; "--- attempt N ---" line between attempts
   logs/<node_id>.stderr.log
+  logs/<node_id>.combined.jsonl  append-only ordered JSONL ({ seq, ts, source, text, turn_index?, provider?, status?, attempt? })
   nodes/<node_id>/
     inputs.json  stage_context.json  checkpoint.json  agent_turns.json  graph_patch.json  outputs.json  result.json
     inputs/<port>/<filename>
@@ -518,6 +519,8 @@ The run-state response also includes `recorded_ports`. Each entry names a node, 
 ```
 
 Blob store: `.plynx/cache/blobs/<first 2 hex>/<sha256>`, mode read-only. Link order: `os.link`, then `shutil.copy2` on any `OSError`.
+
+For harnessed node executions, the engine sets `PLYNX_LOG_MUX=1` and `PYTHONUNBUFFERED=1`. The SDK harness frames `stdout`, `stderr`, and 1-line `agent` turn summaries on FD 1 with `\x1ePLYNX:<stdout|stderr|agent>:` (escaping literal `\x1e` in user text), and the engine demultiplexes fixed-size pipe chunks into clean `stdout.log`/`stderr.log` plus append-only `logs/<node_id>.combined.jsonl` with monotonic `seq`. Retries and post-reset resumes append a `source: "attempt"` entry (`--- attempt N ---`) continuing `seq` and incrementing `attempt` past prior attempts. Duplicated runs copy `logs/` including `combined.jsonl`.
 
 ### Node reset
 
@@ -563,11 +566,11 @@ While copying, the source row reserves `duplicating_child_id`. Files are staged 
 | `checkpoint_resolved` | `run_id`, `node_id`, `checkpoint_id`, `occurrence_id` |
 | `stage_approval` | `run_id`, `stage_id`, `title`, `occurrence_id`, `fields`, `kind` (`input`/`approval`) |
 | `stage_resolved` | `run_id`, `stage_id`, `occurrence_id`, `kind` (`input`/`approval`) |
-| `node_log` | `run_id`, `node_id`, `stream` (`stdout`/`stderr`), `offset`, `lines` |
+| `node_log` | `run_id`, `node_id`, `stream` (`stdout`/`stderr`/`combined`), `offset`, `lines` |
 
 Checkpoint and stage notifications identify each request by occurrence. Resume emits each opening and resolution once per occurrence, including when reset reuses a checkpoint key or stage.
 
-`node_log` is not stored in `events.jsonl`. The server creates it by tailing the log files and batches at most one event per 50 ms per node.
+`node_log` is not stored in `events.jsonl`. The server creates it by tailing the log files and batches at most one event per 50 ms per node. When `logs/<node_id>.combined.jsonl` grows (including agent-turn summaries emitted without growing `stdout.log` or `stderr.log`), the tailer emits a `node_log` notification with `stream: "combined"` and `lines: []` so clients can advance their `after_seq` cursor against `GET .../logs/all`.
 
 A `run_status` event with `title` updates the display title even when the status is unchanged. An explicit `null` clears the title. Events that omit `title` leave the display title as it was.
 
@@ -603,9 +606,10 @@ JSON over loopback, with no auth. Routes are mounted at `/api/v1` and root `/`.
 | `POST /runs/{id}/stages/{stage_id}/approve` | approve the end-of-stage gate with `{ occurrence_id }` |
 | `POST /runs/{id}/stages/{stage_id}/inputs` | submit deferred stage inputs (body `{ occurrence_id, inputs: { "node.name": value } }`) and resolve its `input` gate |
 | `GET /runs/{id}/stream` | SSE (section 9, supports `?last_event_id=N&log_offset=N&follow=true` or `Last-Event-ID` header) |
+| `GET /runs/{id}/nodes/{node_id}/logs/all?after_seq=0` | `CombinedLogsResponse` (`{ entries, next_seq, ordered }`) reading complete lines from `logs/<node_id>.combined.jsonl` (`source` in `stdout`/`stderr`/`agent`/`attempt`) with `ordered: true`. Legacy runs without `combined.jsonl` synthesize `stdout.log` then `stderr.log` with sequential `seq` and `ordered: false` (unstarted nodes with no log files return `entries: []`, `next_seq: 0`, `ordered: true`) |
 | `GET /runs/{id}/nodes/{node_id}/logs/{stream}?offset=0` | `text/plain`, header `X-Next-Offset` |
 | `GET /runs/{id}/nodes/{node_id}/agent-turns` | `{ schema: 1, turns: [...] }` from `nodes/<node_id>/agent_turns.json` (empty list if none) |
-| `GET /runs/{id}/nodes/{node_id}/outputs/{name}` | artifact fetch/download (`?download=true` sets `Content-Disposition: attachment` on file blobs; default `inline`), `Content-Type` from `media` |
+| `GET /runs/{id}/nodes/{node_id}/outputs/{name}` | artifact fetch/download. Default (`download=false`) returns file blobs (`Content-Disposition: inline`, `Content-Type` from `media`), `ResultDirectoryValue` JSON for `directory` outputs, or the scalar JSON envelope. `?download=true` sets `Content-Disposition: attachment` on file blobs, and for `directory` outputs streams an on-demand uncompressed `<name>.zip` (`application/zip`, `ZIP_STORED`, `0o644` regular file mode) built in a temporary file removed after delivery (`413 directory_too_large` above 200 MiB total uncompressed size; `404 blob_not_found` if any entry blob is missing) |
 | `POST /clean` | body `{ days?: int, dry_run?: bool }`, returns `{ runs_deleted, cache_entries_deleted, blobs_deleted, bytes_reclaimed }` |
 
 Errors: HTTP status plus `{ "error": { "code": "snake_case", "message": "…" } }`.

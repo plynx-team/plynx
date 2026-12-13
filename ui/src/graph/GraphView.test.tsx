@@ -18,6 +18,7 @@ vi.mock("../api/client", () => ({
   cancelRun: vi.fn(),
   resumeRun: vi.fn(),
   fetchNodeLogs: vi.fn(),
+  fetchNodeCombinedLogs: vi.fn(),
   fetchNodeAgentTurns: vi.fn(),
 }));
 
@@ -239,6 +240,11 @@ describe("GraphView component (Task 6.8)", () => {
     }
     vi.stubGlobal("ResizeObserver", NodeResizeObserver);
     vi.mocked(client.fetchNodeLogs).mockResolvedValue({ lines: [], offset: 0 });
+    vi.mocked(client.fetchNodeCombinedLogs).mockResolvedValue({
+      entries: [],
+      next_seq: 0,
+      ordered: true,
+    });
     vi.mocked(client.fetchNodeAgentTurns).mockResolvedValue({ schema: 1, turns: [] });
     vi.mocked(client.subscribeRunEvents).mockReturnValue(() => {});
     const op = "standard_io/demo:Echo";
@@ -548,7 +554,7 @@ describe("GraphView component (Task 6.8)", () => {
     );
   });
 
-  it("hides WorkflowNode output preview eye button for binary, directory, and oversized outputs", () => {
+  it("hides WorkflowNode output preview eye button for binary and oversized outputs while showing it for directories", () => {
     const opsWithMixedOutputs = [
       ...MOCK_OPS,
       {
@@ -647,7 +653,7 @@ describe("GraphView component (Task 6.8)", () => {
 
     expect(screen.getByTestId("node-output-preview-exporter-ok_text")).toBeInTheDocument();
     expect(screen.queryByTestId("node-output-preview-exporter-deck")).toBeNull();
-    expect(screen.queryByTestId("node-output-preview-exporter-dir_out")).toBeNull();
+    expect(screen.getByTestId("node-output-preview-exporter-dir_out")).toBeInTheDocument();
     expect(screen.queryByTestId("node-output-preview-exporter-big_log")).toBeNull();
   });
 });

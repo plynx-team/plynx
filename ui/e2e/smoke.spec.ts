@@ -306,7 +306,8 @@ test.describe("PLynx UI Smoke Test", () => {
     };
     await page.route(`**/api/v1/runs/${runId}`, route => route.fulfill({ json: run }));
     await page.route(`**/api/v1/runs/${runId}/stream*`, route => route.fulfill({ contentType: "text/event-stream", body: ": idle\n\n" }));
-    await page.route(`**/api/v1/runs/${runId}/nodes/render/logs/**`, route => route.fulfill({ contentType: "text/plain", body: "" }));
+    await page.route(`**/api/v1/runs/${runId}/nodes/render/logs/all*`, route => route.fulfill({ json: { entries: [], next_seq: 0, ordered: true } }));
+    await page.route(`**/api/v1/runs/${runId}/nodes/render/logs/{stdout,stderr}*`, route => route.fulfill({ contentType: "text/plain", body: "" }));
     await page.route(`**/api/v1/runs/${runId}/nodes/render/outputs/file`, route => route.fulfill({
       contentType: "image/svg+xml",
       body: '<svg xmlns="http://www.w3.org/2000/svg" width="160" height="400"><rect width="160" height="400" fill="#2680eb"/><circle cx="80" cy="100" r="56" fill="#ebebeb"/></svg>',
@@ -541,7 +542,7 @@ nodes:
       const run = page.getByTestId("stage-card-main");
       await expect(run.getByText("FAILED", { exact: true }).first()).toBeVisible();
       await run.getByRole("button", { name: "View failure logs" }).press("Enter");
-      await expect(page.getByRole("tab", { name: "stderr" })).toHaveAttribute("aria-selected", "true");
+      await expect(page.getByRole("tab", { name: "All" })).toHaveAttribute("aria-selected", "true");
       await expect(page.getByTestId("logs-panel")).toContainText("filename must be a single relative file name");
     } finally {
       fs.unlinkSync(file);

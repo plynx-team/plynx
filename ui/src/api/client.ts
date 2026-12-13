@@ -2,6 +2,7 @@ import type {
   AgentTurnsResponse,
   AnswerCheckpointRequest,
   ApiErrorDetail,
+  CombinedLogsResponse,
   CreateRunRequest,
   CreateRunResponse,
   DuplicateRunResponse,
@@ -314,6 +315,24 @@ export async function fetchNodeLogs(
     ? text.split(/\r?\n/).filter((line, idx, arr) => !(idx === arr.length - 1 && line === ""))
     : [];
   return { lines, offset: nextOffset };
+}
+
+export async function fetchNodeCombinedLogs(
+  runId: string,
+  nodeId: string,
+  afterSeq = 0,
+): Promise<CombinedLogsResponse> {
+  const response = await fetch(
+    `/api/v1/runs/${encodeURIComponent(runId)}/nodes/${encodeURIComponent(
+      nodeId,
+    )}/logs/all?after_seq=${afterSeq}`,
+  );
+  if (!response.ok) {
+    throw new Error(
+      `Failed to fetch combined logs for node ${nodeId} (${response.status})`,
+    );
+  }
+  return (await response.json()) as CombinedLogsResponse;
 }
 
 export async function fetchNodeAgentTurns(

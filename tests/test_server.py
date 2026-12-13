@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import zipfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -1869,3 +1873,351 @@ def test_review_mode_prompts_with_supplied_inputs_and_missing_mode_uses_defaults
                 assert result["value"] == {"kind": "scalar", "value": "Hello  "}
 
     asyncio.run(scenario())
+
+
+def test_directory_output_json_and_on_demand_zip_download(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """GET directory output returns JSON by default and streams temp ZIP_STORED on ?download=true."""
+    from plynx.store import RunStore
+    from plynx_sdk.protocol import (
+        DirectoryEntry,
+        ResultDirectoryValue,
+        ResultManifest,
+    )
+
+    store = RunStore(tmp_path)
+    run_id = store.create_run(
+        workflow_path="workflows/dir_demo.yaml",
+        workflow_bytes=b"version: 1\nname: dir_demo\nnodes: {}\n",
+        node_ids=["pack_node"],
+    )
+    store.update_run_status(run_id, RunStatus.SUCCESS)
+
+    blob_store = BlobStore.from_workspace(tmp_path)
+    hello_bytes = b"hello world\n"
+    data_bytes = bytes(range(256))
+    hello_sha, hello_size = blob_store.put_bytes(hello_bytes)
+    data_sha, data_size = blob_store.put_bytes(data_bytes)
+
+    manifest = ResultManifest(
+        status="SUCCESS",
+        cache_key="dir-test-key",
+        cache_hit=False,
+        started_at=1000.0,
+        finished_at=1001.0,
+        outputs={
+            "bundle": ResultDirectoryValue(
+                tree_sha256="a" * 64,
+                entries=[
+                    DirectoryEntry(path="sub/data.bin", sha256=data_sha, size_bytes=data_size),
+                    DirectoryEntry(path="a/hello.txt", sha256=hello_sha, size_bytes=hello_size),
+                ],
+            ),
+            "empty_dir": ResultDirectoryValue(
+                tree_sha256="b" * 64,
+                entries=[],
+            ),
+        },
+    )
+    node_dir = store.node_dir(run_id, "pack_node")
+    node_dir.mkdir(parents=True, exist_ok=True)
+    (node_dir / "result.json").write_text(manifest.to_json(), encoding="utf-8", newline="\n")
+
+    created_tmps: list[Path] = []
+    real_mkstemp = tempfile.mkstemp
+
+    def _tracking_mkstemp(*args: Any, **kwargs: Any) -> tuple[int, str]:
+        fd, raw_path = real_mkstemp(*args, **kwargs)
+        if str(raw_path).endswith(".zip"):
+            created_tmps.append(Path(raw_path))
+        return fd, raw_path
+
+    monkeypatch.setattr(tempfile, "mkstemp", _tracking_mkstemp)
+
+    app = create_app(tmp_path)
+
+    async def _test() -> None:
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client,
+        ):
+            # Default download=false returns ResultDirectoryValue JSON, no .zip created
+            json_resp = await client.get(f"/runs/{run_id}/nodes/pack_node/outputs/bundle")
+            assert json_resp.status_code == 200
+            assert "application/json" in json_resp.headers.get("content-type", "")
+            payload = json_resp.json()
+            assert payload["kind"] == "directory"
+            assert payload["tree_sha256"] == "a" * 64
+            assert len(payload["entries"]) == 2
+            assert created_tmps == []
+            assert list((tmp_path / ".plynx").rglob("*.zip")) == []
+
+            # download=true streams ZIP_STORED with regular 0o644 file permissions
+            zip_resp = await client.get(
+                f"/runs/{run_id}/nodes/pack_node/outputs/bundle?download=true"
+            )
+            assert zip_resp.status_code == 200
+            assert zip_resp.headers.get("content-type") == "application/zip"
+            disp = zip_resp.headers.get("content-disposition", "")
+            assert disp.startswith("attachment")
+            assert "bundle.zip" in disp
+
+            with zipfile.ZipFile(io.BytesIO(zip_resp.content), "r") as zf:
+                assert zf.namelist() == ["a/hello.txt", "sub/data.bin"]
+                assert zf.read("a/hello.txt") == hello_bytes
+                assert zf.read("sub/data.bin") == data_bytes
+                for info in zf.infolist():
+                    assert info.compress_type == zipfile.ZIP_STORED
+                    mode = info.external_attr >> 16
+                    assert stat.S_ISREG(mode)
+                    assert stat.S_IMODE(mode) == 0o644
+
+            assert len(created_tmps) == 1
+            assert not created_tmps[0].exists()
+            assert list((tmp_path / ".plynx").rglob("*.zip")) == []
+
+            # Empty directory yields a valid empty .zip and deletes temp file
+            empty_resp = await client.get(
+                f"/runs/{run_id}/nodes/pack_node/outputs/empty_dir?download=true"
+            )
+            assert empty_resp.status_code == 200
+            assert empty_resp.headers.get("content-type") == "application/zip"
+            with zipfile.ZipFile(io.BytesIO(empty_resp.content), "r") as zf:
+                assert zf.namelist() == []
+            assert len(created_tmps) == 2
+            assert not created_tmps[1].exists()
+
+    asyncio.run(_test())
+
+
+def test_directory_output_zip_size_limit_missing_blob_and_cleanup_on_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Oversized directory returns 413; missing blob returns 404; mid-stream error cleans temp file."""
+    from plynx.server.routes import runs as runs_route
+    from plynx.store import RunStore
+    from plynx_sdk.protocol import (
+        DirectoryEntry,
+        ResultDirectoryValue,
+        ResultManifest,
+    )
+
+    store = RunStore(tmp_path)
+    run_id = store.create_run(
+        workflow_path="workflows/dir_limits.yaml",
+        workflow_bytes=b"version: 1\nname: dir_limits\nnodes: {}\n",
+        node_ids=["pack_node"],
+    )
+    store.update_run_status(run_id, RunStatus.SUCCESS)
+
+    blob_store = BlobStore.from_workspace(tmp_path)
+    ok_sha, ok_size = blob_store.put_bytes(b"ok-bytes")
+
+    manifest = ResultManifest(
+        status="SUCCESS",
+        cache_key="dir-limit-key",
+        cache_hit=False,
+        started_at=1000.0,
+        finished_at=1001.0,
+        outputs={
+            "huge": ResultDirectoryValue(
+                tree_sha256="c" * 64,
+                entries=[
+                    DirectoryEntry(
+                        path="big.bin",
+                        sha256=ok_sha,
+                        size_bytes=runs_route.MAX_DIRECTORY_ZIP_BYTES + 1,
+                    )
+                ],
+            ),
+            "evicted": ResultDirectoryValue(
+                tree_sha256="d" * 64,
+                entries=[
+                    DirectoryEntry(
+                        path="gone.txt",
+                        sha256="f" * 64,
+                        size_bytes=12,
+                    )
+                ],
+            ),
+            "flaky": ResultDirectoryValue(
+                tree_sha256="e" * 64,
+                entries=[
+                    DirectoryEntry(
+                        path="ok.txt",
+                        sha256=ok_sha,
+                        size_bytes=ok_size,
+                    )
+                ],
+            ),
+        },
+    )
+    node_dir = store.node_dir(run_id, "pack_node")
+    node_dir.mkdir(parents=True, exist_ok=True)
+    (node_dir / "result.json").write_text(manifest.to_json(), encoding="utf-8", newline="\n")
+
+    created_tmps: list[Path] = []
+    real_mkstemp = tempfile.mkstemp
+
+    def _tracking_mkstemp(*args: Any, **kwargs: Any) -> tuple[int, str]:
+        fd, raw_path = real_mkstemp(*args, **kwargs)
+        if str(raw_path).endswith(".zip"):
+            created_tmps.append(Path(raw_path))
+        return fd, raw_path
+
+    monkeypatch.setattr(tempfile, "mkstemp", _tracking_mkstemp)
+
+    app = create_app(tmp_path)
+
+    async def _test() -> None:
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client,
+        ):
+            # > 200 MiB directory still returns JSON when download=false
+            huge_json = await client.get(f"/runs/{run_id}/nodes/pack_node/outputs/huge")
+            assert huge_json.status_code == 200
+            assert huge_json.json()["kind"] == "directory"
+
+            # > 200 MiB directory returns 413 directory_too_large on ?download=true
+            huge_zip = await client.get(
+                f"/runs/{run_id}/nodes/pack_node/outputs/huge?download=true"
+            )
+            assert huge_zip.status_code == 413
+            assert huge_zip.json()["error"]["code"] == "directory_too_large"
+            assert created_tmps == []
+
+            # Missing blob returns 404 blob_not_found with no leaked temp file
+            evicted_zip = await client.get(
+                f"/runs/{run_id}/nodes/pack_node/outputs/evicted?download=true"
+            )
+            assert evicted_zip.status_code == 404
+            assert evicted_zip.json()["error"]["code"] == "blob_not_found"
+            assert created_tmps == []
+
+            # Mid-assembly exception unlinks temp file cleanly
+            def _boom(*_args: Any, **_kwargs: Any) -> None:
+                raise FileNotFoundError("simulated concurrent eviction")
+
+            monkeypatch.setattr(shutil, "copyfileobj", _boom)
+            flaky_zip = await client.get(
+                f"/runs/{run_id}/nodes/pack_node/outputs/flaky?download=true"
+            )
+            assert flaky_zip.status_code == 404
+            assert flaky_zip.json()["error"]["code"] == "blob_not_found"
+            assert len(created_tmps) == 1
+            assert not created_tmps[0].exists()
+
+    asyncio.run(_test())
+
+
+def test_combined_logs_endpoint_legacy_fallback_and_sse_agent_wake(tmp_path: Path) -> None:
+    """GET .../logs/all serves combined.jsonl, falls back ordered=False for legacy runs, and tails agent writes."""
+    store = RunStore(tmp_path)
+    run_id = store.create_run(
+        workflow_path="workflows/logs.yaml",
+        workflow_bytes=b"version: 1\nnodes: {}\n",
+        node_ids=["legacy_node", "ordered_node", "empty_node"],
+    )
+    logs_dir = store.run_dir(run_id) / "logs"
+    logs_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. Legacy run node: stdout.log + stderr.log, no combined.jsonl
+    (logs_dir / "legacy_node.stdout.log").write_text("out-1\nout-2\n", encoding="utf-8")
+    (logs_dir / "legacy_node.stderr.log").write_text("err-1\n", encoding="utf-8")
+
+    # 2. Modern ordered node with a trailing half-written line (no \n)
+    ordered_file = logs_dir / "ordered_node.combined.jsonl"
+    ordered_file.write_text(
+        '{"seq":1,"ts":100.0,"source":"stdout","text":"hello"}\n'
+        '{"seq":2,"ts":100.1,"source":"stderr","text":"warn"}\n'
+        '{"seq":3,"ts":100.2,"source":"stdout","text":"half-written',
+        encoding="utf-8",
+    )
+
+    app = create_app(tmp_path)
+
+    async def _test() -> None:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            # Legacy node returns ordered=False with stdout followed by stderr
+            legacy_resp = await client.get(f"/runs/{run_id}/nodes/legacy_node/logs/all")
+            assert legacy_resp.status_code == 200
+            legacy_data = legacy_resp.json()
+            assert legacy_data["ordered"] is False
+            assert legacy_data["next_seq"] == 3
+            assert [(e["seq"], e["source"], e["text"]) for e in legacy_data["entries"]] == [
+                (1, "stdout", "out-1"),
+                (2, "stdout", "out-2"),
+                (3, "stderr", "err-1"),
+            ]
+
+            legacy_after = await client.get(
+                f"/runs/{run_id}/nodes/legacy_node/logs/all?after_seq=2"
+            )
+            assert legacy_after.status_code == 200
+            assert [(e["seq"], e["source"], e["text"]) for e in legacy_after.json()["entries"]] == [
+                (3, "stderr", "err-1"),
+            ]
+
+            # Empty/unstarted node returns ordered=True, empty entries
+            empty_resp = await client.get(f"/runs/{run_id}/nodes/empty_node/logs/all")
+            assert empty_resp.status_code == 200
+            assert empty_resp.json() == {"entries": [], "next_seq": 0, "ordered": True}
+
+            # Ordered node parses complete lines only and ignores trailing half-written bytes
+            ordered_resp = await client.get(f"/runs/{run_id}/nodes/ordered_node/logs/all")
+            assert ordered_resp.status_code == 200
+            ordered_data = ordered_resp.json()
+            assert ordered_data["ordered"] is True
+            assert ordered_data["next_seq"] == 2
+            assert [(e["seq"], e["source"], e["text"]) for e in ordered_data["entries"]] == [
+                (1, "stdout", "hello"),
+                (2, "stderr", "warn"),
+            ]
+
+            # SSE _LogTailer wakes on combined.jsonl growth even when stdout.log/stderr.log don't grow
+            store.update_run_status(run_id, RunStatus.RUNNING)
+            agent_combined = logs_dir / "empty_node.combined.jsonl"
+            agent_combined.write_text("", encoding="utf-8")
+
+            async def _consume() -> list[SseFrame]:
+                resp = await client.get(f"/runs/{run_id}/stream?log_offset=0", timeout=15.0)
+                return _parse_sse_stream(resp.text)
+
+            stream_task = asyncio.create_task(_consume())
+            await asyncio.sleep(0.05)
+
+            with agent_combined.open("a", encoding="utf-8", newline="\n") as handle:
+                handle.write(
+                    '{"seq":1,"ts":101.0,"source":"agent","text":"Turn 1 (mock) · completed · 5ms",'
+                    '"turn_index":0,"provider":"mock","status":"completed"}\n'
+                )
+                handle.flush()
+
+            await asyncio.sleep(0.15)
+            store.update_run_status(run_id, RunStatus.SUCCESS)
+            store.event_log(run_id).append(
+                "run_status",
+                RunStatusData(run_id=run_id, status=RunStatus.SUCCESS),
+            )
+            frames = await stream_task
+            combined_frames = [
+                f
+                for f in frames
+                if f.event_type == "node_log"
+                and isinstance(f.data, NodeLogEvent)
+                and f.data.data.node_id == "empty_node"
+                and f.data.data.stream == "combined"
+            ]
+            assert len(combined_frames) >= 1
+            assert combined_frames[0].event_id is None
+            assert isinstance(combined_frames[0].data, NodeLogEvent)
+            assert combined_frames[0].data.data.lines == []
+
+    asyncio.run(_test())

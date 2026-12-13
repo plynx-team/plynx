@@ -736,6 +736,11 @@ describe("Graph run inspection operation-scoped PropertiesBar (FEAT-UI-15)", () 
   it("5. returns PropertiesBar to activeStage on node deselection and leaves Stepper view unchanged", () => {
     vi.spyOn(client, "subscribeRunEvents").mockReturnValue(() => {});
     vi.spyOn(client, "fetchNodeLogs").mockResolvedValue({ lines: [], offset: 0 });
+    vi.spyOn(client, "fetchNodeCombinedLogs").mockResolvedValue({
+      entries: [],
+      next_seq: 0,
+      ordered: true,
+    });
     const onSelectNode = vi.fn();
     const { rerender } = render(
       <RunInspector {...baseProps} onSelectNode={onSelectNode} runState={baseStagedRun} viewMode="graph" />,
@@ -792,5 +797,57 @@ describe("Graph run inspection operation-scoped PropertiesBar (FEAT-UI-15)", () 
     expect(within(stepperInspector).queryByTestId("inspector-node-checkpoints")).toBeNull();
     expect(within(stepperInspector).getByRole("button", { name: "Inputs" })).toBeVisible();
     expect(within(stepperInspector).getByRole("button", { name: "Outputs" })).toBeVisible();
+  });
+
+  it("opens LogsPanel on All by default for failed nodes (FEAT-UI-14)", async () => {
+    vi.spyOn(client, "subscribeRunEvents").mockReturnValue(() => {});
+    vi.spyOn(client, "fetchNodeLogs").mockResolvedValue({ lines: [], offset: 0 });
+    vi.spyOn(client, "fetchNodeCombinedLogs").mockResolvedValue({
+      entries: [
+        { seq: 1, ts: 1000, source: "stdout", text: "preparing..." },
+        { seq: 2, ts: 1001, source: "stderr", text: "RuntimeError: boom" },
+      ],
+      next_seq: 2,
+      ordered: true,
+    });
+
+    const failedRun: RunState = {
+      ...baseStagedRun,
+      status: "FAILED",
+      nodes: {
+        ...baseStagedRun.nodes,
+        node_c: {
+          node_id: "node_c",
+          status: "FAILED",
+          cache_hit: false,
+          attempt: 1,
+          error: "RuntimeError: boom",
+          warnings: [],
+        },
+      },
+      stage_gates: {},
+    };
+
+    let selected: string | undefined;
+    const onSelectNode = vi.fn((nid: string | undefined) => {
+      selected = nid;
+    });
+    const { rerender } = render(
+      <RunInspector {...baseProps} onSelectNode={onSelectNode} runState={failedRun} viewMode="graph" selectedNodeId={selected} />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "View failure logs" }));
+    expect(onSelectNode).toHaveBeenCalledWith("node_c");
+    rerender(
+      <RunInspector {...baseProps} onSelectNode={onSelectNode} runState={failedRun} viewMode="graph" selectedNodeId={selected} />,
+    );
+
+    await waitFor(() => {
+      const logsPanel = screen.getByTestId("logs-panel");
+      expect(logsPanel).toBeVisible();
+      expect(within(logsPanel).getByTestId("logs-tab-all")).toHaveAttribute("aria-selected", "true");
+      expect(within(logsPanel).getByTestId("logs-tab-stderr")).toHaveAttribute("aria-selected", "false");
+      expect(within(logsPanel).getByText("RuntimeError: boom")).toBeVisible();
+    });
   });
 });

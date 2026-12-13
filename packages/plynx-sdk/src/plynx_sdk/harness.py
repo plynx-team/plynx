@@ -34,6 +34,8 @@ from typing import (
 from plynx_sdk.agent import AgentOp, StageValidatorOp, agent_context
 from plynx_sdk.anomaly import warning_context
 from plynx_sdk.checkpoint import CheckpointInterrupt, checkpoint_context
+from plynx_sdk.log_mux import emit_mux_agent_turn as emit_mux_agent_turn
+from plynx_sdk.log_mux import log_mux_context
 from plynx_sdk.op import Op
 from plynx_sdk.protocol import (
     InputDirectoryValue,
@@ -469,6 +471,11 @@ def _build_outputs_map(
 
 def run_harness(op_spec: str, node_dir: Path) -> int:
     """Execute one node attempt inside ``node_dir`` and return the protocol exit code."""
+    with log_mux_context():
+        return _run_harness_inner(op_spec, node_dir)
+
+
+def _run_harness_inner(op_spec: str, node_dir: Path) -> int:
     resolved_node_dir = node_dir.resolve()
     inputs_path = resolved_node_dir / "inputs.json"
     if not inputs_path.is_file():

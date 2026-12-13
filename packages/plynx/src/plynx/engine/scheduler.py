@@ -23,6 +23,7 @@ from plynx_sdk.protocol import (
     CheckpointAnswer,
     CheckpointManifest,
     CheckpointQuestion,
+    CombinedLogSource,
     GraphEditPolicy,
     GraphPatchPayload,
     InputFileValue,
@@ -79,6 +80,7 @@ from plynx.cas import (
 from plynx.cas.cache_key import SourceHashCache
 from plynx.config import load_workspace_config, resolve_max_injected_nodes
 from plynx.engine.executor import ExecutionRequest, Executor, NodeResult
+from plynx.engine.runner import append_node_log_line
 from plynx.registry import OpRegistry, PackRegistry, summarize_op_description
 from plynx.store.event_log import EventLog
 from plynx.store.run_store import (
@@ -1032,10 +1034,7 @@ class _RunExecution:
 
     def _append_gate_log_sync(self, nid: str, message: str) -> None:
         logs_dir = self.store.run_dir(self.active_run_id) / "logs"
-        logs_dir.mkdir(parents=True, exist_ok=True)
-        log_path = logs_dir / f"{nid}.stdout.log"
-        with log_path.open("a", encoding="utf-8", newline="\n") as handle:
-            handle.write(f"[gate] {message}\n")
+        append_node_log_line(logs_dir, nid, CombinedLogSource.STDOUT, f"[gate] {message}")
 
     async def _run_node_attempt(self, nid: str, node_dir: Path) -> tuple[bool, bool]:
         """Run one attempt for ``nid``. Returns ``(finished, mark_done)``."""

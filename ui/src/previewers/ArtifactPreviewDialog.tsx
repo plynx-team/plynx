@@ -6,11 +6,23 @@ import {
   useResizableModal,
 } from "../utils/resizable";
 import { CsvPreviewer } from "./CsvPreviewer";
+import {
+  DirectoryPreviewer,
+  MAX_DIRECTORY_PREVIEW_ROWS,
+  MAX_DIRECTORY_ZIP_BYTES,
+  parseDirectoryManifest,
+} from "./DirectoryPreviewer";
 import { ImagePreviewer } from "./ImagePreviewer";
 import { JsonPreviewer } from "./JsonPreviewer";
 import { MarkdownPreviewer } from "./MarkdownPreviewer";
 import { PdfPreviewer } from "./PdfPreviewer";
 import { TextPreviewer } from "./TextPreviewer";
+
+export {
+  DirectoryPreviewer,
+  MAX_DIRECTORY_PREVIEW_ROWS,
+  MAX_DIRECTORY_ZIP_BYTES,
+};
 
 export const MAX_TEXT_PREVIEW_BYTES = 2 * 1024 * 1024;
 export const MAX_MEDIA_PREVIEW_BYTES = 50 * 1024 * 1024;
@@ -121,6 +133,7 @@ export interface ArtifactPreviewDialogProps {
   mediaType?: string | null;
   filename?: string;
   sizeBytes?: number;
+  outputKind?: string;
   initialContent?: string;
   onClose: () => void;
 }
@@ -190,10 +203,7 @@ export function canPreviewArtifact(opts: {
   sizeBytes?: number | null;
 }): { previewable: boolean; reason?: string } {
   if (opts.outputType === "directory" || opts.kind === "directory") {
-    return {
-      previewable: false,
-      reason: "Directory output cannot be previewed inline.",
-    };
+    return { previewable: true };
   }
   const previewKind = detectPreviewKind(opts.mediaType, opts.filename);
   if (previewKind === "binary") {
@@ -273,6 +283,7 @@ export function ArtifactPreviewDialog({
   mediaType,
   filename,
   sizeBytes,
+  outputKind,
   initialContent,
   onClose,
 }: ArtifactPreviewDialogProps) {
@@ -305,9 +316,15 @@ export function ArtifactPreviewDialog({
     fallbackWidth: 896,
     fallbackHeight: 560,
   });
-  const initialGuard = canPreviewArtifact({ mediaType, filename, sizeBytes });
-  const kind = detectPreviewKind(mediaType, filename);
-  const isDirectUrl = kind === "pdf" || kind === "image" || kind === "audio";
+  const isDirectoryHint = outputKind === "directory";
+  const initialGuard = canPreviewArtifact({
+    kind: outputKind,
+    mediaType,
+    filename,
+    sizeBytes,
+  });
+  const kind = isDirectoryHint ? "json" : detectPreviewKind(mediaType, filename);
+  const isDirectUrl = !isDirectoryHint && (kind === "pdf" || kind === "image" || kind === "audio");
   const [content, setContent] = useState<string>(initialContent || "");
   const [loading, setLoading] = useState<boolean>(
     Boolean(initialGuard.previewable && !isDirectUrl && initialContent === undefined),
@@ -319,8 +336,27 @@ export function ArtifactPreviewDialog({
     ? (initialGuard.reason ?? "Preview is unavailable for this artifact.")
     : unavailableReason;
   const downloadHref = url.includes("?") ? `${url}&download=1` : `${url}?download=1`;
+  const parsedDirectory =
+    !isDirectUrl && content ? parseDirectoryManifest(content) : null;
+  const isDirectory = isDirectoryHint || parsedDirectory !== null;
+  const directoryTotalBytes = parsedDirectory
+    ? parsedDirectory.entries.reduce((sum, entry) => sum + entry.size_bytes, 0)
+    : isDirectoryHint && typeof sizeBytes === "number"
+      ? sizeBytes
+      : undefined;
+  const directoryExceedsZipLimit =
+    isDirectory &&
+    directoryTotalBytes !== undefined &&
+    directoryTotalBytes > MAX_DIRECTORY_ZIP_BYTES;
+  const derivedPortName = title.includes(".")
+    ? title.slice(title.lastIndexOf(".") + 1)
+    : title;
+  const zipFilename =
+    filename && filename.toLowerCase().endsWith(".zip")
+      ? filename
+      : `${derivedPortName || "directory"}.zip`;
   const unwrapped =
-    kind === "json" || kind === "text"
+    !isDirectory && (kind === "json" || kind === "text")
       ? unwrapScalarOutput(content)
       : { text: content, isScalarPrimitive: false };
   const effectiveKind =
@@ -336,14 +372,24 @@ export function ArtifactPreviewDialog({
   }, []);
 
   useEffect(() => {
-    const guard = canPreviewArtifact({ mediaType, filename, sizeBytes });
+    const guard = canPreviewArtifact({
+      kind: outputKind,
+      mediaType,
+      filename,
+      sizeBytes,
+    });
     if (!guard.previewable) {
       setUnavailableReason(guard.reason ?? "Preview is unavailable for this artifact.");
       setLoading(false);
       return;
     }
     setUnavailableReason(null);
-    if (isDirectUrl || initialContent !== undefined) {
+    if (initialContent !== undefined) {
+      setContent(initialContent);
+      setLoading(false);
+      return;
+    }
+    if (isDirectUrl) {
       setLoading(false);
       return;
     }
@@ -371,7 +417,10 @@ export function ArtifactPreviewDialog({
           return null;
         }
         const contentType = res.headers?.get?.("Content-Type");
-        if (detectPreviewKind(contentType || mediaType, filename) === "binary") {
+        if (
+          !isDirectoryHint &&
+          detectPreviewKind(contentType || mediaType, filename) === "binary"
+        ) {
           controller.abort();
           if (active) {
             setUnavailableReason("Binary file cannot be previewed.");
@@ -398,7 +447,7 @@ export function ArtifactPreviewDialog({
       active = false;
       controller.abort();
     };
-  }, [url, isDirectUrl, initialContent, mediaType, filename, sizeBytes]);
+  }, [url, isDirectUrl, isDirectoryHint, initialContent, outputKind, mediaType, filename, sizeBytes]);
 
   return (
     <dialog
@@ -465,16 +514,30 @@ export function ArtifactPreviewDialog({
         {/* Informational Note Banner */}
         <div className="preview-note-banner shrink-0">
           <div className="preview-note-text font-mono">
-            {filename || title} {mediaType ? `(${mediaType})` : ""}
+            {isDirectory ? zipFilename : filename || title}{" "}
+            {mediaType && !isDirectory ? `(${mediaType})` : ""}
           </div>
-          <a
-            href={downloadHref}
-            download={filename || title}
-            className="preview-download-button"
-          >
-            <FeatherIcon name="download" size={13} />
-            <span>Download</span>
-          </a>
+          {isDirectory && directoryExceedsZipLimit ? (
+            <button
+              type="button"
+              disabled
+              title="Directory exceeds 200 MiB .zip download limit"
+              className="preview-download-button opacity-50 cursor-not-allowed"
+              data-testid="preview-download-disabled"
+            >
+              <FeatherIcon name="download" size={13} />
+              <span>Download .zip</span>
+            </button>
+          ) : (
+            <a
+              href={downloadHref}
+              download={isDirectory ? zipFilename : filename || title}
+              className="preview-download-button"
+            >
+              <FeatherIcon name="download" size={13} />
+              <span>{isDirectory ? "Download .zip" : "Download"}</span>
+            </a>
+          )}
         </div>
 
         {/* Dialog Content */}
@@ -515,35 +578,41 @@ export function ArtifactPreviewDialog({
             </div>
           ) : (
             <div>
-              {kind === "pdf" && <PdfPreviewer url={url} title={title} />}
-              {kind === "image" && <ImagePreviewer url={url} alt={title} />}
-              {kind === "audio" && (
-                <div
-                  data-testid="audio-previewer"
-                  className="flex flex-col items-center justify-center p-8 bg-[var(--bg-app)] rounded border border-[var(--border-subtle)] my-2"
-                >
-                  <FeatherIcon
-                    name="music"
-                    size={36}
-                    className="text-[var(--color-primary)] mb-4"
-                  />
-                  <audio
-                    data-testid="audio-element"
-                    controls
-                    src={url}
-                    className="w-full max-w-md"
-                  />
-                </div>
+              {parsedDirectory ? (
+                <DirectoryPreviewer manifest={parsedDirectory} />
+              ) : (
+                <>
+                  {kind === "pdf" && <PdfPreviewer url={url} title={title} />}
+                  {kind === "image" && <ImagePreviewer url={url} alt={title} />}
+                  {kind === "audio" && (
+                    <div
+                      data-testid="audio-previewer"
+                      className="flex flex-col items-center justify-center p-8 bg-[var(--bg-app)] rounded border border-[var(--border-subtle)] my-2"
+                    >
+                      <FeatherIcon
+                        name="music"
+                        size={36}
+                        className="text-[var(--color-primary)] mb-4"
+                      />
+                      <audio
+                        data-testid="audio-element"
+                        controls
+                        src={url}
+                        className="w-full max-w-md"
+                      />
+                    </div>
+                  )}
+                  {kind === "csv" && (
+                    <CsvPreviewer content={content} delimiter="," />
+                  )}
+                  {kind === "tsv" && (
+                    <CsvPreviewer content={content} delimiter="\t" />
+                  )}
+                  {effectiveKind === "json" && <JsonPreviewer content={displayContent} />}
+                  {effectiveKind === "markdown" && <MarkdownPreviewer content={displayContent} />}
+                  {effectiveKind === "text" && <TextPreviewer content={displayContent} />}
+                </>
               )}
-              {kind === "csv" && (
-                <CsvPreviewer content={content} delimiter="," />
-              )}
-              {kind === "tsv" && (
-                <CsvPreviewer content={content} delimiter="\t" />
-              )}
-              {effectiveKind === "json" && <JsonPreviewer content={displayContent} />}
-              {effectiveKind === "markdown" && <MarkdownPreviewer content={displayContent} />}
-              {effectiveKind === "text" && <TextPreviewer content={displayContent} />}
             </div>
           )}
         </div>

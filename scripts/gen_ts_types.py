@@ -29,6 +29,9 @@ from plynx.api_models import (
     CheckpointState,
     CleanRequest,
     CleanResponse,
+    CombinedLogEntry,
+    CombinedLogSource,
+    CombinedLogsResponse,
     CreateRunRequest,
     CreateRunResponse,
     DuplicateRunResponse,
@@ -43,6 +46,7 @@ from plynx.api_models import (
     NodeExecutionStat,
     NodeLogData,
     NodeLogEvent,
+    NodeLogStream,
     NodePosition,
     NodeRunState,
     NodeStatus,
@@ -125,6 +129,8 @@ SCHEMA_MODELS: tuple[type[BaseModel], ...] = (
     StageApprovalData,
     StageResolvedData,
     NodeLogData,
+    CombinedLogEntry,
+    CombinedLogsResponse,
     RunStatusEvent,
     NodeStatusEvent,
     NodeCheckpointEvent,
@@ -182,6 +188,8 @@ ENUM_TYPES: tuple[tuple[str, type[Any]], ...] = (
     ("SideEffect", SideEffect),
     ("ValidatorMode", ValidatorMode),
     ("AgentProvider", AgentProvider),
+    ("CombinedLogSource", CombinedLogSource),
+    ("NodeLogStream", NodeLogStream),
 )
 
 TYPE_ALIASES: tuple[tuple[str, Any], ...] = (

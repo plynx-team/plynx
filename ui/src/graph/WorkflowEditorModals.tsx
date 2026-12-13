@@ -223,6 +223,7 @@ export function WorkflowEditorModals({
           filename={previewTarget.filename}
           mediaType={previewTarget.mediaType}
           sizeBytes={previewTarget.sizeBytes}
+          outputKind={previewTarget.outputKind}
           onClose={onClosePreview}
         />
       )}

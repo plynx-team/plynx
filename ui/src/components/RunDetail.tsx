@@ -404,6 +404,7 @@ export function RunDetail({ runId }: { runId: string }) {
           filename={previewTarget.filename}
           mediaType={previewTarget.mediaType}
           sizeBytes={previewTarget.sizeBytes}
+          outputKind={previewTarget.outputKind}
           onClose={() => setPreviewTarget(null)}
         />
       )}

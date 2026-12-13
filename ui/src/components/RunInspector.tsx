@@ -242,8 +242,8 @@ function RunInspection({
                 </span>
               </div>
             )}
-            <LogsPanel key={`${logsNodeId}-${logsRevision}`}
-              initialTab={runState.nodes[logsNodeId]?.status === "FAILED" ? "stderr" : "stdout"}
+            <LogsPanel
+              key={`${logsNodeId}-${logsRevision}`}
               runId={runState.id}
               nodeId={logsNodeId}
               onClose={closeLogs}
