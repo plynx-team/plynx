@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
-## [Unreleased]
+## [2.3.0] - 2026-12-13
 
 ### Added
 
@@ -39,6 +39,10 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ### Removed
 
 - The interactive wizard replaces `examples/workflows/staged.yaml` as the public stage approval demo.
+
+### Upgrading
+
+- Use `uv tool upgrade plynx` for a uv tool install or `python -m pip install --upgrade plynx` for a pip install. `plynx` 2.3.0 requires `plynx-sdk>=2.3.0,<3.0.0` in the engine environment. Existing SQLite run databases (v1–v7) migrate in place on startup.
 
 ## [2.2.0] - 2026-12-06
 
