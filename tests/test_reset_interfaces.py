@@ -40,6 +40,7 @@ def test_cli_preview_decline_apply_and_explicit_resume(
 ) -> None:
     store, rid = waiting
     monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("CI", raising=False)
     runner = CliRunner()
     cmd = ["reset", rid[:12], "pick"]
     before = store.get_run_state(rid)
