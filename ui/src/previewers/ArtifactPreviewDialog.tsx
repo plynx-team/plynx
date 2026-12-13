@@ -500,8 +500,8 @@ export function ArtifactPreviewDialog({
               className="rounded p-3 text-xs"
               style={{
                 border: "1px solid var(--color-error)",
-                backgroundColor: "rgba(244, 67, 54, 0.15)",
-                color: "#ff8a80",
+                backgroundColor: "var(--bg-error-subtle)",
+                color: "var(--color-status-failed)",
               }}
             >
               {error}
@@ -520,7 +520,7 @@ export function ArtifactPreviewDialog({
               {kind === "audio" && (
                 <div
                   data-testid="audio-previewer"
-                  className="flex flex-col items-center justify-center p-8 bg-[#1e1e1e] rounded border border-[#3c3c3c] my-2"
+                  className="flex flex-col items-center justify-center p-8 bg-[var(--bg-app)] rounded border border-[var(--border-subtle)] my-2"
                 >
                   <FeatherIcon
                     name="music"

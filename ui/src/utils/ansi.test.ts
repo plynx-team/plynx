@@ -12,7 +12,7 @@ describe("parseAnsi", () => {
     expect(res).toEqual([
       {
         text: "Success",
-        color: "text-emerald-400",
+        color: "text-[var(--ansi-green)]",
       },
     ]);
   });
@@ -21,7 +21,7 @@ describe("parseAnsi", () => {
     const res = parseAnsi("Prefix \x1b[1;31mError\x1b[0m suffix");
     expect(res).toEqual([
       { text: "Prefix " },
-      { text: "Error", color: "text-rose-400", bold: true },
+      { text: "Error", color: "text-[var(--ansi-red)]", bold: true },
       { text: " suffix" },
     ]);
   });

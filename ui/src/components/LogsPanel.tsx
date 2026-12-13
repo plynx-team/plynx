@@ -40,8 +40,8 @@ function turnStatusStyle(status: AgentTurnModel["status"]): {
 } {
   if (status === "completed") {
     return {
-      borderColor: "var(--color-status-success, #4caf50)",
-      color: "var(--color-status-success, #4caf50)",
+      borderColor: "var(--color-status-success)",
+      color: "var(--color-status-success)",
     };
   }
   if (status === "needs_input") {
@@ -321,7 +321,7 @@ export function LogsPanel({ runId, nodeId, onClose, initialTab = "all" }: LogsPa
                       ? "var(--color-primary)"
                       : "var(--border-subtle)",
                     backgroundColor: selected
-                      ? "rgba(38, 128, 235, 0.16)"
+                      ? "var(--color-primary-subtle)"
                       : "transparent",
                     color: selected
                       ? "var(--text-primary)"
@@ -396,8 +396,8 @@ export function LogsPanel({ runId, nodeId, onClose, initialTab = "all" }: LogsPa
           className="px-3 py-1.5 text-xs"
           style={{
             borderBottom: "1px solid var(--color-error)",
-            backgroundColor: "rgba(244, 67, 54, 0.15)",
-            color: "#ff8a80",
+            backgroundColor: "var(--bg-error-subtle)",
+            color: "var(--color-status-failed)",
           }}
         >
           {error}
@@ -597,7 +597,7 @@ export function LogsPanel({ runId, nodeId, onClose, initialTab = "all" }: LogsPa
                 return (
                   <div
                     key={originalIndex}
-                    className="flex items-start gap-2.5 px-1 hover:bg-[#262626]"
+                    className="flex items-start gap-2.5 px-1 hover:bg-[var(--bg-card-hover)]"
                   >
                     <span
                       className="w-7 shrink-0 text-right text-[10px] select-none"

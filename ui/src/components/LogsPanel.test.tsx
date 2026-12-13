@@ -51,7 +51,7 @@ describe("LogsPanel component (Task 6.4)", () => {
 
     // Check ANSI color class applied
     const coloredSpan = screen.getByText("Build environment ready");
-    expect(coloredSpan.className).toContain("text-emerald-400");
+    expect(coloredSpan.className).toContain("text-[var(--ansi-green)]");
   });
 
   it("reads live log bytes once across replayed notifications", async () => {

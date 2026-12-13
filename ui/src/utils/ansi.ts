@@ -7,22 +7,22 @@ export interface AnsiSegment {
 }
 
 const ANSI_COLOR_MAP: Record<number, string> = {
-  30: "text-slate-900",
-  31: "text-rose-400",
-  32: "text-emerald-400",
-  33: "text-amber-400",
-  34: "text-sky-400",
-  35: "text-purple-400",
-  36: "text-cyan-400",
-  37: "text-slate-200",
-  90: "text-slate-500",
-  91: "text-rose-300",
-  92: "text-emerald-300",
-  93: "text-amber-300",
-  94: "text-sky-300",
-  95: "text-purple-300",
-  96: "text-cyan-300",
-  97: "text-white",
+  30: "text-[var(--ansi-black)]",
+  31: "text-[var(--ansi-red)]",
+  32: "text-[var(--ansi-green)]",
+  33: "text-[var(--ansi-yellow)]",
+  34: "text-[var(--ansi-blue)]",
+  35: "text-[var(--ansi-magenta)]",
+  36: "text-[var(--ansi-cyan)]",
+  37: "text-[var(--ansi-white)]",
+  90: "text-[var(--ansi-bright-black)]",
+  91: "text-[var(--ansi-bright-red)]",
+  92: "text-[var(--ansi-bright-green)]",
+  93: "text-[var(--ansi-bright-yellow)]",
+  94: "text-[var(--ansi-bright-blue)]",
+  95: "text-[var(--ansi-bright-magenta)]",
+  96: "text-[var(--ansi-bright-cyan)]",
+  97: "text-[var(--ansi-bright-white)]",
 };
 
 /**

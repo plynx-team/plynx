@@ -21,6 +21,13 @@
   --color-status-deprecated: var(--color-status-failed);
   --color-diff-added: var(--color-info);
   --color-primary-subtle: color-mix(in srgb, var(--color-primary) 18%, transparent);
+  --bg-error-subtle: color-mix(in srgb, var(--color-error) 15%, transparent);
+  --bg-info-subtle: color-mix(in srgb, var(--color-info) 15%, transparent);
+  --bg-warning-subtle: color-mix(in srgb, var(--color-warning) 12%, transparent);
+  --bg-success-subtle: color-mix(in srgb, var(--color-success) 10%, transparent);
+  --bg-validator-subtle: color-mix(in srgb, var(--text-validator) 12%, transparent);
+  --border-validator: color-mix(in srgb, var(--text-validator) 45%, transparent);
+  --border-warning: color-mix(in srgb, var(--color-warning) 35%, transparent);
   --port-str: var(--color-success);
   --port-number: var(--color-info);
   --port-bool: var(--color-warning);
@@ -31,6 +38,23 @@
 }
 
 :root, [data-theme="night"] {
+  --ansi-black: var(--color-neutral-400);
+  --ansi-red: var(--color-rose-400);
+  --ansi-green: var(--color-emerald-400);
+  --ansi-yellow: var(--color-amber-400);
+  --ansi-blue: var(--color-sky-400);
+  --ansi-magenta: var(--color-purple-400);
+  --ansi-cyan: var(--color-cyan-400);
+  --ansi-white: var(--color-neutral-200);
+  --ansi-bright-black: var(--color-neutral-500);
+  --ansi-bright-red: var(--color-rose-300);
+  --ansi-bright-green: var(--color-emerald-300);
+  --ansi-bright-yellow: var(--color-amber-300);
+  --ansi-bright-blue: var(--color-sky-300);
+  --ansi-bright-magenta: var(--color-purple-300);
+  --ansi-bright-cyan: var(--color-cyan-300);
+  --ansi-bright-white: var(--color-white);
+
   --port-url: #14b8a6;
   --bg-app: #1e1e1e;
   --bg-canvas: #232323;
@@ -81,6 +105,23 @@
 }
 
 [data-theme="day"] {
+  --ansi-black: var(--color-neutral-700);
+  --ansi-red: var(--color-rose-800);
+  --ansi-green: var(--color-emerald-800);
+  --ansi-yellow: var(--color-amber-800);
+  --ansi-blue: var(--color-sky-800);
+  --ansi-magenta: var(--color-purple-800);
+  --ansi-cyan: var(--color-cyan-800);
+  --ansi-white: var(--color-neutral-800);
+  --ansi-bright-black: var(--color-neutral-600);
+  --ansi-bright-red: var(--color-rose-700);
+  --ansi-bright-green: var(--color-emerald-700);
+  --ansi-bright-yellow: var(--color-amber-700);
+  --ansi-bright-blue: var(--color-sky-700);
+  --ansi-bright-magenta: var(--color-purple-700);
+  --ansi-bright-cyan: var(--color-cyan-700);
+  --ansi-bright-white: var(--color-neutral-950);
+
   --port-url: #00695e;
   --bg-app: #ededed;
   --bg-canvas: #f2f2f2;

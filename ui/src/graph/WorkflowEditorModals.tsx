@@ -114,20 +114,20 @@ export function WorkflowEditorModals({
           role="dialog"
           aria-modal="true"
           data-testid="unsaved-run-confirm-dialog"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-overlay)] p-4"
           onPointerDownCapture={unsavedConfirmDismiss.onBackdropPointerDownCapture}
           onClick={unsavedConfirmDismiss.onBackdropClick}
         >
           <div
-            className="w-full max-w-md rounded border border-[#404040] bg-[#242424] shadow-2xl overflow-hidden"
+            className="w-full max-w-md rounded border border-[var(--border-default)] bg-[var(--bg-panel-secondary)] shadow-[var(--shadow-modal)] overflow-hidden"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex items-center justify-between border-b border-[#3c3c3c] px-4 py-3">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-3">
               <div className="flex items-center gap-2">
                 <FeatherIcon
                   name="alert-triangle"
                   size={16}
-                  style={{ color: "var(--color-warning, #ffa726)" }}
+                  style={{ color: "var(--color-warning)" }}
                 />
                 <h3
                   className="text-sm font-semibold"
@@ -139,7 +139,7 @@ export function WorkflowEditorModals({
               <button
                 type="button"
                 onClick={onCloseUnsavedRunConfirm}
-                className="p-1 rounded hover:bg-[#3c3c3c]"
+                className="p-1 rounded hover:bg-[var(--bg-button-hover)]"
                 style={{ color: "var(--text-secondary)" }}
               >
                 <FeatherIcon name="x" size={14} />
@@ -154,7 +154,7 @@ export function WorkflowEditorModals({
                 You have unsaved changes in this workflow. How would you like to
                 launch the run?
               </p>
-              <div className="rounded p-2.5 bg-[#1a1a1a] border border-[#333] space-y-1">
+              <div className="rounded p-2.5 bg-[var(--bg-inset)] border border-[var(--border-subtle)] space-y-1">
                 <div>
                   <strong className="text-[var(--text-primary)]">
                     Save &amp; Run:
@@ -171,7 +171,7 @@ export function WorkflowEditorModals({
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 border-t border-[#3c3c3c] bg-[#1e1e1e] px-4 py-2.5">
+            <div className="flex items-center justify-end gap-2 border-t border-[var(--border-subtle)] bg-[var(--bg-app)] px-4 py-2.5">
               <button
                 type="button"
                 data-testid="btn-cancel-unsaved-run"
@@ -233,12 +233,12 @@ export function WorkflowEditorModals({
           role="dialog"
           aria-modal="true"
           data-testid="modal-add-stage"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-overlay)] p-4"
           onPointerDownCapture={addStageDismiss.onBackdropPointerDownCapture}
           onClick={addStageDismiss.onBackdropClick}
         >
           <div
-            className="w-full max-w-sm rounded-lg p-5 shadow-xl space-y-4"
+            className="w-full max-w-sm rounded-lg p-5 shadow-[var(--shadow-modal)] space-y-4"
             style={{
               backgroundColor: "var(--bg-panel)",
               border: "1px solid var(--border-default)",
@@ -297,7 +297,7 @@ export function WorkflowEditorModals({
               </label>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#3c3c3c]">
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
               <button
                 type="button"
                 onClick={onCloseAddStageModal}
@@ -332,12 +332,12 @@ export function WorkflowEditorModals({
           role="dialog"
           aria-modal="true"
           data-testid="modal-delete-stage"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-overlay)] p-4"
           onPointerDownCapture={deleteStageDismiss.onBackdropPointerDownCapture}
           onClick={deleteStageDismiss.onBackdropClick}
         >
           <div
-            className="w-full max-w-md rounded-lg p-5 shadow-xl space-y-4"
+            className="w-full max-w-md rounded-lg p-5 shadow-[var(--shadow-modal)] space-y-4"
             style={{
               backgroundColor: "var(--bg-panel)",
               border: "1px solid var(--border-default)",
@@ -370,7 +370,7 @@ export function WorkflowEditorModals({
             </p>
 
             <div className="space-y-2 text-xs">
-              <label className="flex items-start gap-2 p-2.5 rounded bg-[#242424] border border-[#3c3c3c] cursor-pointer">
+              <label className="flex items-start gap-2 p-2.5 rounded bg-[var(--bg-panel-secondary)] border border-[var(--border-subtle)] cursor-pointer">
                 <input
                   type="radio"
                   name="delete-stage-choice"
@@ -397,7 +397,7 @@ export function WorkflowEditorModals({
                 </div>
               </label>
 
-              <label className="flex items-start gap-2 p-2.5 rounded bg-[#242424] border border-[#3c3c3c] cursor-pointer">
+              <label className="flex items-start gap-2 p-2.5 rounded bg-[var(--bg-panel-secondary)] border border-[var(--border-subtle)] cursor-pointer">
                 <input
                   type="radio"
                   name="delete-stage-choice"
@@ -424,7 +424,7 @@ export function WorkflowEditorModals({
               </label>
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#3c3c3c]">
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
               <button
                 type="button"
                 onClick={onCloseDeleteStage}

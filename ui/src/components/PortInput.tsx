@@ -198,7 +198,7 @@ export function PortInput({
                 disabled={readOnly}
                 data-testid={`${effectiveTestId}-preset-${String(opt)}`}
                 onClick={() => onChange(opt, String(opt))}
-                className="px-1.5 py-0.5 text-[10px] rounded border hover:bg-white/10"
+                className="px-1.5 py-0.5 text-[10px] rounded border hover:bg-[var(--bg-button-hover)]"
                 style={{
                   borderColor:
                     String(opt) === selection
@@ -455,7 +455,7 @@ export function PortInput({
                       data-testid={`${effectiveTestId}-list-remove-${idx}`}
                       onClick={() => handleRemoveListItem(idx)}
                       title="Remove item"
-                      className="p-1 rounded hover:bg-[#3c3c3c] text-[var(--text-secondary)] hover:text-[var(--color-error)]"
+                      className="p-1 rounded hover:bg-[var(--bg-button-hover)] text-[var(--text-secondary)] hover:text-[var(--color-error)]"
                     >
                       <FeatherIcon name="x" size={11} />
                     </button>
