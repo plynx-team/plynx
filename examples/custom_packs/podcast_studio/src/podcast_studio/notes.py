@@ -119,6 +119,8 @@ class ShowNotesGenerator(Op):
         )
         out_path = Path("show_notes.md")
         out_path.write_text("\n".join(md_content), encoding="utf-8")
+        run_title = f"{podcast_name}: {title}" if podcast_name.strip() else title
+        self.set_run_title(run_title)
         print(f"Wrote {out_path.name}", flush=True)
 
         return {

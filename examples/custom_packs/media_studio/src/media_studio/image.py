@@ -109,6 +109,7 @@ class MandelbrotFractal(Op):
         out_path = Path("mandelbrot.png")
         out_path.parent.mkdir(parents=True, exist_ok=True)
         img.save(out_path, format="PNG")
+        self.set_run_title(f"Mandelbrot · {palette} · {zoom:g}x")
         print(f"Saved {out_path.name}", flush=True)
         return {"image": out_path}
 
@@ -302,6 +303,8 @@ class CardOrPoster(Op):
         out_path = Path("card.png")
         out_path.parent.mkdir(parents=True, exist_ok=True)
         card.save(out_path, format="PNG")
+        run_title = f"{title} ({badge.upper()})" if badge.strip() else title
+        self.set_run_title(run_title)
         print(f"Saved {out_path.name}", flush=True)
         return {"card": out_path}
 

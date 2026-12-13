@@ -391,6 +391,7 @@ class ChordProgressionScore(Op):
         )
         out_path = Path("chord_progression.mid")
         write_midi(out_path, score)
+        self.set_run_title(f"{key} ({progression}) · {bpm} BPM · {bars} bars")
         print(
             f"Wrote {out_path.name} ({bars} bars, {voicing_style}, {bpm} BPM, "
             f"{len(notes)} notes, {bar_sec * bars:.2f}s)",
@@ -795,6 +796,12 @@ class MidiTransform(Op):
         }
         meta_path = Path("score_metadata.json")
         meta_path.write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        title_parts = [out_score.title, f"{target_bpm:.0f} BPM"]
+        if max_bars > 0:
+            title_parts.append(f"{max_bars} bars")
+        if transpose_semitones != 0:
+            title_parts.append(f"{transpose_semitones:+d} st")
+        self.set_run_title(" · ".join(title_parts))
         print(
             f"Wrote {out_midi.name} and {meta_path.name} "
             f"({len(scaled_notes)} notes, {total_span:.2f}s)",

@@ -71,6 +71,7 @@ class DetectLanguage(Op):
             )
 
         word_count = len(stripped.split()) if stripped else 0
+        self.set_run_title(f"Language: {language} ({word_count} words)")
         print(
             f"Detected language: {language} (confidence={confidence:.2f}, words={word_count})",
             flush=True,
