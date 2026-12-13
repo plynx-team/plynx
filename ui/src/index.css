@@ -20,6 +20,8 @@
   --color-status-created: var(--text-secondary);
   --color-status-deprecated: var(--color-status-failed);
   --color-diff-added: var(--color-info);
+  --bg-run-canvas: var(--bg-canvas);
+  --bg-run-header: var(--bg-header);
   --color-primary-subtle: color-mix(in srgb, var(--color-primary) 18%, transparent);
   --bg-error-subtle: color-mix(in srgb, var(--color-error) 15%, transparent);
   --bg-info-subtle: color-mix(in srgb, var(--color-info) 15%, transparent);
@@ -67,8 +69,6 @@
   --bg-button: #303030;
   --bg-button-hover: #3d3d3d;
   --bg-overlay: rgb(0 0 0 / 75%);
-  --bg-run-canvas: #0d0f13;
-  --bg-run-header: #131820;
 
   --border-subtle: #363636;
   --border-default: #404040;
@@ -135,8 +135,6 @@
   --bg-button: #f8f8f8;
   --bg-button-hover: #e8e8e8;
   --bg-overlay: rgb(0 0 0 / 30%);
-  --bg-run-canvas: var(--bg-canvas);
-  --bg-run-header: var(--bg-header);
 
   --border-subtle: #e2e2e2;
   --border-default: #d4d4d4;
