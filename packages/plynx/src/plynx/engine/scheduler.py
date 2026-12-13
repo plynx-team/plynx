@@ -764,17 +764,7 @@ class _RunExecution:
         started_at: float | None = None,
         finished_at: float | None = None,
     ) -> None:
-        self.node_statuses[nid] = status
-        if status == NodeStatus.SUCCESS:
-            self.bypass_cache.discard(nid)
-        self.node_cache_hits[nid] = cache_hit
-        self.node_errors[nid] = error
         warnings_list = list(warnings) if warnings is not None else None
-        if warnings_list is not None:
-            self.node_warnings[nid] = list(warnings_list)
-        elif status in (NodeStatus.PENDING, NodeStatus.RUNNING):
-            self.node_warnings[nid] = []
-
         await asyncio.to_thread(
             self.store.update_node_status,
             self.active_run_id,
@@ -803,6 +793,17 @@ class _RunExecution:
                 warnings=warnings_list or [],
             ),
         )
+        # Update in-memory status only after SQLite and events.jsonl are durably written
+        # so concurrent tasks (e.g. stage gate opening) never observe a status before its event.
+        self.node_statuses[nid] = status
+        if status == NodeStatus.SUCCESS:
+            self.bypass_cache.discard(nid)
+        self.node_cache_hits[nid] = cache_hit
+        self.node_errors[nid] = error
+        if warnings_list is not None:
+            self.node_warnings[nid] = list(warnings_list)
+        elif status in (NodeStatus.PENDING, NodeStatus.RUNNING):
+            self.node_warnings[nid] = []
         if self.opts.on_node_status is not None:
             self.opts.on_node_status(nid, status, attempt)
 
@@ -1859,12 +1860,13 @@ class _RunExecution:
         if await asyncio.to_thread(self.store.handoff_requested, self.active_run_id):
             return False
         progressed = False
+        active_running = set(self.running_tasks.values())
         for sid in self.stage_order:
             stage = self.workflow.stages[sid]
             s_idx = self.stage_index[sid]
             prior_finished = all(
                 all(
-                    self.node_statuses.get(n) == NodeStatus.SUCCESS
+                    n not in active_running and self.node_statuses.get(n) == NodeStatus.SUCCESS
                     for n in self._active_stage_nodes(prev_sid)
                 )
                 and (
@@ -1889,7 +1891,10 @@ class _RunExecution:
             if sid in self.opened_approval_gates:
                 break
             nodes_in_stage = self._active_stage_nodes(sid)
-            if not all(self.node_statuses.get(n) == NodeStatus.SUCCESS for n in nodes_in_stage):
+            if not all(
+                n not in active_running and self.node_statuses.get(n) == NodeStatus.SUCCESS
+                for n in nodes_in_stage
+            ):
                 break
 
             await self._open_stage_gate(sid, StageGateKind.APPROVAL, stage.title or sid)
