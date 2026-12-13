@@ -142,37 +142,37 @@ Self-contained, phase-ordered implementation specification for AI coding agents 
      - `_try_claim` `status == RunStatus.SUCCESS` guard (`line 973`: otherwise renaming a `SUCCESS` run raises `RunOwnershipError("Run ... already succeeded and cannot be resumed")`!).
 
 ### Implementation Checklist
-- [ ] **1. SDK & IPC (`packages/plynx-sdk/src/plynx_sdk/`)**:
+- [x] **1. SDK & IPC (`packages/plynx-sdk/src/plynx_sdk/`)**:
   - Add `title_context()` / `set_run_title(title: str) -> None` (modeled on `anomaly.py` `ContextVar`, stdlib-only; safe no-op outside `harness.py`). Export `set_run_title` from `plynx_sdk/__init__.py` and add `Op.set_run_title(self, title: str) -> None` on `Op` in `op.py` (do **not** modify `AgentOp` `turn_schema.json`).
   - Add `run_title: str | None = None` to `OutputsManifest`, `CheckpointManifest`, and `ResultManifest` in `protocol.py` (omitted in `to_dict()` when `None`; validated as `str | None` in `from_dict()`).
   - Wire `title_context()` in `harness.py::run_harness` and `checkpoint.py`: attach latest `run_title` onto `CheckpointManifest` before `EXIT_CHECKPOINT` (10) and onto `OutputsManifest` before `EXIT_SUCCESS` (0).
   - Do **not** include `run_title` in `plynx-cache-1` `inputs_hash` or `params_hash`.
-- [ ] **2. SQLite Schema v8 & `RunStore` (`packages/plynx/src/plynx/store/`)**:
+- [x] **2. SQLite Schema v8 & `RunStore` (`packages/plynx/src/plynx/store/`)**:
   - Bump `USER_VERSION = 8` in `run_store.py` (accepting `version in (1..8)` in `_ensure_initialized`), adding `title TEXT` to `SCHEMA_SQL` `runs` table and `ALTER TABLE runs ADD COLUMN title TEXT` when `"title" not in columns`.
   - Add `title: str | None = None` to `RunSummary`, `RunState`, `RunStatusData` (optional, omitted when `None` or included cleanly), `CreateRunRequest`, and new `UpdateRunRequest` in `api_models.py`; run `uv run python scripts/gen_ts_types.py`.
   - Accept `title: str | None = None` in `RunStore.create_run`, persisting to `runs.title` and `run_manifest.json`.
   - Update `duplication.py::stage_files` to write `"title": None` in child `run_manifest.json` (and keep `runs.title` `NULL` in `copy_records`). Keep `runs.title` untouched in `node_reset.py`.
   - Add `RunStore.update_run_title_owned(run_id, title)` (used by active `Scheduler` while already holding ownership) and `RunStore.set_run_title(run_id, title)` (for idle user renames: claims run with `operation="rename"`, updates `runs.title` + atomic `run_manifest.json`, appends `run_status` event with current `status` and updated `title` to `events.jsonl`, and releases ownership in `finally:`).
-- [ ] **3. Scheduler Title Application (`packages/plynx/src/plynx/engine/scheduler.py`)**:
+- [x] **3. Scheduler Title Application (`packages/plynx/src/plynx/engine/scheduler.py`)**:
   - Pass `title: str | None = None` via `SchedulerOptions` into `create_run`.
   - Whenever a node finishes (`OutputsManifest` -> `ResultManifest`, persisting `run_title` into `ResultManifest` before caching in `cache_index`), pauses on a checkpoint (`CheckpointManifest.run_title`), or hits `plynx-cache-1` cache (`cached_result.run_title`): if `run_title is not None`, apply last-writer-wins via `update_run_title_owned` (in deterministic node order within a tick) and append a `run_status` SSE event when `title` actually changed.
-- [ ] **4. REST API & CLI (`packages/plynx/src/plynx/server/routes/runs.py`, `packages/plynx/src/plynx/cli/`)**:
+- [x] **4. REST API & CLI (`packages/plynx/src/plynx/server/routes/runs.py`, `packages/plynx/src/plynx/cli/`)**:
   - Wire `req.title` in `POST /runs`.
   - Add `PATCH /runs/{run_id}` accepting `UpdateRunRequest` (`{ title: str | None }`): resolve `run_id` (prefix-aware), call `store.set_run_title(resolved_id, normalized_title)` (mapping `RunOwnershipError` -> HTTP `409`), and return updated `RunState`.
   - Add `--title TEXT` to `plynx run` (`cli/`).
   - Extend `plynx runs [RUN_ID]` with `--title TEXT`: require `RUN_ID` when `--title` is provided and reject combining `--title` with `--stats` (`ClickException` / `UsageError`); `--title ""` clears to `None`; exit `1` on active `RUNNING` run (`RunOwnershipError`); respect `--json`; show `title` alongside `run_id` in `plynx runs` table and detail views.
-- [ ] **5. Web UI & Docs (`ui/src/`, `docs/`)**:
+- [x] **5. Web UI & Docs (`ui/src/`, `docs/`)**:
   - `ui/src/api/client.ts`: pass `title` in `createRun` and add `updateRunTitle(runId, title)` (`PATCH /api/v1/runs/${runId}`).
   - `RunInputsForm.tsx`: add optional single-line **Run title** input (`maxLength={120}`) in the launch form.
   - `RunsHistoryPane.tsx` & `RunList.tsx`: render `run.title` prominently with `#<short_id>` secondary monospace badge (falling back to current `#<id>` display when `!run.title`), and update local run state when SSE `run_status` events carry `title`.
   - Inline idle rename in **both** run inspection headers:
     - `WorkflowEditor.tsx` (**Inspecting Run** banner around line 1349) and `RunDetail.tsx` (`/runs/:id` toolbar/header): show title + `#<id>`, and when run is idle (`status !== "RUNNING"`), allow inline edit/rename button (`Enter` saves via `PATCH /runs/{id}`, `Escape` cancels, empty clears to `null`). Ensure `SSE run_status` updates `selectedRun.title` / `runState.title` live even when `status` stays `RUNNING`.
   - Update `docs/PROTOCOL.md`, `docs/ARCHITECTURE.md`, `docs/AGENT_GUIDE.md`, `docs/UI_STYLE.md`, and `CHANGELOG.md`.
-- [ ] **6. Tests**:
+- [x] **6. Tests**:
   - SDK/harness unit tests (`set_run_title` normalization/truncation on multiline >120-char strings, no-op outside harness, `CheckpointManifest` + `OutputsManifest` + `ResultManifest` serialization omitting `None`).
   - Engine/store tests: schema v7 -> v8 migration; op sets title after checkpoint -> cached replay on second run applies same title; `duplicate` clears child title in both SQLite and `run_manifest.json`; `reset` preserves title; `PATCH /runs/{id}` and `plynx runs <id> --title` succeed on `WAITING_FOR_USER` (including with live server waiting scheduler) and `SUCCESS`, clear with `""`, and fail with `409` / exit `1` while a node is `RUNNING`.
   - Frontend Vitest tests (`RunsHistoryPane.test.tsx`, `RunList.test.tsx`, `RunInputsForm.test.tsx`, inline rename test).
-- [ ] **Phase 3 verification gate passed** (`ruff`, `mypy`, `gen_ts_types --check`, `pytest`, `ui` lint/typecheck/test).
+- [x] **Phase 3 verification gate passed** (`ruff`, `mypy`, `gen_ts_types --check`, `pytest`, `ui` lint/typecheck/test).
 
 ---
 
@@ -191,16 +191,16 @@ Self-contained, phase-ordered implementation specification for AI coding agents 
   - Note: Validator `graph_patch` repair approvals (`allow_graph_edits: confirm`) are already represented as `CheckpointState` items with `cp.graph_patch != null` and `cp.node_id === "__stage_validator__<stage_id>"`, so `<CheckpointCard>` renders repair approvals automatically for selected validator nodes!
 
 ### Implementation Checklist
-- [ ] **Extract `getOpenNodeCheckpoints` (`ui/src/components/runStages.ts`)**:
+- [x] **Extract `getOpenNodeCheckpoints` (`ui/src/components/runStages.ts`)**:
   - Share the exact active + `answered_at == null` + `decision.outcome === "open"` logic between `getRunStages` and `NodeInspector`.
-- [ ] **Remove `runStagePanel` & `Technical details` wrapper (`ui/src/components/RunInspector.tsx`, `ui/src/graph/NodeInspector.tsx`)**:
+- [x] **Remove `runStagePanel` & `Technical details` wrapper (`ui/src/components/RunInspector.tsx`, `ui/src/graph/NodeInspector.tsx`)**:
   - In `RunInspector.tsx` (`lines 277-288`), remove `runStagePanel={...}` from `<NodeInspector>` and pass `onCheckpointAnswered={onCheckpointAnswered}` instead. Leave the `!selectedNodeId` branch (`Stage properties` aside with `stagePanel` + `Technical details` operation list) intact.
   - Ensure `RunInspector.tsx` line 126 computes `stage` for `!selectedNodeId` from `selectedStageId ?? activeStage?.id` so selecting an operation and then deselecting (`onPaneClick` / `onEdgeClick` clearing `selectedNodeId` and `selectedStageId`, or clicking a stage frame calling `selectStage`) transitions cleanly.
   - In `NodeInspector.tsx`:
     - Remove `runStagePanel` prop and remove `const Technical = runStagePanel ? "details" : "div"` (`lines 87, 897, 958-960, 1861`).
     - Accept `onCheckpointAnswered?: () => void`. When `runState && !inline` (Graph run inspection) and `openCheckpoints = getOpenNodeCheckpoints(runState, nodeId)` is non-empty, render a `Needs your attention` box at the top of `PropertiesBoxRoot` containing `<CheckpointCard key={checkpointOccurrence(cp)} runId={runState.id} checkpoint={cp} onAnswered={onCheckpointAnswered} />` for each open checkpoint of `nodeId` (sharing `RunActionDraftContext` from `RunInspector`). When `openCheckpoints.length === 0`, render **no** `Needs your attention` section.
     - Verify `ports.outputs` in `NodeInspector` matches the exact `OutputPortSpec[]` port declaration order rendered on Graph `WorkflowNode` cards.
-- [ ] **Update existing tests & add new coverage (`ui/src/components/RunInspector.test.tsx`, `ui/e2e/smoke.spec.ts`, `ui/e2e/duplicate.spec.ts`)**:
+- [x] **Update existing tests & add new coverage (`ui/src/components/RunInspector.test.tsx`, `ui/e2e/smoke.spec.ts`, `ui/e2e/duplicate.spec.ts`)**:
   - Update tests in `RunInspector.test.tsx` (`lines 214, 232, 277, 388`), `ui/e2e/smoke.spec.ts` (`lines 605, 618`), and `ui/e2e/duplicate.spec.ts` (`line 50`) that previously clicked `"Technical details"` *after* selecting a Graph node.
   - Add explicit Vitest tests verifying in Graph mode:
     1. Nothing selected -> `activeStage` featured outputs & `Technical details` op list shown.
@@ -208,8 +208,8 @@ Self-contained, phase-ordered implementation specification for AI coding agents 
     3. Operation selected -> no Stage dropdown, no stage featured outputs, no stage approval/input gate, no `Technical details` wrapper; operation's `Node` / `Description` -> `Inputs` -> `Outputs` shown in Graph port order.
     4. Parallel nodes A (open checkpoint) and B (completed / no checkpoint): selecting A shows A's `<CheckpointCard>`; selecting B shows no checkpoint; on a `CANCELED` run with an unanswered checkpoint row, selecting A shows **no** editable `<CheckpointCard>`.
     5. Deselecting node returns `.PropertiesBar` to `activeStage`, and Stepper view remains unchanged.
-- [ ] **Docs**: Update `docs/UI_STYLE.md` §4 (Right Dock `.PropertiesBar`) and `CHANGELOG.md`.
-- [ ] **Phase 4 verification gate passed** (`ui` lint/typecheck/test + Python checks; run Playwright specs if Chromium is installed).
+- [x] **Docs**: Update `docs/UI_STYLE.md` §4 (Right Dock `.PropertiesBar`) and `CHANGELOG.md`.
+- [x] **Phase 4 verification gate passed** (`ui` lint/typecheck/test + Python checks; run Playwright specs if Chromium is installed).
 
 ---
 
