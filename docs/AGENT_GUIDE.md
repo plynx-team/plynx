@@ -147,6 +147,8 @@ def count_files(folder: Directory) -> int:
 - `AgentOp` can inherit `run()` and materialize its declared outputs, or implement `run()` with `self.run_agent(...)` or `self.agent_turn(...)`. Recorded turns replay from `agent_turns.json`.
 - Execution cache keys include the op entrypoint and source, statically imported helpers within the pack, bundled package data, `pyproject.toml`, `uv.lock` when present, inputs, scalar parameters and checkpoint answers. Use `plynx run --no-cache` when an untracked dependency changes, such as a dynamically imported module, a host binary or an environment variable.
 
+Use `self.set_run_title(title)` in an operation class or `plynx_sdk.set_run_title(title)` in an `@op` function to name the run from its inputs or results. The SDK collapses whitespace, ignores blank titles and adds an ellipsis when truncating to 120 characters. The title takes effect when the attempt succeeds or pauses at a checkpoint. Cache hits replay the recorded title.
+
 ## Run
 
 1. Locate the target YAML in the `workflows:` directories in `plynx.yaml` (default `workflows/`). Read it and inspect only its referenced ops with `plynx ops <op_id> ... --json`. Check required inputs, port types and `side_effects`.
@@ -160,6 +162,8 @@ def count_files(folder: Directory) -> int:
 | Input gate | Read `fields` and the stored `run_inputs`. Supply missing values with `--set` or `--input`. |
 | Approval gate | Show the stage outputs and what will run next. Obtain explicit user confirmation before `--approve-stage <stage_id>`. |
 | Validator patch | Show the `graph_patch` reason, nodes and wiring. Obtain explicit user confirmation before `--approve-patch <stage_id>`. Use `--reject-patch <stage_id>` to decline it. |
+
+Use `plynx run --title TEXT` to name a new run and `plynx runs <run_id> --title TEXT` to rename an idle one. Pass an empty string to clear it. Use the run ID for commands and paths. Reset preserves the title and a duplicate starts untitled.
 
 A busy resume exits 1 before applying inputs or decisions. Inspect the run again after the active operation finishes. Repeat inspection on each pause. Obtain explicit confirmation before replaying external writes with `run-node --allow-side-effects`. Report `[DRIFT]` alerts from `plynx runs` or `plynx runs --stats` and ask whether to promote the repair before editing the baseline YAML.
 

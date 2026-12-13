@@ -46,6 +46,7 @@ from plynx_sdk.protocol import (
     ProtocolError,
     ScalarValue,
 )
+from plynx_sdk.run_title import title_context
 from plynx_sdk.types import DirectoryMarker, Media, Range
 
 EXIT_SUCCESS = 0
@@ -494,6 +495,7 @@ def run_harness(op_spec: str, node_dir: Path) -> int:
         replay = json.loads(cursor.read_bytes()) if cursor.is_file() else {}
         with (
             warning_context() as warnings,
+            title_context() as run_title,
             checkpoint_context(
                 answers=inputs_manifest.checkpoint_answers,
                 start_index=replay.get("next_checkpoint", 0),
@@ -535,6 +537,7 @@ def run_harness(op_spec: str, node_dir: Path) -> int:
             finished_at=finished_at,
             outputs=outputs_map,
             warnings=list(warnings),
+            run_title=run_title.title,
         )
         _atomic_write_text(resolved_node_dir / "outputs.json", outputs_manifest.to_json())
     except (ProtocolError, HarnessProtocolError, OSError) as exc:

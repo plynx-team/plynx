@@ -25,10 +25,26 @@ from plynx_sdk.protocol import (
 from plynx_sdk.protocol import (
     ValidatorMode as ValidatorMode,
 )
-from pydantic import BaseModel, ConfigDict, Field
+from plynx_sdk.run_title import MAX_RUN_TITLE_LEN
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from plynx import __version__
 from plynx.workflow.models import Workflow
+
+
+def normalize_run_title(title: str | None) -> str | None:
+    """Validate and trim a title supplied by a user."""
+    if title is None:
+        return None
+    if any(ord(char) < 32 for char in title):
+        raise ValueError("Run title must be a single line without control characters")
+    title = title.strip()
+    if len(title) > MAX_RUN_TITLE_LEN:
+        raise ValueError(f"Run title must be at most {MAX_RUN_TITLE_LEN} characters")
+    return title or None
+
+
+_UserRunTitle = Annotated[str | None, AfterValidator(normalize_run_title)]
 
 
 class NodeStatus(StrEnum):
@@ -207,6 +223,7 @@ class RunSummary(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
+    title: str | None = None
     parent_run_id: str | None = None
     workflow_path: str
     workflow_sha256: str
@@ -301,6 +318,7 @@ class RunState(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str
+    title: str | None = None
     parent_run_id: str | None = None
     workflow_path: str
     workflow_sha256: str
@@ -337,6 +355,7 @@ class RunStatusData(BaseModel):
 
     run_id: str
     status: RunStatus
+    title: str | None = None
     error: str | None = None
 
 
@@ -676,6 +695,7 @@ class CreateRunRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     workflow_path: str
+    title: _UserRunTitle = None
     input_review_mode: InputReviewMode = "missing"
     reviewed_stage: str | None = None
     occurrence_id: str | None = Field(default=None, min_length=1, max_length=128)
@@ -686,6 +706,14 @@ class CreateRunRequest(BaseModel):
     max_injected_nodes: int | None = Field(default=None, ge=0)
     workflow: Workflow | None = None
     layout: WorkflowLayout | None = None
+
+
+class UpdateRunRequest(BaseModel):
+    """Request body for ``PATCH /runs/{id}``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: _UserRunTitle = None
 
 
 class CreateRunResponse(BaseModel):

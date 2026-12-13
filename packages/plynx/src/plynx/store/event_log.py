@@ -14,10 +14,18 @@ from typing import Any
 
 from pydantic import BaseModel, TypeAdapter
 
-from plynx.api_models import EventType, RunEvent
+from plynx.api_models import EventType, RunEvent, RunStatusEvent
 
 _RUN_EVENT_ADAPTER: TypeAdapter[RunEvent] = TypeAdapter(RunEvent)
 _TAIL_CHUNK_SIZE = 4096
+
+
+def serialize_run_event(event: RunEvent) -> str:
+    """Serialize a run event, preserving an explicit title clear."""
+    payload = event.model_dump(mode="json", exclude_none=True)
+    if isinstance(event, RunStatusEvent) and "title" in event.data.model_fields_set:
+        payload["data"]["title"] = event.data.title
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
 @contextmanager
@@ -143,8 +151,10 @@ class EventLog:
         ts: float | None = None,
     ) -> RunEvent:
         """Append one event with the next strictly increasing ``seq`` (starting at 1)."""
-        payload_data: dict[str, Any] = (
-            data.model_dump(mode="json") if isinstance(data, BaseModel) else dict(data)
+        payload_data = (
+            data.model_dump(mode="json", exclude_unset=True)
+            if isinstance(data, BaseModel)
+            else dict(data)
         )
         event_ts = time.time() if ts is None else ts
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -158,11 +168,7 @@ class EventLog:
                 "data": payload_data,
             }
             event: RunEvent = _RUN_EVENT_ADAPTER.validate_python(envelope)
-            serialized = json.dumps(
-                event.model_dump(mode="json", exclude_none=True),
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
+            serialized = serialize_run_event(event)
             with self.path.open("a", encoding="utf-8", newline="\n") as handle:
                 handle.write(serialized + "\n")
                 handle.flush()

@@ -890,6 +890,7 @@ class OutputsManifest:
     outputs: dict[str, OutputValue] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     schema: int = SCHEMA_VERSION
+    run_title: str | None = None
 
     def __post_init__(self) -> None:
         self.started_at = _validate_timestamp(
@@ -903,6 +904,8 @@ class OutputsManifest:
     def validate(self) -> None:
         """Validate this ``OutputsManifest``."""
         _validate_schema(self.schema, context="OutputsManifest")
+        if self.run_title is not None and not isinstance(self.run_title, str):
+            raise ProtocolError("OutputsManifest: 'run_title' must be a str or null")
         start = _validate_timestamp(
             self.started_at, field_name="started_at", context="OutputsManifest"
         )
@@ -926,7 +929,7 @@ class OutputsManifest:
     def to_dict(self) -> dict[str, Any]:
         """Convert to a validated JSON-ready dictionary."""
         self.validate()
-        return {
+        data = {
             "schema": self.schema,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
@@ -934,13 +937,17 @@ class OutputsManifest:
             "warnings": list(self.warnings),
         }
 
+        if self.run_title is not None:
+            data["run_title"] = self.run_title
+        return data
+
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> OutputsManifest:
         """Validate and construct from a dictionary."""
         _check_keys(
             data,
             required={"schema", "started_at", "finished_at", "outputs"},
-            optional={"warnings"},
+            optional={"warnings", "run_title"},
             context="OutputsManifest",
         )
         _validate_schema(data["schema"], context="OutputsManifest")
@@ -957,6 +964,7 @@ class OutputsManifest:
             outputs=outputs,
             warnings=data.get("warnings", []),
             schema=data["schema"],
+            run_title=data.get("run_title"),
         )
 
     def to_json(self) -> str:
@@ -981,6 +989,7 @@ class ResultManifest:
     outputs: dict[str, ResultValue] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
     schema: int = SCHEMA_VERSION
+    run_title: str | None = None
 
     def __post_init__(self) -> None:
         self.started_at = _validate_timestamp(
@@ -994,6 +1003,8 @@ class ResultManifest:
     def validate(self) -> None:
         """Validate this ``ResultManifest``."""
         _validate_schema(self.schema, context="ResultManifest")
+        if self.run_title is not None and not isinstance(self.run_title, str):
+            raise ProtocolError("ResultManifest: 'run_title' must be a str or null")
         _validate_non_empty_str(self.status, field_name="status", context="ResultManifest")
         _validate_non_empty_str(self.cache_key, field_name="cache_key", context="ResultManifest")
         if not isinstance(self.cache_hit, bool):
@@ -1019,7 +1030,7 @@ class ResultManifest:
     def to_dict(self) -> dict[str, Any]:
         """Convert to a validated JSON-ready dictionary."""
         self.validate()
-        return {
+        data = {
             "schema": self.schema,
             "status": self.status,
             "cache_key": self.cache_key,
@@ -1029,6 +1040,10 @@ class ResultManifest:
             "outputs": {port: val.to_dict() for port, val in self.outputs.items()},
             "warnings": list(self.warnings),
         }
+
+        if self.run_title is not None:
+            data["run_title"] = self.run_title
+        return data
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> ResultManifest:
@@ -1044,7 +1059,7 @@ class ResultManifest:
                 "finished_at",
                 "outputs",
             },
-            optional={"warnings"},
+            optional={"warnings", "run_title"},
             context="ResultManifest",
         )
         _validate_schema(data["schema"], context="ResultManifest")
@@ -1064,6 +1079,7 @@ class ResultManifest:
             outputs=outputs,
             warnings=data.get("warnings", []),
             schema=data["schema"],
+            run_title=data.get("run_title"),
         )
 
     def to_json(self) -> str:
@@ -1197,6 +1213,7 @@ class CheckpointManifest:
     allow_freeform: bool = False
     questions: list[CheckpointQuestion] = field(default_factory=list)
     schema: int = SCHEMA_VERSION
+    run_title: str | None = None
 
     def __post_init__(self) -> None:
         if not self.questions and isinstance(self.question, str) and self.question:
@@ -1224,6 +1241,8 @@ class CheckpointManifest:
     def validate(self) -> None:
         """Validate this ``CheckpointManifest``."""
         _validate_schema(self.schema, context="CheckpointManifest")
+        if self.run_title is not None and not isinstance(self.run_title, str):
+            raise ProtocolError("CheckpointManifest: 'run_title' must be a str or null")
         _validate_checkpoint_id(self.checkpoint_id, context="CheckpointManifest")
         if not isinstance(self.question, str):
             raise ProtocolError("CheckpointManifest: 'question' must be a str")
@@ -1253,7 +1272,7 @@ class CheckpointManifest:
     def to_dict(self) -> dict[str, Any]:
         """Convert to a validated JSON-ready dictionary."""
         self.validate()
-        return {
+        data = {
             "schema": self.schema,
             "checkpoint_id": self.checkpoint_id,
             "question": self.question,
@@ -1262,13 +1281,17 @@ class CheckpointManifest:
             "questions": [q.to_dict() for q in self.questions],
         }
 
+        if self.run_title is not None:
+            data["run_title"] = self.run_title
+        return data
+
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> CheckpointManifest:
         """Validate and construct from a dictionary."""
         _check_keys(
             data,
             required={"schema", "checkpoint_id"},
-            optional={"question", "options", "allow_freeform", "questions"},
+            optional={"question", "options", "allow_freeform", "questions", "run_title"},
             context="CheckpointManifest",
         )
         _validate_schema(data["schema"], context="CheckpointManifest")
@@ -1282,6 +1305,7 @@ class CheckpointManifest:
             allow_freeform=data.get("allow_freeform", False),
             questions=[CheckpointQuestion.from_dict(q) for q in raw_questions],
             schema=data["schema"],
+            run_title=data.get("run_title"),
         )
 
     def to_json(self) -> str:

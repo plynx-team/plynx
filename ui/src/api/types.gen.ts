@@ -145,6 +145,7 @@ export interface StageGateState {
 /** Summary row for a run in ``GET /runs``. */
 export interface RunSummary {
   id: string;
+  title?: string | null;
   parent_run_id?: string | null;
   workflow_path: string;
   workflow_sha256: string;
@@ -161,6 +162,7 @@ export interface RunSummary {
 /** Full state of a run returned by ``GET /runs/{id}``. */
 export interface RunState {
   id: string;
+  title?: string | null;
   parent_run_id?: string | null;
   workflow_path: string;
   workflow_sha256: string;
@@ -189,6 +191,7 @@ export interface RunState {
 export interface RunStatusData {
   run_id: string;
   status: RunStatus;
+  title?: string | null;
   error?: string | null;
 }
 
@@ -479,6 +482,7 @@ export interface UploadResponse {
 /** Request body for ``POST /runs``. */
 export interface CreateRunRequest {
   workflow_path: string;
+  title?: string | null;
   input_review_mode?: "missing" | "review";
   reviewed_stage?: string | null;
   occurrence_id?: string | null;
@@ -489,6 +493,11 @@ export interface CreateRunRequest {
   max_injected_nodes?: number | null;
   workflow?: Workflow | null;
   layout?: WorkflowLayout | null;
+}
+
+/** Request body for ``PATCH /runs/{id}``. */
+export interface UpdateRunRequest {
+  title?: string | null;
 }
 
 /** Response body for ``POST /runs``. */

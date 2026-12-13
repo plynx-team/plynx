@@ -21,6 +21,17 @@ const SAMPLE_RUNS: Array<RunSummary> = Array.from({ length: 8 }, (_, idx) => ({
 }));
 
 describe("RunsHistoryPane component (Task 6.19)", () => {
+  it("shows a run title with the short ID and falls back to the ID when cleared", () => {
+    const run = SAMPLE_RUNS[0];
+    const props = { selectedRunId: run.id, onSelectRun: vi.fn() };
+    const { rerender } = render(<RunsHistoryPane {...props} runs={[{ ...run, title: "Draft report" }]} />);
+    expect(screen.getByText("Draft report")).toBeVisible();
+    expect(screen.getByText("#100000-run0")).toBeVisible();
+    rerender(<RunsHistoryPane {...props} runs={[{ ...run, title: null }]} />);
+    expect(screen.queryByText("Draft report")).not.toBeInTheDocument();
+    expect(screen.getByText("#100000-run0")).toBeVisible();
+  });
+
   it("renders Working Draft row and compact run preview in editor mode", () => {
     const onSelectRun = vi.fn();
     render(

@@ -216,6 +216,7 @@ class SchedulerOptions:
     stage_approval_callback: StageApprovalCallback | None = None
     stage_inputs_callback: StageInputsCallback | None = None
     on_node_status: NodeStatusCallback | None = None
+    title: str | None = None
 
 
 @dataclass
@@ -256,6 +257,7 @@ class _RunExecution:
         self.resolved_answers: dict[str, CheckpointAnswer] = dict(opts.answers)
         self.current_run_status = RunStatus.RUNNING
         self.run_status_lock = asyncio.Lock()
+        self.pending_titles: dict[str, str] = {}
 
         self.node_ids: list[str] = []
         self.node_statuses: dict[str, NodeStatus] = {}
@@ -732,6 +734,19 @@ class _RunExecution:
 
         return True
 
+    async def _apply_run_title(self, nid: str, title: str | None) -> None:
+        if title is None:
+            return
+        self.pending_titles[nid] = title
+        # Let other nodes reporting in this event loop turn join the batch.
+        await asyncio.sleep(0)
+        async with self.run_status_lock:
+            pending, self.pending_titles = self.pending_titles, {}
+            for _, next_title in sorted(pending.items()):
+                await asyncio.to_thread(
+                    self.store.update_run_title_owned, self.active_run_id, next_title
+                )
+
     async def _emit_node_status(
         self,
         nid: str,
@@ -873,8 +888,10 @@ class _RunExecution:
             finished_at=cached_result.finished_at,
             outputs=cached_result.outputs,
             warnings=list(cached_result.warnings),
+            run_title=cached_result.run_title,
         )
         await asyncio.to_thread(write_result_manifest, node_dir, hit_manifest)
+        await self._apply_run_title(nid, hit_manifest.run_title)
         self.completed_outputs[nid] = dict(cached_result.outputs)
         await self._emit_node_status(
             nid,
@@ -1210,6 +1227,9 @@ class _RunExecution:
                         )
                         return True, True
 
+                    await self._apply_run_title(
+                        nid, result.outputs.run_title if result.outputs is not None else None
+                    )
                     self.pending_patches[nid] = _PendingGraphPatch(
                         node_id=nid,
                         node_dir=node_dir,
@@ -1231,6 +1251,7 @@ class _RunExecution:
                     cache_key,
                     is_cacheable=is_cacheable,
                 )
+                await self._apply_run_title(nid, result_manifest.run_title)
                 self.completed_outputs[nid] = dict(result_manifest.outputs)
                 await self._emit_node_status(
                     nid,
@@ -1269,6 +1290,7 @@ class _RunExecution:
         """Persist a new checkpoint, emit its event, and await resolution."""
         cp = result.checkpoint
         assert cp is not None
+        await self._apply_run_title(nid, cp.run_title)
         question_states = [CheckpointQuestionState(**asdict(q)) for q in cp.questions]
         saved = await asyncio.to_thread(
             self.store.create_checkpoint,
@@ -2557,6 +2579,7 @@ class Scheduler:
                     run_inputs=opts.run_inputs,
                     run_id=active_id,
                     owner_token=token,
+                    title=opts.title,
                 )
             return await self._execute_claimed(
                 workflow, active_id, opts, existing_state, resume=False, owner_token=token
@@ -2735,6 +2758,7 @@ class Scheduler:
             finished_at=result.finished_at,
             outputs=result_outputs,
             warnings=list(result.outputs.warnings) if result.outputs is not None else [],
+            run_title=result.outputs.run_title if result.outputs is not None else None,
         )
         write_result_manifest(node_dir, result_manifest)
         if is_cacheable:

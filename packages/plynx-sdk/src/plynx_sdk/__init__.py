@@ -31,6 +31,7 @@ from plynx_sdk.protocol import (
     SideEffect,
     ValidatorMode,
 )
+from plynx_sdk.run_title import set_run_title
 from plynx_sdk.types import (
     SEMANTIC_MEDIA_ALIASES,
     AudioWav,
@@ -91,5 +92,6 @@ __all__ = [
     "materialize_turn_outputs",
     "op",
     "save_agent_turns",
+    "set_run_title",
     "warn",
 ]

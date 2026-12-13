@@ -33,6 +33,7 @@ import { OperationReset } from "../components/OperationReset";
 import { RunInspector } from "../components/RunInspector";
 import { runStatusBadgeClasses } from "../components/RunList";
 import { RunsHistoryPane } from "../components/RunsHistoryPane";
+import { EditableRunTitle } from "../components/RunTitle";
 import { useRouter } from "../router/Router";
 import { StepperView } from "../stepper/StepperView";
 import { GraphView, type WireDropOnPaneEvent } from "./GraphView";
@@ -929,6 +930,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
             ? {
                 ...item,
                 status: latest.status,
+                title: latest.title,
                 started_at: latest.started_at,
                 finished_at: latest.finished_at,
                 error: latest.error,
@@ -949,6 +951,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
               ? {
                   ...item,
                   status: initial.status,
+                  title: initial.title,
                   started_at: initial.started_at,
                   finished_at: initial.finished_at,
                   error: initial.error,
@@ -968,7 +971,11 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
                 setWorkflowRuns((prev) =>
                   prev.map((item) =>
                     item.id === selectedRunId
-                      ? { ...item, status: event.data.status }
+                      ? {
+                          ...item,
+                          status: event.data.status,
+                          title: event.data.title === undefined ? item.title : event.data.title,
+                        }
                       : item,
                   ),
                 );
@@ -1348,9 +1355,20 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
             />
             <span>Inspecting Run</span>
           </span>
-          <span className="font-mono text-xs truncate">
-            #{selectedRunId}
-          </span>
+          {selectedRun && selectedRun.id === selectedRunId ? (
+            <EditableRunTitle
+              key={selectedRun.id}
+              run={selectedRun}
+              onSaved={(updated) => {
+                setSelectedRun((prior) =>
+                  prior?.id === updated.id ? { ...prior, title: updated.title } : prior);
+                setWorkflowRuns((prior) => prior.map((item) =>
+                  item.id === updated.id ? { ...item, title: updated.title } : item));
+              }}
+            />
+          ) : (
+            <span className="font-mono text-xs truncate">#{selectedRunId}</span>
+          )}
           {selectedRun && (
             <span className={runStatusBadgeClasses(selectedRun.status)}>
               {selectedRun.status}

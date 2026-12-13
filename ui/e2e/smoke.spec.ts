@@ -467,7 +467,7 @@ nodes:
 
       const graphToggle = page.getByTestId("view-toggle-graph");
       await graphToggle.press("Enter");
-      await expect(page.getByText(runId, { exact: true })).toBeVisible();
+      await expect(page.getByText(`#${runId}`, { exact: true })).toBeVisible();
       const properties = page.getByRole("complementary", { name: "Stage properties" });
       await expect(properties.getByTestId("stage-approval-card-last")).toBeVisible();
       await expect(gate.getByLabel(/Ending/)).toHaveValue(" draft ending");
@@ -479,7 +479,7 @@ nodes:
       releaseUpload();
 
       await page.getByTestId("view-toggle-stepper").press("Enter");
-      await expect(page.getByText(runId, { exact: true })).toBeVisible();
+      await expect(page.getByText(`#${runId}`, { exact: true })).toBeVisible();
       await expect(gate.getByLabel(/Ending/)).toHaveValue(" draft ending");
       await expect(gate.getByLabel(/Attachment/)).toHaveValue(`.plynx/uploads/${uploadName}`);
       await expect(gate.getByText(`Uploaded: ${uploadName}`)).toBeVisible();
@@ -489,7 +489,7 @@ nodes:
       const readHistory = async (mode: "stepper" | "graph") => {
         await page.getByTestId(`view-toggle-${mode}`).click();
         await page.reload();
-        await expect(page.getByText(runId, { exact: true })).toBeVisible();
+        await expect(page.getByText(`#${runId}`, { exact: true })).toBeVisible();
         if (mode === "graph") await page.getByLabel("Stage", { exact: true }).selectOption("last");
         const submitted = page.getByTestId("stage-run-content-last").getByRole("region", { name: "Inputs" });
         await expect(submitted.getByText(uploadName, { exact: true })).toBeVisible();

@@ -39,6 +39,7 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
       return {
         ...state,
         status: event.data.status,
+        title: event.data.title === undefined ? state.title : event.data.title,
         error:
           event.data.status === "RUNNING" || event.data.status === "PENDING"
             ? (event.data.error ?? null)

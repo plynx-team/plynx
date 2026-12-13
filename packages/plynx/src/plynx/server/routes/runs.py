@@ -47,6 +47,7 @@ from plynx.api_models import (
     StageGateKind,
     StageGateStatus,
     StageInputsRequest,
+    UpdateRunRequest,
     is_batch_checkpoint,
 )
 from plynx.cas import BlobStore
@@ -61,6 +62,7 @@ from plynx.server.state import (
 )
 from plynx.store import RunNotFoundError, RunOwnershipError, StoreError
 from plynx.store.decisions import fingerprint
+from plynx.store.event_log import serialize_run_event
 from plynx.store.run_store import StageOccurrenceConflict
 from plynx.store.telemetry import compute_run_stats, detect_baseline_drift
 from plynx.workflow.models import (
@@ -232,11 +234,7 @@ async def _stream_run_events_generator(
         for ev in events:
             if ev.seq is not None:
                 after_seq = ev.seq
-            payload = json.dumps(
-                ev.model_dump(mode="json", exclude_none=True),
-                ensure_ascii=False,
-                separators=(",", ":"),
-            )
+            payload = serialize_run_event(ev)
             yield _format_sse_frame(event_type=ev.type, data_json=payload, seq=ev.seq)
 
         is_terminal = run_status is None or run_status in TERMINAL_RUN_STATUSES
@@ -253,11 +251,7 @@ async def _stream_run_events_generator(
                     after_seq = ev.seq
                 if isinstance(ev, RunStatusEvent):
                     last_trailing_status = ev.data.status
-                payload = json.dumps(
-                    ev.model_dump(mode="json", exclude_none=True),
-                    ensure_ascii=False,
-                    separators=(",", ":"),
-                )
+                payload = serialize_run_event(ev)
                 yield _format_sse_frame(event_type=ev.type, data_json=payload, seq=ev.seq)
             if (
                 last_trailing_status is not None
@@ -354,6 +348,22 @@ async def get_run(
     return run_state
 
 
+@router.patch("/runs/{run_id}", response_model=RunState)
+async def update_run(run_id: str, body: UpdateRunRequest, state: ServerStateDep) -> Any:
+    """Set or clear the display title of an idle run."""
+    resolved_id, err = await state.resolve_run_id_or_error(run_id)
+    if err is not None:
+        return err
+    assert resolved_id is not None
+    try:
+        await asyncio.to_thread(state.store.set_run_title, resolved_id, body.title)
+    except RunOwnershipError as exc:
+        return error_response(409, "run_not_renameable", str(exc))
+    except RunNotFoundError as exc:
+        return error_response(404, "run_not_found", str(exc))
+    return await get_run(resolved_id, state)
+
+
 def _restore_legacy_gate_fields(run: RunState, state: ServerState) -> None:
     """Reconstruct a migrated open input form from its run snapshot."""
     if run.workflow_snapshot is None:
@@ -380,7 +390,12 @@ async def create_run_endpoint(
     state: ServerStateDep,
 ) -> Any:
     """Start a new workflow run asynchronously and return ``{ run_id }``."""
-    launch_hash = fingerprint(body.model_dump(mode="json")) if body.occurrence_id else None
+    launch_hash = None
+    if body.occurrence_id:
+        # Keep launch receipts created before the optional title field compatible.
+        launch_hash = fingerprint(
+            body.model_dump(mode="json", exclude={"title"} if body.title is None else None)
+        )
     if launch_hash and body.occurrence_id:
         try:
             prior = await asyncio.to_thread(
@@ -478,6 +493,7 @@ async def create_run_endpoint(
             layout_bytes=layout_bytes,
             node_ids=execution_node_ids(wf_model),
             run_inputs=initial_inputs,
+            title=body.title,
         )
     except StageOccurrenceConflict as exc:
         if body.occurrence_id and launch_hash:

@@ -16,6 +16,7 @@ import type {
   RunListResponse,
   RunState,
   RunStatsResponse,
+  UpdateRunRequest,
   UploadResponse,
   ValidateWorkflowRequest,
   ValidateWorkflowResponse,
@@ -187,6 +188,17 @@ export async function createRun(
     throw await stageError(response);
   }
   return (await response.json()) as CreateRunResponse;
+}
+
+export async function updateRunTitle(runId: string, title: string | null): Promise<RunState> {
+  const body: UpdateRunRequest = { title };
+  const response = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) throw await stageError(response);
+  return response.json();
 }
 
 export async function cancelRun(runId: string): Promise<void> {

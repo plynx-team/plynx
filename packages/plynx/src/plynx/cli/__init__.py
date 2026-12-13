@@ -28,6 +28,7 @@ from plynx.api_models import (
     RunStatus,
     StageGateKind,
     StageGateStatus,
+    normalize_run_title,
 )
 from plynx.cli.interaction import (
     is_non_interactive,
@@ -47,7 +48,7 @@ from plynx.registry import (
     find_workspace_root,
     summarize_op_description,
 )
-from plynx.store import AmbiguousRunIdError, RunStore, StoreError
+from plynx.store import AmbiguousRunIdError, RunOwnershipError, RunStore, StoreError
 from plynx.store.run_store import PATCH_APPROVAL_OPTIONS, atomic_write_text
 from plynx.store.telemetry import compute_run_stats, detect_baseline_drift
 from plynx.workflow.models import (
@@ -244,8 +245,16 @@ def validate_cmd(workflow: Path) -> None:
 _CLI_AGENT_PROVIDER_CHOICES = tuple(p.value for p in AgentProvider if p != AgentProvider.DEFAULT)
 
 
+def _parse_run_title(value: str | None) -> str | None:
+    try:
+        return normalize_run_title(value)
+    except ValueError as exc:
+        raise click.BadParameter(str(exc), param_hint="--title") from exc
+
+
 @main.command("run")
 @click.argument("workflow", type=click.Path(path_type=Path))
+@click.option("--title", help="Display title for this run.")
 @click.option("set_pairs", "--set", multiple=True, help="Set scalar input (node.port=value).")
 @click.option("input_pairs", "--input", multiple=True, help="Set file/dir input (node.port=path).")
 @click.option(
@@ -295,6 +304,7 @@ _CLI_AGENT_PROVIDER_CHOICES = tuple(p.value for p in AgentProvider if p != Agent
 @click.option("--no-cache", is_flag=True, default=False, help="Bypass the content cache.")
 def run_cmd(
     workflow: Path,
+    title: str | None,
     set_pairs: tuple[str, ...],
     input_pairs: tuple[str, ...],
     answers_file: Path | None,
@@ -307,6 +317,7 @@ def run_cmd(
     no_cache: bool,
 ) -> None:
     """Execute a workflow in-process."""
+    run_title = _parse_run_title(title)
     if not workflow.is_file():
         click.echo(f"error: workflow file not found: {workflow}", err=True)
         sys.exit(1)
@@ -356,6 +367,7 @@ def run_cmd(
         prompt_lock = asyncio.Lock()
         opts = SchedulerOptions(
             concurrency=concurrency,
+            title=run_title,
             run_inputs=run_inputs,
             input_review_mode="missing" if effective_non_interactive else "review",
             answers=answers,
@@ -897,6 +909,7 @@ def run_node_cmd(node_dir: Path, op_override: str | None, allow_side_effects: bo
     default=False,
     help="Report per-node execution stats, cache-hit rates, injections, and baseline drift.",
 )
+@click.option("--title", help="Rename an idle run. Pass an empty title to clear it.")
 @click.option(
     "--workflow",
     "workflow_filter",
@@ -915,10 +928,14 @@ def runs_cmd(
     run_id: str | None,
     limit: int,
     stats: bool,
+    title: str | None,
     workflow_filter: str | None,
     as_json: bool,
 ) -> None:
-    """List recent runs, inspect one run, or report execution telemetry (--stats)."""
+    """List runs, inspect or rename a run, or report execution telemetry."""
+    if title is not None and (run_id is None or stats):
+        raise click.UsageError("--title requires RUN_ID and cannot be combined with --stats")
+    run_title = _parse_run_title(title)
     workspace_root = find_workspace_root()
     _maybe_print_interactive_update_notice(workspace_root, as_json=as_json)
     store = RunStore(workspace_root)
@@ -994,6 +1011,11 @@ def runs_cmd(
 
     if run_id is not None:
         resolved_id = _resolve_run_id_or_exit(store, run_id)
+        if title is not None:
+            try:
+                store.set_run_title(resolved_id, run_title)
+            except RunOwnershipError as exc:
+                raise click.ClickException(str(exc)) from exc
         state = store.get_run_state(resolved_id)
         if state is None:
             click.echo(f"error: run {resolved_id!r} not found", err=True)
@@ -1003,6 +1025,8 @@ def runs_cmd(
             return
         created_str = datetime.fromtimestamp(state.created_at, tz=UTC).strftime("%Y-%m-%d %H:%M:%S")
         click.echo(f"Run:      {state.id}")
+        if state.title:
+            click.echo(f"Title:    {state.title}")
         if state.parent_run_id:
             click.echo(f"Parent:   {state.parent_run_id}")
         click.echo(f"Status:   {state.status.value}")
@@ -1041,13 +1065,14 @@ def runs_cmd(
     if drift_alerts:
         click.echo("")
 
-    headers = ("ID", "STATUS", "WORKFLOW", "CREATED", "ERROR")
-    rows: list[tuple[str, str, str, str, str]] = []
+    headers = ("ID", "TITLE", "STATUS", "WORKFLOW", "CREATED", "ERROR")
+    rows: list[tuple[str, str, str, str, str, str]] = []
     for run in runs:
         created_str = datetime.fromtimestamp(run.created_at, tz=UTC).strftime("%Y-%m-%d %H:%M:%S")
         rows.append(
             (
                 run.id,
+                run.title or "-",
                 run.status.value,
                 run.workflow_path,
                 created_str,

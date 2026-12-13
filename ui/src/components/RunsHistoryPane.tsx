@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { RunStatus, RunSummary } from "../api/types.gen";
 import { FeatherIcon, type FeatherIconName } from "./FeatherIcon";
 import { formatDuration, formatTimestamp, runStatusBadgeClasses } from "./RunList";
+import { RunTitle } from "./RunTitle";
 
 export interface RunsHistoryPaneProps {
   runs: ReadonlyArray<RunSummary>;
@@ -37,15 +38,6 @@ function getRunStatusIcon(status: RunStatus): {
     case "CANCELED":
       return { icon: "slash", color: "var(--text-tertiary)" };
   }
-}
-
-function formatShortRunId(runId: string): string {
-  if (runId.length <= 16) return runId;
-  const parts = runId.split("-");
-  if (parts.length >= 3) {
-    return `${parts[1]}-${parts[2]}`;
-  }
-  return runId.slice(-12);
 }
 
 export function RunsHistoryPane({
@@ -227,16 +219,14 @@ export function RunsHistoryPane({
                     title={`Run ${run.id} (${run.status})`}
                   >
                     <div className="flex items-center justify-between gap-1.5 w-full">
-                      <span className="flex items-center gap-1.5 font-mono text-xs truncate">
+                      <span className="flex min-w-0 items-center gap-1.5 text-xs">
                         <FeatherIcon
                           name={statusMeta.icon}
                           size={12}
-                          className={statusMeta.spin ? "animate-spin" : ""}
+                          className={statusMeta.spin ? "shrink-0 animate-spin" : "shrink-0"}
                           style={{ color: statusMeta.color }}
                         />
-                        <span className="truncate">
-                          #{formatShortRunId(run.id)}
-                        </span>
+                        <RunTitle run={run} compact />
                       </span>
                       <span className={runStatusBadgeClasses(run.status)}>
                         {run.status}

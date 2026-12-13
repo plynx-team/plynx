@@ -24,6 +24,7 @@ import { ToolbarButton, ControlPanel, ControlSeparator } from "./ControlPanel";
 import { FeatherIcon } from "./FeatherIcon";
 import { OperationReset } from "./OperationReset";
 import { RunInspector, type RunViewMode } from "./RunInspector";
+import { EditableRunTitle } from "./RunTitle";
 import {
   formatDuration,
   formatTimestamp,
@@ -302,7 +303,12 @@ export function RunDetail({ runId }: { runId: string }) {
                 <span>Workflow modified since this run</span>
               </span>
             )}
-            <span className="font-mono font-semibold">{runState.id}</span>
+            <EditableRunTitle
+              key={runState.id}
+              run={runState}
+              onSaved={(updated) => setRunState((prior) =>
+                prior?.id === updated.id ? { ...prior, title: updated.title } : prior)}
+            />
             <span
               data-testid="run-status-badge"
               className={runStatusBadgeClasses(runState.status)}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { fetchRuns } from "../api/client";
+import { fetchRuns, fetchRunState, subscribeRunEvents } from "../api/client";
 import type { BaselineDriftAlert, RunStatus, RunSummary } from "../api/types.gen";
 import { Link, useRouter } from "../router/Router";
 import {
@@ -9,6 +9,7 @@ import {
   SearchBar,
 } from "./ControlPanel";
 import { FeatherIcon } from "./FeatherIcon";
+import { RunTitle } from "./RunTitle";
 
 export function formatTimestamp(ts: number | null | undefined): string {
   if (!ts) return "—";
@@ -83,6 +84,45 @@ export function RunList() {
     void loadRuns();
   }, []);
 
+  // Leave connections available for REST requests on browsers using HTTP/1.1.
+  const liveRunIds = runs
+    .filter((run) => ["PENDING", "RUNNING", "WAITING_FOR_USER"].includes(run.status))
+    .slice(0, 4)
+    .map((run) => run.id)
+    .join(",");
+  useEffect(() => {
+    if (!liveRunIds) return;
+    let active = true;
+    const subscriptions: Array<() => void> = [];
+    for (const id of liveRunIds.split(",")) {
+      void fetchRunState(id).then((snapshot) => {
+        if (!active) return;
+        setRuns((prev) => prev.map((run) => run.id === id ? {
+          ...run,
+          title: snapshot.title,
+          status: snapshot.status,
+          started_at: snapshot.started_at,
+          finished_at: snapshot.finished_at,
+        } : run));
+        if (["SUCCESS", "FAILED", "CANCELED"].includes(snapshot.status)) return;
+        subscriptions.push(subscribeRunEvents(id, (event) => {
+          if (event.type !== "run_status") return;
+          const finished = ["SUCCESS", "FAILED", "CANCELED"].includes(event.data.status);
+          setRuns((prev) => prev.map((run) => run.id === id ? {
+            ...run,
+            status: event.data.status,
+            title: event.data.title === undefined ? run.title : event.data.title,
+            finished_at: finished ? event.ts : run.finished_at,
+          } : run));
+        }, undefined, { follow: true, after: snapshot.event_seq ?? undefined }));
+      }).catch(() => {});
+    }
+    return () => {
+      active = false;
+      subscriptions.forEach((unsubscribe) => unsubscribe());
+    };
+  }, [liveRunIds]);
+
   const filteredRuns = runs.filter((run) => {
     if (statusFilter !== "ALL" && run.status !== statusFilter) {
       return false;
@@ -91,7 +131,8 @@ export function RunList() {
       const q = searchQuery.toLowerCase();
       const matchId = run.id.toLowerCase().includes(q);
       const matchWf = run.workflow_path.toLowerCase().includes(q);
-      if (!matchId && !matchWf) return false;
+      const matchTitle = run.title?.toLowerCase().includes(q);
+      if (!matchId && !matchWf && !matchTitle) return false;
     }
     return true;
   });
@@ -102,7 +143,7 @@ export function RunList() {
         <SearchBar
           value={searchQuery}
           onChange={setSearchQuery}
-          placeholder="Filter by run ID or workflow..."
+          placeholder="Filter by title, run ID or workflow..."
           className="w-80"
         />
 
@@ -175,7 +216,7 @@ export function RunList() {
         <div className="list-header run-list-grid">
           <div className="list-field">Workflow</div>
           <div className="list-field">Status</div>
-          <div className="list-field">Run ID</div>
+          <div className="list-field">Run</div>
           <div className="list-field">Duration</div>
           <div className="list-field">Created</div>
           <div className="list-field text-right">Actions</div>
@@ -238,13 +279,8 @@ export function RunList() {
                 </span>
               </div>
 
-              <div className="list-field font-mono text-xs">
-                <span
-                  style={{ color: "var(--color-primary)" }}
-                  className="hover:underline font-semibold"
-                >
-                  {run.id}
-                </span>
+              <div className="list-field flex text-xs">
+                <RunTitle run={run} />
               </div>
 
               <div

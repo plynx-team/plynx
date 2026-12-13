@@ -289,6 +289,8 @@ The engine hashes each output, moves it into the blob store, and writes:
 - `plynx_sdk.checkpoint_batch(questions) -> dict[str, str | list[str]]` (also `self.checkpoint_batch(...)`) asks several questions in one pause. Each item is a `CheckpointQuestion` or a dict with `id` (required, `[A-Za-z_][A-Za-z0-9_]*`, unique, `default` is reserved), `question` (required), `header` (default `""`), `options` (default `[]`), `multi_select` (default `false`), `allow_freeform` (default `true`). The top-level `question` is `""` and `options` is `null`. The answer maps every question id to a `str` (`multi_select: false`) or a `list[str]` (`multi_select: true`). Every question must be answered, unknown ids are rejected, and when a question has `options` and `allow_freeform` is false each value must be one of the options.
 - `questions` is optional when reading a manifest. A manifest without it (written by v2.0.0) is read as one `default` question built from the top-level fields.
 
+The harness includes optional `run_title` in `outputs.json` and `checkpoint.json` when an operation requests a title. The engine copies it into `result.json` and replays it on cache hits. All three manifests omit the field when it is null.
+
 ### `agent_turns.json` (`AgentOp` / `StageValidatorOp` writes inside `nodes/<node_id>/`)
 
 ```json
@@ -416,14 +418,16 @@ cache_key = sha256("\n".join([
 - A pending node can use cache lookup when its op is `CACHEABLE = True`. Selected reset roots bypass lookup across checkpoint interruptions until they succeed. A missing blob turns a lookup into a miss.
 - Early cutoff falls out of the formula: downstream keys depend on output hashes, not on upstream keys.
 
+Run titles are display metadata and are excluded from the cache key.
+
 ## 7. SQLite (`.plynx/plynx.db`)
 
-Pragmas on every connection: `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`. The current schema has `PRAGMA user_version = 7`. Versions 1 through 6 upgrade in place. Runs that predate review mode use `missing`. Migration preserves existing gate IDs and assigns IDs to older gates.
+Pragmas on every connection: `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`. The current schema has `PRAGMA user_version = 8`. Versions 1 through 7 upgrade in place. Runs that predate review mode use `missing`. Migration preserves existing gate IDs and assigns IDs to older gates.
 
 ```sql
 CREATE TABLE runs (
   id TEXT PRIMARY KEY, parent_run_id TEXT, duplicating_child_id TEXT, workflow_path TEXT NOT NULL, workflow_sha256 TEXT NOT NULL,
-  status TEXT NOT NULL, run_inputs_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL, title TEXT, run_inputs_json TEXT NOT NULL DEFAULT '{}',
   input_review_mode TEXT NOT NULL DEFAULT 'missing', input_sources_json TEXT NOT NULL DEFAULT '{}',
   launch_hash TEXT, owner_pid INTEGER, owner_token TEXT, owner_kind TEXT, handoff_token TEXT, handoff_pid INTEGER,
   cancel_requested INTEGER NOT NULL DEFAULT 0, pinned INTEGER NOT NULL DEFAULT 0,
@@ -478,11 +482,13 @@ SQLite assigns each request a per-run sequence when it opens. The same write tra
 
 In Graph or Stepper, selecting a run operation opens its properties. The top toolbar shows available actions for the current view and selection. Selecting an eligible run operation reveals **Reset Operation**, which previews the selected node, its affected consumers and validators, and any stage inputs or approvals that will reopen. Applying the reset requires confirmation and a separate acknowledgement for external writes. **Reset receipts** in the operation’s properties lists decisions that affected that node. The web UI places open requests under **Needs your attention** in their owning stage. It uses the decision sequence when the snapshot includes the request. An SSE notification may supply a newly opened request before the next snapshot. Batches submit one answer while other open requests remain independently answerable. Stepper lists resolved requests and applied changes by sequence under **Technical details → Activity**. Graph exposes the same decision records in **History**. A repair approval and a successfully applied change have separate records.
 
-Schema 5 adds nullable operation and handoff fields to `runs`. An active operation has an `owner_token` and `owner_pid`. Its `owner_kind` is `resume`, `auto_resume`, `scheduler`, `reset` or `duplicate`. Release clears the matching claim. Migrated running and waiting rows with only a live PID retain ownership until that scheduler exits.
+Schema 5 adds nullable operation and handoff fields to `runs`. An active operation has an `owner_token` and `owner_pid`. Its `owner_kind` is `resume`, `auto_resume`, `scheduler`, `reset`, `duplicate` or `rename`. Release clears the matching claim. Migrated running and waiting rows with only a live PID retain ownership until that scheduler exits.
 
 At completion, the scheduler commits the terminal status to SQLite, appends the final `run_status` event, then releases its claim. A caller claiming a terminal run while its scheduler or resume owner finishes retries until release or timeout. It leaves the handoff fields untouched and checks operation eligibility on acquisition.
 
 Schema 6 initializes existing node rows with `bypass_cache = 0` and an empty `reset_input_fields` table. Upgrading a schema 4 or 5 run preserves its ID, prior decisions and completed results.
+
+Schema 8 adds nullable `runs.title`. Existing runs start untitled. Rename uses an idle-run claim and can take over from a live waiting scheduler. After the claim releases, submitting a checkpoint answer or stage decision can resume the run.
 
 A reset requires an idle pending, waiting, failed, canceled or successful run. Any running node or environment build prevents acquisition. A live waiting scheduler can reserve the handoff for one reset caller (`handoff_token`, `handoff_pid`). Checkpoint answers, stage submissions and cancellation cannot change the run during reset or the handoff. The engine recomputes the plan under the claim and rejects a stale confirmation before applying changes.
 
@@ -494,7 +500,7 @@ The run-state response also includes `recorded_ports`. Each entry names a node, 
 
 ```text
 .plynx/runs/<run_id>/
-  run_manifest.json          { schema, run_id, parent_run_id?, workflow_path, workflow_sha256, plynx_version, created_at, run_inputs, input_review_mode, input_sources }
+  run_manifest.json          { schema, run_id, parent_run_id?, title, workflow_path, workflow_sha256, plynx_version, created_at, run_inputs, input_review_mode, input_sources }
   workflow.snapshot.yaml     exact bytes executed (updated via ruamel.yaml on accepted dynamic graph patches)
   .workflow.baseline.yaml    immutable initial workflow snapshot at run creation (used for drift & budget checks)
   .workflow.accepted.yaml    last engine-validated snapshot (used to validate outer-agent edits on plynx resume)
@@ -525,6 +531,8 @@ Blob store: `.plynx/cache/blobs/<first 2 hex>/<sha256>`, mode read-only. Link or
 
 The SQLite commit clears affected node results, attempt counters and active checkpoints, marks the nodes `PENDING`, and sets `bypass_cache` on selected roots. The decision stores `reset.roots`, `reset.affected_nodes`, `reset.external_writes` and `reset.cleared_inputs`, with provenance in `input_sources`. Superseded occurrences retain their frozen questions, answers, provenance and original answer times. A re-asked SDK checkpoint key receives a fresh occurrence ID. The reset clears affected input values and sources in SQLite and the run manifest. Queued field refs in `reset_input_fields` require review, including defaults. A migrated open form without recorded fields uses `*` to restore its full stage form. Affected approvals open again after stage completion.
 
+Reset preserves the title. A duplicate starts untitled.
+
 A reset leaves the same run `PENDING`, with its terminal time, error and cancellation cleared. A `run_status` event announces the pending state. Only explicit resume starts execution. Unrelated pending requests keep their occurrence IDs.
 
 After a reset, CLI and API resume bypass cache lookup for selected roots through checkpoint pauses and retries until success. Other pending cacheable nodes can reuse matching results, including consumers whose input content is unchanged. Before a run’s first reset, CLI resume skips shared cache lookup for pending nodes. Reset agents start a new provider session in a fresh work directory. Affected validators evaluate the new stage results using their configured mode. Selecting a validator also bypasses its all-cache-hit shortcut.
@@ -549,7 +557,7 @@ While copying, the source row reserves `duplicating_child_id`. Files are staged 
 
 | `type` | `data` |
 |---|---|
-| `run_status` | `run_id`, `status`, `error?` |
+| `run_status` | `run_id`, `status`, `error?`, `title?` |
 | `node_status` | `run_id`, `node_id`, `status`, `cache_hit`, `attempt`, `exit_code?`, `error?`, `warnings` |
 | `node_checkpoint` | `run_id`, `node_id`, `checkpoint_id`, `occurrence_id`, `question`, `options`, `allow_freeform`, `questions` (list of `CheckpointQuestion`; `question` is a one-line summary for batch checkpoints), `graph_patch?` (`{ reason, add_nodes, rewire_inputs, retarget_stage_outputs }` for patch-confirmation checkpoints) |
 | `checkpoint_resolved` | `run_id`, `node_id`, `checkpoint_id`, `occurrence_id` |
@@ -560,6 +568,8 @@ While copying, the source row reserves `duplicating_child_id`. Files are staged 
 Checkpoint and stage notifications identify each request by occurrence. Resume emits each opening and resolution once per occurrence, including when reset reuses a checkpoint key or stage.
 
 `node_log` is not stored in `events.jsonl`. The server creates it by tailing the log files and batches at most one event per 50 ms per node.
+
+A `run_status` event with `title` updates the display title even when the status is unchanged. An explicit `null` clears the title. Events that omit `title` leave the display title as it was.
 
 SSE (`GET /api/v1/runs/{run_id}/stream`): frames `id: <seq>`, `event: <type>`, `data: <json>`. `Last-Event-ID` resumes after that `seq`. `node_log` frames have no `id`. A client opening a page first calls `GET /runs/{id}` (full state from SQLite, including `event_seq`) and `GET .../logs/...` (history), then connects the stream with `last_event_id` set to `event_seq`. The inspector uses `?follow=true` to keep receiving events after terminal states.
 
@@ -579,10 +589,11 @@ JSON over loopback, with no auth. Routes are mounted at `/api/v1` and root `/`.
 | `GET /workflows/{path}/stage-fields` | ordered `[{ stage_id, inputs, outputs }]` (`StageFields`). Static validation errors return `422 validation_failed`. |
 | `POST /workflows/stage-fields` | body `{ workflow }`, returns the same ordered descriptors for an unsaved draft |
 | `POST /uploads` | multipart file upload. Returns `{ path }` (workspace-relative, under `.plynx/uploads/`) |
-| `POST /runs` | `{ workflow_path, workflow?: Workflow, layout?: WorkflowLayout, input_review_mode?: "missing" | "review", reviewed_stage?: str, occurrence_id?: str, inputs?: { "node.name": value }, no_cache?: bool, agent_provider?: AgentProvider, agent_model?: str, max_injected_nodes?: int }`, returns `{ run_id }` |
+| `POST /runs` | `{ workflow_path, title?: str, workflow?: Workflow, layout?: WorkflowLayout, input_review_mode?: "missing" | "review", reviewed_stage?: str, occurrence_id?: str, inputs?: { "node.name": value }, no_cache?: bool, agent_provider?: AgentProvider, agent_model?: str, max_injected_nodes?: int }`, returns `{ run_id }` |
 | `GET /runs` | list runs, newest first, `?limit=50&cursor=...&workflow_path=...`, returns `{ runs: [...], next_cursor: ..., drift_alerts?: [...] }` |
 | `GET /runs/stats` | aggregated per-node execution stats & baseline drift alerts (`?workflow_path=...`), returns `{ total_runs, nodes: [...], drift_alerts: [...] }` (`RunStatsResponse`) |
 | `GET /runs/{id}` | full state: run, nodes, open checkpoints (including `graph_patch` when applicable), stage gates, run inputs, ordered decisions and recorded ports (`RunState`) |
+| `PATCH /runs/{id}` | set or clear the title of an idle run by full ID or unique prefix. Send `{ title: string or null }`. A null or omitted title clears it. Returns `RunState` or HTTP 409 if the run is busy |
 | `POST /runs/{id}/cancel` | request cancel |
 | `POST /runs/{id}/duplicate` | copy an idle run by full ID or unique prefix. No request body. Returns 201 with `{ run_id, parent_run_id }` (`DuplicateRunResponse`). Missing runs return `404 run_not_found`. Ambiguous prefixes return `409 ambiguous_run_id`. Busy or ineligible sources and unavailable copy data return `409 duplication_conflict` |
 | `POST /runs/{id}/reset/preview` | send `{roots: [node_id, ...]}` to read the reset plan described in section 8 |
@@ -603,6 +614,8 @@ Server binds `127.0.0.1` (or loopback host). CORS allows only the Vite dev origi
 `StageFields` carries the registry port metadata (section 3) plus `ref`, `node_id`, `label`, and `source` on each field. Authored fields have `source: "declared"`. Input descriptors retain the port’s Python `default` and `required` flag. `has_preset` distinguishes an authored `preset` from an absent literal, including when the preset is `null`. Inputs list declared fields first, then append unlisted, unbound required inputs in node declaration and Python signature order, followed by required validator inputs. Appended inputs have `source: "required"`. Outputs contain the authored list in order. These descriptions represent the workflow definition. Values from a particular run are available from the run and node APIs.
 
 Both stage-field endpoints return structured validation failures in `error.issues` with a `stage_id` or `node_id` where available. `error.stage_fields` contains the descriptors that could be resolved. The editor uses these to show validation messages on the affected Draft cards while keeping valid fields visible.
+
+`RunSummary` and `RunState` expose the nullable display `title`. Titles can repeat. The run ID remains the identifier for all routes. Launch and rename trim the title, treat empty text as null, and return HTTP 422 for control characters below U+0020 or a trimmed title longer than 120 characters.
 
 For an unattended API launch, send `workflow_path` and any supplied `inputs` to `POST /runs`. Omit `input_review_mode` to use `"missing"`. For example, `{"workflow_path":"workflows/stage_example.yaml","inputs":{"join.a":"Hello","join.b":", world","end.b":"!"}}` runs both stages of the README example without an input gate.
 
@@ -625,13 +638,15 @@ For the example in section 2, `compose.inputs` contains `Suffix` (`$join.b`, def
 | `plynx duplicate <run_id>` | copy an idle run by full ID or unique prefix. Print the child ID on stdout and exit 0. Exit 1 if the source cannot be copied |
 | `plynx resume <run_id> [options]` | continue a pending, failed, canceled, or waiting run, reusing completed node outputs |
 | `plynx run-node <node_dir> [--op <op>] [--allow-side-effects]` | re-run one node attempt from `node_dir` in a scratch copy without touching SQLite (reads op from snapshot if omitted; blocks `side_effects='write'` ops unless `--allow-side-effects` is set) |
-| `plynx runs [run_id] [--limit N] [--workflow PATH] [--stats] [--json]` | list recent runs (with `[DRIFT]` alerts), inspect one run by full ID or unique prefix, or compute per-node execution & drift stats (`--stats`). The plain list with `--json` uses the `RunListResponse` shape |
+| `plynx runs [run_id] [--limit N] [--workflow PATH] [--stats] [--title TEXT] [--json]` | list recent runs (with `[DRIFT]` alerts), inspect or rename an idle run by full ID or unique prefix, or compute per-node execution & drift stats (`--stats`). The plain list with `--json` uses the `RunListResponse` shape |
 | `plynx ops [OP_IDS...] [--packs] [--pack P] [--json]` | progressively discover packs (`--packs`) or registered operations filtered by `--pack` and/or `<pack>/<module>:<Name>` (or unique bare `<Name>`); `--packs` accepts pack filters. Positional IDs select operations and require omitting `--packs`. Operation tables truncate summaries to 100 characters. JSON contains full schemas for operations and summaries for packs |
 | `plynx clean [--days 14] [--dry-run]` | mark-and-sweep garbage collection of old unpinned runs and unreferenced blobs |
 | `plynx ui [--port 8080] [--host 127.0.0.1] [--no-browser]` | start the server on loopback host and open the UI |
 | `plynx agent-guide [--section workflow\|pack\|run]` | print the full User Agent Reference (`AGENT_GUIDE.md`) or a scoped section (`workflow`, `pack`, `run`) to stdout |
 
-`plynx run` options: `--set node.port=value` (repeatable, scalar), `--input node.port=path` (repeatable, file or directory), `--answers file.json` (`{ "node.cp_n": "value" }`, or `{ "node.cp_n": { "question_id": "value" | ["v1", "v2"] } }` for batch checkpoints), `--answer node.cp_n=value` (repeatable; `--answer node.cp_n.question_id=value` for a batch question, repeat it to build a `multi_select` list), `--concurrency N`, `--agent-provider <provider>`, `--agent-model <model>`, `--max-injected-nodes N`, `--non-interactive` (also when `CI=true`), `--no-cache`.
+`plynx run` options: `--title TEXT` (optional display title), `--set node.port=value` (repeatable, scalar), `--input node.port=path` (repeatable, file or directory), `--answers file.json` (`{ "node.cp_n": "value" }`, or `{ "node.cp_n": { "question_id": "value" | ["v1", "v2"] } }` for batch checkpoints), `--answer node.cp_n=value` (repeatable; `--answer node.cp_n.question_id=value` for a batch question, repeat it to build a `multi_select` list), `--concurrency N`, `--agent-provider <provider>`, `--agent-model <model>`, `--max-injected-nodes N`, `--non-interactive` (also when `CI=true`), `--no-cache`.
+
+`plynx runs --title` requires a run ID and is incompatible with `--stats`. Pass an empty string to clear the title. Both title flags use the REST title validation rules. Renaming a busy run exits 1.
 
 `plynx resume` options: `--set node.port=value` and `--input node.port=path` (persisted into `run_inputs` and resolving any waiting `input` stage gate whose fields are satisfied), `--answers file.json` and `--answer` (same forms as `plynx run`), `--approve-stage <stage_id>` (repeatable, approves a waiting `approval` stage gate), `--approve-patch <stage_id>` / `--reject-patch <stage_id>` (repeatable, answers an open validator `["Approve Patch", "Reject"]` checkpoint on `__stage_validator__<stage_id>`), `--concurrency N`, `--agent-provider <provider>`, `--agent-model <model>`, `--max-injected-nodes N`, `--non-interactive`. Resume validates the supplied ports against the snapshot. Partial stage inputs persist with source `cli` and keep the input gate open. Changes to completed node inputs, closed approvals, and conflicting patch decisions exit 1. The scheduler claims the run and validates snapshot edits before applying a decision to its observed occurrence.
 

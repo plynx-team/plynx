@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 - Toggle between Day and Night in the header. New sessions follow live OS color-scheme changes until toggled, and the choice persists across reloads. Day uses soft neutral grays for cards, panels, header and canvas. The Graph shows a subtle plus grid in both themes and highlights selected edges during run inspection.
 - Reset selected operations and their downstream consumers in an idle run via `plynx reset <run_id> <node>...` (supporting `--preview`, `--plan-id`, `--acknowledge-write`, `--non-interactive`, and `--json`), `POST /runs/{id}/reset/{preview,apply}`, or **Reset Operation** in the inspector toolbar. Prior attempts are archived per node with CAS retention, reset roots bypass cache until completion, and external writes require separate acknowledgement.
+- Set display titles at launch in the CLI or web UI. Rename idle runs in either run inspector, with `plynx runs <run_id> --title` or through `PATCH /runs/{id}`. Operations can set titles through `set_run_title()`, including on checkpoint pauses and cache replay.
 - Duplicate idle runs via `plynx duplicate <run_id>`, `POST /runs/{id}/duplicate`, or **Duplicate run** in the inspector toolbar. Copies record `parent_run_id` lineage, receive fresh request occurrences and provider sessions, share completed CAS outputs, and discount inherited splices in drift detection.
 - The `language_tools`, `media_studio`, `pedalboard_studio` and `podcast_studio` example packs each include a checked-in `uv.lock` for isolated demo runs.
 
