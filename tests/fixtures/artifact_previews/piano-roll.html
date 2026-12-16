@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Piano roll fixture</title>
+<style>
+  body { font: 16px system-ui; background: #1d2939; color: white; padding: 12px; }
+  #notes { display: grid; grid-template-columns: repeat(4, 3rem); gap: 4px; }
+  [aria-current=true] { background: gold; color: black; }
+</style>
+<h1>Piano roll</h1>
+<button type="button" id="play">Play</button>
+<div id="notes" aria-label="Notes"></div>
+<output aria-label="Playback"></output>
+<img alt="Embedded sprite" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">
+<script>
+  const keys = ["C4", "E4", "G4", "C5"];
+  const notes = document.querySelector("#notes");
+  const playback = document.querySelector("output");
+  const button = document.querySelector("#play");
+  let index = 0, playing = false;
+  function draw() {
+    notes.replaceChildren(...keys.map((key, i) => {
+      const note = document.createElement("span");
+      note.textContent = key;
+      note.setAttribute("aria-current", i === index);
+      return note;
+    }));
+    button.textContent = playing ? "Pause" : "Play";
+    playback.value = `${playing ? "Playing" : "Paused"} ${keys[index]}`;
+  }
+  function toggle() { playing = !playing; draw(); }
+  button.addEventListener("click", toggle);
+  document.addEventListener("keydown", event => {
+    if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+      index = (index + keys.length + (event.key === "ArrowRight" ? 1 : -1)) % keys.length;
+      draw();
+    }
+  });
+  draw();
+</script>
+</html>

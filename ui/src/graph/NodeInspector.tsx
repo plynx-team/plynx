@@ -159,7 +159,7 @@ export function buildOutputPreviewTarget(
           filename: manifestFilename ?? `${nodeId}-${output.name}.json`,
         };
   if (!isDirectory && sizeBytes !== undefined) target.sizeBytes = sizeBytes;
-  if (!isDirectory && outputKind !== undefined) target.outputKind = outputKind;
+  if (!isDirectory) target.outputKind = outputKind ?? (output.type === "file" ? "file" : "scalar");
   return target;
 }
 
@@ -271,7 +271,9 @@ function InlineOutputPreview({
         if (active) {
           const { text, partial } = payload;
           if (!partial && kind === "json") {
-            const unwrapped = unwrapScalarOutput(text);
+            const unwrapped = target.outputKind === "scalar"
+              ? unwrapScalarOutput(text)
+              : { text, isScalarPrimitive: false };
             if (unwrapped.isScalarPrimitive) {
               setLoaded({
                 text: unwrapped.text.slice(0, INLINE_PREVIEW_MAX_BYTES),
@@ -299,7 +301,7 @@ function InlineOutputPreview({
             }
           } else {
             const unwrapped =
-              kind === "json" || kind === "text"
+              target.outputKind === "scalar" && !partial
                 ? unwrapScalarOutput(text)
                 : { text, isScalarPrimitive: false };
             setLoaded({
@@ -321,7 +323,7 @@ function InlineOutputPreview({
       active = false;
       controller.abort();
     };
-  }, [target.url, target.mediaType, target.filename, isDirectUrl, kind]);
+  }, [target.url, target.mediaType, target.filename, target.outputKind, isDirectUrl, kind]);
 
   if (loading) {
     return (
@@ -1776,10 +1778,11 @@ export function NodeInspector({
                     (p) =>
                       p.node_id === nodeId &&
                       p.direction === "output" &&
-                      p.port === out.name &&
-                      p.status === "produced",
+                      p.port === out.name,
                   );
-                const isProduced = records ? recorded?.status === "produced" : Boolean(runState) && nodeRunState?.status === "SUCCESS";
+                const isProduced = records
+                  ? recorded?.status === "produced" || summarizeDirectoryValue(recorded?.value) !== null
+                  : Boolean(runState) && nodeRunState?.status === "SUCCESS";
                 const target =
                   isProduced && runState
                     ? buildOutputPreviewTarget(runState.id, nodeId, out, recordedMeta)
@@ -1937,7 +1940,7 @@ export function NodeInspector({
                             </span>
                           )}
                         </p>
-                      ) : previewGuard.previewable ? (
+                      ) : previewGuard.previewable && detectPreviewKind(target.mediaType, target.filename) !== "html" ? (
                         <InlineOutputPreview
                           target={target}
                           onPreviewArtifact={onPreviewArtifact}

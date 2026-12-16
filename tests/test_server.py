@@ -17,6 +17,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -908,6 +909,11 @@ nodes:
             assert attach_resp.status_code == 200
             assert attach_resp.headers.get("content-disposition", "").startswith("attachment")
             assert attach_resp.content == file_bytes
+            not_directory = await client.get(
+                f"/runs/{run_id}/nodes/writer/outputs/file/entries/a.txt"
+            )
+            assert not_directory.status_code == 400
+            assert not_directory.json()["error"]["code"] == "not_a_directory"
 
             # Test 404 for unknown output
             missing_out = await client.get(f"/runs/{run_id}/nodes/writer/outputs/nonexistent")
@@ -1954,6 +1960,12 @@ def test_directory_output_json_and_on_demand_zip_download(
             assert len(payload["entries"]) == 2
             assert created_tmps == []
             assert list((tmp_path / ".plynx").rglob("*.zip")) == []
+            binary_entry = await client.get(
+                f"/runs/{run_id}/nodes/pack_node/outputs/bundle/entries/sub/data.bin"
+            )
+            assert binary_entry.content == data_bytes
+            assert binary_entry.headers["content-type"] == "application/octet-stream"
+            assert binary_entry.headers["content-disposition"] == 'attachment; filename="data.bin"'
 
             # download=true streams ZIP_STORED with regular 0o644 file permissions
             zip_resp = await client.get(
@@ -2030,7 +2042,11 @@ def test_directory_output_zip_size_limit_missing_blob_and_cleanup_on_error(
                         path="big.bin",
                         sha256=ok_sha,
                         size_bytes=runs_route.MAX_DIRECTORY_ZIP_BYTES + 1,
-                    )
+                    ),
+                    DirectoryEntry(
+                        path="train/score é #%25.csv", sha256=ok_sha, size_bytes=ok_size
+                    ),
+                    DirectoryEntry(path="bad.txt", sha256="g" * 64, size_bytes=ok_size),
                 ],
             ),
             "evicted": ResultDirectoryValue(
@@ -2091,6 +2107,30 @@ def test_directory_output_zip_size_limit_missing_blob_and_cleanup_on_error(
             assert huge_zip.status_code == 413
             assert huge_zip.json()["error"]["code"] == "directory_too_large"
             assert created_tmps == []
+
+            base = f"/api/v1/runs/{run_id}/nodes/pack_node/outputs/huge/entries"
+            entry_path = quote("score é #%25.csv", safe="")
+            entry = await client.get(f"{base}/train/{entry_path}")
+            assert entry.status_code == 200
+            assert entry.content == b"ok-bytes"
+            assert entry.headers["content-type"].startswith("text/csv")
+            attachment = await client.get(f"{base}/train/{entry_path}?download=true")
+            assert attachment.content == entry.content
+            assert (
+                attachment.headers["content-disposition"]
+                == f"attachment; filename*=utf-8''{entry_path}"
+            )
+            head = await client.head(f"{base}/train/{entry_path}")
+            assert head.status_code == 200
+            assert head.content == b""
+            assert head.headers["content-length"] == str(ok_size)
+            for path in ("train", "Train/" + entry_path, "train/absent.csv"):
+                assert (await client.get(f"{base}/{path}")).status_code == 404
+            for path in ("bad.txt", "%2e%2e/file", "train//file", "train%5Cfile", ""):
+                assert (await client.get(f"{base}/{path}")).status_code == 400
+            missing = await client.get(base.replace("/huge/", "/evicted/") + "/gone.txt")
+            assert missing.status_code == 404
+            assert missing.json()["error"]["code"] == "blob_not_found"
 
             # Missing blob returns 404 blob_not_found with no leaked temp file
             evicted_zip = await client.get(

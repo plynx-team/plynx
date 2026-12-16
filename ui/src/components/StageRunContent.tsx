@@ -47,7 +47,7 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
   const dirSummary = isDirectory ? summarizeDirectoryValue(manifest) : null;
   const dirExceedsZipLimit =
     isDirectory && dirSummary !== null && dirSummary.totalBytes > MAX_DIRECTORY_ZIP_BYTES;
-  const target = record?.status === "produced" ? {
+  const target = record && (record.status === "produced" || dirSummary !== null) ? {
     ...buildOutputPreviewTarget(
       runId,
       record.node_id,
@@ -65,6 +65,7 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
   const preview = kind === "file" && previewGuard.previewable ? detectPreviewKind(media, filename) : undefined;
   const textFile =
     previewGuard.previewable &&
+    preview !== "html" &&
     (media?.startsWith("text/") ||
       preview === "csv" ||
       preview === "tsv" ||

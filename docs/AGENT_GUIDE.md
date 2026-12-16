@@ -31,7 +31,7 @@ plynx run --non-interactive workflows/my_flow.yaml
 
 - Reuse registered operations. Give each node one inspectable result. Separate expensive computation from formatting so edits can reuse cached results.
 - Expose only 1–4 primary operator inputs in `stages.<id>.inputs`; bind defaults on `nodes.<id>.inputs` or rely on Python port defaults for advanced filter/tuning knobs so Stepper stays uncluttered.
-- Feature 1–2 primary deliverables per stage in `stages.<id>.outputs` (omit intermediate debug or count ports; they remain inspectable via *View all outputs*). For a typed file, put `$node.port` directly in the stage outputs and add a workspace export only when the user requests a local copy. Use `Directory` only when the file count or filenames are dynamic or unknown at authoring time (for example, `N` generated images, split audio stems or exported trees). Never use `Directory` as a grab-bag for fixed known outputs; declare separate typed file ports so stages can feature (`★`) and preview each artifact directly.
+- Feature 1–2 primary typed outputs per stage in `stages.<id>.outputs`. Keep diagnostic ports in *View all outputs*. For generated detail files whose paths vary, return a structured `Directory` alongside the typed outputs. For example, feature `$render.overview` (`ImageFile`) and `$render.metrics` (`CsvFile`), and return `$render.details` (`Directory`) with files such as `train/plot.png`, `test/metrics.csv` and `test/notes.md`. Graph and Stepper can browse and filter that tree. Add a `SideEffect.WRITE` sink only when the user requests an external export.
 - Put external writes in a later stage. Set `require_approval: true` on the preceding review stage. Its gate opens **after** its nodes finish.
 - Test a normal input, a recoverable anomaly and a case that needs human input. Give the stage validator an outcome and the evidence it should check.
 
@@ -148,6 +148,23 @@ def count_files(folder: Directory) -> int:
 - Execution cache keys include the op entrypoint and source, statically imported helpers within the pack, bundled package data, `pyproject.toml`, `uv.lock` when present, inputs, scalar parameters and checkpoint answers. Use `plynx run --no-cache` when an untracked dependency changes, such as a dynamically imported module, a host binary or an environment variable.
 
 Use `self.set_run_title(title)` in an operation class or `plynx_sdk.set_run_title(title)` in an `@op` function to name the run from its inputs or results. The SDK collapses whitespace, ignores blank titles and adds an ellipsis when truncating to 120 characters. The title takes effect when the attempt succeeds or pauses at a checkpoint. Cache hits replay the recorded title.
+
+An operation that generates a variable number of detail files can expose this output schema. Feature `overview` and `metrics` on the stage and group the details by split or sample in the directory.
+
+| Output port | Type | Stage display |
+| --- | --- | --- |
+| `overview` | `ImageFile` | Featured |
+| `metrics` | `CsvFile` | Featured |
+| `details` | `Directory` | View all outputs |
+
+```text
+details/
+  train/plot.png
+  test/metrics.csv
+  test/notes.md
+```
+
+A path-only index is optional because the inspector lists the directory entries. Avoid large JSON payloads whose purpose is to reduce the number of ports. Use typed files for substantial data and a separate `SideEffect.WRITE` sink for a requested external export.
 
 ## Run
 

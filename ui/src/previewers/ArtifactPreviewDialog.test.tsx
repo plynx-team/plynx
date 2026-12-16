@@ -6,6 +6,7 @@ import {
   DirectoryPreviewer,
   MAX_DIRECTORY_PREVIEW_ROWS,
   MAX_DIRECTORY_ZIP_BYTES,
+  MAX_HTML_PREVIEW_BYTES,
   MAX_MEDIA_PREVIEW_BYTES,
   MAX_TEXT_PREVIEW_BYTES,
   canPreviewArtifact,
@@ -53,6 +54,12 @@ describe("detectPreviewKind", () => {
     expect(detectPreviewKind(null, "data.json")).toBe("json");
     expect(detectPreviewKind("text/markdown")).toBe("markdown");
     expect(detectPreviewKind(null, "README.md")).toBe("markdown");
+  });
+
+  it("recognizes HTML independently of the generic text and binary types", () => {
+    expect(detectPreviewKind("text/html; charset=utf-8", "output")).toBe("html");
+    expect(detectPreviewKind("text/plain", "report.HTM")).toBe("html");
+    expect(detectPreviewKind("application/octet-stream", "report.html")).toBe("html");
   });
 
   it("classifies text, empty fallback, and binary MIME/extensions", () => {
@@ -273,6 +280,27 @@ describe("ArtifactPreviewDialog component (Task 6.7)", () => {
     fetchSpy.mockRestore();
   });
 
+  it("checks the exact HTML limit before loading and keeps the original download", async () => {
+    expect(MAX_HTML_PREVIEW_BYTES).toBe(2_097_152);
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response("<p>Report</p>", { headers: { "Content-Type": "text/plain" } }),
+    );
+    const { rerender } = render(
+      <ArtifactPreviewDialog title="Report" url="/output" filename="report.html"
+        outputKind="file" sizeBytes={MAX_HTML_PREVIEW_BYTES + 1} onClose={vi.fn()} />,
+    );
+    expect(screen.getByTestId("preview-unavailable-notice")).toHaveTextContent("File exceeds 2 MiB HTML preview limit.");
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(screen.getByRole("link", { name: /^Download$/ })).toHaveAttribute("href", "/output?download=1");
+    rerender(
+      <ArtifactPreviewDialog title="Report" url="/output" filename="report.html"
+        outputKind="file" sizeBytes={MAX_HTML_PREVIEW_BYTES} onClose={vi.fn()} />,
+    );
+    expect(await screen.findByTitle("Interactive HTML preview")).toBeInTheDocument();
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    fetchSpy.mockRestore();
+  });
+
   it("aborts body text read when response headers report oversized Content-Length or binary Content-Type", async () => {
     Object.defineProperties(HTMLDialogElement.prototype, {
       showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true; } },
@@ -446,6 +474,8 @@ describe("ArtifactPreviewDialog component (Task 6.7)", () => {
   it("renders DirectoryPreviewer empty state and 200-row capped table with path filter", () => {
     const { rerender } = render(
       <DirectoryPreviewer
+        outputUrl="/bundle"
+        onOpen={vi.fn()}
         manifest={{
           kind: "directory",
           tree_sha256: "a".repeat(64),
@@ -468,6 +498,8 @@ describe("ArtifactPreviewDialog component (Task 6.7)", () => {
     }));
     rerender(
       <DirectoryPreviewer
+        outputUrl="/bundle"
+        onOpen={vi.fn()}
         manifest={{
           kind: "directory",
           tree_sha256: "deadbeef1234" + "0".repeat(52),
@@ -482,16 +514,16 @@ describe("ArtifactPreviewDialog component (Task 6.7)", () => {
     expect(screen.getByTestId("directory-preview-tree-sha")).toHaveTextContent(
       "deadbeef1234",
     );
+    fireEvent.click(screen.getByRole("button", { name: "dir" }));
     const table = screen.getByTestId("directory-preview-table");
     expect(table.querySelectorAll("tbody tr")).toHaveLength(
       MAX_DIRECTORY_PREVIEW_ROWS,
     );
     expect(table.querySelector("tbody tr td")?.textContent).toBe(
-      "dir/file_000.txt",
+      "file_000.txt",
     );
-    expect(screen.getByTestId("directory-preview-truncated")).toHaveTextContent(
-      "+ 50 more files not shown (all 250 files are included in .zip download)",
-    );
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    expect(table.querySelectorAll("tbody tr")).toHaveLength(250);
 
     const filterInput = screen.getByTestId("directory-preview-filter");
     fireEvent.change(filterInput, { target: { value: "file_24" } });
@@ -499,7 +531,7 @@ describe("ArtifactPreviewDialog component (Task 6.7)", () => {
       .getByTestId("directory-preview-table")
       .querySelectorAll("tbody tr");
     expect(filteredRows).toHaveLength(10);
-    expect(screen.queryByTestId("directory-preview-truncated")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Show more" })).toBeNull();
   });
 
   it("shows Download .zip for directory outputs and disables download above 200 MiB while keeping Preview enabled", () => {
@@ -554,7 +586,8 @@ describe("ArtifactPreviewDialog component (Task 6.7)", () => {
     );
 
     expect(screen.getByTestId("directory-previewer")).toBeInTheDocument();
-    expect(screen.getByText("weights/large.bin")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "weights" }));
+    expect(screen.getByText("large.bin")).toBeInTheDocument();
     const disabledBtn = screen.getByTestId("preview-download-disabled");
     expect(disabledBtn).toBeDisabled();
     expect(disabledBtn).toHaveAttribute(

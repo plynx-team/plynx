@@ -1001,8 +1001,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
         (p) =>
           p.node_id === nodeId &&
           p.direction === "output" &&
-          p.port === output.name &&
-          p.status === "produced",
+          p.port === output.name,
       );
       setPreviewTarget(
         buildOutputPreviewTarget(selectedRun.id, nodeId, output, recorded),

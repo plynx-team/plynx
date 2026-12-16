@@ -312,6 +312,7 @@ describe("NodeInspector component (Task 6.11)", () => {
       url: "/api/v1/runs/20261118_003000_123456/nodes/rich/outputs/report",
       mediaType: "text/markdown",
       filename: "rich-report",
+      outputKind: "file",
     });
 
     fireEvent.click(screen.getByTestId("inspector-preview-output-summary"));
@@ -320,6 +321,7 @@ describe("NodeInspector component (Task 6.11)", () => {
       url: "/api/v1/runs/20261118_003000_123456/nodes/rich/outputs/summary",
       mediaType: "application/json",
       filename: "rich-summary.json",
+      outputKind: "scalar",
     });
   });
 

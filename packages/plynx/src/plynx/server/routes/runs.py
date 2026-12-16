@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import mimetypes
 import os
 import re
 import secrets
@@ -21,10 +22,12 @@ from fastapi.responses import FileResponse, JSONResponse, Response, StreamingRes
 from plynx_sdk.protocol import (
     AgentTurnsManifest,
     CheckpointQuestion,
+    DirectoryEntry,
     ProtocolError,
     ResultDirectoryValue,
     ResultFileValue,
     ResultManifest,
+    ResultValue,
     validate_batch_answers,
     validate_relative_path,
 )
@@ -88,6 +91,25 @@ from plynx.workflow.validator import get_stage_fields, validate_workflow
 SSE_POLL_INTERVAL_SECONDS: float = 0.1
 MAX_DIRECTORY_ZIP_BYTES: int = 200 * 1024 * 1024
 _PORT_NAME_RE: re.Pattern[str] = re.compile(r"^[a-z][a-z0-9_]*$")
+_SHA256_RE: re.Pattern[str] = re.compile(r"[0-9a-fA-F]{64}")
+_ARTIFACT_MIMES = mimetypes.MimeTypes()
+_ARTIFACT_MIMES.add_type("text/markdown", ".md")
+_ARTIFACT_MIMES.add_type("audio/flac", ".flac")
+_MEDIA_TYPE_RE = re.compile(r"[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+")
+_TEXT_ARTIFACT_TYPES = {
+    "application/javascript",
+    "application/sql",
+    "application/xml",
+    "application/x-yaml",
+    "application/yaml",
+}
+_SAFE_INLINE_TEXT_TYPES = {
+    "application/json",
+    "text/csv",
+    "text/markdown",
+    "text/plain",
+    "text/tab-separated-values",
+}
 _ZIP_DEFAULT_DATE_TIME: tuple[int, int, int, int, int, int] = (2026, 1, 1, 0, 0, 0)
 _ZIP_REGULAR_FILE_ATTR: int = 0o100644 << 16
 
@@ -1055,23 +1077,17 @@ async def get_node_logs(
     )
 
 
-@router.get("/runs/{run_id}/nodes/{node_id}/outputs/{name}")
-async def get_node_output(
-    run_id: str,
-    node_id: str,
-    name: str,
-    state: ServerStateDep,
-    download: bool = Query(default=False),
-) -> Any:
-    """Download or fetch an output artifact from a node."""
-    if not RUNTIME_NODE_ID_PATTERN.match(node_id):
+async def _resolve_output(
+    run_id: str, node_id: str, name: str, state: ServerState
+) -> ResultValue | JSONResponse:
+    if not RUNTIME_NODE_ID_PATTERN.fullmatch(node_id):
         return error_response(
             400,
             "invalid_node_id",
             f"Node ID {node_id!r} is invalid: must match {RUNTIME_NODE_ID_PATTERN.pattern}",
         )
 
-    if not _PORT_NAME_RE.match(name):
+    if not _PORT_NAME_RE.fullmatch(name):
         return error_response(
             400,
             "invalid_output_name",
@@ -1115,24 +1131,152 @@ async def get_node_output(
             f"Output '{name}' not found for node '{node_id}'",
         )
 
-    output_val = manifest.outputs[name]
-    if isinstance(output_val, ResultFileValue):
-        blob_store = BlobStore.from_workspace(state.workspace_root)
-        blob_path = blob_store.blob_path(output_val.sha256)
-        if not blob_path.is_file():
-            return error_response(
-                404,
-                "blob_not_found",
-                f"Blob {output_val.sha256} not found in store",
-            )
-        media_type = output_val.media or "application/octet-stream"
-        filename = output_val.filename or f"{name}.bin"
-        return FileResponse(
-            blob_path,
-            media_type=media_type,
-            filename=filename,
-            content_disposition_type="attachment" if download else "inline",
+    return manifest.outputs[name]
+
+
+def _resolve_blob(blob_store: BlobStore, sha256: str) -> Path | JSONResponse:
+    if not _SHA256_RE.fullmatch(sha256):
+        return error_response(400, "invalid_blob_digest", "Artifact has an invalid SHA-256 digest")
+    blob_path = blob_store.blob_path(sha256.lower())
+    if not blob_path.is_file():
+        return error_response(404, "blob_not_found", f"Blob {sha256} not found in store")
+    return blob_path
+
+
+def _resolve_entry(output: ResultValue, entry_path: str) -> DirectoryEntry | JSONResponse:
+    try:
+        validate_relative_path(entry_path, field_name="path", context="Directory entry")
+        if "\x00" in entry_path:
+            raise ProtocolError("Directory entry path contains a null byte")
+    except ProtocolError as exc:
+        return error_response(400, "invalid_directory_entry", str(exc))
+    if not isinstance(output, ResultDirectoryValue):
+        return error_response(400, "not_a_directory", "Output is not a directory")
+    entry = next((item for item in output.entries if item.path == entry_path), None)
+    if entry is None:
+        return error_response(404, "entry_not_found", f"Directory entry {entry_path!r} not found")
+    return entry
+
+
+def _entry_media_type(filename: str) -> str | None:
+    media_type, encoding = _ARTIFACT_MIMES.guess_type(filename, strict=False)
+    return None if encoding else media_type
+
+
+def _file_response(
+    path: Path, filename: str, media_type: str | None, *, download: bool
+) -> FileResponse:
+    inferred = _entry_media_type(filename) or "application/octet-stream"
+    media = (media_type or inferred).split(";", 1)[0].strip().lower()
+    if media == "application/octet-stream" or not _MEDIA_TYPE_RE.fullmatch(media):
+        media = inferred
+    headers = {"X-Content-Type-Options": "nosniff"}
+    suffix = Path(filename).suffix.lower()
+    if media == "text/html" or suffix in {".html", ".htm"}:
+        media = "text/html"
+        served_media = "text/plain"
+    elif media == "image/svg+xml" or suffix == ".svg":
+        media = served_media = "image/svg+xml"
+        headers["Content-Security-Policy"] = (
+            "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
         )
+    elif (
+        media in _SAFE_INLINE_TEXT_TYPES
+        or media == "application/pdf"
+        or media.startswith("image/")
+        or (media.startswith("audio/") and media not in {"audio/midi", "audio/x-midi"})
+    ):
+        served_media = media
+    elif media.startswith("text/") or media in _TEXT_ARTIFACT_TYPES:
+        served_media = "text/plain"
+    else:
+        served_media = media
+        download = True
+    headers["X-Artifact-Media-Type"] = media
+    return FileResponse(
+        path,
+        headers=headers,
+        media_type=served_media,
+        filename=filename,
+        content_disposition_type="attachment" if download else "inline",
+    )
+
+
+@router.get("/runs/{run_id}/nodes/{node_id}/outputs/{name}/entries/{entry_path:path}")
+@router.head(
+    "/runs/{run_id}/nodes/{node_id}/outputs/{name}/entries/{entry_path:path}",
+    include_in_schema=False,
+)
+async def get_output_entry(
+    run_id: str,
+    node_id: str,
+    name: str,
+    entry_path: str,
+    state: ServerStateDep,
+    download: bool = Query(default=False),
+) -> Response:
+    """Fetch a directory entry from the content-addressed store."""
+    output = await _resolve_output(run_id, node_id, name, state)
+    if isinstance(output, JSONResponse):
+        return output
+    entry = _resolve_entry(output, entry_path)
+    if isinstance(entry, JSONResponse):
+        return entry
+    blob = _resolve_blob(BlobStore.from_workspace(state.workspace_root), entry.sha256)
+    if isinstance(blob, JSONResponse):
+        return blob
+    filename = entry.path.rsplit("/", 1)[-1]
+    return _file_response(blob, filename, None, download=download)
+
+
+@router.get("/runs/{run_id}/nodes/{node_id}/outputs/{name}/view")
+async def view_node_output(
+    run_id: str,
+    node_id: str,
+    name: str,
+    state: ServerStateDep,
+    entry: str | None = None,
+) -> Response:
+    """Serve the UI viewer for an existing output file or directory entry."""
+    output = await _resolve_output(run_id, node_id, name, state)
+    if isinstance(output, JSONResponse):
+        return output
+    file: ResultFileValue | DirectoryEntry | JSONResponse
+    if entry is not None:
+        file = _resolve_entry(output, entry)
+    elif isinstance(output, ResultFileValue):
+        file = output
+    else:
+        return error_response(400, "not_a_file", "Select a file output or a directory entry")
+    if isinstance(file, JSONResponse):
+        return file
+    blob = _resolve_blob(BlobStore.from_workspace(state.workspace_root), file.sha256)
+    if isinstance(blob, JSONResponse):
+        return blob
+    index = state.ui_static_dir / "index.html"
+    if not index.is_file():
+        return error_response(404, "ui_not_built", "PLynx UI not built")
+    return FileResponse(index, media_type="text/html", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/runs/{run_id}/nodes/{node_id}/outputs/{name}")
+@router.head("/runs/{run_id}/nodes/{node_id}/outputs/{name}", include_in_schema=False)
+async def get_node_output(
+    run_id: str,
+    node_id: str,
+    name: str,
+    state: ServerStateDep,
+    download: bool = Query(default=False),
+) -> Response:
+    """Download or fetch an output artifact from a node."""
+    output_val = await _resolve_output(run_id, node_id, name, state)
+    if isinstance(output_val, JSONResponse):
+        return output_val
+    if isinstance(output_val, ResultFileValue):
+        blob_path = _resolve_blob(BlobStore.from_workspace(state.workspace_root), output_val.sha256)
+        if isinstance(blob_path, JSONResponse):
+            return blob_path
+        return _file_response(blob_path, output_val.filename, output_val.media, download=download)
 
     if isinstance(output_val, ResultDirectoryValue):
         if not download:
@@ -1160,13 +1304,9 @@ async def get_node_output(
                 )
             except ProtocolError as exc:
                 return error_response(400, "invalid_directory_entry", str(exc))
-            blob_path = blob_store.blob_path(entry.sha256)
-            if not blob_path.is_file():
-                return error_response(
-                    404,
-                    "blob_not_found",
-                    f"Blob {entry.sha256} for directory entry '{clean_path}' not found in store",
-                )
+            blob_path = _resolve_blob(blob_store, entry.sha256)
+            if isinstance(blob_path, JSONResponse):
+                return blob_path
             resolved_entries.append((clean_path, blob_path))
 
         def _assemble_directory_zip() -> Path:

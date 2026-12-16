@@ -80,6 +80,7 @@ def create_app(
         store=store,
         registry=op_registry,
         executor_factory=executor_factory,
+        ui_static_dir=ui_static_dir,
     )
 
     @asynccontextmanager

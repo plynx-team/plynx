@@ -49,6 +49,7 @@ class ServerState:
     store: RunStore
     registry: OpRegistry
     executor_factory: Callable[[Path | None], Executor]
+    ui_static_dir: Path
     background_tasks: set[asyncio.Task[Any]] = field(default_factory=set)
     active_run_tasks: dict[asyncio.Task[Any], str] = field(default_factory=dict)
 

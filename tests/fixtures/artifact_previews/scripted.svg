@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">
+  <rect width="20" height="20" style="fill: blue"/>
+  <script>document.documentElement.setAttribute("data-script-ran", "yes")</script>
+</svg>
