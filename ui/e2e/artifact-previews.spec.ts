@@ -127,6 +127,7 @@ test("pages and navigates a large manifest without losing scroll or row count", 
 
 const fileUrl = (node: string) => `/api/v1/runs/${runId}/nodes/${node}/outputs/file`;
 const reportFrame = (page: Page) => page.frameLocator('iframe[title="Interactive HTML preview"]').frameLocator('iframe[title="Report"]');
+const streamedReportFrame = (page: Page) => page.frameLocator('iframe[title="Interactive HTML report"]');
 const pianoPath = "reports/nested/piano é #%25.htm";
 const fixtureFile = (name: string) => readFile(`../tests/fixtures/artifact_previews/${name}`);
 
@@ -212,7 +213,7 @@ test("keeps nested piano controls in the report and a reloadable tab independent
   await expect(dialog).toBeVisible();
   await expect(frame.locator("output")).toHaveText("Playing E4");
   await viewer.reload();
-  const report = reportFrame(viewer);
+  const report = streamedReportFrame(viewer);
   await expect(report.locator("output")).toHaveText("Paused C4");
 
   await dialog.getByRole("button", { name: "Close dialog" }).click();
@@ -245,7 +246,7 @@ test("keeps nested piano controls in the report and a reloadable tab independent
   expect(await readFile((await (await download).path())!)).toEqual(await fixtureFile("piano-roll.html"));
   const direct = await page.goto(viewer.url());
   expect(direct?.status()).toBe(200);
-  await expect(reportFrame(page).locator("output")).toHaveText("Paused C4");
+  await expect(streamedReportFrame(page).locator("output")).toHaveText("Paused C4");
 
   await report.locator("body").evaluate((body, dest) => {
     const form = document.createElement("form");
@@ -263,7 +264,11 @@ test("keeps nested piano controls in the report and a reloadable tab independent
 });
 
 test("raw HTML and SVG use inert responses for standalone files and directory entries", async ({ page }) => {
-  for (const url of [fileUrl("cloud"), `${bundleUrl()}/entries/reports/nested/${encodeURIComponent("piano é #%25.htm")}`]) {
+  for (const url of [
+    fileUrl("cloud"),
+    `${fileUrl("cloud")}/view/report`,
+    `${bundleUrl()}/entries/reports/nested/${encodeURIComponent("piano é #%25.htm")}`,
+  ]) {
     const response = await page.goto(url);
     expect(response?.headers()["content-type"]).toContain("text/plain");
     expect(response?.headers()["x-content-type-options"]).toBe("nosniff");
@@ -279,10 +284,12 @@ test("raw HTML and SVG use inert responses for standalone files and directory en
   }
 });
 
-test("opens oversized HTML directly from Stepper and Graph outputs", async ({ page }) => {
+test("streams oversized HTML from Stepper and Graph outputs without loading the app", async ({ page }) => {
   const limit = 2_097_152;
+  const original = Buffer.alloc(limit + 1, 0x20);
+  (await fixtureFile("point-cloud.html")).copy(original);
   const requests: string[] = [];
-  page.on("request", request => requests.push(`${request.method()} ${new URL(request.url()).pathname}`));
+  page.context().on("request", request => requests.push(`${request.method()} ${new URL(request.url()).pathname}`));
   const url = fileUrl("oversized");
   expect((await page.request.head(url)).headers()["content-length"]).toBe(String(limit + 1));
   await page.goto(`/#/runs/${runId}`);
@@ -296,8 +303,17 @@ test("opens oversized HTML directly from Stepper and Graph outputs", async ({ pa
     await expect(link).toHaveAttribute("href", `${url}/view`);
     await expect(page.getByText("File exceeds 2 MiB HTML preview limit.")).toBeVisible();
     expect(requests).not.toContain(`GET ${url}`);
+    const streamed = page.context().waitForEvent("response", response => new URL(response.url()).pathname === `${url}/view/report`);
     const [viewer] = await Promise.all([page.context().waitForEvent("page"), link.click()]);
-    await expect(reportFrame(viewer).locator("output")).toHaveText("Rotation 0°, zoom 100%");
+    await expect(streamedReportFrame(viewer).locator("output")).toHaveText("Rotation 0°, zoom 100%");
+    const response = await streamed;
+    expect(response.request().resourceType()).toBe("document");
+    expect(response.headers()["content-length"]).toBe(String(limit + 1));
+    expect(await response.body()).toEqual(original);
+    expect(requests).not.toContain(`GET ${url}`);
+    expect(requests).not.toContain(`HEAD ${url}`);
+    await expect(viewer.locator("script")).toHaveCount(0);
+    await expect(viewer.getByRole("link", { name: "View source" })).toHaveAttribute("href", url);
     await expect(viewer.getByRole("link", { name: "Download" })).toBeVisible();
     await viewer.close();
   }
@@ -310,7 +326,7 @@ test("opens large directory reports and plays directory video in the viewer", as
   const reportLink = dialog.getByRole("link", { name: `Open ${path} in new tab` });
   const [report] = await Promise.all([page.context().waitForEvent("page"), reportLink.click()]);
   await expect(report).toHaveURL(url => url.searchParams.get("entry") === path);
-  await expect(reportFrame(report).locator("output")).toHaveText("Rotation 0°, zoom 100%");
+  await expect(streamedReportFrame(report).locator("output")).toHaveText("Rotation 0°, zoom 100%");
   await report.close();
 
   await dialog.getByRole("searchbox").fill("video");
@@ -321,19 +337,22 @@ test("opens large directory reports and plays directory video in the viewer", as
   await expect(video).toHaveJSProperty("controls", true);
   await video.evaluate(element => element.play());
   await expect.poll(() => video.evaluate(element => element.currentTime)).toBeGreaterThan(0);
-  await expect(viewer.getByRole("link", { name: "Download" })).toBeVisible();
+  await expect(dialog.getByRole("link", { name: "Download video.webm" })).toBeVisible();
 });
 
-test("direct viewers dispatch HTML, PDF, CSV and image previews", async ({ page }) => {
+test("the viewer serves PDF and images directly and opens CSV in the app", async ({ page }) => {
   await page.goto(`${fileUrl("boundary")}/view`);
-  await expect(reportFrame(page).locator("output")).toHaveText("Rotation 0°, zoom 100%");
-  await page.goto(`${fileUrl("pdf")}/view`);
-  await expect(page.locator('iframe[title="report.pdf"]')).toHaveAttribute("src", fileUrl("pdf"));
+  await expect(streamedReportFrame(page).locator("output")).toHaveText("Rotation 0°, zoom 100%");
+  const pdf = await page.request.get(`${fileUrl("pdf")}/view`, { headers: { Range: "bytes=0-7" } });
+  expect(pdf.status()).toBe(206);
+  expect(pdf.headers()["content-type"]).toBe("application/pdf");
+  expect(await pdf.text()).toBe("%PDF-1.7");
   const url = `${bundleUrl()}/view?entry=`;
   await page.goto(url + encodeURIComponent("test/metrics.csv"));
   await expect(page.getByRole("cell", { name: "0.92" })).toBeVisible();
-  await page.goto(url + encodeURIComponent("train/images/image-201.png"));
-  await expect(page.getByRole("img", { name: "train/images/image-201.png" })).toHaveJSProperty("naturalWidth", 1);
+  const image = await page.goto(url + encodeURIComponent("train/images/image-201.png"));
+  expect(image?.headers()["content-type"]).toBe("image/png");
+  await expect(page.locator("img")).toHaveJSProperty("naturalWidth", 1);
 });
 
 test("reloads a direct HTML viewer in Vite development mode", async ({ page, baseURL }) => {
@@ -345,12 +364,16 @@ test("reloads a direct HTML viewer in Vite development mode", async ({ page, bas
     await vite.listen();
     const address = vite.httpServer!.address();
     if (!address || typeof address === "string") throw new Error("Vite did not bind a TCP port");
-    const response = await page.goto(`http://127.0.0.1:${address.port}${fileUrl("roll")}/view`);
+    const devOrigin = `http://127.0.0.1:${address.port}`;
+    const response = await page.goto(`${devOrigin}${fileUrl("roll")}/view`);
     expect(response?.status()).toBe(200);
-    await expect(reportFrame(page).locator("output")).toHaveText("Paused C4");
+    expect(response?.headers()["content-security-policy"]).toContain(`frame-src ${devOrigin}${fileUrl("roll")}/view/report`);
+    await expect(streamedReportFrame(page).locator("output")).toHaveText("Paused C4");
     await page.reload();
-    await reportFrame(page).getByRole("button", { name: "Play" }).click();
-    await expect(reportFrame(page).locator("output")).toHaveText("Playing C4");
+    await streamedReportFrame(page).getByRole("button", { name: "Play" }).click();
+    await expect(streamedReportFrame(page).locator("output")).toHaveText("Playing C4");
+    await page.goto(`${devOrigin}${bundleUrl()}/view?entry=${encodeURIComponent("test/metrics.csv")}`);
+    await expect(page.getByRole("cell", { name: "0.92" })).toBeVisible();
   } finally {
     await vite.close();
     if (originalOrigin === undefined) delete process.env.PLYNX_DEV_API_ORIGIN;

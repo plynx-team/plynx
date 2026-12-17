@@ -15,15 +15,8 @@ export default defineConfig(({ mode }) => {
     server: {
       port: 3000,
       proxy: {
-        "^/(api|runs)(/|$)": {
-          target: apiOrigin,
-          bypass(request) {
-            const path = request.url?.split("?", 1)[0] ?? "";
-            if (/^(?:\/api\/v1)?\/runs\/[^/]+\/nodes\/[^/]+\/outputs\/[^/]+\/view\/?$/.test(path)) {
-              return "/index.html";
-            }
-          },
-        },
+        // The report frame policy needs the host and port the browser sees.
+        "^/(api|runs)(/|$)": { target: apiOrigin, changeOrigin: false },
         "/health": apiOrigin,
       },
     },

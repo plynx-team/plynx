@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ### Added
 
 - Browse and search nested directory outputs from Graph and Stepper. Preview matching files in a keyboard-navigable gallery and download individual files independently of the ZIP size limit.
-- Preview self-contained HTML reports in an isolated frame with source and download actions. Open supported artifacts in a reloadable viewer tab, including video and HTML, image, audio, or PDF files above the preview dialog's size limits.
+- Preview self-contained HTML reports in an isolated frame with source and download actions. Open media and PDFs directly in the browser and stream HTML into a lightweight report tab, including files above the preview dialog's size limits.
 
 ## [2.3.0] - 2026-12-13
 

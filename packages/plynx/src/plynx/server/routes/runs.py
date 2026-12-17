@@ -14,11 +14,20 @@ import tempfile
 import time
 import zipfile
 from collections.abc import AsyncIterator
+from html import escape
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import (
+    FileResponse,
+    HTMLResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from plynx_sdk.protocol import (
     AgentTurnsManifest,
     CheckpointQuestion,
@@ -100,6 +109,12 @@ _ARTIFACT_MIMES.add_type("video/ogg", ".ogv")
 _ARTIFACT_MIMES.add_type("video/mp4", ".m4v")
 _ARTIFACT_MIMES.add_type("video/x-matroska", ".mkv")
 _MEDIA_TYPE_RE = re.compile(r"[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+")
+_CSP_AUTHORITY_RE = re.compile(r"[a-zA-Z0-9.-]+(?::[0-9]+)?")
+_REPORT_CSP = (
+    "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
+    "style-src 'unsafe-inline'; img-src data:; form-action 'none'; "
+    "base-uri 'none'; frame-ancestors 'self'"
+)
 _TEXT_ARTIFACT_TYPES = {
     "application/javascript",
     "application/sql",
@@ -1167,30 +1182,40 @@ def _entry_media_type(filename: str) -> str | None:
     return None if encoding else media_type
 
 
-def _file_response(
-    path: Path, filename: str, media_type: str | None, *, download: bool
-) -> FileResponse:
+def _artifact_media_type(filename: str, media_type: str | None) -> str:
     inferred = _entry_media_type(filename) or "application/octet-stream"
     media = (media_type or inferred).split(";", 1)[0].strip().lower()
     if media == "application/octet-stream" or not _MEDIA_TYPE_RE.fullmatch(media):
         media = inferred
-    headers = {"X-Content-Type-Options": "nosniff"}
     suffix = Path(filename).suffix.lower()
     if media == "text/html" or suffix in {".html", ".htm"}:
-        media = "text/html"
-        served_media = "text/plain"
+        return "text/html"
     elif media == "image/svg+xml" or suffix == ".svg":
-        media = served_media = "image/svg+xml"
+        return "image/svg+xml"
+    return media
+
+
+def _is_browser_media(media: str) -> bool:
+    return (
+        media == "application/pdf"
+        or media.startswith(("image/", "video/"))
+        or (media.startswith("audio/") and media not in {"audio/midi", "audio/x-midi"})
+    )
+
+
+def _file_response(
+    path: Path, filename: str, media_type: str | None, *, download: bool
+) -> FileResponse:
+    media = _artifact_media_type(filename, media_type)
+    headers = {"X-Content-Type-Options": "nosniff"}
+    if media == "text/html":
+        served_media = "text/plain"
+    elif media == "image/svg+xml":
+        served_media = media
         headers["Content-Security-Policy"] = (
             "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
         )
-    elif (
-        media in _SAFE_INLINE_TEXT_TYPES
-        or media == "application/pdf"
-        or media.startswith("image/")
-        or media.startswith("video/")
-        or (media.startswith("audio/") and media not in {"audio/midi", "audio/x-midi"})
-    ):
+    elif media in _SAFE_INLINE_TEXT_TYPES or _is_browser_media(media):
         served_media = media
     elif media.startswith("text/") or media in _TEXT_ARTIFACT_TYPES:
         served_media = "text/plain"
@@ -1234,15 +1259,9 @@ async def get_output_entry(
     return _file_response(blob, filename, None, download=download)
 
 
-@router.get("/runs/{run_id}/nodes/{node_id}/outputs/{name}/view")
-async def view_node_output(
-    run_id: str,
-    node_id: str,
-    name: str,
-    state: ServerStateDep,
-    entry: str | None = None,
-) -> Response:
-    """Serve the UI viewer for an existing output file or directory entry."""
+async def _resolve_view_file(
+    run_id: str, node_id: str, name: str, state: ServerState, entry: str | None
+) -> tuple[Path, str, str] | JSONResponse:
     output = await _resolve_output(run_id, node_id, name, state)
     if isinstance(output, JSONResponse):
         return output
@@ -1258,10 +1277,113 @@ async def view_node_output(
     blob = _resolve_blob(BlobStore.from_workspace(state.workspace_root), file.sha256)
     if isinstance(blob, JSONResponse):
         return blob
-    index = state.ui_static_dir / "index.html"
-    if not index.is_file():
-        return error_response(404, "ui_not_built", "PLynx UI not built")
-    return FileResponse(index, media_type="text/html", headers={"Cache-Control": "no-store"})
+    if isinstance(file, DirectoryEntry):
+        filename = file.path.rsplit("/", 1)[-1]
+        return blob, filename, _artifact_media_type(filename, None)
+    return blob, file.filename, _artifact_media_type(file.filename, file.media)
+
+
+@router.get("/runs/{run_id}/nodes/{node_id}/outputs/{name}/view")
+async def view_node_output(
+    run_id: str,
+    node_id: str,
+    name: str,
+    request: Request,
+    state: ServerStateDep,
+    entry: str | None = None,
+) -> Response:
+    """Open a file in the browser or the PLynx artifact viewer."""
+    result = await _resolve_view_file(run_id, node_id, name, state, entry)
+    if isinstance(result, JSONResponse):
+        return result
+    blob, filename, media = result
+    if _is_browser_media(media):
+        return _file_response(blob, filename, media, download=False)
+
+    view_path = quote(request.scope["path"], safe="/")
+    output_path = view_path.removesuffix("/view")
+    entry_query = "?" + urlencode({"entry": entry}) if entry is not None else ""
+    authority = request.url.netloc
+    # CSP path sources require a hostname or IPv4 address. Keep the app viewer on IPv6.
+    if (
+        media == "text/html"
+        and request.headers.get("sec-fetch-dest") == "document"
+        and _CSP_AUTHORITY_RE.fullmatch(authority)
+        and request.url.scheme in {"http", "https"}
+    ):
+        report_path = f"{view_path}/report"
+        frame_source = f"{request.url.scheme}://{authority}{report_path}"
+        original = output_path if entry is None else f"{output_path}/entries/{quote(entry)}"
+        return HTMLResponse(
+            f"""<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>{escape(filename)} · PLynx</title>
+<style>
+  html {{ color-scheme: light dark; font: 14px system-ui, sans-serif; }}
+  body {{ margin: 0; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 1fr); }}
+  nav {{ display: flex; gap: 1rem; justify-content: flex-end; padding: .6rem 1rem; }}
+  iframe {{ display: block; width: 100%; height: 100%; border: 0; background: white; }}
+</style>
+<nav aria-label="Artifact actions">
+  <a href="{escape(original)}">View source</a>
+  <a href="{escape(original)}?download=1" download>Download</a>
+</nav>
+<iframe title="Interactive HTML report" src="{escape(report_path + entry_query)}"
+  sandbox="allow-scripts" referrerpolicy="no-referrer"></iframe>
+</html>""",
+            headers={
+                "Cache-Control": "no-store",
+                "Content-Security-Policy": (
+                    f"default-src 'none'; frame-src {frame_source}; style-src 'unsafe-inline'; "
+                    "base-uri 'none'; frame-ancestors 'none'"
+                ),
+                "Referrer-Policy": "no-referrer",
+                "Vary": "Sec-Fetch-Dest",
+                "X-Content-Type-Options": "nosniff",
+            },
+        )
+
+    params = {"artifact": output_path}
+    if entry is not None:
+        params["entry"] = entry
+    return RedirectResponse(f"/?{urlencode(params)}", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/runs/{run_id}/nodes/{node_id}/outputs/{name}/view/report")
+async def stream_output_report(
+    run_id: str,
+    node_id: str,
+    name: str,
+    request: Request,
+    state: ServerStateDep,
+    entry: str | None = None,
+) -> Response:
+    """Stream original HTML bytes inside the report viewer's frame."""
+    result = await _resolve_view_file(run_id, node_id, name, state, entry)
+    if isinstance(result, JSONResponse):
+        return result
+    blob, filename, media = result
+    if media != "text/html":
+        return error_response(400, "not_an_html_report", "Select an HTML report.")
+
+    headers = {
+        "Cache-Control": "no-store",
+        "Vary": "Sec-Fetch-Dest",
+        "X-Content-Type-Options": "nosniff",
+    }
+    if request.headers.get("sec-fetch-dest") != "iframe":
+        return FileResponse(
+            blob,
+            filename=filename,
+            media_type="text/plain",
+            headers=headers,
+            content_disposition_type="inline",
+        )
+
+    headers["Content-Security-Policy"] = _REPORT_CSP
+    headers["Referrer-Policy"] = "no-referrer"
+    return FileResponse(blob, media_type="text/html", headers=headers)
 
 
 @router.get("/runs/{run_id}/nodes/{node_id}/outputs/{name}")

@@ -42,11 +42,13 @@ function AppShell() {
 }
 
 export function App() {
-  const viewer = window.location.pathname.match(/^((?:\/api\/v1)?\/runs\/[^/]+\/nodes\/[^/]+\/outputs\/[^/]+)\/view\/?$/);
+  const params = new URLSearchParams(window.location.search);
+  const artifact = params.get("artifact");
+  const viewer = artifact && /^(?:\/api\/v1)?\/runs\/[^/?#]+\/nodes\/[^/?#]+\/outputs\/[^/?#]+$/.test(artifact);
   return (
     <ThemeProvider>
       {viewer ? (
-        <ArtifactViewerPage outputUrl={viewer[1]} entryPath={new URLSearchParams(window.location.search).get("entry")} />
+        <ArtifactViewerPage outputUrl={artifact} entryPath={params.get("entry")} />
       ) : (
         <RouterProvider>
           <AppShell />
