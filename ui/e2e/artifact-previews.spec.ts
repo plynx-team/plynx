@@ -209,9 +209,13 @@ test("keeps nested piano controls in the report and a reloadable tab independent
   const viewerLink = dialog.getByRole("link", { name: "Open in new tab" });
   await expect(viewerLink).toHaveAttribute("rel", "noopener");
   const [viewer] = await Promise.all([page.context().waitForEvent("page"), viewerLink.click()]);
-  await expect(viewer).toHaveURL(url => url.searchParams.get("entry") === pianoPath);
+  await expect(viewer).toHaveURL(url =>
+    url.pathname === `${bundleUrl()}/raw` && url.searchParams.get("entry") === pianoPath,
+  );
+  await expect(viewer.locator("output")).toHaveText("Paused C4");
   await expect(dialog).toBeVisible();
   await expect(frame.locator("output")).toHaveText("Playing E4");
+  await viewer.goto(`${bundleUrl()}/view?entry=${encodeURIComponent(pianoPath)}`);
   await viewer.reload();
   const report = streamedReportFrame(viewer);
   await expect(report.locator("output")).toHaveText("Paused C4");
@@ -284,7 +288,64 @@ test("raw HTML and SVG use inert responses for standalone files and directory en
   }
 });
 
-test("streams oversized HTML from Stepper and Graph outputs without loading the app", async ({ page }) => {
+test("the raw endpoint opens original HTML directly as the browser document", async ({ page }) => {
+  const requests: string[] = [];
+  page.on("request", request => {
+    if (["document", "script", "fetch", "xhr"].includes(request.resourceType())) {
+      requests.push(new URL(request.url()).pathname);
+    }
+  });
+  for (const [url, fixture, status] of [
+    [`${fileUrl("cloud")}/raw`, "point-cloud.html", "Rotation 0°, zoom 100%"],
+    [`${bundleUrl()}/raw?entry=${encodeURIComponent(pianoPath)}`, "piano-roll.html", "Paused C4"],
+  ]) {
+    requests.length = 0;
+    const original = await fixtureFile(fixture);
+    const head = await page.request.head(url);
+    expect(head.status()).toBe(200);
+    expect(head.headers()["content-length"]).toBe(String(original.length));
+
+    const response = await page.goto(url);
+    expect(response?.headers()["content-type"]).toContain("text/html");
+    expect(response?.headers()["content-disposition"]).toMatch(/^inline;/);
+    expect(response?.headers()["content-security-policy"]).toContain("sandbox allow-scripts");
+    expect(await response?.body()).toEqual(original);
+    await expect(page.locator("output")).toHaveText(status);
+    expect(await page.evaluate(() => self.origin)).toBe("null");
+    expect(requests).toEqual([url.split("?")[0]]);
+  }
+  const decoded = await page.evaluate(async () => {
+    const data = URL.createObjectURL(new Blob(["embedded model data"]));
+    const script = URL.createObjectURL(new Blob([
+      `onmessage = async ({ data }) => {
+        try {
+          await WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
+          postMessage(await (await fetch(data)).text());
+        } catch (error) {
+          postMessage(String(error));
+        }
+      } `,
+    ], { type: "application/javascript" }));
+    const worker = new Worker(script);
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        worker.onmessage = event => resolve(event.data);
+        worker.onerror = reject;
+        worker.postMessage(data);
+      });
+    } finally {
+      worker.terminate();
+      URL.revokeObjectURL(script);
+      URL.revokeObjectURL(data);
+    }
+  });
+  expect(decoded).toBe("embedded model data");
+  const range = await page.request.get(`${fileUrl("pdf")}/raw`, { headers: { Range: "bytes=0-7" } });
+  expect(range.status()).toBe(206);
+  expect(await range.text()).toBe("%PDF-1.7");
+});
+
+test("opens oversized HTML directly from Stepper and Graph outputs", async ({ page }) => {
   const limit = 2_097_152;
   const original = Buffer.alloc(limit + 1, 0x20);
   (await fixtureFile("point-cloud.html")).copy(original);
@@ -300,21 +361,19 @@ test("streams oversized HTML from Stepper and Graph outputs without loading the 
       page.getByTestId("stage-output-box-oversized.file");
     await expect(result.getByRole("link", { name: /Download/ })).toBeVisible();
     const link = result.getByRole("link", { name: /Open .* in new tab/ });
-    await expect(link).toHaveAttribute("href", `${url}/view`);
+    await expect(link).toHaveAttribute("href", `${url}/raw`);
     await expect(page.getByText("File exceeds 2 MiB HTML preview limit.")).toBeVisible();
     expect(requests).not.toContain(`GET ${url}`);
-    const streamed = page.context().waitForEvent("response", response => new URL(response.url()).pathname === `${url}/view/report`);
+    const streamed = page.context().waitForEvent("response", response => new URL(response.url()).pathname === `${url}/raw`);
     const [viewer] = await Promise.all([page.context().waitForEvent("page"), link.click()]);
-    await expect(streamedReportFrame(viewer).locator("output")).toHaveText("Rotation 0°, zoom 100%");
+    await expect(viewer.locator("output")).toHaveText("Rotation 0°, zoom 100%");
     const response = await streamed;
     expect(response.request().resourceType()).toBe("document");
     expect(response.headers()["content-length"]).toBe(String(limit + 1));
     expect(await response.body()).toEqual(original);
     expect(requests).not.toContain(`GET ${url}`);
     expect(requests).not.toContain(`HEAD ${url}`);
-    await expect(viewer.locator("script")).toHaveCount(0);
-    await expect(viewer.getByRole("link", { name: "View source" })).toHaveAttribute("href", url);
-    await expect(viewer.getByRole("link", { name: "Download" })).toBeVisible();
+    await expect(viewer.locator("iframe")).toHaveCount(0);
     await viewer.close();
   }
 });
@@ -325,8 +384,10 @@ test("opens large directory reports and plays directory video in the viewer", as
   const path = "reports/nested/large é #%25.htm";
   const reportLink = dialog.getByRole("link", { name: `Open ${path} in new tab` });
   const [report] = await Promise.all([page.context().waitForEvent("page"), reportLink.click()]);
-  await expect(report).toHaveURL(url => url.searchParams.get("entry") === path);
-  await expect(streamedReportFrame(report).locator("output")).toHaveText("Rotation 0°, zoom 100%");
+  await expect(report).toHaveURL(url =>
+    url.pathname === `${bundleUrl()}/raw` && url.searchParams.get("entry") === path,
+  );
+  await expect(report.locator("output")).toHaveText("Rotation 0°, zoom 100%");
   await report.close();
 
   await dialog.getByRole("searchbox").fill("video");

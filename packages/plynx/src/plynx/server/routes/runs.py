@@ -111,9 +111,9 @@ _ARTIFACT_MIMES.add_type("video/x-matroska", ".mkv")
 _MEDIA_TYPE_RE = re.compile(r"[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+")
 _CSP_AUTHORITY_RE = re.compile(r"[a-zA-Z0-9.-]+(?::[0-9]+)?")
 _REPORT_CSP = (
-    "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline'; "
+    "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; "
     "style-src 'unsafe-inline'; img-src data:; form-action 'none'; "
-    "base-uri 'none'; frame-ancestors 'self'"
+    "base-uri 'none'; connect-src blob:; worker-src blob:"
 )
 _TEXT_ARTIFACT_TYPES = {
     "application/javascript",
@@ -1204,12 +1204,21 @@ def _is_browser_media(media: str) -> bool:
 
 
 def _file_response(
-    path: Path, filename: str, media_type: str | None, *, download: bool
+    path: Path,
+    filename: str,
+    media_type: str | None,
+    *,
+    download: bool,
+    render_html: bool = False,
 ) -> FileResponse:
     media = _artifact_media_type(filename, media_type)
     headers = {"X-Content-Type-Options": "nosniff"}
     if media == "text/html":
-        served_media = "text/plain"
+        served_media = "text/html" if render_html else "text/plain"
+        if render_html:
+            headers["Content-Security-Policy"] = f"{_REPORT_CSP}; frame-ancestors 'none'"
+            headers["Cross-Origin-Opener-Policy"] = "same-origin"
+            headers["Referrer-Policy"] = "no-referrer"
     elif media == "image/svg+xml":
         served_media = media
         headers["Content-Security-Policy"] = (
@@ -1259,7 +1268,7 @@ async def get_output_entry(
     return _file_response(blob, filename, None, download=download)
 
 
-async def _resolve_view_file(
+async def _resolve_artifact_file(
     run_id: str, node_id: str, name: str, state: ServerState, entry: str | None
 ) -> tuple[Path, str, str] | JSONResponse:
     output = await _resolve_output(run_id, node_id, name, state)
@@ -1283,6 +1292,23 @@ async def _resolve_view_file(
     return blob, file.filename, _artifact_media_type(file.filename, file.media)
 
 
+@router.get("/runs/{run_id}/nodes/{node_id}/outputs/{name}/raw")
+@router.head("/runs/{run_id}/nodes/{node_id}/outputs/{name}/raw", include_in_schema=False)
+async def get_raw_output(
+    run_id: str,
+    node_id: str,
+    name: str,
+    state: ServerStateDep,
+    entry: str | None = None,
+) -> Response:
+    """Serve the original file directly as a standalone browser document."""
+    result = await _resolve_artifact_file(run_id, node_id, name, state, entry)
+    if isinstance(result, JSONResponse):
+        return result
+    blob, filename, media = result
+    return _file_response(blob, filename, media, download=False, render_html=True)
+
+
 @router.get("/runs/{run_id}/nodes/{node_id}/outputs/{name}/view")
 async def view_node_output(
     run_id: str,
@@ -1293,7 +1319,7 @@ async def view_node_output(
     entry: str | None = None,
 ) -> Response:
     """Open a file in the browser or the PLynx artifact viewer."""
-    result = await _resolve_view_file(run_id, node_id, name, state, entry)
+    result = await _resolve_artifact_file(run_id, node_id, name, state, entry)
     if isinstance(result, JSONResponse):
         return result
     blob, filename, media = result
@@ -1360,7 +1386,7 @@ async def stream_output_report(
     entry: str | None = None,
 ) -> Response:
     """Stream original HTML bytes inside the report viewer's frame."""
-    result = await _resolve_view_file(run_id, node_id, name, state, entry)
+    result = await _resolve_artifact_file(run_id, node_id, name, state, entry)
     if isinstance(result, JSONResponse):
         return result
     blob, filename, media = result
@@ -1381,7 +1407,7 @@ async def stream_output_report(
             content_disposition_type="inline",
         )
 
-    headers["Content-Security-Policy"] = _REPORT_CSP
+    headers["Content-Security-Policy"] = f"{_REPORT_CSP}; frame-ancestors 'self'"
     headers["Referrer-Policy"] = "no-referrer"
     return FileResponse(blob, media_type="text/html", headers=headers)
 

@@ -107,10 +107,11 @@ export function ArtifactFilePreview({ artifact, viewerPage = false }: {
   const loaded = result && "content" in result ? result : null;
   const raw = loaded?.content ?? "";
   const resolvedMedia = result && "mediaType" in result ? result.mediaType ?? mediaType : mediaType;
+  const openRaw = canOpenArtifactInViewer(resolvedMedia, filename);
   const kind = detectPreviewKind(resolvedMedia, filename);
   const isHtml = kind === "html" && loaded !== null && !reason;
   const showViewerLink = !viewerPage && outputKind === "file" &&
-    (!reason || canOpenArtifactInViewer(resolvedMedia, filename));
+    (!reason || openRaw);
   const display = outputKind === "scalar" ? unwrapScalarOutput(raw) : { text: raw, isScalarPrimitive: false };
   const effectiveKind = kind === "json" && display.isScalarPrimitive ? "text" : kind;
 
@@ -129,7 +130,7 @@ export function ArtifactFilePreview({ artifact, viewerPage = false }: {
           </a>
           {showViewerLink && (
             <ArtifactViewerLink outputUrl={artifact.outputUrl ?? url} entryPath={entryPath}
-              className="preview-download-button" />
+              className="preview-download-button" raw={openRaw} />
           )}
         </div>
       </div>

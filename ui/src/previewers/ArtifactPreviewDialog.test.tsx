@@ -307,7 +307,7 @@ describe("ArtifactPreviewDialog component (Task 6.7)", () => {
     expect(screen.getByTestId("preview-unavailable-notice")).toHaveTextContent("File exceeds 2 MiB HTML preview limit.");
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(screen.getByRole("link", { name: /^Download$/ })).toHaveAttribute("href", "/output?download=1");
-    expect(screen.getByRole("link", { name: "Open in new tab" })).toHaveAttribute("href", "/output/view");
+    expect(screen.getByRole("link", { name: "Open in new tab" })).toHaveAttribute("href", "/output/raw");
     rerender(
       <ArtifactPreviewDialog title="Report" url="/output" filename="report.html"
         outputKind="file" sizeBytes={MAX_HTML_PREVIEW_BYTES} onClose={vi.fn()} />,

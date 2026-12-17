@@ -125,7 +125,7 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
         </a>
       )}
       {kind === "file" && !previewGuard.previewable && canOpenArtifactInViewer(media, filename) && (
-        <ArtifactViewerLink outputUrl={target.url} label={label}
+        <ArtifactViewerLink outputUrl={target.url} label={label} raw
           className="control-button m-0 h-[22px] min-h-[22px] gap-1 px-2 py-0 text-[11px]" />
       )}
     </div>

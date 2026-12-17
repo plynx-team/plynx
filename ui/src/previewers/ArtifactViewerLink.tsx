@@ -1,12 +1,13 @@
 import { FeatherIcon } from "../components/FeatherIcon";
 
-export function ArtifactViewerLink({ outputUrl, entryPath, label, className }: {
+export function ArtifactViewerLink({ outputUrl, entryPath, label, className, raw = false }: {
   outputUrl: string;
   entryPath?: string;
   label?: string;
   className: string;
+  raw?: boolean;
 }) {
-  const href = `${outputUrl}/view${entryPath ? `?entry=${encodeURIComponent(entryPath)}` : ""}`;
+  const href = `${outputUrl}/${raw ? "raw" : "view"}${entryPath ? `?entry=${encodeURIComponent(entryPath)}` : ""}`;
   return (
     <a href={href} target="_blank" rel="noopener" className={className}
       aria-label={label ? `Open ${label} in new tab` : undefined}>

@@ -1907,7 +1907,7 @@ export function NodeInspector({
                                 <span>Download</span>
                               </a>
                               {target.outputKind === "file" && canOpenArtifactInViewer(target.mediaType, target.filename) && (
-                                <ArtifactViewerLink outputUrl={target.url} label={out.name} className="OutputItemPreview" />
+                                <ArtifactViewerLink outputUrl={target.url} label={out.name} className="OutputItemPreview" raw />
                               )}
                             </div>
                           )

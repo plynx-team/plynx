@@ -246,7 +246,7 @@ export function DirectoryPreviewer({ manifest, outputUrl, onOpen }: DirectoryPre
                               Download
                             </a>
                             {canOpenArtifactInViewer(undefined, name.split("/").at(-1)) && (
-                              <ArtifactViewerLink outputUrl={outputUrl} entryPath={entry.path} label={name}
+                              <ArtifactViewerLink outputUrl={outputUrl} entryPath={entry.path} label={name} raw
                                 className="inline-flex items-center gap-1 underline" />
                             )}
                           </div>
