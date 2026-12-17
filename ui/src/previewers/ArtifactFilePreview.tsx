@@ -8,7 +8,7 @@ import { JsonPreviewer } from "./JsonPreviewer";
 import { MarkdownPreviewer } from "./MarkdownPreviewer";
 import { PdfPreviewer } from "./PdfPreviewer";
 import { TextPreviewer } from "./TextPreviewer";
-import { canOpenArtifactInViewer, canPreviewArtifact, detectPreviewKind, unwrapScalarOutput } from "./artifactTypes";
+import { canOpenArtifactInViewer, canPreviewArtifact, detectPreviewKind, isBrowserMedia, unwrapScalarOutput } from "./artifactTypes";
 
 export interface PreviewArtifact {
   title: string;
@@ -99,7 +99,7 @@ export function ArtifactFilePreview({ artifact, viewerPage = false }: {
   const [videoError, setVideoError] = useState(false);
   const initialKind = detectPreviewKind(mediaType, filename);
   const guard = canPreviewArtifact({ kind: outputKind, mediaType, filename, sizeBytes, viewerPage });
-  const directMedia = initialKind === "pdf" || initialKind === "image" || initialKind === "audio" || initialKind === "video";
+  const directMedia = isBrowserMedia(initialKind);
   const mediaNeedsCheck = entryPath !== undefined && !viewerPage;
   const method = directMedia ? (mediaNeedsCheck ? "HEAD" : undefined) : "GET";
   const result = useArtifactContent(artifact, guard.previewable ? method : undefined, viewerPage);

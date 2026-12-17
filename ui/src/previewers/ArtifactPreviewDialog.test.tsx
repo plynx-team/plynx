@@ -41,6 +41,8 @@ describe("detectPreviewKind", () => {
     expect(detectPreviewKind("audio/mpeg")).toBe("audio");
     expect(detectPreviewKind(null, "chime.wav")).toBe("audio");
     expect(detectPreviewKind(null, "song.mp3")).toBe("audio");
+    expect(detectPreviewKind(null, "song.m4a")).toBe("audio");
+    expect(detectPreviewKind(null, "song.ogg")).toBe("audio");
   });
 
   it("detects video from media type and extension", () => {
@@ -73,6 +75,7 @@ describe("detectPreviewKind", () => {
     expect(detectPreviewKind("application/yaml")).toBe("text");
     expect(detectPreviewKind(null, "script.py")).toBe("text");
     expect(detectPreviewKind(null, "notes.txt")).toBe("text");
+    expect(detectPreviewKind(null, "captions.vtt")).toBe("text");
     expect(detectPreviewKind()).toBe("text");
 
     expect(detectPreviewKind(null, "slides.pptx")).toBe("binary");

@@ -77,6 +77,12 @@ from plynx.api_models import (
 from plynx.cas import BlobStore
 from plynx.engine import Scheduler, SchedulerOptions
 from plynx.engine.reset import ResetPlanError, apply_reset, plan_reset
+from plynx.server.artifacts import (
+    BROWSER_MEDIA_KINDS,
+    REPORT_CONTENT_POLICY,
+    artifact_media_type,
+    artifact_preview_kind,
+)
 from plynx.server.routes.workflows import dump_workflow_yaml
 from plynx.server.state import (
     TERMINAL_RUN_STATUSES,
@@ -101,34 +107,9 @@ SSE_POLL_INTERVAL_SECONDS: float = 0.1
 MAX_DIRECTORY_ZIP_BYTES: int = 200 * 1024 * 1024
 _PORT_NAME_RE: re.Pattern[str] = re.compile(r"^[a-z][a-z0-9_]*$")
 _SHA256_RE: re.Pattern[str] = re.compile(r"[0-9a-fA-F]{64}")
-_ARTIFACT_MIMES = mimetypes.MimeTypes()
-_ARTIFACT_MIMES.add_type("text/markdown", ".md")
-_ARTIFACT_MIMES.add_type("audio/flac", ".flac")
-_ARTIFACT_MIMES.add_type("video/webm", ".webm")
-_ARTIFACT_MIMES.add_type("video/ogg", ".ogv")
-_ARTIFACT_MIMES.add_type("video/mp4", ".m4v")
-_ARTIFACT_MIMES.add_type("video/x-matroska", ".mkv")
-_MEDIA_TYPE_RE = re.compile(r"[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+")
 _CSP_AUTHORITY_RE = re.compile(r"[a-zA-Z0-9.-]+(?::[0-9]+)?")
-_REPORT_CSP = (
-    "sandbox allow-scripts; default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; "
-    "style-src 'unsafe-inline'; img-src data:; form-action 'none'; "
-    "base-uri 'none'; connect-src blob:; worker-src blob:"
-)
-_TEXT_ARTIFACT_TYPES = {
-    "application/javascript",
-    "application/sql",
-    "application/xml",
-    "application/x-yaml",
-    "application/yaml",
-}
-_SAFE_INLINE_TEXT_TYPES = {
-    "application/json",
-    "text/csv",
-    "text/markdown",
-    "text/plain",
-    "text/tab-separated-values",
-}
+_REPORT_CSP = f"sandbox allow-scripts; {REPORT_CONTENT_POLICY}"
+_DOWNLOAD_MIMES = mimetypes.MimeTypes()
 _ZIP_DEFAULT_DATE_TIME: tuple[int, int, int, int, int, int] = (2026, 1, 1, 0, 0, 0)
 _ZIP_REGULAR_FILE_ATTR: int = 0o100644 << 16
 
@@ -1177,32 +1158,6 @@ def _resolve_entry(output: ResultValue, entry_path: str) -> DirectoryEntry | JSO
     return entry
 
 
-def _entry_media_type(filename: str) -> str | None:
-    media_type, encoding = _ARTIFACT_MIMES.guess_type(filename, strict=False)
-    return None if encoding else media_type
-
-
-def _artifact_media_type(filename: str, media_type: str | None) -> str:
-    inferred = _entry_media_type(filename) or "application/octet-stream"
-    media = (media_type or inferred).split(";", 1)[0].strip().lower()
-    if media == "application/octet-stream" or not _MEDIA_TYPE_RE.fullmatch(media):
-        media = inferred
-    suffix = Path(filename).suffix.lower()
-    if media == "text/html" or suffix in {".html", ".htm"}:
-        return "text/html"
-    elif media == "image/svg+xml" or suffix == ".svg":
-        return "image/svg+xml"
-    return media
-
-
-def _is_browser_media(media: str) -> bool:
-    return (
-        media == "application/pdf"
-        or media.startswith(("image/", "video/"))
-        or (media.startswith("audio/") and media not in {"audio/midi", "audio/x-midi"})
-    )
-
-
 def _file_response(
     path: Path,
     filename: str,
@@ -1211,7 +1166,8 @@ def _file_response(
     download: bool,
     render_html: bool = False,
 ) -> FileResponse:
-    media = _artifact_media_type(filename, media_type)
+    media = artifact_media_type(filename, media_type)
+    kind = artifact_preview_kind(media)
     headers = {"X-Content-Type-Options": "nosniff"}
     if media == "text/html":
         served_media = "text/html" if render_html else "text/plain"
@@ -1224,13 +1180,17 @@ def _file_response(
         headers["Content-Security-Policy"] = (
             "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:"
         )
-    elif media in _SAFE_INLINE_TEXT_TYPES or _is_browser_media(media):
+    elif kind in BROWSER_MEDIA_KINDS or kind in {"csv", "tsv", "json", "markdown"}:
         served_media = media
-    elif media.startswith("text/") or media in _TEXT_ARTIFACT_TYPES:
+    elif kind == "text":
         served_media = "text/plain"
     else:
         served_media = media
         download = True
+        if media == "application/octet-stream":
+            inferred, encoding = _DOWNLOAD_MIMES.guess_type(filename, strict=False)
+            if inferred and not encoding:
+                served_media = inferred
     headers["X-Artifact-Media-Type"] = media
     return FileResponse(
         path,
@@ -1288,8 +1248,8 @@ async def _resolve_artifact_file(
         return blob
     if isinstance(file, DirectoryEntry):
         filename = file.path.rsplit("/", 1)[-1]
-        return blob, filename, _artifact_media_type(filename, None)
-    return blob, file.filename, _artifact_media_type(file.filename, file.media)
+        return blob, filename, artifact_media_type(filename, None)
+    return blob, file.filename, artifact_media_type(file.filename, file.media)
 
 
 @router.get("/runs/{run_id}/nodes/{node_id}/outputs/{name}/raw")
@@ -1323,7 +1283,7 @@ async def view_node_output(
     if isinstance(result, JSONResponse):
         return result
     blob, filename, media = result
-    if _is_browser_media(media):
+    if artifact_preview_kind(media) in BROWSER_MEDIA_KINDS:
         return _file_response(blob, filename, media, download=False)
 
     view_path = quote(request.scope["path"], safe="/")

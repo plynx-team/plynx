@@ -1,17 +1,9 @@
 import { useMemo } from "react";
-
-const REPORT_POLICY = [
-  "default-src 'none'",
-  "script-src 'unsafe-inline'",
-  "style-src 'unsafe-inline'",
-  "img-src data:",
-  "form-action 'none'",
-  "base-uri 'none'",
-].join("; ");
+import { REPORT_CONTENT_POLICY } from "../api/types.gen";
 
 export function HtmlPreviewer({ content }: { content: string }) {
   const document = useMemo(() => {
-    const report = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${REPORT_POLICY}">${content}`;
+    const report = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${REPORT_CONTENT_POLICY}">${content}`;
     const escaped = report.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;");
     // The wrapper's policy also blocks navigation of the report frame to network URLs.
     return `<!doctype html>

@@ -131,6 +131,32 @@ const streamedReportFrame = (page: Page) => page.frameLocator('iframe[title="Int
 const pianoPath = "reports/nested/piano é #%25.htm";
 const fixtureFile = (name: string) => readFile(`../tests/fixtures/artifact_previews/${name}`);
 
+async function decodeEmbeddedModel() {
+  const data = URL.createObjectURL(new Blob(["embedded model data"]));
+  const script = URL.createObjectURL(new Blob([
+    `onmessage = async ({ data }) => {
+      try {
+        await WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
+        postMessage(await (await fetch(data)).text());
+      } catch (error) {
+        postMessage(String(error));
+      }
+    } `,
+  ], { type: "application/javascript" }));
+  const worker = new Worker(script);
+  try {
+    return await new Promise<string>((resolve, reject) => {
+      worker.onmessage = event => resolve(event.data);
+      worker.onerror = reject;
+      worker.postMessage(data);
+    });
+  } finally {
+    worker.terminate();
+    URL.revokeObjectURL(script);
+    URL.revokeObjectURL(data);
+  }
+}
+
 async function blockExternalNetwork(page: Page, baseURL: string) {
   const attempted: string[] = [];
   const origin = new URL(baseURL).origin;
@@ -156,6 +182,7 @@ test("renders a standalone point cloud offline through maximize, source, and dow
   const frame = reportFrame(page);
   const canvas = frame.locator("canvas");
   const camera = frame.locator("output");
+  expect(await frame.locator("body").evaluate(decodeEmbeddedModel)).toBe("embedded model data");
   await expect(frame.locator("body")).toHaveCSS("background-color", "rgb(11, 25, 48)");
   await expect(camera).toHaveText("Rotation 0°, zoom 100%");
   async function moveCamera() {
@@ -314,32 +341,7 @@ test("the raw endpoint opens original HTML directly as the browser document", as
     expect(await page.evaluate(() => self.origin)).toBe("null");
     expect(requests).toEqual([url.split("?")[0]]);
   }
-  const decoded = await page.evaluate(async () => {
-    const data = URL.createObjectURL(new Blob(["embedded model data"]));
-    const script = URL.createObjectURL(new Blob([
-      `onmessage = async ({ data }) => {
-        try {
-          await WebAssembly.compile(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]));
-          postMessage(await (await fetch(data)).text());
-        } catch (error) {
-          postMessage(String(error));
-        }
-      } `,
-    ], { type: "application/javascript" }));
-    const worker = new Worker(script);
-    try {
-      return await new Promise<string>((resolve, reject) => {
-        worker.onmessage = event => resolve(event.data);
-        worker.onerror = reject;
-        worker.postMessage(data);
-      });
-    } finally {
-      worker.terminate();
-      URL.revokeObjectURL(script);
-      URL.revokeObjectURL(data);
-    }
-  });
-  expect(decoded).toBe("embedded model data");
+  expect(await page.evaluate(decodeEmbeddedModel)).toBe("embedded model data");
   const range = await page.request.get(`${fileUrl("pdf")}/raw`, { headers: { Range: "bytes=0-7" } });
   expect(range.status()).toBe(206);
   expect(await range.text()).toBe("%PDF-1.7");

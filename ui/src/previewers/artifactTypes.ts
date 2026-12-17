@@ -1,154 +1,47 @@
+import {
+  ACTIVE_ARTIFACT_MEDIA_TYPES,
+  ARTIFACT_MEDIA_PREFIXES,
+  ARTIFACT_MEDIA_TYPES,
+  ARTIFACT_PREVIEW_KINDS,
+  BROWSER_MEDIA_KINDS,
+} from "../api/types.gen";
+
 export const MAX_TEXT_PREVIEW_BYTES = 2 * 1024 * 1024;
 export const MAX_MEDIA_PREVIEW_BYTES = 50 * 1024 * 1024;
 export const MAX_HTML_PREVIEW_BYTES = 2 * 1024 * 1024;
 
-const BINARY_MEDIA_TYPES = new Set([
-  "audio/midi",
-  "audio/x-midi",
-  "application/zip",
-  "application/gzip",
-  "application/x-tar",
-  "application/msword",
-]);
-
-const BINARY_EXTENSIONS = [
-  ".pptx",
-  ".ppt",
-  ".docx",
-  ".doc",
-  ".xlsx",
-  ".xls",
-  ".zip",
-  ".tar",
-  ".gz",
-  ".tgz",
-  ".bz2",
-  ".xz",
-  ".7z",
-  ".rar",
-  ".parquet",
-  ".feather",
-  ".arrow",
-  ".npy",
-  ".npz",
-  ".pt",
-  ".pth",
-  ".onnx",
-  ".safetensors",
-  ".pkl",
-  ".pickle",
-  ".db",
-  ".sqlite",
-  ".sqlite3",
-  ".bin",
-  ".exe",
-  ".dll",
-  ".so",
-  ".dylib",
-  ".wasm",
-  ".mid",
-  ".midi",
-  ".woff",
-  ".woff2",
-  ".ttf",
-  ".otf",
-];
-
-const TEXT_MEDIA_TYPES = new Set([
-  "application/javascript",
-  "application/xml",
-  "application/yaml",
-  "application/x-yaml",
-  "application/sql",
-]);
-
-const TEXT_EXTENSIONS = [
-  ".txt",
-  ".log",
-  ".py",
-  ".js",
-  ".ts",
-  ".tsx",
-  ".jsx",
-  ".css",
-  ".xml",
-  ".yaml",
-  ".yml",
-  ".toml",
-  ".ini",
-  ".cfg",
-  ".conf",
-  ".sh",
-  ".bash",
-  ".zsh",
-  ".sql",
-];
-
 export type PreviewKind =
-  | "html"
-  | "pdf"
-  | "image"
-  | "audio"
-  | "video"
-  | "csv"
-  | "tsv"
-  | "json"
-  | "markdown"
-  | "text"
-  | "binary";
+  | typeof ARTIFACT_PREVIEW_KINDS[keyof typeof ARTIFACT_PREVIEW_KINDS]
+  | typeof ARTIFACT_MEDIA_PREFIXES[keyof typeof ARTIFACT_MEDIA_PREFIXES];
+
+const mediaTypes: Readonly<Partial<Record<string, string>>> = ARTIFACT_MEDIA_TYPES;
+const mediaKinds: Readonly<Partial<Record<string, PreviewKind>>> = ARTIFACT_PREVIEW_KINDS;
+const prefixKinds: Readonly<Partial<Record<string, PreviewKind>>> = ARTIFACT_MEDIA_PREFIXES;
+const mediaTypePattern = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/;
 
 export function detectPreviewKind(
   mediaType?: string | null,
   filename?: string,
 ): PreviewKind {
-  const mt = (mediaType || "").split(";", 1)[0].trim().toLowerCase();
-  const fn = (filename || "").trim().toLowerCase();
-
-  if (mt === "text/html" || /\.html?$/.test(fn)) return "html";
-  if (mt === "application/pdf" || fn.endsWith(".pdf")) return "pdf";
-  if (
-    mt.startsWith("image/") ||
-    /\.(avif|bmp|gif|ico|jpe?g|png|svg|tiff?|webp)$/.test(fn)
-  ) {
-    return "image";
+  let media = (mediaType || "").split(";", 1)[0].trim().toLowerCase();
+  const name = (filename || "").trimEnd().toLowerCase();
+  const dot = name.lastIndexOf(".");
+  const inferred = dot === -1 ? undefined : mediaTypes[name.slice(dot)];
+  const active = ACTIVE_ARTIFACT_MEDIA_TYPES.find(type => type === media || type === inferred);
+  if (active) return mediaKinds[active] ?? "binary";
+  if (media === "text/plain" || media === "application/octet-stream" || !mediaTypePattern.test(media)) {
+    media = inferred ?? (media === "text/plain" || (!media && !name) ? "text/plain" : "application/octet-stream");
   }
-  if (
-    mt !== "audio/midi" &&
-    mt !== "audio/x-midi" &&
-    (mt.startsWith("audio/") ||
-      /\.(aac|aiff?|flac|m4a|mp3|oga|ogg|opus|wav)$/.test(fn))
-  ) {
-    return "audio";
-  }
-  if (mt.startsWith("video/") || /\.(mp4|m4v|mov|webm|ogv|avi|mkv)$/.test(fn)) return "video";
-  if (mt === "text/csv" || fn.endsWith(".csv")) return "csv";
-  if (mt === "text/tab-separated-values" || fn.endsWith(".tsv")) return "tsv";
-  if (mt === "application/json" || fn.endsWith(".json")) return "json";
-  if (mt === "text/markdown" || /\.(md|markdown)$/.test(fn)) return "markdown";
+  const prefix = media.split("/", 1)[0] + "/";
+  return mediaKinds[media] ?? prefixKinds[prefix] ?? "binary";
+}
 
-  if (
-    BINARY_MEDIA_TYPES.has(mt) ||
-    mt.startsWith("application/vnd.") ||
-    mt.startsWith("font/") ||
-    BINARY_EXTENSIONS.some((ext) => fn.endsWith(ext))
-  ) {
-    return "binary";
-  }
-
-  if (
-    mt.startsWith("text/") ||
-    TEXT_MEDIA_TYPES.has(mt) ||
-    TEXT_EXTENSIONS.some((ext) => fn.endsWith(ext)) ||
-    (!mt && !fn)
-  ) {
-    return "text";
-  }
-
-  return "binary";
+export function isBrowserMedia(kind: PreviewKind): boolean {
+  return BROWSER_MEDIA_KINDS.some(type => type === kind);
 }
 
 function isViewerMedia(kind: PreviewKind): boolean {
-  return kind === "html" || kind === "image" || kind === "audio" || kind === "video" || kind === "pdf";
+  return kind === "html" || isBrowserMedia(kind);
 }
 
 export function canOpenArtifactInViewer(mediaType?: string | null, filename?: string): boolean {
@@ -181,7 +74,7 @@ export function canPreviewArtifact(opts: {
   }
   if (typeof opts.sizeBytes === "number") {
     const limit = previewKind === "html" ? MAX_HTML_PREVIEW_BYTES
-      : previewKind === "pdf" || previewKind === "image" || previewKind === "audio" ? MAX_MEDIA_PREVIEW_BYTES
+      : isBrowserMedia(previewKind) ? MAX_MEDIA_PREVIEW_BYTES
       : MAX_TEXT_PREVIEW_BYTES;
     if (opts.sizeBytes > limit) {
       return { previewable: false, reason: `File exceeds ${limit / 1024 / 1024} MiB ${previewKind === "html" ? "HTML " : ""}preview limit.` };

@@ -2046,6 +2046,9 @@ def test_directory_output_zip_size_limit_missing_blob_and_cleanup_on_error(
                     DirectoryEntry(
                         path="train/score é #%25.csv", sha256=ok_sha, size_bytes=ok_size
                     ),
+                    DirectoryEntry(path="sample.m4a", sha256=ok_sha, size_bytes=ok_size),
+                    DirectoryEntry(path="sample.ogg", sha256=ok_sha, size_bytes=ok_size),
+                    DirectoryEntry(path="captions.vtt", sha256=ok_sha, size_bytes=ok_size),
                     DirectoryEntry(path="bad.txt", sha256="g" * 64, size_bytes=ok_size),
                 ],
             ),
@@ -2124,6 +2127,15 @@ def test_directory_output_zip_size_limit_missing_blob_and_cleanup_on_error(
             assert head.status_code == 200
             assert head.content == b""
             assert head.headers["content-length"] == str(ok_size)
+            for filename, media in (("sample.m4a", "audio/mp4"), ("sample.ogg", "audio/ogg")):
+                opened = await client.get(
+                    base.removesuffix("/entries") + "/raw", params={"entry": filename}
+                )
+                assert opened.headers["content-type"] == media
+                assert opened.headers["content-disposition"].startswith("inline;")
+            captions = await client.get(f"{base}/captions.vtt")
+            assert captions.headers["x-artifact-media-type"] == "text/vtt"
+            assert captions.headers["content-type"].startswith("text/plain")
             for path in ("train", "Train/" + entry_path, "train/absent.csv"):
                 assert (await client.get(f"{base}/{path}")).status_code == 404
             for path in ("bad.txt", "%2e%2e/file", "train//file", "train%5Cfile", ""):
