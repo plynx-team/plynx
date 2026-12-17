@@ -95,6 +95,10 @@ _SHA256_RE: re.Pattern[str] = re.compile(r"[0-9a-fA-F]{64}")
 _ARTIFACT_MIMES = mimetypes.MimeTypes()
 _ARTIFACT_MIMES.add_type("text/markdown", ".md")
 _ARTIFACT_MIMES.add_type("audio/flac", ".flac")
+_ARTIFACT_MIMES.add_type("video/webm", ".webm")
+_ARTIFACT_MIMES.add_type("video/ogg", ".ogv")
+_ARTIFACT_MIMES.add_type("video/mp4", ".m4v")
+_ARTIFACT_MIMES.add_type("video/x-matroska", ".mkv")
 _MEDIA_TYPE_RE = re.compile(r"[a-z0-9!#$&^_.+-]+/[a-z0-9!#$&^_.+-]+")
 _TEXT_ARTIFACT_TYPES = {
     "application/javascript",
@@ -1184,6 +1188,7 @@ def _file_response(
         media in _SAFE_INLINE_TEXT_TYPES
         or media == "application/pdf"
         or media.startswith("image/")
+        or media.startswith("video/")
         or (media.startswith("audio/") and media not in {"audio/midi", "audio/x-midi"})
     ):
         served_media = media

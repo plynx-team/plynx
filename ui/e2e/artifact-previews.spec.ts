@@ -43,10 +43,10 @@ for (const view of ["Graph", "Stepper"] as const) {
     await filter.clear();
 
     const downloadEvent = page.waitForEvent("download");
-    await dialog.getByRole("link", { name: "Download video.mp4" }).click();
+    await dialog.getByRole("link", { name: "Download video.webm" }).click();
     const download = await downloadEvent;
-    expect(download.suggestedFilename()).toBe("video.mp4");
-    expect(await readFile((await download.path())!, "utf8")).toBe("download-only video");
+    expect(download.suggestedFilename()).toBe("video.webm");
+    expect((await readFile((await download.path())!)).subarray(0, 4).toString("hex")).toBe("1a45dfa3");
 
     await dialog.getByRole("button", { name: "train", exact: true }).click();
     await filter.fill(".csv");
@@ -279,22 +279,54 @@ test("raw HTML and SVG use inert responses for standalone files and directory en
   }
 });
 
-test("direct viewers enforce the HTML byte boundary and dispatch PDF, CSV and image previews", async ({ page }) => {
+test("opens oversized HTML directly from Stepper and Graph outputs", async ({ page }) => {
   const limit = 2_097_152;
   const requests: string[] = [];
   page.on("request", request => requests.push(`${request.method()} ${new URL(request.url()).pathname}`));
-  for (const [node, length] of [["boundary", limit], ["oversized", limit + 1]] as const) {
-    const url = fileUrl(node);
-    expect((await page.request.head(url)).headers()["content-length"]).toBe(String(length));
-    await page.goto(`${url}/view`);
-    if (length === limit) {
-      await expect(reportFrame(page).locator("output")).toHaveText("Rotation 0°, zoom 100%");
-    } else {
-      await expect(page.getByRole("main").getByText("File exceeds 2 MiB HTML preview limit.")).toBeVisible();
-      await expect(page.getByRole("link", { name: "Download" })).toBeVisible();
-      expect(requests).not.toContain(`GET ${url}`);
-    }
+  const url = fileUrl("oversized");
+  expect((await page.request.head(url)).headers()["content-length"]).toBe(String(limit + 1));
+  await page.goto(`/#/runs/${runId}`);
+  for (const view of ["Stepper", "Graph"] as const) {
+    await page.getByRole("tab", { name: view, exact: true }).click();
+    if (view === "Graph") await page.getByTestId("graph-node-oversized").click();
+    const result = view === "Graph" ? page.getByTestId("inspector-output-file") :
+      page.getByTestId("stage-output-box-oversized.file");
+    await expect(result.getByRole("link", { name: /Download/ })).toBeVisible();
+    const link = result.getByRole("link", { name: /Open .* in new tab/ });
+    await expect(link).toHaveAttribute("href", `${url}/view`);
+    await expect(page.getByText("File exceeds 2 MiB HTML preview limit.")).toBeVisible();
+    expect(requests).not.toContain(`GET ${url}`);
+    const [viewer] = await Promise.all([page.context().waitForEvent("page"), link.click()]);
+    await expect(reportFrame(viewer).locator("output")).toHaveText("Rotation 0°, zoom 100%");
+    await expect(viewer.getByRole("link", { name: "Download" })).toBeVisible();
+    await viewer.close();
   }
+});
+
+test("opens large directory reports and plays directory video in the viewer", async ({ page }) => {
+  const { dialog } = await openDirectory(page, "Stepper");
+  await dialog.getByRole("searchbox").fill("large é");
+  const path = "reports/nested/large é #%25.htm";
+  const reportLink = dialog.getByRole("link", { name: `Open ${path} in new tab` });
+  const [report] = await Promise.all([page.context().waitForEvent("page"), reportLink.click()]);
+  await expect(report).toHaveURL(url => url.searchParams.get("entry") === path);
+  await expect(reportFrame(report).locator("output")).toHaveText("Rotation 0°, zoom 100%");
+  await report.close();
+
+  await dialog.getByRole("searchbox").fill("video");
+  const videoLink = dialog.getByRole("link", { name: "Open video.webm in new tab" });
+  const [viewer] = await Promise.all([page.context().waitForEvent("page"), videoLink.click()]);
+  const video = viewer.locator("video");
+  await expect(video).toHaveJSProperty("videoWidth", 16);
+  await expect(video).toHaveJSProperty("controls", true);
+  await video.evaluate(element => element.play());
+  await expect.poll(() => video.evaluate(element => element.currentTime)).toBeGreaterThan(0);
+  await expect(viewer.getByRole("link", { name: "Download" })).toBeVisible();
+});
+
+test("direct viewers dispatch HTML, PDF, CSV and image previews", async ({ page }) => {
+  await page.goto(`${fileUrl("boundary")}/view`);
+  await expect(reportFrame(page).locator("output")).toHaveText("Rotation 0°, zoom 100%");
   await page.goto(`${fileUrl("pdf")}/view`);
   await expect(page.locator('iframe[title="report.pdf"]')).toHaveAttribute("src", fileUrl("pdf"));
   const url = `${bundleUrl()}/view?entry=`;

@@ -3,6 +3,8 @@ import type { RecordedPort, RunState } from "../api/types.gen";
 import { buildOutputPreviewTarget, type ArtifactPreviewTarget } from "../graph/NodeInspector";
 import { describeRecordedPort } from "../graph/recordedPorts";
 import { canPreviewArtifact, detectPreviewKind } from "../previewers/ArtifactPreviewDialog";
+import { ArtifactViewerLink } from "../previewers/ArtifactViewerLink";
+import { canOpenArtifactInViewer } from "../previewers/artifactTypes";
 import {
   MAX_DIRECTORY_ZIP_BYTES,
   formatDirectorySummary,
@@ -121,6 +123,10 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
           <FeatherIcon name="download" size={11} />
           {isDirectory ? "Download .zip" : "Download"}
         </a>
+      )}
+      {kind === "file" && !previewGuard.previewable && canOpenArtifactInViewer(media, filename) && (
+        <ArtifactViewerLink outputUrl={target.url} label={label}
+          className="control-button m-0 h-[22px] min-h-[22px] gap-1 px-2 py-0 text-[11px]" />
       )}
     </div>
   ) : null;

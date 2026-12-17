@@ -22,6 +22,8 @@ stages:
         label: Point cloud
       - ref: $roll.file
         label: Piano roll
+      - ref: $oversized.file
+        label: Large report
 nodes:
   bundle:
     op: standard_io/files:BundleDirectory
@@ -38,6 +40,17 @@ HTML_LIMIT = 2_097_152
 PNG = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2QAAAAASUVORK5CYII="
 )
+WEBM = base64.b64decode(
+    "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAHqEU2bdLpNu4tTq4QVSalmU6yB"
+    "oU27i1OrhBZUrmtTrIHGTbuMU6uEElTDZ1OsggEiTbuMU6uEHFO7a1OsggHU7AEAAAAAAABZAAAAAAAAAAAAAAAA"
+    "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    "AAAAAAAAAAAAAAAVSalmoCrXsYMPQkBNgIRMYXZmV0GETGF2ZkSJiECPQAAAAAAAFlSua9euAQAAAAAAAE7XgQFz"
+    "xYgAAAAAAAAAAZyBACK1nIN1bmSIgQCGhVZfVlA4g4EBI+ODhB3NZQDgkLCBELqBEJqBAlWwhFW5gQFV7oEA7AEA"
+    "AAAAAAACAAASVMNn0HNzzWPAi2PFiAAAAAAAAAABZ8iYRaOHRU5DT0RFUkSHi0xhdmMgbGlidnB4Z8ihRaOIRFVS"
+    "QVRJT05Eh5MwMDowMDowMS4wMDAwMDAwMDAAH0O2ddjngQCjvIEAAICwAgCdASoQABAAAEcIhYWIhYSIAgICdaoD"
+    "+AIM/SgA/v9NEv/8WFfxYV/FhX/xYV/8/M7txfzmAKOVgQH0ALEBAAUQrAAYABhYL/QACAAAHFO7a5G7j7OBALeK"
+    "94EB8YIBd/CBAw=="
+)
 
 
 def seed(store: RunStore) -> str:
@@ -52,6 +65,7 @@ def seed(store: RunStore) -> str:
     piano = (FIXTURES / "piano-roll.html").read_bytes()
     svg = (FIXTURES / "scripted.svg").read_bytes()
     boundary = cloud.ljust(HTML_LIMIT, b" ")
+    oversized = boundary + b" "
     entries = [
         entry("train/metrics.csv", b"split,accuracy\ntrain,0.95\n"),
         entry("train/nested/score é #%25.csv", b"split,accuracy\nnested,0.96\n"),
@@ -61,7 +75,8 @@ def seed(store: RunStore) -> str:
         entry("reports/nested/piano é #%25.htm", piano),
         entry("reports/nested/piano-notes.md", b"# Piano notes"),
         entry("reports/diagram.svg", svg),
-        entry("video.mp4", b"download-only video"),
+        entry("reports/nested/large é #%25.htm", oversized),
+        entry("video.webm", WEBM),
         entry("train/slow.csv", b"split,accuracy\nslow,0.1\n"),
         DirectoryEntry("train/stale.csv", "f" * 64, 20),
         DirectoryEntry("huge.bin", "e" * 64, 200 * 1024 * 1024 + 1),
@@ -80,7 +95,7 @@ def seed(store: RunStore) -> str:
         "cloud": ("point-cloud.html", "application/octet-stream", cloud),
         "roll": ("piano-roll", "text/html", piano),
         "boundary": ("boundary.html", "text/html", boundary),
-        "oversized": ("oversized.htm", "text/html", boundary + b" "),
+        "oversized": ("oversized.htm", "text/html", oversized),
         "svg": ("scripted.svg", "image/svg+xml", svg),
         "pdf": ("report.pdf", "application/pdf", b"%PDF-1.7\n%%EOF\n"),
     }

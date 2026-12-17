@@ -24,6 +24,8 @@ import {
   detectPreviewKind,
   unwrapScalarOutput,
 } from "../previewers/ArtifactPreviewDialog";
+import { ArtifactViewerLink } from "../previewers/ArtifactViewerLink";
+import { canOpenArtifactInViewer } from "../previewers/artifactTypes";
 import { CsvPreviewer } from "../previewers/CsvPreviewer";
 import {
   MAX_DIRECTORY_ZIP_BYTES,
@@ -1894,15 +1896,20 @@ export function NodeInspector({
                               <span>Preview</span>
                             </button>
                           ) : (
-                            <a
-                              data-testid={`inspector-download-output-${out.name}`}
-                              href={`${target.url}?download=1`}
-                              download={target.filename}
-                              className="OutputItemPreview"
-                            >
-                              <FeatherIcon name="download" size={11} />
-                              <span>Download</span>
-                            </a>
+                            <div className="flex flex-wrap justify-end gap-2">
+                              <a
+                                data-testid={`inspector-download-output-${out.name}`}
+                                href={`${target.url}?download=1`}
+                                download={target.filename}
+                                className="OutputItemPreview"
+                              >
+                                <FeatherIcon name="download" size={11} />
+                                <span>Download</span>
+                              </a>
+                              {target.outputKind === "file" && canOpenArtifactInViewer(target.mediaType, target.filename) && (
+                                <ArtifactViewerLink outputUrl={target.url} label={out.name} className="OutputItemPreview" />
+                              )}
+                            </div>
                           )
                         ) : (
                           <span

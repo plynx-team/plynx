@@ -43,6 +43,11 @@ describe("detectPreviewKind", () => {
     expect(detectPreviewKind(null, "song.mp3")).toBe("audio");
   });
 
+  it("detects video from media type and extension", () => {
+    expect(detectPreviewKind("video/mp4")).toBe("video");
+    expect(detectPreviewKind(null, "clip.webm")).toBe("video");
+  });
+
   it("detects CSV and TSV", () => {
     expect(detectPreviewKind("text/csv")).toBe("csv");
     expect(detectPreviewKind(null, "table.csv")).toBe("csv");
@@ -79,13 +84,23 @@ describe("detectPreviewKind", () => {
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
       ),
     ).toBe("binary");
-    expect(detectPreviewKind("video/mp4")).toBe("binary");
     expect(detectPreviewKind("font/woff2")).toBe("binary");
     expect(detectPreviewKind(null, "unknown.xyz")).toBe("binary");
   });
 });
 
 describe("canPreviewArtifact", () => {
+  it("allows large reports and media in the viewer while keeping dialog and text limits", () => {
+    for (const filename of ["report.html", "photo.png", "report.pdf", "audio.wav", "clip.webm"]) {
+      const artifact = { filename, sizeBytes: MAX_MEDIA_PREVIEW_BYTES + 1 };
+      expect(canPreviewArtifact(artifact).previewable).toBe(false);
+      expect(canPreviewArtifact({ ...artifact, viewerPage: true }).previewable).toBe(true);
+    }
+    expect(canPreviewArtifact({
+      filename: "large.log", sizeBytes: MAX_TEXT_PREVIEW_BYTES + 1, viewerPage: true,
+    }).previewable).toBe(false);
+  });
+
   it("allows directories and blocks binary files and oversized text/media files", () => {
     expect(canPreviewArtifact({ outputType: "directory" })).toEqual({
       previewable: true,
@@ -292,6 +307,7 @@ describe("ArtifactPreviewDialog component (Task 6.7)", () => {
     expect(screen.getByTestId("preview-unavailable-notice")).toHaveTextContent("File exceeds 2 MiB HTML preview limit.");
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(screen.getByRole("link", { name: /^Download$/ })).toHaveAttribute("href", "/output?download=1");
+    expect(screen.getByRole("link", { name: "Open in new tab" })).toHaveAttribute("href", "/output/view");
     rerender(
       <ArtifactPreviewDialog title="Report" url="/output" filename="report.html"
         outputKind="file" sizeBytes={MAX_HTML_PREVIEW_BYTES} onClose={vi.fn()} />,

@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState } from "react";
 import { FeatherIcon } from "../components/FeatherIcon";
 import { downloadUrl, entryUrl } from "./ArtifactFilePreview";
-import { canPreviewArtifact } from "./artifactTypes";
+import { ArtifactViewerLink } from "./ArtifactViewerLink";
+import { canOpenArtifactInViewer, canPreviewArtifact } from "./artifactTypes";
 
 export const MAX_DIRECTORY_ZIP_BYTES = 200 * 1024 * 1024;
 export const MAX_DIRECTORY_PREVIEW_ROWS = 200;
@@ -244,6 +245,10 @@ export function DirectoryPreviewer({ manifest, outputUrl, onOpen }: DirectoryPre
                               className="underline" aria-label={`Download ${name}`}>
                               Download
                             </a>
+                            {canOpenArtifactInViewer(undefined, name.split("/").at(-1)) && (
+                              <ArtifactViewerLink outputUrl={outputUrl} entryPath={entry.path} label={name}
+                                className="inline-flex items-center gap-1 underline" />
+                            )}
                           </div>
                         )}
                       </td>

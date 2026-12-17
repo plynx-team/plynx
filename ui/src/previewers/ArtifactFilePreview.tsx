@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { FeatherIcon } from "../components/FeatherIcon";
+import { ArtifactViewerLink } from "./ArtifactViewerLink";
 import { CsvPreviewer } from "./CsvPreviewer";
 import { HtmlPreviewer } from "./HtmlPreviewer";
 import { ImagePreviewer } from "./ImagePreviewer";
@@ -7,7 +8,7 @@ import { JsonPreviewer } from "./JsonPreviewer";
 import { MarkdownPreviewer } from "./MarkdownPreviewer";
 import { PdfPreviewer } from "./PdfPreviewer";
 import { TextPreviewer } from "./TextPreviewer";
-import { canPreviewArtifact, detectPreviewKind, unwrapScalarOutput } from "./artifactTypes";
+import { canOpenArtifactInViewer, canPreviewArtifact, detectPreviewKind, unwrapScalarOutput } from "./artifactTypes";
 
 export interface PreviewArtifact {
   title: string;
@@ -29,9 +30,9 @@ export function downloadUrl(url: string): string {
   return `${url}${url.includes("?") ? "&" : "?"}download=1`;
 }
 
-type PreviewLoad = { content: string; mediaType?: string } | { error: string } | { reason: string };
+type PreviewLoad = { content: string; mediaType?: string } | { error: string } | { reason: string; mediaType?: string };
 
-export function useArtifactContent(artifact: PreviewArtifact, method?: "GET" | "HEAD") {
+export function useArtifactContent(artifact: PreviewArtifact, method?: "GET" | "HEAD", viewerPage = false) {
   const { url, outputKind, mediaType, filename, sizeBytes, initialContent } = artifact;
   const [result, setResult] = useState<PreviewLoad | null>(null);
 
@@ -51,9 +52,13 @@ export function useArtifactContent(artifact: PreviewArtifact, method?: "GET" | "
           mediaType: responseMedia || mediaType,
           filename,
           sizeBytes: length ? Number(length) : sizeBytes,
+          viewerPage,
         });
         if (!guard.previewable) {
-          setResult({ reason: guard.reason ?? "Preview is unavailable for this artifact." });
+          setResult({
+            reason: guard.reason ?? "Preview is unavailable for this artifact.",
+            mediaType: responseMedia ?? undefined,
+          });
           controller.abort();
           return;
         }
@@ -68,7 +73,7 @@ export function useArtifactContent(artifact: PreviewArtifact, method?: "GET" | "
 
     void load();
     return () => controller.abort();
-  }, [url, outputKind, mediaType, filename, sizeBytes, initialContent, method]);
+  }, [url, outputKind, mediaType, filename, sizeBytes, initialContent, method, viewerPage]);
 
   return initialContent !== undefined ? { content: initialContent } : result;
 }
@@ -91,19 +96,21 @@ export function ArtifactFilePreview({ artifact, viewerPage = false }: {
 }) {
   const { url, title, filename, mediaType, sizeBytes, outputKind, entryPath } = artifact;
   const [source, setSource] = useState(false);
+  const [videoError, setVideoError] = useState(false);
   const initialKind = detectPreviewKind(mediaType, filename);
-  const guard = canPreviewArtifact({ kind: outputKind, mediaType, filename, sizeBytes });
-  const directMedia = initialKind === "pdf" || initialKind === "image" || initialKind === "audio";
+  const guard = canPreviewArtifact({ kind: outputKind, mediaType, filename, sizeBytes, viewerPage });
+  const directMedia = initialKind === "pdf" || initialKind === "image" || initialKind === "audio" || initialKind === "video";
   const mediaNeedsCheck = entryPath !== undefined && !viewerPage;
   const method = directMedia ? (mediaNeedsCheck ? "HEAD" : undefined) : "GET";
-  const result = useArtifactContent(artifact, guard.previewable ? method : undefined);
+  const result = useArtifactContent(artifact, guard.previewable ? method : undefined, viewerPage);
   const reason = guard.reason ?? (result && "reason" in result ? result.reason : undefined);
   const loaded = result && "content" in result ? result : null;
   const raw = loaded?.content ?? "";
-  const kind = detectPreviewKind(loaded?.mediaType ?? mediaType, filename);
+  const resolvedMedia = result && "mediaType" in result ? result.mediaType ?? mediaType : mediaType;
+  const kind = detectPreviewKind(resolvedMedia, filename);
   const isHtml = kind === "html" && loaded !== null && !reason;
-  const viewHref = `${artifact.outputUrl ?? url}/view${entryPath ? `?entry=${encodeURIComponent(entryPath)}` : ""}`;
-  const showViewerLink = !viewerPage && outputKind === "file" && !reason;
+  const showViewerLink = !viewerPage && outputKind === "file" &&
+    (!reason || canOpenArtifactInViewer(resolvedMedia, filename));
   const display = outputKind === "scalar" ? unwrapScalarOutput(raw) : { text: raw, isScalarPrimitive: false };
   const effectiveKind = kind === "json" && display.isScalarPrimitive ? "text" : kind;
 
@@ -121,9 +128,8 @@ export function ArtifactFilePreview({ artifact, viewerPage = false }: {
             <FeatherIcon name="download" size={13} /> Download
           </a>
           {showViewerLink && (
-            <a href={viewHref} target="_blank" rel="noopener" className="preview-download-button">
-              <FeatherIcon name="external-link" size={13} /> Open in new tab
-            </a>
+            <ArtifactViewerLink outputUrl={artifact.outputUrl ?? url} entryPath={entryPath}
+              className="preview-download-button" />
           )}
         </div>
       </div>
@@ -145,6 +151,11 @@ export function ArtifactFilePreview({ artifact, viewerPage = false }: {
                 <FeatherIcon name="music" size={36} className="mb-4 text-[var(--color-primary)]" />
                 <audio data-testid="audio-element" controls src={url} className="w-full max-w-md" />
               </div>
+            )}
+            {kind === "video" && (
+              videoError ? <PreviewError message="This video could not be played in your browser." /> :
+                <video controls preload="metadata" src={url} aria-label={title}
+                  className="mx-auto max-h-[75vh] max-w-full" onError={() => setVideoError(true)} />
             )}
             {(kind === "csv" || kind === "tsv") && <CsvPreviewer content={raw} delimiter={kind === "csv" ? "," : "\t"} />}
             {effectiveKind === "json" && <JsonPreviewer content={display.text} />}

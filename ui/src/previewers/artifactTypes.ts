@@ -48,11 +48,6 @@ const BINARY_EXTENSIONS = [
   ".wasm",
   ".mid",
   ".midi",
-  ".mp4",
-  ".mov",
-  ".avi",
-  ".mkv",
-  ".webm",
   ".woff",
   ".woff2",
   ".ttf",
@@ -94,6 +89,7 @@ export type PreviewKind =
   | "pdf"
   | "image"
   | "audio"
+  | "video"
   | "csv"
   | "tsv"
   | "json"
@@ -124,6 +120,7 @@ export function detectPreviewKind(
   ) {
     return "audio";
   }
+  if (mt.startsWith("video/") || /\.(mp4|m4v|mov|webm|ogv|avi|mkv)$/.test(fn)) return "video";
   if (mt === "text/csv" || fn.endsWith(".csv")) return "csv";
   if (mt === "text/tab-separated-values" || fn.endsWith(".tsv")) return "tsv";
   if (mt === "application/json" || fn.endsWith(".json")) return "json";
@@ -132,7 +129,6 @@ export function detectPreviewKind(
   if (
     BINARY_MEDIA_TYPES.has(mt) ||
     mt.startsWith("application/vnd.") ||
-    mt.startsWith("video/") ||
     mt.startsWith("font/") ||
     BINARY_EXTENSIONS.some((ext) => fn.endsWith(ext))
   ) {
@@ -151,17 +147,32 @@ export function detectPreviewKind(
   return "binary";
 }
 
+function isViewerMedia(kind: PreviewKind): boolean {
+  return kind === "html" || kind === "image" || kind === "audio" || kind === "video" || kind === "pdf";
+}
+
+export function canOpenArtifactInViewer(mediaType?: string | null, filename?: string): boolean {
+  return isViewerMedia(detectPreviewKind(mediaType, filename));
+}
+
 export function canPreviewArtifact(opts: {
   outputType?: string;
   kind?: string;
   mediaType?: string | null;
   filename?: string;
   sizeBytes?: number | null;
+  viewerPage?: boolean;
 }): { previewable: boolean; reason?: string } {
   if (opts.outputType === "directory" || opts.kind === "directory") {
     return { previewable: true };
   }
   const previewKind = detectPreviewKind(opts.mediaType, opts.filename);
+  if (opts.viewerPage && isViewerMedia(previewKind)) {
+    return { previewable: true };
+  }
+  if (previewKind === "video") {
+    return { previewable: false, reason: "Video plays in the artifact viewer." };
+  }
   if (previewKind === "binary") {
     return {
       previewable: false,
