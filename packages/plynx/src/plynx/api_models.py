@@ -717,6 +717,18 @@ class StageFields(BaseModel):
     outputs: list[StageOutputField]
 
 
+class FilesystemEntry(BaseModel):
+    name: str
+    directory: bool
+
+
+class FilesystemListing(BaseModel):
+    path: str
+    parent: str
+    value: str
+    entries: list[FilesystemEntry]
+
+
 class UploadResponse(BaseModel):
     """Response body for ``POST /uploads``."""
 

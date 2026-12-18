@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 
+- Browse for a local file or directory when filling workflow inputs, without uploading its contents.
+
 - Browse and search nested directory outputs from Graph and Stepper. Preview matching files in a keyboard-navigable gallery and download individual files independently of the ZIP size limit.
 - Preview self-contained HTML reports in an isolated frame with source and download actions.
 - Open supported artifacts in a new tab, including interactive HTML reports, CSV tables, and browser-playable video. The new tab can open HTML and media files above the dialog's size limits.

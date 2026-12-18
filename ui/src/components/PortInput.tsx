@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { uploadFile } from "../api/client";
 import type { PortType } from "../api/types.gen";
+import { LocalPathPicker } from "./LocalPathPicker";
 import { FeatherIcon } from "./FeatherIcon";
 
 export interface PortInputSpec {
@@ -557,6 +558,10 @@ export function PortInput({
           ? rawText
           : "";
 
+    const browse = !readOnly && !compact && (
+      <LocalPathPicker kind={port.type} disabled={uploading} onSelect={(path) => onChange(path, path)} />
+    );
+
     if (fileDropZone && port.type === "file") {
       const placeholder =
         port.default !== null && port.default !== undefined
@@ -621,6 +626,7 @@ export function PortInput({
               }
               className="min-w-0 flex-1 px-2 py-1 font-mono text-xs"
             />
+            {browse}
             <label
               className={`control-button !m-0 !h-6 !min-h-6 shrink-0 gap-1 !px-2 !text-[11px]${
                 readOnly ? " disabled pointer-events-none" : ""
@@ -694,6 +700,7 @@ export function PortInput({
                 : "min-w-0 flex-1 px-1.5 py-1 font-mono text-xs"
             }
           />
+          {browse}
           {!readOnly && !compact && port.type === "file" && (
             <label
               className="control-button h-6 min-h-6 px-1.5 text-[11px]"

@@ -6,7 +6,7 @@ import ipaddress
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -14,6 +14,7 @@ from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from plynx import __version__
+from plynx.api_models import FilesystemEntry, FilesystemListing
 from plynx.engine import Executor, create_executor
 from plynx.registry import OpRegistry, PackRegistry, find_workspace_root
 from plynx.server.routes import ops_router, runs_router, workflows_router
@@ -114,6 +115,31 @@ def create_app(
     api_router.include_router(ops_router)
     api_router.include_router(workflows_router)
     api_router.include_router(runs_router)
+
+    @api_router.get("/filesystem", response_model=FilesystemListing)
+    def browse_filesystem(
+        request: Request, kind: Literal["file", "directory"], path: str = "."
+    ) -> FilesystemListing | Response:
+        """List selectable entries on the machine running PLynx."""
+        if not is_loopback_host(request.url.hostname or ""):
+            return error_response(403, "local_only", "Filesystem browsing requires a local host.")
+        try:
+            folder = (ws_root / path).resolve(strict=True)
+            entries = []
+            for child in folder.iterdir():
+                is_dir = child.is_dir()
+                if is_dir or (kind == "file" and child.is_file()):
+                    entries.append(FilesystemEntry(name=child.name, directory=is_dir))
+            entries.sort(key=lambda entry: (not entry.directory, entry.name.casefold()))
+        except (OSError, ValueError, RuntimeError):
+            return error_response(400, "invalid_directory", "Cannot open this directory.")
+        value = folder.relative_to(ws_root) if folder.is_relative_to(ws_root) else folder
+        return FilesystemListing(
+            path=folder.as_posix(),
+            parent=folder.parent.as_posix(),
+            value=value.as_posix(),
+            entries=entries,
+        )
 
     app.include_router(api_router)
     app.include_router(api_router, prefix="/api/v1")

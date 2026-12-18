@@ -497,6 +497,18 @@ export interface StageFields {
   outputs: Array<StageOutputField>;
 }
 
+export interface FilesystemEntry {
+  name: string;
+  directory: boolean;
+}
+
+export interface FilesystemListing {
+  path: string;
+  parent: string;
+  value: string;
+  entries: Array<FilesystemEntry>;
+}
+
 /** Response body for ``POST /uploads``. */
 export interface UploadResponse {
   path: string;

@@ -2273,3 +2273,35 @@ def test_combined_logs_endpoint_legacy_fallback_and_sse_agent_wake(tmp_path: Pat
             assert combined_frames[0].data.data.lines == []
 
     asyncio.run(_test())
+
+
+def test_browse_local_input_paths(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    folder = workspace / "my inputs"
+    (folder / "images").mkdir(parents=True)
+    (folder / "data.txt").write_text("sample", encoding="utf-8")
+    transport = httpx.ASGITransport(app=create_app(workspace))
+
+    async def check() -> None:
+        async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
+            endpoint = "/api/v1/filesystem"
+            params = {"kind": "file", "path": "my inputs"}
+            files = (await client.get(endpoint, params=params)).json()
+            assert files["value"] == "my inputs"
+            assert files["entries"] == [
+                {"name": "images", "directory": True},
+                {"name": "data.txt", "directory": False},
+            ]
+            params["kind"] = "directory"
+            folders = (await client.get(endpoint, params=params)).json()
+            assert folders["entries"] == files["entries"][:1]
+            params["path"] = ".."
+            external = (await client.get(endpoint, params=params)).json()
+            assert external["value"] == tmp_path.resolve().as_posix()
+            params["path"] = "my inputs/data.txt"
+            assert (await client.get(endpoint, params=params)).status_code == 400
+            assert (
+                await client.get(endpoint, params=params, headers={"host": "remote.test"})
+            ).status_code == 403
+
+    asyncio.run(check())
