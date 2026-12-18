@@ -1889,6 +1889,11 @@ textarea:read-only {
   overflow: auto;
   box-sizing: border-box;
 }
+
+.preview-content-frame {
+  padding: 0;
+  overflow: hidden;
+}
 }
 
 .stage-pin {

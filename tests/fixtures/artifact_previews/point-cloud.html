@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Point cloud fixture</title>
+<style>
+  body { background: #0b1930; color: white; font: 16px system-ui; margin: 0; }
+  canvas { display: block; width: 100vw; height: 85vh; touch-action: none; }
+  output { display: block; padding: 8px; }
+</style>
+<canvas aria-label="Point cloud"></canvas>
+<output aria-label="Camera"></output>
+<script>
+  const canvas = document.querySelector("canvas");
+  const ctx = canvas.getContext("2d");
+  const camera = document.querySelector("output");
+  const points = [[-1, -1, -1], [1, -1, 1], [0, 1, -1], [1, 0, 0], [0, 0, 1]];
+  let angle = 0, zoom = 100;
+  function draw() {
+    canvas.width = canvas.clientWidth;
+    canvas.height = canvas.clientHeight;
+    ctx.fillStyle = "skyblue";
+    for (const [x, y, z] of points) {
+      const px = x * Math.cos(angle / 20) + z * Math.sin(angle / 20);
+      ctx.beginPath();
+      ctx.arc(canvas.width / 2 + px * zoom / 2, canvas.height / 2 + y * zoom / 2, 6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    camera.value = `Rotation ${angle}°, zoom ${zoom}%`;
+  }
+  canvas.addEventListener("pointerdown", event => canvas.setPointerCapture(event.pointerId));
+  canvas.addEventListener("pointermove", event => {
+    if (event.buttons) {
+      angle += event.movementX;
+      draw();
+    }
+  });
+  canvas.addEventListener("wheel", event => {
+    event.preventDefault();
+    zoom += event.deltaY < 0 ? 10 : -10;
+    draw();
+  }, { passive: false });
+  window.addEventListener("resize", draw);
+  draw();
+</script>
+</html>

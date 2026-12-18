@@ -319,13 +319,13 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
                 const recorded = records?.find(
                   (p) => p.direction === "output" && p.port === port.name,
                 );
-                const isProduced = records
-                  ? recorded?.status === "produced"
-                  : nodeState?.status === "SUCCESS";
                 const manifest =
                   recorded?.value && typeof recorded.value === "object"
                     ? (recorded.value as Record<string, unknown>)
                     : undefined;
+                const isProduced = records
+                  ? recorded?.status === "produced" || manifest?.kind === "directory" && Array.isArray(manifest.entries)
+                  : nodeState?.status === "SUCCESS";
                 const canPreview =
                   isProduced &&
                   canPreviewArtifact({

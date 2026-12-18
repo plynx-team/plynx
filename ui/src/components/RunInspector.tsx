@@ -112,8 +112,7 @@ function RunInspection({
       (p) =>
         p.node_id === nodeId &&
         p.direction === "output" &&
-        p.port === output.name &&
-        p.status === "produced",
+        p.port === output.name,
     );
     onPreviewArtifact(
       buildOutputPreviewTarget(runState.id, nodeId, output, recorded),

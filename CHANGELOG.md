@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Browse and search nested directory outputs from Graph and Stepper. Preview matching files in a keyboard-navigable gallery and download individual files independently of the ZIP size limit.
+- Preview self-contained HTML reports in an isolated frame with source and download actions.
+- Open supported artifacts in a new tab, including interactive HTML reports, CSV tables, and browser-playable video. The new tab can open HTML and media files above the dialog's size limits.
+
+### Changed
+
+- The artifact output endpoint serves HTML as plain text and applies a sandbox policy to SVG. Downloads preserve the original file bytes.
+
 ## [2.3.0] - 2026-12-13
 
 ### Added

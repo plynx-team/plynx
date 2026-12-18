@@ -7,6 +7,7 @@ import { WorkflowPicker } from "./components/WorkflowPicker";
 import { RunDetail } from "./components/RunDetail";
 import { RunInputsForm } from "./components/RunInputsForm";
 import { WorkflowEditor } from "./graph/WorkflowEditor";
+import { ArtifactViewerPage } from "./previewers/ArtifactViewerPage";
 
 function AppShell() {
   const { currentPath } = useRouter();
@@ -41,11 +42,18 @@ function AppShell() {
 }
 
 export function App() {
+  const params = new URLSearchParams(window.location.search);
+  const artifact = params.get("artifact");
+  const viewer = artifact && /^(?:\/api\/v1)?\/runs\/[^/?#]+\/nodes\/[^/?#]+\/outputs\/[^/?#]+$/.test(artifact);
   return (
     <ThemeProvider>
-      <RouterProvider>
-        <AppShell />
-      </RouterProvider>
+      {viewer ? (
+        <ArtifactViewerPage outputUrl={artifact} entryPath={params.get("entry")} />
+      ) : (
+        <RouterProvider>
+          <AppShell />
+        </RouterProvider>
+      )}
     </ThemeProvider>
   );
 }
