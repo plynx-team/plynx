@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { browseFilesystem } from "../api/client";
 import type { FilesystemListing } from "../api/types.gen";
+import { FeatherIcon } from "./FeatherIcon";
 
 function joinPath(folder: string, name: string) {
   return folder === "." ? name : folder.replace(/\/$/, "") + "/" + name;
@@ -50,9 +51,16 @@ export function LocalPathPicker({ kind, disabled, onSelect }: {
   const canGo = address.trim() !== "" && address !== (listing?.path ?? folder);
 
   return <>
-    <button type="button" className="control-button" disabled={disabled}
+    <button
+      type="button"
+      className="control-button path-picker-action"
+      disabled={disabled}
       aria-label={`Browse for local ${kind}`}
-      onClick={() => { navigate("."); dialog.current?.showModal(); }}>Browse…</button>
+      onClick={() => { navigate("."); dialog.current?.showModal(); }}
+    >
+      <FeatherIcon name="folder" size={11} />
+      <span>Browse…</span>
+    </button>
     <dialog ref={dialog} onClose={() => setFolder(null)} aria-label={`Choose local ${kind}`}
       className="m-auto w-[32rem] max-w-[95vw] rounded border p-4 backdrop:bg-black/40"
       style={{ background: "var(--bg-app)", color: "var(--text-primary)" }}>

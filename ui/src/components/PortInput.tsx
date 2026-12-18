@@ -628,7 +628,7 @@ export function PortInput({
             />
             {browse}
             <label
-              className={`control-button !m-0 !h-6 !min-h-6 shrink-0 gap-1 !px-2 !text-[11px]${
+              className={`control-button path-picker-action${
                 readOnly ? " disabled pointer-events-none" : ""
               }`}
               title={port.media ? `Accepts ${port.media} files` : "Upload file"}
@@ -703,7 +703,7 @@ export function PortInput({
           {browse}
           {!readOnly && !compact && port.type === "file" && (
             <label
-              className="control-button h-6 min-h-6 px-1.5 text-[11px]"
+              className="control-button path-picker-action"
               title="Upload file"
             >
               <FeatherIcon name="upload" size={11} />
