@@ -85,15 +85,17 @@ The unattended run supplies all three editable fields and produces `Hello, world
 
 ## Built-in Operations (`standard_io`)
 
-The `plynx` wheel ships with **21 stdlib-only operations** in `standard_io`:
+The `plynx` wheel ships with **23 stdlib-only operations** in `standard_io`:
 
 - **`Core / Text & Data`**: `Echo`, `Concat`, `TemplateFormat`, `MathOp`, `JsonExtract`, `JsonMerge`, `CsvSummary`
-- **`Core / Files`**: `ReadText`, `WriteText`, `ListDirectory`, `BundleDirectory`, `MarkdownReport`
+- **`Core / Files`**: `ReadText`, `WriteText`, `ImportFile`, `ImportDirectory`, `ListDirectory`, `BundleDirectory`, `MarkdownReport`
 - **`Core / Interactive`**: `AskChoice`, `AskQuestions`
 - **`Core / Agents`**: `AgentPrompt`, `AgentText`, `AgentJson`, `AgentBool`, `StageSupervisor`
 - **`Core / Network`**: `HttpGetJson`, `HttpPostJson`
 
 Run `plynx ops --packs`, `plynx ops --pack <pack>`, or `plynx ops <op_id> --json` in any workspace to discover built-in and custom operations progressively.
+
+Use `standard_io/files:ImportFile` or `standard_io/files:ImportDirectory` to share a selected local input across several operations. For a node named `source`, leave its `file` or `directory` input unbound to choose the path at run time, then connect consumers to `$source.file` or `$source.directory`. Use **Browse…** for a local path or **Upload** for a file. The import publishes a snapshot as a workflow artifact.
 
 ## Examples (Repository Only)
 

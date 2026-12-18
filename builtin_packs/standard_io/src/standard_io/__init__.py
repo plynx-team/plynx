@@ -21,6 +21,8 @@ from standard_io.demo import (
 )
 from standard_io.files import (
     BundleDirectory,
+    ImportDirectory,
+    ImportFile,
     ListDirectory,
     MarkdownReport,
 )
@@ -47,6 +49,8 @@ __all__ = [
     "Echo",
     "HttpGetJson",
     "HttpPostJson",
+    "ImportDirectory",
+    "ImportFile",
     "JsonExtract",
     "JsonMerge",
     "ListDirectory",

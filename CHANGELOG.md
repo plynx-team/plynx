@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 
+- Add built-in Import File and Import Directory operations for sharing one selected input across downstream nodes.
 - Browse for a local file or directory when filling workflow inputs, without uploading its contents.
 
 - Browse and search nested directory outputs from Graph and Stepper. Preview matching files in a keyboard-navigable gallery and download individual files independently of the ZIP size limit.
