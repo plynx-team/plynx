@@ -5,9 +5,41 @@ from __future__ import annotations
 import json
 import shutil
 from pathlib import Path
+from tempfile import mkdtemp
 from typing import Any, TypedDict
 
 from plynx_sdk import Directory, JsonFile, MarkdownFile, Op
+
+
+class ImportFile(Op):
+    """Expose a file as a workflow artifact, preserving its filename and contents."""
+
+    TITLE = "Import File"
+    CATEGORY = "Core / Files"
+    # File input cache keys include the content hash but omit the filename.
+    CACHEABLE = False
+
+    class Outputs(TypedDict):
+        file: Path
+
+    def run(self, file: Path) -> Outputs:
+        return {"file": shutil.copyfile(file, Path(file.name))}
+
+
+class ImportDirectory(Op):
+    """Expose a directory's files as a workflow artifact, preserving their relative paths."""
+
+    TITLE = "Import Directory"
+    CATEGORY = "Core / Files"
+    CACHEABLE = True
+
+    class Outputs(TypedDict):
+        directory: Directory
+
+    def run(self, directory: Directory) -> Outputs:
+        destination = Path(mkdtemp(prefix="import-", dir="."))
+        shutil.copytree(directory, destination, dirs_exist_ok=True)
+        return {"directory": Path(destination.name)}
 
 
 class ListDirectory(Op):
@@ -156,6 +188,8 @@ class MarkdownReport(Op):
 
 __all__ = [
     "BundleDirectory",
+    "ImportDirectory",
+    "ImportFile",
     "ListDirectory",
     "MarkdownReport",
 ]

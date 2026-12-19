@@ -232,17 +232,11 @@ def test_extract_standard_io_data_matches_default_fake_ops() -> None:
 
 
 def test_extract_standard_io_files_matches_default_fake_ops() -> None:
-    """Extraction of standard_io/files.py matches all 3 file ops in FakeRegistry."""
+    """Extraction of standard_io/files.py matches the file ops in FakeRegistry."""
     files_py = ROOT / "builtin_packs" / "standard_io" / "src" / "standard_io" / "files.py"
     extracted = extract_ops_from_file(files_py)
-    assert len(extracted) == 3
-
     fake_ops = {op.id: op for op in default_fake_ops() if op.module == "files"}
-    assert len(fake_ops) == 3
-
-    for op in extracted:
-        assert op.id in fake_ops
-        assert op == fake_ops[op.id]
+    assert {op.id: op for op in extracted} == fake_ops
 
 
 def test_extract_standard_io_interactive_matches_default_fake_ops() -> None:

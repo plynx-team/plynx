@@ -31,6 +31,8 @@ from standard_io.data import (
 )
 from standard_io.files import (
     BundleDirectory,
+    ImportDirectory,
+    ImportFile,
     ListDirectory,
     MarkdownReport,
 )
@@ -279,6 +281,83 @@ def test_list_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None
     res_nonrec = op.run(directory=test_dir, recursive=False)
     assert res_nonrec["file_count"] == 1
     assert res_nonrec["filenames"] == ["a.txt"]
+
+
+@pytest.mark.parametrize(("name", "data"), [("report.pdf", b"%PDF-1.7"), ("data", b"\x00\xff")])
+def test_import_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, data: bytes
+) -> None:
+    source = tmp_path / name
+    source.write_bytes(data)
+    workdir = tmp_path / "workdir"
+    workdir.mkdir()
+    monkeypatch.chdir(workdir)
+
+    output = ImportFile().run(source)["file"]
+    assert output.resolve() == workdir.resolve() / name
+    assert output.read_bytes() == data
+
+
+@pytest.mark.parametrize("paths", [("frame.png",), ("a/frame.png", "b/frame.png")])
+def test_import_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, paths: tuple[str, ...]
+) -> None:
+    source = tmp_path / "frames"
+    for path in paths:
+        file = source / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(path, encoding="utf-8")
+    workdir = tmp_path / "workdir"
+    workdir.mkdir()
+    monkeypatch.chdir(workdir)
+
+    output = ImportDirectory().run(source)["directory"]
+    assert output.resolve().parent == workdir.resolve()
+    assert {
+        file.relative_to(output).as_posix(): file.read_text(encoding="utf-8")
+        for file in output.rglob("*")
+        if file.is_file()
+    } == {path: path for path in paths}
+
+
+def test_import_artifacts_can_be_shared(tmp_path: Path) -> None:
+    folder = tmp_path / "source files"
+    folder.mkdir()
+    file = folder / "note.txt"
+    file.write_text("shared text", encoding="utf-8")
+    wf = Workflow.model_validate(
+        {
+            "version": 1,
+            "nodes": {
+                "file": {
+                    "op": "standard_io/files:ImportFile",
+                    "inputs": {"file": file.as_posix()},
+                },
+                "folder": {
+                    "op": "standard_io/files:ImportDirectory",
+                    "inputs": {"directory": folder.name},
+                },
+                "read_a": {"op": "standard_io/demo:ReadText", "inputs": {"path": "$file.file"}},
+                "read_b": {"op": "standard_io/demo:ReadText", "inputs": {"path": "$file.file"}},
+                "list": {
+                    "op": "standard_io/files:ListDirectory",
+                    "inputs": {"directory": "$folder.directory"},
+                },
+            },
+        }
+    )
+    store = RunStore(tmp_path)
+    state = asyncio.run(Scheduler(store, LocalExecutor(tmp_path)).run(wf))
+    assert state.status == RunStatus.SUCCESS
+    for node_id in ("read_a", "read_b"):
+        result = ResultManifest.from_json(
+            (store.node_dir(state.id, node_id) / "result.json").read_text(encoding="utf-8")
+        )
+        assert result.outputs["text"] == ScalarValue(value="shared text")
+    listing = ResultManifest.from_json(
+        (store.node_dir(state.id, "list") / "result.json").read_text(encoding="utf-8")
+    )
+    assert listing.outputs["filenames"] == ScalarValue(value=["note.txt"])
 
 
 def test_bundle_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

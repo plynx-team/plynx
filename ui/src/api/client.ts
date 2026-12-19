@@ -7,6 +7,7 @@ import type {
   CreateRunResponse,
   DuplicateRunResponse,
   EventType,
+  FilesystemListing,
   LogStream,
   OpEntry,
   ResetApplyRequest,
@@ -448,4 +449,15 @@ export function subscribeRunEvents(
       sharedSubscriptions.delete(url);
     }
   };
+}
+
+export async function browseFilesystem(
+  kind: "file" | "directory",
+  path: string,
+  signal: AbortSignal,
+): Promise<FilesystemListing> {
+  const query = new URLSearchParams({ kind, path });
+  const response = await fetch(`/api/v1/filesystem?${query}`, { signal });
+  if (!response.ok) throw new Error("Cannot open this directory.");
+  return response.json();
 }

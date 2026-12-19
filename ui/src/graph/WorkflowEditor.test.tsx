@@ -1,5 +1,5 @@
 import { renderWithTheme as render } from "../test/renderWithTheme";
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { OpEntry, WorkflowDocument } from "../api/types.gen";
@@ -250,13 +250,15 @@ describe("WorkflowEditor palette & node operations (Task 6.9)", () => {
       },
     });
 
-    render(
-      <RouterProvider>
-        <WorkflowEditor workflowPath="examples/workflows/sample.yaml" />
-      </RouterProvider>,
-    );
+    await act(async () => {
+      render(
+        <RouterProvider>
+          <WorkflowEditor workflowPath="examples/workflows/sample.yaml" />
+        </RouterProvider>,
+      );
+    });
 
-    const echoNode = await screen.findByTestId("graph-node-echo");
+    const echoNode = screen.getByTestId("graph-node-echo");
     // In Editor mode (Clean Blueprint), the node status is IDLE even though a run exists
     expect(echoNode).toHaveAttribute("data-node-status", "IDLE");
     expect(screen.queryByTestId("run-mode-hud")).not.toBeInTheDocument();
