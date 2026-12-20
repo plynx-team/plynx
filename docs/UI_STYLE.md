@@ -9,6 +9,29 @@ Visual, interaction, and styling invariants for `ui/`.
 - Use the system sans stack (`var(--font-sans)`) for labels and values. Use the system monospace stack (`var(--font-mono)`) for IDs, paths, and code.
 - **Scrollbars**: Custom 8px rounded scrollbars styled with `var(--bg-app)` and `var(--border-default)`.
 
+### Pack widget styling API v1
+
+PLynx owns frame placement and outer margins. The frame loads the v1 base stylesheet before the pack markup. The stylesheet gives the document a themed background and typography, removes the default body margin and padding, and styles labels, native controls, buttons, and visible keyboard focus. Use normal HTML labels and focusable elements. Pack CSS can override the base rules.
+
+All public CSS variables start with `--plynx-widget-`. The host sends resolved values for Day and Night and applies them to the existing document root along with the native `color-scheme`. Use the tokens below for widget internals, including margins, padding, and gaps. Host CSS variables, Tailwind utilities, and React component styles are private.
+
+| Token suffix | Meaning |
+| --- | --- |
+| `surface`, `surface-raised`, `surface-inset` | Frame background, raised card or grid surface, inset field surface |
+| `surface-button`, `surface-button-hover` | Default and hovered button surfaces |
+| `text`, `text-muted`, `text-disabled`, `text-on-accent` | Body text, labels and secondary text, disabled control text, text on a solid accent |
+| `accent`, `accent-selected`, `error` | Active controls and emphasis, selected surface, error or invalid state |
+| `font-sans`, `font-mono` | System UI and monospace font stacks |
+| `font-size-sm`, `font-size-base`, `font-size-lg` | Small, body, and large text. Currently 12, 14, and 16 px |
+| `font-weight-regular`, `font-weight-semibold`, `line-height` | Body and label weights (400 and 600), unitless text line height (1.4) |
+| `space-1` through `space-5` | Increasing internal spacing scale. Currently 4, 6, 8, 12, and 16 px |
+| `border-width`, `border-color`, `border-color-strong`, `border-radius` | Default separator/control stroke (1 px), standard and emphasized border colors, control corner radius (5 px) |
+| `focus-color`, `focus-width`, `focus-offset` | Keyboard outline color, thickness (2 px), and distance from the control edge (2 px) |
+
+The styling major version is independent of the record schema version. Within v1, token names and meanings stay stable. Resolved values may change with the host theme and design. PLynx may add tokens, so packs should accept additional entries. When a name is deprecated, the host will publish it as an alias with the same resolved value and meaning through the end of that major version, and the token table will identify its replacement. V1 has no deprecated names yet.
+
+The Chromium suite runs the [v1 compatibility fixture](../tests/fixtures/color_widgets/workflows/style_v1.yaml) in Day and Night and tests an additive token update with the same pack assets.
+
 ## 2. Icons & Assets
 
 - **Icons**: Render via typed `<FeatherIcon name="..." size={16} />` from `feather-icons` package with `stroke="currentColor"`. No static SVG icon files or `img` icon tags.

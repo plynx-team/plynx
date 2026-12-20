@@ -5,8 +5,9 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type FrameLocator, type Page } from "@playwright/test";
 import type { RunState } from "../src/api/types.gen";
+import type { WidgetHostStatePayload } from "../src/widgets/protocol";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(__dirname, "../..");
@@ -562,3 +563,159 @@ test("rejects stale frames/occurrences after reset and falls back cleanly when a
     $typed: { r: 99, g: 25, b: 35 },
   });
 });
+
+const styleThemes = {
+  light: {
+    name: "Day",
+    body: "rgb(243, 243, 243)",
+    grid: "rgb(250, 250, 250)",
+    input: "rgb(246, 246, 246)",
+    button: "rgb(248, 248, 248)",
+    text: "rgb(35, 35, 35)",
+    label: "rgb(80, 80, 80)",
+    border: "rgb(212, 212, 212)",
+    error: "rgb(171, 48, 38)",
+    focus: "rgb(16, 77, 138)",
+  },
+  dark: {
+    name: "Night",
+    body: "rgb(36, 36, 36)",
+    grid: "rgb(51, 51, 51)",
+    input: "rgb(28, 28, 28)",
+    button: "rgb(48, 48, 48)",
+    text: "rgb(235, 235, 235)",
+    label: "rgb(176, 176, 176)",
+    border: "rgb(64, 64, 64)",
+    error: "rgb(255, 128, 118)",
+    focus: "rgb(61, 145, 245)",
+  },
+};
+
+type ColorScheme = keyof typeof styleThemes;
+
+async function expectWidgetStyles(frame: FrameLocator, scheme: ColorScheme) {
+  const theme = styleThemes[scheme];
+  const body = frame.locator("body");
+  const grid = frame.locator(".caption-grid");
+  const input = frame.getByRole("textbox", { name: "Caption" });
+  const button = frame.getByRole("button", { name: "Clear" });
+  await expect(frame.locator("html")).toHaveCSS("color-scheme", scheme);
+  await expect(frame.locator("#plynx-widget-base-v1")).toHaveCount(1);
+  await expect(body).toHaveCSS("background-color", theme.body);
+  await expect(body).toHaveCSS("margin", "0px");
+  await expect(body).toHaveCSS("padding", "0px");
+  await expect(grid).toHaveCSS("background-color", theme.grid);
+  await expect(grid).toHaveCSS("display", "grid");
+  await expect(grid).toHaveCSS("gap", "6px");
+  await expect(grid).toHaveCSS("padding", "4px");
+  await expect(grid).toHaveCSS("margin-bottom", "4px");
+  await expect(grid).toHaveCSS("border-top", `1px solid ${theme.border}`);
+  await expect(input).toHaveCSS("background-color", theme.input);
+  await expect(input).toHaveCSS("color", theme.text);
+  await expect(input).toHaveCSS("font-family", /-apple-system.+sans-serif/);
+  await expect(input).toHaveCSS("font-size", "14px");
+  await expect(input).toHaveCSS("font-weight", "400");
+  await expect(input).toHaveCSS("line-height", "19.6px");
+  await expect(input).toHaveCSS("padding", "4px 8px");
+  await expect(input).toHaveCSS("border-top", `1px solid ${theme.border}`);
+  await expect(input).toHaveCSS("border-radius", "5px");
+  await input.evaluate((element) => element.setAttribute("aria-invalid", "true"));
+  await expect(input).toHaveCSS("border-top-color", theme.error);
+  await input.evaluate((element) => element.removeAttribute("aria-invalid"));
+  await expect(frame.locator("code")).toHaveCSS("font-family", /ui-monospace.+monospace/);
+  await expect(frame.locator("label")).toHaveCSS("font-size", "12px");
+  await expect(frame.locator("label")).toHaveCSS("font-weight", "600");
+  await expect(frame.locator("label")).toHaveCSS("color", theme.label);
+  await expect(button).toHaveCSS("background-color", theme.button);
+  await expect(button).toHaveCSS("border-top", `1px solid ${theme.border}`);
+}
+
+async function expectKeyboardFocus(frame: FrameLocator, scheme: ColorScheme) {
+  const input = frame.getByRole("textbox", { name: "Caption" });
+  await expect(input).toBeFocused();
+  await expect(frame.locator("input:focus-visible")).toHaveCount(1);
+  await expect(input).toHaveCSS("outline-color", styleThemes[scheme].focus);
+  await expect(input).toHaveCSS("outline-style", "solid");
+  await expect(input).toHaveCSS("outline-width", "2px");
+  await expect(input).toHaveCSS("outline-offset", "2px");
+}
+
+for (const initial of ["light", "dark"] as const) {
+  test(`styles the unchanged v1 pack from first render in ${styleThemes[initial].name} and preserves state on theme updates`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: initial });
+    await page.goto(`${serverUrl}/#/editor/workflows/style_v1.yaml`);
+    await page.getByRole("tab", { name: "Graph", exact: true }).click();
+    await page.getByTestId("graph-node-caption").locator(".flow-node-header").click();
+
+    const iframe = page.getByTestId("inspector-input-caption-mini-iframe");
+    const frame = iframe.contentFrame();
+    const input = frame.getByRole("textbox", { name: "Caption" });
+    const audio = frame.locator("audio");
+    const readFixture = () => frame.locator("body").evaluate(() => {
+      const fixtureWindow = window as Window & {
+        styleV1Fixture: {
+          startup: { scheme: string; fontSize: string; gridGap: string };
+          state: WidgetHostStatePayload;
+        };
+      };
+      return fixtureWindow.styleV1Fixture;
+    });
+    await expect(input).toHaveValue("Draft caption");
+    const instanceId = await iframe.getAttribute("data-instance-id");
+    expect((await readFixture()).startup).toEqual({ scheme: initial, fontSize: "14px", gridGap: "6px" });
+    expect((await readFixture()).state.styling.version).toBe(1);
+    await expectWidgetStyles(frame, initial);
+
+    await expect(audio).toHaveJSProperty("duration", 4);
+    await audio.evaluate((element: HTMLAudioElement) => {
+      element.currentTime = 1.75;
+    });
+    await expect(audio).toHaveJSProperty("seeking", false);
+    await expect(audio).toHaveJSProperty("currentTime", 1.75);
+    await frame.getByRole("button", { name: "Clear" }).focus();
+    await page.keyboard.press("Shift+Tab");
+    await expectKeyboardFocus(frame, initial);
+    await input.evaluate((element: HTMLInputElement) => element.setSelectionRange(0, 0));
+    await page.keyboard.insertText("Edited ");
+    await expect(input).toHaveValue("Edited Draft caption");
+
+    const next = initial === "light" ? "dark" : "light";
+    // Activate the header handler without moving keyboard focus out of the frame.
+    await page.getByRole("button", { name: `Switch to ${styleThemes[next].name} theme` })
+      .evaluate((button: HTMLButtonElement) => button.click());
+    await expectWidgetStyles(frame, next);
+    await expectKeyboardFocus(frame, next);
+    await expect(iframe).toHaveAttribute("data-instance-id", instanceId!);
+    await expect(input).toHaveValue("Edited Draft caption");
+    await expect(audio).toHaveJSProperty("currentTime", 1.75);
+    const { startup, state } = await readFixture();
+    expect(startup.scheme).toBe(initial);
+    expect(state.value).toEqual({ text: "Edited Draft caption" });
+    expect(state.styling.color_scheme).toBe(next);
+
+    // Simulate a later v1 host adding a resolved token. Keep the pack assets unchanged.
+    await iframe.evaluate((element: HTMLIFrameElement, payload) => {
+      element.contentWindow!.postMessage({
+        protocol: "plynx.widget.v1",
+        instance_id: element.dataset.instanceId,
+        binding_id: element.dataset.bindingId,
+        type: "update",
+        payload: {
+          ...payload,
+          styling: {
+            ...payload.styling,
+            tokens: { ...payload.styling.tokens, "--plynx-widget-surface-highlight": "#abcdef" },
+          },
+        },
+      }, "*");
+    }, state);
+    await expect.poll(() => frame.locator("html").evaluate((root) =>
+      getComputedStyle(root).getPropertyValue("--plynx-widget-surface-highlight").trim(),
+    )).toBe("#abcdef");
+    await expectWidgetStyles(frame, next);
+    await expectKeyboardFocus(frame, next);
+    await expect(iframe).toHaveAttribute("data-instance-id", instanceId!);
+    await expect(input).toHaveValue("Edited Draft caption");
+    await expect(audio).toHaveJSProperty("currentTime", 1.75);
+  });
+}

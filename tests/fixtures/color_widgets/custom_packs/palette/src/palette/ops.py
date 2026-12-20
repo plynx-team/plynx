@@ -6,12 +6,14 @@ from typing import Annotated, TypedDict
 from plynx_sdk import Media, Op, checkpoint_typed, op
 
 from .types import (
+    Caption,
     RgbColor,
     color_both,
     color_broken,
     color_full_only,
     color_mini_only,
     color_mini_readonly,
+    style_v1,
 )
 
 HtmlReport = Annotated[Path, Media("text/html")]
@@ -84,3 +86,9 @@ def review_missing_widget(
         suggestion=color,
     )
     return reviewed
+
+
+@op(title="Read Caption", category="Palette")
+def read_caption(caption: Annotated[Caption, style_v1]) -> str:
+    """Return the caption text."""
+    return caption["text"]

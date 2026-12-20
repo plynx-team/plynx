@@ -11,8 +11,16 @@ import {
   type WidgetArtifactHandle,
   type WidgetHostStatePayload,
 } from "./protocol";
+import { readWidgetStyling, type WidgetStyling } from "./widgetTheme";
 
 export const WIDGET_READY_TIMEOUT_MS = 5000;
+
+type WidgetState = Omit<WidgetHostStatePayload, "styling">;
+type WidgetSnapshot = Pick<WidgetState, "value" | "has_value" | "editable" | "theme">;
+
+function snapshot({ value, has_value, editable, theme }: WidgetState): WidgetSnapshot {
+  return { value, has_value, editable, theme };
+}
 
 export interface WidgetFrameProps {
   widgetId: string;
@@ -57,8 +65,11 @@ export function WidgetFrame({
   onRendererFailure,
 }: WidgetFrameProps) {
   const theme = useResolvedTheme();
-  const initialThemeRef = useRef(theme);
-  const [bundle, setBundle] = useState<WidgetAssetBundle | null>(null);
+  const [loaded, setLoaded] = useState<{
+    bundle: WidgetAssetBundle;
+    theme: WidgetState["theme"];
+    styling: WidgetStyling;
+  } | null>(null);
   const [ready, setReady] = useState(false);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
@@ -69,12 +80,12 @@ export function WidgetFrame({
   onFailureRef.current = onRendererFailure;
 
   const effectiveEditable = Boolean(
-    hostEditable && declaredEditable && (bundle ? bundle.editable : true),
+    hostEditable && declaredEditable && (loaded?.bundle.editable ?? true),
   );
   const effectiveEditableRef = useRef(effectiveEditable);
   effectiveEditableRef.current = effectiveEditable;
 
-  const currentPayload: WidgetHostStatePayload = useMemo(
+  const currentPayload: WidgetState = useMemo(
     () => ({
       value: resolvedValue.value,
       has_value: resolvedValue.hasValue,
@@ -89,23 +100,23 @@ export function WidgetFrame({
     [resolvedValue, context, view, effectiveEditable, theme, artifacts],
   );
 
-  const latestPayloadRef = useRef<WidgetHostStatePayload>(currentPayload);
+  const latestPayloadRef = useRef(currentPayload);
   latestPayloadRef.current = currentPayload;
 
-  const lastSentSnapshotRef = useRef<string>("");
+  const lastSentSnapshotRef = useRef<WidgetSnapshot | null>(null);
 
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    setBundle(null);
+    setLoaded(null);
     setReady(false);
     isReadyRef.current = false;
 
     fetchWidgetBundle(widgetId, view, valueId, version, controller.signal)
-      .then((loaded) => {
+      .then((bundle) => {
         if (!active || controller.signal.aborted) return;
-        initialThemeRef.current = latestPayloadRef.current.theme;
-        setBundle(loaded);
+        const theme = latestPayloadRef.current.theme;
+        setLoaded({ bundle, theme, styling: readWidgetStyling(theme) });
       })
       .catch((err: unknown) => {
         if (!active || controller.signal.aborted) return;
@@ -120,16 +131,17 @@ export function WidgetFrame({
   }, [widgetId, view, valueId, version]);
 
   const mountSession = useMemo(() => {
-    if (!bundle) return null;
+    if (!loaded) return null;
     const instanceId = makeInstanceId();
     const srcDoc = buildWidgetSrcDoc(
-      bundle,
+      loaded.bundle,
       instanceId,
       bindingId,
-      initialThemeRef.current,
+      loaded.theme,
+      loaded.styling,
     );
     return { instanceId, srcDoc };
-  }, [bundle, bindingId]);
+  }, [loaded, bindingId]);
 
   useEffect(() => {
     if (!mountSession) return;
@@ -137,7 +149,7 @@ export function WidgetFrame({
     const mountedFrame = iframeRef.current;
     isReadyRef.current = false;
     setReady(false);
-    lastSentSnapshotRef.current = "";
+    lastSentSnapshotRef.current = null;
 
     const postToFrame = (message: HostToWidgetMessage) => {
       const targetWindow = mountedFrame?.contentWindow;
@@ -179,18 +191,13 @@ export function WidgetFrame({
         isReadyRef.current = true;
         setReady(true);
         const initPayload = latestPayloadRef.current;
-        lastSentSnapshotRef.current = JSON.stringify({
-          value: initPayload.value,
-          has_value: initPayload.has_value,
-          editable: initPayload.editable,
-          theme: initPayload.theme,
-        });
+        lastSentSnapshotRef.current = snapshot(initPayload);
         postToFrame({
           protocol: WIDGET_PROTOCOL,
           instance_id: instanceId,
           binding_id: bindingId,
           type: "init",
-          payload: initPayload,
+          payload: { ...initPayload, styling: readWidgetStyling(initPayload.theme) },
         });
         return;
       }
@@ -199,13 +206,11 @@ export function WidgetFrame({
         if (!effectiveEditableRef.current) {
           return;
         }
-        const snap = latestPayloadRef.current;
-        lastSentSnapshotRef.current = JSON.stringify({
-          value: parsed.value,
-          has_value: true,
-          editable: snap.editable,
-          theme: snap.theme,
-        });
+        const lastSent = lastSentSnapshotRef.current;
+        if (lastSent) {
+          // Suppress the draft echo while keeping any pending host theme or permission update.
+          lastSentSnapshotRef.current = { ...lastSent, value: parsed.value, has_value: true };
+        }
         onDraftChangeRef.current?.(parsed.value);
       }
     };
@@ -244,13 +249,8 @@ export function WidgetFrame({
 
   useEffect(() => {
     if (!mountSession || !isReadyRef.current) return;
-    const nextSnapshot = JSON.stringify({
-      value: currentPayload.value,
-      has_value: currentPayload.has_value,
-      editable: currentPayload.editable,
-      theme: currentPayload.theme,
-    });
-    if (nextSnapshot === lastSentSnapshotRef.current) return;
+    const nextSnapshot = snapshot(currentPayload);
+    if (JSON.stringify(nextSnapshot) === JSON.stringify(lastSentSnapshotRef.current)) return;
     lastSentSnapshotRef.current = nextSnapshot;
     const targetWindow = iframeRef.current?.contentWindow;
     if (!targetWindow) return;
@@ -261,7 +261,7 @@ export function WidgetFrame({
           instance_id: mountSession.instanceId,
           binding_id: bindingId,
           type: "update",
-          payload: currentPayload,
+          payload: { ...currentPayload, styling: readWidgetStyling(currentPayload.theme) },
         } satisfies HostToWidgetMessage,
         "*",
       );

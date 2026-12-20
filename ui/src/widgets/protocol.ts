@@ -5,6 +5,8 @@ import type {
   WidgetViewName,
 } from "../api/types.gen";
 import { displayValue } from "../utils/displayValue";
+import widgetBaseCss from "./widgetBase.v1.css?raw";
+import { WIDGET_STYLE_VERSION, type WidgetStyling } from "./widgetTheme";
 
 export const WIDGET_PROTOCOL = "plynx.widget.v1" as const;
 export const MAX_WIDGET_DRAFT_BYTES = 1024 * 1024;
@@ -37,6 +39,7 @@ export interface WidgetHostStatePayload {
   view: WidgetViewName;
   editable: boolean;
   theme: "day" | "night";
+  styling: WidgetStyling;
   artifacts: Record<string, WidgetArtifactHandle>;
 }
 
@@ -296,8 +299,8 @@ export function buildWidgetSrcDoc(
   instanceId: string,
   bindingId: string,
   theme: "day" | "night",
+  styling: WidgetStyling,
 ): string {
-  const colorScheme = theme === "night" ? "dark" : "light";
   const configJson = escapeInlineTagClose(
     JSON.stringify({
       protocol: WIDGET_PROTOCOL,
@@ -317,6 +320,7 @@ export function buildWidgetSrcDoc(
 (function () {
   "use strict";
   var cfg = ${configJson};
+  applyTheme(${JSON.stringify(theme)}, ${JSON.stringify(styling)});
   var initListeners = [];
   var updateListeners = [];
   var teardownListeners = [];
@@ -381,17 +385,20 @@ export function buildWidgetSrcDoc(
     releaseMedia();
   }
 
-  function applyTheme(nextTheme) {
-    if (nextTheme === "day" || nextTheme === "night") {
-      document.documentElement.setAttribute("data-theme", nextTheme);
-      document.documentElement.style.colorScheme = nextTheme === "night" ? "dark" : "light";
-    }
+  function applyTheme(theme, styling) {
+    var root = document.documentElement;
+    root.dataset.theme = theme;
+    root.style.colorScheme = styling.color_scheme;
+    Object.keys(styling.tokens).forEach(function (name) {
+      root.style.setProperty(name, styling.tokens[name]);
+    });
   }
 
   function preparePayload(payload) {
     var state = Object.assign({}, payload, {
       context: deepFreeze(Object.assign({}, payload.context || {})),
       artifacts: deepFreeze(Object.assign({}, payload.artifacts || {})),
+      styling: deepFreeze(payload.styling),
     });
     return Object.freeze(state);
   }
@@ -424,7 +431,7 @@ export function buildWidgetSrcDoc(
     }
 
     if ((data.type === "init" || data.type === "update") && data.payload && typeof data.payload === "object") {
-      applyTheme(data.payload.theme);
+      applyTheme(data.payload.theme, data.payload.styling);
       latestState = preparePayload(data.payload);
       if (!initialized) {
         initialized = true;
@@ -489,19 +496,16 @@ export function buildWidgetSrcDoc(
 `;
 
   return `<!doctype html>
-<html lang="en" data-theme="${theme}" style="color-scheme: ${colorScheme}">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${WIDGET_FRAME_CSP}">
-<style id="plynx-widget-base">
-  *, *::before, *::after { box-sizing: border-box; }
-  html, body { margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; font-size: 12px; }
-</style>
+<style id="plynx-widget-base-v${WIDGET_STYLE_VERSION}">${widgetBaseCss}</style>
+<script id="plynx-widget-bootstrap">${escapeInlineTagClose(bootstrapScript, "script")}</script>
 ${styleBlock}
 </head>
 <body>
 ${bundle.html}
-<script id="plynx-widget-bootstrap">${escapeInlineTagClose(bootstrapScript, "script")}</script>
 ${packScriptBlock}
 <script>window.__plynxAutoReady && window.__plynxAutoReady();</script>
 </body>

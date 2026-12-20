@@ -1,0 +1,11 @@
+.caption-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: var(--plynx-widget-space-2);
+  margin-block-end: var(--plynx-widget-space-1);
+  padding: var(--plynx-widget-space-1);
+  border: var(--plynx-widget-border-width) solid var(--plynx-widget-border-color);
+  border-radius: var(--plynx-widget-border-radius);
+  background: var(--plynx-widget-surface-raised);
+}

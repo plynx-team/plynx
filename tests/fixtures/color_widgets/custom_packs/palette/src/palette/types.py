@@ -91,3 +91,27 @@ color_broken = Widget(
         },
     },
 )
+
+
+def validate_caption(value: dict[str, Any], context: dict[str, Any]) -> None:
+    if len(value["text"]) > 80:
+        raise ValueError("value.text: expected at most 80 characters")
+
+
+@value_type(version=1, validator=validate_caption, example={"text": "Draft caption"})
+class Caption(TypedDict):
+    text: str
+
+
+style_v1 = Widget(
+    value=Caption,
+    versions=[1],
+    views={
+        "mini": {
+            "html": "assets/style_v1.html",
+            "css": "assets/style_v1.css",
+            "js": "assets/style_v1.js",
+            "editable": True,
+        },
+    },
+)

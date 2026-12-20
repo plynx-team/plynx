@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 
+- Theme pack widgets with a versioned base stylesheet and public CSS tokens. Day/Night changes update the mounted frame in place.
 - Mount sandboxed `mini` and `full` pack widgets across workflow inputs, stage forms, typed checkpoints, output previews, and decision history, sharing one host draft with schema fallbacks.
 - Review named JSON records in headless checkpoints. CLI and HTTP submissions validate against the frozen request, and a pack revision change starts a fresh review with the earlier attempt retained in history.
 - Add built-in Import File and Import Directory operations for sharing one selected input across downstream nodes.

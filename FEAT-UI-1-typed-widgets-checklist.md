@@ -25,9 +25,9 @@ A pack widget displays or edits one typed value. Python defines its meaning and 
 
 ### 4. Ship a stable styling contract
 
-- [ ] Install a versioned base stylesheet inside the frame. Theme body, labels, native controls, and keyboard focus by default. Expose semantic CSS variables for surfaces, text, accent/error, font families/sizes/weights, line heights, spacing, and border widths/colors/radii. PLynx sets outer margins. Packs use the spacing scale for internal margins, padding, and gaps.
-- [ ] Map host theme values centrally. Apply resolved tokens and color scheme before display, then update them in place on Day/Night changes. Preserve names and meanings within a styling API major version, with aliases for deprecated names.
-- [ ] **Verify:** an unchanged pack fixture renders in both themes. Switching theme preserves focus, current playback position, and the draft.
+- [x] Install a versioned base stylesheet inside the frame. Theme body, labels, native controls, and keyboard focus by default. Expose semantic CSS variables for surfaces, text, accent/error, font families/sizes/weights, line heights, spacing, and border widths/colors/radii. PLynx sets outer margins. Packs use the spacing scale for internal margins, padding, and gaps.
+- [x] Map host theme values centrally. Apply resolved tokens and color scheme before display, then update them in place on Day/Night changes. Preserve names and meanings within a styling API major version, with aliases for deprecated names.
+- [x] **Verify:** an unchanged pack fixture renders in both themes. Switching theme preserves focus, current playback position, and the draft.
 
 ### 5. Prove clip review on a real video
 
