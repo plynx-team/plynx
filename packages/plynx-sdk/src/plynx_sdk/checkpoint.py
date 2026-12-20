@@ -12,6 +12,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from plynx_sdk.protocol import (
     SINGLE_QUESTION_ID,
@@ -20,6 +21,7 @@ from plynx_sdk.protocol import (
     CheckpointManifest,
     CheckpointQuestion,
     ProtocolError,
+    is_typed_answer,
     validate_batch_answers,
 )
 from plynx_sdk.run_title import current_run_title
@@ -139,6 +141,35 @@ def checkpoint(
     raise _interrupt(manifest, node_dir)
 
 
+def checkpoint_typed(
+    question: str,
+    record: type,
+    *,
+    context: dict[str, Any] | None = None,
+    sources: Sequence[str] = (),
+    suggestion: Any = None,
+) -> Any:
+    """Review one named record. Source names refer to materialized artifact input ports."""
+    declaration = record.__plynx_value__  # type: ignore[attr-defined]
+    cp_id, answers, node_dir = _next_slot()
+    stored = answers.get(cp_id)
+    if is_typed_answer(stored):
+        return stored["$typed"]
+    validator = declaration.validator
+    request = {
+        "id": f"{record.__module__.split('.')[0]}:{record.__name__}",
+        "version": declaration.version,
+        "json_schema": declaration.json_schema,
+        "validator": f"{validator.__module__}:{validator.__name__}",
+        "context": context or {},
+        "sources": list(sources),
+        "suggestion": suggestion,
+    }
+    raise _interrupt(
+        CheckpointManifest(checkpoint_id=cp_id, question=question, typed=request), node_dir
+    )
+
+
 def checkpoint_batch(
     questions: Sequence[CheckpointQuestion | Mapping[str, object]],
 ) -> dict[str, AnswerValue]:
@@ -174,4 +205,5 @@ __all__ = [
     "checkpoint",
     "checkpoint_batch",
     "checkpoint_context",
+    "checkpoint_typed",
 ]

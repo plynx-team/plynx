@@ -128,6 +128,7 @@ export interface CheckpointState {
   options?: Array<string> | null;
   allow_freeform: boolean;
   questions: Array<CheckpointQuestionState>;
+  typed?: Record<string, unknown> | null;
   graph_patch?: GraphPatchModel | null;
   answer?: string | null;
   answers?: Record<string, string | Array<string>> | null;
@@ -221,6 +222,7 @@ export interface NodeCheckpointData {
   options?: Array<string> | null;
   allow_freeform: boolean;
   questions: Array<CheckpointQuestionState>;
+  typed?: Record<string, unknown> | null;
   graph_patch?: GraphPatchModel | null;
 }
 
@@ -624,6 +626,7 @@ export interface RunListResponse {
 /** Request body for ``POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer``. */
 export interface AnswerCheckpointRequest {
   occurrence_id?: string | null;
+  typed?: Record<string, unknown> | null;
   answer?: string | null;
   answers?: Record<string, string | Array<string>> | null;
 }
@@ -703,6 +706,7 @@ export interface DecisionOccurrence {
   sequence: number;
   occurrence_id: string;
   kind: "input" | "approval" | "checkpoint" | "dag_changed" | "node_reset" | "duplicated_from";
+  typed?: Record<string, unknown> | null;
   reset?: NodeResetDetail | null;
   stage_id?: string | null;
   node_id?: string | null;

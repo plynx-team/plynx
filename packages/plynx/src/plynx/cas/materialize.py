@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import shutil
 from collections.abc import Mapping, Sequence
@@ -24,6 +25,7 @@ from plynx_sdk.protocol import (
     ResultFileValue,
     ResultValue,
     ScalarValue,
+    is_typed_answer,
 )
 
 from plynx.api_models import CheckpointState
@@ -372,13 +374,17 @@ def materialize_inputs(
     if answers:
         prefix = f"{node_id}."
         for key, ans in answers.items():
-            if key.startswith(prefix):
+            if key.startswith(prefix) and not is_typed_answer(ans):
                 cp_answers[key[len(prefix) :]] = ans
 
     if db_checkpoints:
         for cp in db_checkpoints:
             if cp.node_id == node_id and cp.answer is not None:
-                cp_answers[cp.checkpoint_id] = cp.answers if cp.answers is not None else cp.answer
+                cp_answers[cp.checkpoint_id] = (
+                    json.loads(cp.answer)
+                    if cp.typed
+                    else (cp.answers if cp.answers is not None else cp.answer)
+                )
 
     return InputsManifest(
         inputs=resolved_inputs,

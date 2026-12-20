@@ -16,6 +16,7 @@ from plynx_sdk.checkpoint import (
     checkpoint,
     checkpoint_batch,
     checkpoint_context,
+    checkpoint_typed,
 )
 from plynx_sdk.op import Op, OpMetadata, op
 from plynx_sdk.protocol import (
@@ -90,6 +91,7 @@ __all__ = [
     "checkpoint",
     "checkpoint_batch",
     "checkpoint_context",
+    "checkpoint_typed",
     "execute_provider_turn",
     "generate_turn_schema",
     "load_agent_turns",

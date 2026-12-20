@@ -172,7 +172,7 @@ def test_migrate_schema_seven_run_title(tmp_path: Path) -> None:
 
     store = RunStore(tmp_path)
     with sqlite3.connect(store.db_path) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone() == (8,)
+        assert conn.execute("PRAGMA user_version").fetchone() == (9,)
     assert store.list_runs()[0].title is None
     store.set_run_title(run_id, "Migrated title")
     assert store.list_runs()[0].title == "Migrated title"

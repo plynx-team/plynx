@@ -50,7 +50,7 @@ from plynx_sdk.protocol import (
 )
 from plynx_sdk.run_title import title_context
 from plynx_sdk.types import DirectoryMarker, Media, Range
-from plynx_sdk.values import check_shape
+from plynx_sdk.values import check_shape, validate_value
 
 EXIT_SUCCESS = 0
 EXIT_OP_ERROR = 1
@@ -71,6 +71,7 @@ class _PortTypeInfo:
     literal_options: tuple[Any, ...] | None = None
     media: str | None = None
     optional: bool = False
+    validator: Callable[..., None] | None = None
     value_schema: dict[str, Any] | None = None
 
 
@@ -129,6 +130,7 @@ def _parse_type_annotation(annotation: Any) -> _PortTypeInfo:
             kind="scalar",
             scalar_type=dict,
             optional=optional,
+            validator=annotation.__plynx_value__.validator,
             value_schema=annotation.__plynx_value__.json_schema,
         )
 
@@ -275,7 +277,15 @@ def _prepare_call_kwargs(
                     info = None
                 if info is not None and info.value_schema is not None:
                     try:
-                        check_shape(input_val.value, info.value_schema, port_name)
+                        assert info.validator is not None
+                        context = {
+                            key: item.value
+                            for key, item in inputs_manifest.inputs.items()
+                            if key != port_name and isinstance(item, ScalarValue)
+                        }
+                        validate_value(
+                            input_val.value, info.value_schema, info.validator, context, port_name
+                        )
                     except ValueError as exc:
                         raise HarnessProtocolError(str(exc)) from exc
                 if info is not None and info.kind in ("file", "directory"):

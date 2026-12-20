@@ -10,6 +10,7 @@ import json
 import os
 import secrets
 import sqlite3
+import sys
 import time
 from collections.abc import Awaitable, Callable, Coroutine, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
@@ -52,6 +53,7 @@ from plynx.api_models import (
     InputReviewMode,
     InputSource,
     NodeCheckpointData,
+    NodeResetDetail,
     NodeStatus,
     NodeStatusData,
     OpEntry,
@@ -81,8 +83,10 @@ from plynx.cas.cache_key import SourceHashCache
 from plynx.config import load_workspace_config, resolve_max_injected_nodes
 from plynx.engine.executor import ExecutionRequest, Executor, NodeResult
 from plynx.engine.runner import append_node_log_line
+from plynx.engine.typed_reviews import revision
 from plynx.registry import OpRegistry, PackRegistry, summarize_op_description
 from plynx.store.event_log import EventLog
+from plynx.store.node_reset import ResetApplication
 from plynx.store.run_store import (
     PATCH_APPROVAL_OPTIONS,
     PatchApplication,
@@ -140,6 +144,8 @@ async def _await_finalizer(work: Coroutine[Any, Any, _T]) -> _T:
 
 def _encode_answer(cp: CheckpointManifest, candidate: CheckpointAnswer) -> str | None:
     """Return the stored (string / JSON) form of ``candidate``, or ``None`` if it does not fit."""
+    if cp.typed is not None:
+        return candidate if isinstance(candidate, str) else json.dumps(candidate)
     if cp.is_batch:
         if not isinstance(candidate, dict):
             return None
@@ -831,6 +837,7 @@ class _RunExecution:
                 allow_freeform=saved.allow_freeform,
                 questions=saved.questions,
                 graph_patch=graph_patch or saved.graph_patch,
+                typed=saved.typed,
             ),
         )
         self.runnable_nodes.discard(nid)
@@ -870,7 +877,7 @@ class _RunExecution:
             ),
         )
         self.resolved_answers[f"{nid}.{cp.checkpoint_id}"] = (
-            json.loads(answer) if cp.is_batch else answer
+            json.loads(answer) if cp.is_batch or cp.typed else answer
         )
         self.waiting_nodes.discard(nid)
         self.runnable_nodes.add(nid)
@@ -1292,6 +1299,17 @@ class _RunExecution:
         cp = result.checkpoint
         assert cp is not None
         await self._apply_run_title(nid, cp.run_title)
+        if cp.typed is not None:
+            from plynx.engine.typed_reviews import freeze_review
+
+            cp.typed = await asyncio.to_thread(
+                freeze_review,
+                self.store.workspace_root,
+                self._spec_for_node(nid).op,
+                cp.typed,
+                inputs_manifest,
+                self.source_hash_cache,
+            )
         question_states = [CheckpointQuestionState(**asdict(q)) for q in cp.questions]
         saved = await asyncio.to_thread(
             self.store.create_checkpoint,
@@ -1303,6 +1321,7 @@ class _RunExecution:
             options=cp.options,
             allow_freeform=cp.allow_freeform,
             questions=question_states,
+            typed=cp.typed,
         )
         await self._emit_node_status(
             nid,
@@ -1363,6 +1382,7 @@ class _RunExecution:
             is_batch = is_batch_checkpoint(pending_cp.questions)
             cp_manifest = CheckpointManifest(
                 checkpoint_id=pending_cp.checkpoint_id,
+                typed=pending_cp.typed,
                 question="" if is_batch else pending_cp.question,
                 options=None if is_batch else pending_cp.options,
                 allow_freeform=pending_cp.allow_freeform,
@@ -2406,6 +2426,38 @@ class Scheduler:
         finally:
             await asyncio.to_thread(self.store.release_ownership, resolved_id, claim)
 
+    def _review_revision(self, op: str) -> list[str]:
+        return revision(PackRegistry(self.store.workspace_root), op)
+
+    def _changed_review_nodes(self, workflow: Workflow, state: RunState) -> set[str]:
+        waiting = [
+            cp
+            for cp in state.checkpoints
+            if cp.typed and state.nodes[cp.node_id].status == NodeStatus.WAITING_FOR_USER
+        ]
+        if not waiting:
+            return set()
+        registry = PackRegistry(self.store.workspace_root)
+        ancestors = compute_ancestors(workflow)
+        stale = set()
+        checked: set[str] = set()
+        for cp in waiting:
+            assert cp.typed is not None
+            if revision(registry, cp.typed["op"]) != cp.typed["revision"]:
+                stale.add(cp.node_id)
+            for nid in ancestors.get(cp.node_id, set()) - checked:
+                checked.add(nid)
+                node = state.nodes[nid]
+                directory = self.store.node_dir(state.id, nid)
+                if node.status == NodeStatus.SUCCESS and node.cache_key:
+                    inputs = InputsManifest.from_json((directory / "inputs.json").read_bytes())
+                    current = self._compute_node_cache_key(
+                        workflow.nodes[nid], inputs, SourceHashCache()
+                    )
+                    if current != node.cache_key:
+                        stale.add(nid)
+        return stale
+
     async def _resume_claimed(
         self,
         resolved_id: str,
@@ -2440,6 +2492,33 @@ class Scheduler:
         if prepared is None:
             prepared = await self.prepare_resume(resolved_id, claimed_state, base_opts)
         workflow = prepared
+        stale_nodes = await asyncio.to_thread(self._changed_review_nodes, workflow, claimed_state)
+        if stale_nodes:
+            roots = sorted(stale_nodes)
+            affected = sorted(
+                stale_nodes
+                | {
+                    nid
+                    for nid, ancestors in compute_ancestors(workflow).items()
+                    if ancestors & stale_nodes
+                }
+            )
+            application = ResetApplication(
+                reset_id=secrets.token_hex(32),
+                detail=NodeResetDetail(roots=roots, affected_nodes=affected),
+                input_fields={},
+                approvals=[],
+                created_at=time.time(),
+            )
+            await asyncio.to_thread(self.store.apply_node_reset, resolved_id, claim, application)
+            base_opts = replace(
+                base_opts,
+                answers={
+                    k: v
+                    for k, v in base_opts.answers.items()
+                    if k.partition(".")[0] not in affected
+                },
+            )
         existing_state = await asyncio.to_thread(self.store.begin_resume, resolved_id, claim)
         try:
             if gates or patch_answers:
@@ -2665,6 +2744,13 @@ class Scheduler:
             store=self.store,
             blob_store=self.blob_store,
         )
+        if status == RunStatus.WAITING_FOR_USER and bool(
+            await asyncio.to_thread(self._changed_review_nodes, workflow, final_state)
+        ):
+            try:
+                return await self.resume(run_id, options=opts)
+            except RunOwnershipError:
+                pass
         return final_state
 
     def _build_inputs_manifest(
@@ -2845,16 +2931,19 @@ class Scheduler:
             return existing.answer
 
         key = f"{node_id}.{cp.checkpoint_id}"
-        if not already_passed and key in resolved_answers:
+        if (cp.typed is not None or not already_passed) and key in resolved_answers:
             encoded = _encode_answer(cp, resolved_answers[key])
             if encoded is not None:
-                return await self._record_answer_first_wins(
-                    run_id,
-                    node_id,
-                    cp.checkpoint_id,
-                    encoded,
-                    occurrence_id,
-                )
+                try:
+                    return await self._record_answer_first_wins(
+                        run_id,
+                        node_id,
+                        cp.checkpoint_id,
+                        encoded,
+                        occurrence_id,
+                    )
+                except (ValueError, RuntimeError) as exc:
+                    print(f"Checkpoint {key}: {exc}", file=sys.stderr)
 
         if opts.non_interactive:
             return None
@@ -2862,10 +2951,16 @@ class Scheduler:
         poll_sleep = max(opts.poll_interval, 0.005)
 
         async def _poll_db_answer() -> str | None:
+            next_check = time.monotonic() + 1
             while True:
                 await asyncio.sleep(poll_sleep)
                 if await asyncio.to_thread(self.store.handoff_requested, run_id):
                     return None
+                if cp.typed and time.monotonic() >= next_check:
+                    installed = await asyncio.to_thread(self._review_revision, cp.typed["op"])
+                    if installed != cp.typed["revision"]:
+                        return None
+                    next_check = time.monotonic() + 1
                 row = await asyncio.to_thread(
                     self.store.get_checkpoint,
                     run_id,
@@ -2889,10 +2984,20 @@ class Scheduler:
             callback = opts.checkpoint_callback
 
             async def _invoke_callback() -> str | None:
-                maybe_coro = callback(node_id, cp.checkpoint_id, cp)
-                if isinstance(maybe_coro, Awaitable):
-                    return await maybe_coro
-                return maybe_coro
+                while True:
+                    result = callback(node_id, cp.checkpoint_id, cp)
+                    candidate = await result if isinstance(result, Awaitable) else result
+                    if candidate is None:
+                        return None
+                    try:
+                        return await self._record_answer_first_wins(
+                            run_id, node_id, cp.checkpoint_id, candidate, occurrence_id
+                        )
+                    except ValueError as exc:
+                        print(f"Checkpoint {key}: {exc}", file=sys.stderr)
+                    except RuntimeError as exc:
+                        print(f"Checkpoint {key}: {exc}", file=sys.stderr)
+                        return None
 
             cb_task = asyncio.create_task(_invoke_callback())
 
@@ -2928,13 +3033,7 @@ class Scheduler:
                         cp.checkpoint_id,
                     )
                     return latest.answer if latest is not None else None
-                return await self._record_answer_first_wins(
-                    run_id,
-                    node_id,
-                    cp.checkpoint_id,
-                    cb_ans,
-                    occurrence_id,
-                )
+                return cb_ans
             return None
         finally:
             for task in wait_set:

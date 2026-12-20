@@ -77,6 +77,7 @@ from plynx.api_models import (
 from plynx.cas import BlobStore
 from plynx.engine import Scheduler, SchedulerOptions
 from plynx.engine.reset import ResetPlanError, apply_reset, plan_reset
+from plynx.engine.typed_reviews import ReviewChanged, ValidatorTimeout
 from plynx.server.artifacts import (
     BROWSER_MEDIA_KINDS,
     REPORT_CONTENT_POLICY,
@@ -746,6 +747,17 @@ def _encode_request_answer(
     Single-question checkpoints store the plain string; batch checkpoints store the
     JSON-encoded, normalized answer map.
     """
+    if cp.typed is not None:
+        if (
+            body.typed is None
+            or body.answers is not None
+            or body.answer is not None
+            or body.occurrence_id is None
+        ):
+            return None, "Provide typed and occurrence_id"
+        return json.dumps({"$typed": body.typed}), None
+    if body.typed is not None:
+        return None, "Unexpected typed value"
     if (body.answer is None) == (body.answers is None):
         return None, "Provide exactly one of 'answer' or 'answers'"
     if is_batch_checkpoint(cp.questions):
@@ -803,15 +815,27 @@ async def answer_checkpoint_endpoint(
     except ValueError as exc:
         return error_response(422, "invalid_answer", str(exc))
 
-    applied = await asyncio.to_thread(
-        state.store.answer_checkpoint,
-        resolved_id,
-        node_id,
-        checkpoint_id,
-        stored,
-        occurrence_id=body.occurrence_id,
-        source="api",
-    )
+    try:
+        applied = await asyncio.to_thread(
+            state.store.answer_checkpoint,
+            resolved_id,
+            node_id,
+            checkpoint_id,
+            stored,
+            occurrence_id=body.occurrence_id,
+            source="api",
+        )
+    except ValueError as exc:
+        path, separator, message = str(exc).partition(": ")
+        fields = {path: message} if separator and path.startswith("value.") else {"value": str(exc)}
+        return error_response(422, "invalid_answer", str(exc), fields=fields)
+    except ReviewChanged as exc:
+        await state.auto_resume_if_unowned(resolved_id)
+        return error_response(409, "checkpoint_superseded", str(exc))
+    except ValidatorTimeout as exc:
+        return error_response(503, "validator_timeout", str(exc))
+    except RuntimeError as exc:
+        return error_response(503, "validator_error", str(exc))
     if not applied:
         return error_response(
             409,
@@ -820,6 +844,8 @@ async def answer_checkpoint_endpoint(
         )
     if cp.answer is None:
         await state.auto_resume_if_unowned(resolved_id)
+    if cp.typed is not None:
+        return {"status": "ok", "checkpoint_id": checkpoint_id, "typed": body.typed}
     if is_batch_checkpoint(cp.questions):
         return {"status": "ok", "checkpoint_id": checkpoint_id, "answers": json.loads(stored)}
     return {"status": "ok", "checkpoint_id": checkpoint_id, "answer": stored}

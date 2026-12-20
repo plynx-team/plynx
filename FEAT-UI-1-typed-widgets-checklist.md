@@ -12,10 +12,10 @@ A pack widget displays or edits one typed value. Python defines its meaning and 
 
 ### 2. Complete a checkpoint headlessly
 
-- [ ] Extend SDK checkpoint IPC, engine/store, REST models, and CLI JSON answers with an explicit typed-answer discriminator. Read existing string and batch answers. Freeze schema/version, context, source refs, and relevant pack revision with each occurrence. Suggestions are initial drafts.
-- [ ] Use one validation path for CLI, agents, and UI. Check JSON shape and size, then execute the pack validator in its isolated environment with the frozen context. Apply the same value validation to bound operation inputs. Return field-level errors. A rejected value or validator timeout leaves the checkpoint open.
-- [ ] After validation, atomically commit against the still-open occurrence. Handle retries idempotently and reject stale submissions. Replay the recorded value on restart. Include the accepted value in cache identity. If the waiting op’s revision changes, archive and reset the whole op, bypass its cached result, and start a fresh review. Reuse upstream results only when their dependencies still match.
-- [ ] **Verify:** pause, restart, submit invalid then valid JSON via CLI, and consume the typed output. Reset and choose a different interval. History retains both occurrences. A submission from the old occurrence cannot advance the run.
+- [x] Extend SDK checkpoint IPC, engine/store, REST models, and CLI JSON answers with an explicit typed-answer discriminator. Read existing string and batch answers. Freeze schema/version, context, source refs, and relevant pack revision with each occurrence. Suggestions are initial drafts.
+- [x] Use one validation path for CLI, agents, and UI. Check JSON shape and size, then execute the pack validator in its isolated environment with the frozen context. Apply the same value validation to bound operation inputs. Return field-level errors. A rejected value or validator timeout leaves the checkpoint open.
+- [x] After validation, atomically commit against the still-open occurrence. Handle retries idempotently and reject stale submissions. Replay the recorded value on restart. Include the accepted value in cache identity. If the waiting op’s revision changes, archive and reset the whole op, bypass its cached result, and start a fresh review. Reuse upstream results only when their dependencies still match.
+- [x] **Verify:** pause, restart, submit invalid then valid JSON via CLI, and consume the typed output. Reset and choose a different interval. History retains both occurrences. A submission from the old occurrence cannot advance the run.
 
 ### 3. Mount widgets and share one draft
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, TypeVar, get_args, get_origin, get_type_hints, is_typeddict
 
@@ -53,6 +54,20 @@ class ValueDeclaration:
     validator: Callable[..., None]
     example: Any
     json_schema: dict[str, Any]
+
+
+def validate_value(
+    value: Any,
+    schema: dict[str, Any],
+    validator: Callable[..., None],
+    context: dict[str, Any],
+    path: str,
+) -> None:
+    from plynx_sdk.protocol import ScalarValue
+
+    ScalarValue(value)
+    check_shape(value, schema, path)
+    validator(deepcopy(value), deepcopy(context))
 
 
 def value_type(

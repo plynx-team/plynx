@@ -12,6 +12,7 @@ from typing import Any, ClassVar, TypeVar
 from plynx_sdk.anomaly import warn as _warn
 from plynx_sdk.checkpoint import checkpoint as _checkpoint
 from plynx_sdk.checkpoint import checkpoint_batch as _checkpoint_batch
+from plynx_sdk.checkpoint import checkpoint_typed as _checkpoint_typed
 from plynx_sdk.protocol import AnswerValue, CheckpointQuestion, SideEffect
 from plynx_sdk.run_title import set_run_title as _set_run_title
 
@@ -98,6 +99,8 @@ class Op:
     ) -> str:
         """Ask a checkpoint question or return the replayed answer for this attempt."""
         return _checkpoint(question, options=options, allow_freeform=allow_freeform)
+
+    checkpoint_typed = staticmethod(_checkpoint_typed)
 
     def checkpoint_batch(
         self,

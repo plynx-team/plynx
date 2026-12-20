@@ -334,6 +334,12 @@ The engine hashes each output, moves it into the blob store, and writes:
 - `plynx_sdk.checkpoint_batch(questions) -> dict[str, str | list[str]]` (also `self.checkpoint_batch(...)`) asks several questions in one pause. Each item is a `CheckpointQuestion` or a dict with `id` (required, `[A-Za-z_][A-Za-z0-9_]*`, unique, `default` is reserved), `question` (required), `header` (default `""`), `options` (default `[]`), `multi_select` (default `false`), `allow_freeform` (default `true`). The top-level `question` is `""` and `options` is `null`. The answer maps every question id to a `str` (`multi_select: false`) or a `list[str]` (`multi_select: true`). Every question must be answered, unknown ids are rejected, and when a question has `options` and `allow_freeform` is false each value must be one of the options.
 - `questions` is optional when reading a manifest. A manifest without it (written by v2.0.0) is read as one `default` question built from the top-level fields.
 
+A named record can use `checkpoint_typed(question, record, *, context={}, sources=(), suggestion=None)` as an SDK function or an `Op` method. The optional `typed` object in the interrupt contains the declaration ID, version, JSON schema, validator reference, context, source port names and draft suggestion. The scheduler resolves source ports to materialized artifact identities and adds the operation and its source/dependency digests. SQLite schema 9 stores this request in `checkpoints.typed_json` and decision history.
+
+An answer file uses `{"review.cp_0":{"$typed":{"start_ms":1200,"end_ms":3400}}}`. The replay manifest uses the same envelope under `cp_0`. The reserved key is outside the batch question ID grammar. The terminal prompt accepts the bare JSON record. POST to the normal checkpoint answer route with `{"occurrence_id":"…","typed":{"start_ms":1200,"end_ms":3400}}`. Submit only the proposed record. A missing answer leaves the occurrence open even when a suggestion exists.
+
+The host checks shape and the 1 MiB JSON scalar limit, then invokes the validator in the pack interpreter with the frozen context. Validators may raise `ValueError("value.field: reason")` for a field error (HTTP 422). Validator crashes return HTTP 503 with `validator_error`. The ten-second timeout returns HTTP 503 with `validator_timeout`. The store rechecks revision, occurrence and state before committing. An identical retry succeeds and a conflicting or retired submission returns HTTP 409. Replaying returns the Python record and includes the accepted answer in the node cache key. On revision drift, resume archives the affected attempts, supersedes their checkpoints and reruns the changed roots with cache lookup disabled.
+
 The harness includes optional `run_title` in `outputs.json` and `checkpoint.json` when an operation requests a title. The engine copies it into `result.json` and replays it on cache hits. All three manifests omit the field when it is null.
 
 ### `agent_turns.json` (`AgentOp` / `StageValidatorOp` writes inside `nodes/<node_id>/`)
@@ -467,7 +473,7 @@ Run titles are display metadata and are excluded from the cache key.
 
 ## 7. SQLite (`.plynx/plynx.db`)
 
-Pragmas on every connection: `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`. The current schema has `PRAGMA user_version = 8`. Versions 1 through 7 upgrade in place. Runs that predate review mode use `missing`. Migration preserves existing gate IDs and assigns IDs to older gates.
+Pragmas on every connection: `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`. The current schema has `PRAGMA user_version = 9`. Versions 1 through 8 upgrade in place. Runs that predate review mode use `missing`. Migration preserves existing gate IDs and assigns IDs to older gates.
 
 ```sql
 CREATE TABLE runs (
@@ -488,7 +494,7 @@ CREATE TABLE node_runs (
 CREATE TABLE checkpoints (
   run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, node_id TEXT NOT NULL,
   checkpoint_id TEXT NOT NULL, occurrence_id TEXT NOT NULL, question TEXT NOT NULL, options_json TEXT, allow_freeform INTEGER NOT NULL DEFAULT 0,
-  questions_json TEXT,
+  questions_json TEXT, typed_json TEXT,
   answer TEXT, created_at REAL NOT NULL, answered_at REAL,
   PRIMARY KEY (run_id, node_id, checkpoint_id)
 );
@@ -647,7 +653,7 @@ JSON over loopback, with no auth. Routes are mounted at `/api/v1` and root `/`.
 | `POST /runs/{id}/reset/preview` | send `{roots: [node_id, ...]}` to read the reset plan described in section 8 |
 | `POST /runs/{id}/reset/apply` | send the preview’s `roots`, `plan_id` and `acknowledged_writes`. Returns `{receipt, run}` with the decision and full run state. The list must match every previewed `{node_id, op}` pair and can be omitted for an empty list. A mismatch returns 422. A stale plan or busy run returns 409 |
 | `POST /runs/{id}/resume` | claim a pending, waiting, failed or canceled run and continue it, returns `{ run_id }` or HTTP 409 when busy or ineligible |
-| `POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer` | `{ answer: string }` for a single-question checkpoint, or `{ answers: { "<question_id>": string \| string[] } }` for a batch checkpoint. Send exactly one answer shape and echo the checkpoint’s `occurrence_id`. Older clients can omit the ID for the first occurrence. A duplicated run requires the child occurrence ID for every checkpoint. After reset or cancellation, a reissued checkpoint requires its new occurrence ID. A submission for the previous occurrence returns 409. Invalid answers return `422 invalid_answer`. `RunState.checkpoints[]` carries `questions`, `answer`, and the decoded `answers` for batch checkpoints. |
+| `POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer` | `{ answer: string }` for a single-question checkpoint, or `{ answers: { "<question_id>": string \| string[] } }` for a batch checkpoint, or `{ typed: record, occurrence_id: string }` for a typed checkpoint. Send exactly one answer shape and echo the checkpoint’s `occurrence_id`. Older clients can omit the ID for the first occurrence. A duplicated run requires the child occurrence ID for every checkpoint. After reset or cancellation, a reissued checkpoint requires its new occurrence ID. A submission for the previous occurrence returns 409. Invalid answers return `422 invalid_answer`. `RunState.checkpoints[]` carries `questions`, `answer`, and the decoded `answers` for batch checkpoints. |
 | `POST /runs/{id}/stages/{stage_id}/approve` | approve the end-of-stage gate with `{ occurrence_id }` |
 | `POST /runs/{id}/stages/{stage_id}/inputs` | submit deferred stage inputs (body `{ occurrence_id, inputs: { "node.name": value } }`) and resolve its `input` gate |
 | `GET /runs/{id}/stream` | SSE (section 9, supports `?last_event_id=N&log_offset=N&follow=true` or `Last-Event-ID` header) |
@@ -704,7 +710,7 @@ For the example in section 2, `compose.inputs` contains `Suffix` (`$join.b`, def
 | `plynx ui [--port 8080] [--host 127.0.0.1] [--no-browser]` | start the server on loopback host and open the UI |
 | `plynx agent-guide [--section workflow\|pack\|run]` | print the full User Agent Reference (`AGENT_GUIDE.md`) or a scoped section (`workflow`, `pack`, `run`) to stdout |
 
-`plynx run` options: `--title TEXT` (optional display title), `--set node.port=value` (repeatable, scalar), `--input node.port=path` (repeatable, file or directory), `--answers file.json` (`{ "node.cp_n": "value" }`, or `{ "node.cp_n": { "question_id": "value" | ["v1", "v2"] } }` for batch checkpoints), `--answer node.cp_n=value` (repeatable; `--answer node.cp_n.question_id=value` for a batch question, repeat it to build a `multi_select` list), `--concurrency N`, `--agent-provider <provider>`, `--agent-model <model>`, `--max-injected-nodes N`, `--non-interactive` (also when `CI=true`), `--no-cache`.
+`plynx run` options: `--title TEXT` (optional display title), `--set node.port=value` (repeatable, scalar), `--input node.port=path` (repeatable, file or directory), `--answers file.json` (`{ "node.cp_n": "value" }`, or `{ "node.cp_n": { "question_id": "value" | ["v1", "v2"] } }` for batch checkpoints, or `{"node.cp_n":{"$typed":record}}` for typed checkpoints), `--answer node.cp_n=value` (repeatable; `--answer node.cp_n.question_id=value` for a batch question, repeat it to build a `multi_select` list), `--concurrency N`, `--agent-provider <provider>`, `--agent-model <model>`, `--max-injected-nodes N`, `--non-interactive` (also when `CI=true`), `--no-cache`.
 
 `plynx runs --title` requires a run ID and is incompatible with `--stats`. Pass an empty string to clear the title. Both title flags use the REST title validation rules. Renaming a busy run exits 1.
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from shutil import copytree, ignore_patterns
+from typing import Any
 
 import pytest
 from click.testing import CliRunner
@@ -176,3 +177,324 @@ def test_port_local_editor_and_version_compatibility(workspace: Path) -> None:
     assert entry and not entry.valid and "clip: Incompatible" in str(entry.error)
     producer = registry.get("clips/producer:Produce")
     assert producer and producer.valid
+
+
+@pytest.fixture
+def review_workspace(workspace: Path) -> Path:
+    sdk = Path(__file__).resolve().parents[1] / "packages/plynx-sdk"
+    copytree(
+        sdk,
+        workspace.parents[2] / "packages/plynx-sdk",
+        ignore=ignore_patterns("__pycache__", "dist"),
+    )
+    (workspace / "workflow.yaml").write_text("""version: 1
+name: review
+nodes:
+  producer:
+    op: clips/producer:Produce
+  review:
+    op: clips/review:review
+    inputs:
+      duration_ms: 5000
+      clip: $producer.clip
+  consume:
+    op: clips/consumer:consume
+    inputs:
+      clip: $review.result
+""")
+    return workspace
+
+
+def test_checkpoint_review_cli(review_workspace: Path) -> None:
+    workspace = review_workspace
+    import subprocess
+    import sys
+
+    cli = Path(sys.executable).with_name("plynx.exe" if sys.platform == "win32" else "plynx")
+
+    def invoke(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [str(cli), *args], cwd=workspace, capture_output=True, text=True, check=False
+        )
+
+    result = invoke("run", "--non-interactive", "workflow.yaml")
+    assert result.returncode == 2, result.stderr
+    store = RunStore(workspace)
+    (run,) = store.list_runs()
+    for start, end, expected in [(3400, 1200, 2), (1200, 5001, 2), (1200, 3400, 0)]:
+        (workspace / "answers.json").write_text(
+            json.dumps({"review.cp_0": {"$typed": {"start_ms": start, "end_ms": end}}})
+        )
+        result = invoke("resume", run.id, "--non-interactive", "--answers", "answers.json")
+        assert result.returncode == expected, result.stderr
+        cp = store.get_checkpoint(run.id, "review", "cp_0")
+        assert cp and cp.typed and cp.typed["context"] == {"duration_ms": 5000}
+        if expected:
+            assert cp.answer is None and "value.end_ms" in result.stderr
+    output = json.loads((store.node_dir(run.id, "consume") / "outputs.json").read_text())
+    assert output["outputs"]["result"]["value"] == CLIP
+
+
+def test_changed_review_and_http_race(
+    review_workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import asyncio
+    from unittest.mock import AsyncMock
+
+    import httpx
+    from plynx.server import create_app
+    from plynx.server.state import ServerState
+
+    workspace = review_workspace
+    runner = CliRunner()
+    result = runner.invoke(main, ["run", "--non-interactive", "workflow.yaml"])
+    assert result.exit_code == 2
+    store = RunStore(workspace)
+    (run,) = store.list_runs()
+    cp = store.get_checkpoint(run.id, "review", "cp_0")
+    assert cp and cp.typed
+    source = workspace / "custom_packs/clips/src/clips/review.py"
+    source.write_text(source.read_text() + "\n# revised review\n")
+    producer = store.node_dir(run.id, "producer") / "result.json"
+    before = producer.stat().st_mtime_ns
+    result = runner.invoke(main, ["resume", run.id, "--non-interactive"])
+    assert result.exit_code == 2, (result.output, result.exception)
+    new = store.get_checkpoint(run.id, "review", "cp_0")
+    assert new and new.typed and new.occurrence_id != cp.occurrence_id
+    assert new.typed["revision"] != cp.typed["revision"]
+    assert before == producer.stat().st_mtime_ns
+    assert list((store.node_dir(run.id, "review") / "attempts").glob("*/checkpoint.json"))
+    state = store.get_run_state(run.id)
+    assert state and any(
+        d.occurrence_id == cp.occurrence_id and d.outcome == "superseded" for d in state.decisions
+    )
+
+    monkeypatch.setattr(ServerState, "auto_resume_if_unowned", AsyncMock())
+
+    async def submit() -> None:
+        transport = httpx.ASGITransport(app=create_app(workspace))
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            path = f"/api/v1/runs/{run.id}/checkpoints/review/cp_0/answer"
+            old = await client.post(path, json={"typed": CLIP, "occurrence_id": cp.occurrence_id})
+            assert old.status_code == 409
+            body = {"occurrence_id": new.occurrence_id, "typed": CLIP}
+            bad = await client.post(path, json=dict(body, typed=dict(CLIP, end_ms=5001)))
+            assert bad.status_code == 422 and "value.end_ms" in bad.json()["error"]["fields"]
+            alternatives = [body, dict(body, typed=dict(CLIP, end_ms=4200))]
+            responses = await asyncio.gather(*(client.post(path, json=b) for b in alternatives))
+            assert sorted(r.status_code for r in responses) == [200, 409]
+            winner = next(
+                b for b, r in zip(alternatives, responses, strict=True) if r.status_code == 200
+            )
+            assert (await client.post(path, json=winner)).status_code == 200
+
+    asyncio.run(submit())
+    result = runner.invoke(main, ["resume", run.id, "--non-interactive"])
+    assert result.exit_code == 0, (result.output, result.exception)
+
+
+def test_reset_during_validation(review_workspace: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from plynx.engine import typed_reviews
+    from plynx.engine.reset import apply_reset, plan_reset
+
+    runner = CliRunner()
+    assert runner.invoke(main, ["run", "--non-interactive", "workflow.yaml"]).exit_code == 2
+    store = RunStore(review_workspace)
+    (run,) = store.list_runs()
+    cp = store.get_checkpoint(run.id, "review", "cp_0")
+    assert cp
+    registry = PackRegistry(review_workspace)
+    plan = plan_reset(store, registry, run.id, ["review"])
+    validated, release = threading.Event(), threading.Event()
+    validate = typed_reviews.validate_review
+
+    def paused(root: Path, request: dict[str, Any], encoded: str) -> PackRegistry:
+        result = validate(root, request, encoded)
+        validated.set()
+        assert release.wait(10)
+        return result
+
+    monkeypatch.setattr(typed_reviews, "validate_review", paused)
+    with ThreadPoolExecutor() as pool:
+        attempt = pool.submit(
+            store.answer_checkpoint,
+            run.id,
+            "review",
+            "cp_0",
+            json.dumps({"$typed": CLIP}),
+            occurrence_id=cp.occurrence_id,
+        )
+        try:
+            assert validated.wait(10)
+            apply_reset(store, registry, run.id, ["review"], plan.plan_id)
+        finally:
+            release.set()
+        assert not attempt.result()
+    assert runner.invoke(main, ["resume", run.id, "--non-interactive"]).exit_code == 2
+    fresh = store.get_checkpoint(run.id, "review", "cp_0")
+    assert fresh and fresh.occurrence_id != cp.occurrence_id and fresh.answer is None
+
+
+def test_review_cache_history_and_agent_answer(review_workspace: Path) -> None:
+    from plynx.engine.reset import apply_reset, plan_reset
+
+    workspace = review_workspace
+    store = RunStore(workspace)
+    registry = PackRegistry(workspace)
+    runner = CliRunner()
+    keys = []
+    for index, end in enumerate((3400, 3401)):
+        value = dict(CLIP, end_ms=end)
+        answers = workspace / "answers.json"
+        answers.write_text(json.dumps({"review.cp_0": {"$typed": value}}))
+        if index == 0:
+            command = ["run", "workflow.yaml"]
+        else:
+            (run,) = store.list_runs()
+            plan = plan_reset(store, registry, run.id, ["review"])
+            apply_reset(store, registry, run.id, ["review"], plan.plan_id)
+            command = ["resume", run.id]
+        result = runner.invoke(main, [*command, "--non-interactive", "--answers", str(answers)])
+        assert result.exit_code == 0, (result.output, result.exception)
+        (run,) = store.list_runs()
+        state = store.get_run_state(run.id)
+        assert state and state.decisions[-1].answer == {"$typed": value}
+        keys.append(state.nodes["review"].cache_key)
+        if index:
+            assert state.decisions[0].answer == {"$typed": CLIP}
+            assert state.decisions[0].outcome == "superseded"
+    assert all(keys) and len(set(keys)) == 2
+
+
+@pytest.mark.parametrize("failure", ["crash", "timeout"])
+def test_validator_failure_leaves_review_open(
+    review_workspace: Path, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    from plynx.engine import typed_reviews
+
+    workspace = review_workspace
+    types = workspace / "custom_packs/clips/src/clips/types.py"
+    statement = (
+        "raise RuntimeError('unavailable')" if failure == "crash" else "__import__('time').sleep(2)"
+    )
+    types.write_text(
+        types.read_text().replace(
+            "    if not 0 <=", f'    if context.get("fail"):\n        {statement}\n    if not 0 <='
+        )
+    )
+    source = types.with_name("review.py")
+    source.write_text(
+        source.read_text().replace(
+            'context={"duration_ms": duration_ms}',
+            'context={"duration_ms": duration_ms, "fail": True}',
+        )
+    )
+    monkeypatch.setattr(typed_reviews, "VALIDATOR_TIMEOUT_SECONDS", 0.5)
+    runner = CliRunner()
+    answers = workspace / "answers.json"
+    answers.write_text(json.dumps({"review.cp_0": {"$typed": CLIP}}))
+    result = runner.invoke(
+        main, ["run", "workflow.yaml", "--non-interactive", "--answers", str(answers)]
+    )
+    assert result.exit_code == 2, result.output
+    assert ("Validator crashed" if failure == "crash" else "Validator timed out") in result.output
+    store = RunStore(workspace)
+    (run,) = store.list_runs()
+    cp = store.get_checkpoint(run.id, "review", "cp_0")
+    assert cp and cp.answer is None
+
+
+@pytest.mark.parametrize("dependency", ["review.py", "uv.lock"])
+def test_revision_restarts_prior_questions(review_workspace: Path, dependency: str) -> None:
+    workspace = review_workspace
+    pack = workspace / "custom_packs/clips"
+    source = pack / "src/clips/review.py"
+    source.write_text(
+        source.read_text()
+        .replace("import checkpoint_typed", "import checkpoint, checkpoint_typed")
+        .replace(
+            "    return checkpoint_typed(",
+            '    checkpoint("Confirm")\n    return checkpoint_typed(',
+        )
+    )
+    runner = CliRunner()
+    result = runner.invoke(main, ["run", "workflow.yaml", "--non-interactive"])
+    assert result.exit_code == 2, result.output
+    store = RunStore(workspace)
+    (run,) = store.list_runs()
+    result = runner.invoke(
+        main, ["resume", run.id, "--non-interactive", "--answer", "review.cp_0=ok"]
+    )
+    assert result.exit_code == 2, result.output
+    old = store.get_checkpoint(run.id, "review", "cp_1")
+    assert old and old.typed
+    if dependency == "uv.lock":
+        lock = pack / dependency
+        lock.write_text(lock.read_text() + "\n# dependency revision\n")
+    else:
+        source.write_text(
+            source.read_text().replace('checkpoint("Confirm")', 'checkpoint("Confirm revision")')
+        )
+    result = runner.invoke(main, ["resume", run.id, "--non-interactive"])
+    assert result.exit_code == 2, (result.output, result.exception)
+    fresh = store.get_checkpoint(run.id, "review", "cp_0")
+    assert fresh and fresh.answer is None and fresh.occurrence_id != "review.cp_0"
+    if dependency == "review.py":
+        assert fresh.question == "Confirm revision"
+    assert store.get_checkpoint(run.id, "review", "cp_1") is None
+    state = store.get_run_state(run.id)
+    assert (
+        state and state.decisions[0].answer == "ok" and state.decisions[0].outcome == "superseded"
+    )
+    assert "review" in store.reset_execution_state(run.id)[0]
+
+
+@pytest.mark.parametrize("binding", ["$producer.clip", "{start_ms: 1200, end_ms: 3400}"])
+def test_bound_input_domain_validation(review_workspace: Path, binding: str) -> None:
+    workflow = review_workspace / "workflow.yaml"
+    workflow.write_text(
+        workflow.read_text()
+        .replace("clip: $producer.clip", f"clip: {binding}")
+        .replace("duration_ms: 5000", "duration_ms: 3000")
+    )
+    result = CliRunner().invoke(main, ["run", "workflow.yaml", "--non-interactive"])
+    assert result.exit_code == 1
+    store = RunStore(review_workspace)
+    (run,) = store.list_runs()
+    assert "exceeds duration" in (store.run_dir(run.id) / "logs" / "review.stderr.log").read_text()
+    assert store.get_checkpoint(run.id, "review", "cp_0") is None
+
+
+def test_review_artifact_identity(review_workspace: Path) -> None:
+    from plynx_sdk.protocol import CheckpointManifest, InputsManifest
+
+    source = review_workspace / "custom_packs/clips/src/clips/review.py"
+    source.write_text(
+        "from pathlib import Path\n"
+        + source.read_text()
+        .replace("duration_ms: int)", "duration_ms: int, media: Path)")
+        .replace("suggestion=clip", 'sources=["media"], suggestion=clip')
+    )
+    media = review_workspace / "input.txt"
+    media.write_text("recorded source")
+    workflow = review_workspace / "workflow.yaml"
+    workflow.write_text(
+        workflow.read_text().replace(
+            "duration_ms: 5000", "duration_ms: 5000\n      media: input.txt"
+        )
+    )
+    result = CliRunner().invoke(main, ["run", "workflow.yaml", "--non-interactive"])
+    assert result.exit_code == 2, result.output
+    store = RunStore(review_workspace)
+    (run,) = store.list_runs()
+    cp = store.get_checkpoint(run.id, "review", "cp_0")
+    assert cp and cp.typed
+    directory = store.node_dir(run.id, "review")
+    manifest = InputsManifest.from_json((directory / "inputs.json").read_bytes())
+    assert cp.typed["sources"]["media"] == manifest.inputs["media"].to_dict()
+    assert cp.typed["suggestion"] == CLIP and cp.answer is None
+    request = CheckpointManifest.from_json((directory / "checkpoint.json").read_bytes())
+    assert request.typed and request.typed["sources"] == ["media"]

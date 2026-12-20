@@ -9,7 +9,9 @@ if os.environ.get("PLYNX_TEST_NO_IMPORT"):
 
 def validate_clip(value: dict, context: dict) -> None:
     if not 0 <= value["start_ms"] < value["end_ms"]:
-        raise ValueError("end_ms must follow start_ms")
+        raise ValueError("value.end_ms: must follow start_ms")
+    if "duration_ms" in context and value["end_ms"] > context["duration_ms"]:
+        raise ValueError("value.end_ms: exceeds duration")
 
 
 @value_type(version=1, validator=validate_clip, example={"start_ms": 1200, "end_ms": 3400})

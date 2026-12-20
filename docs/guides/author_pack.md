@@ -191,6 +191,8 @@ Declare required fields with primitive Python types, earlier total `TypedDict` r
 
 In a sibling op module, import `Annotated` from `typing` and `ClipRange, clip_editor` from `.types`. Declare `clip: Annotated[ClipRange, clip_editor]` inside the producer's `Outputs(TypedDict)`. Return `{"clip": {"start_ms": 1200, "end_ms": 3400}}`. A consumer parameter `clip: ClipRange` accepts the whole dictionary via `$producer.clip` or the inline mapping and uses the generic editor binding. Another widget can bind to the same record on another port.
 
+A named record validator receives the proposed JSON value and a separate context mapping. Typed checkpoints supply frozen operation context. Bound inputs receive the other resolved scalar inputs as context. Raise `ValueError("value.field: reason")` for an invalid field. Use `checkpoint_typed(prompt, Record, context=..., sources=["input_port"], suggestion=...)` to review a record before returning it.
+
 Inspect the packaged paths, supported versions, schema and defaults with `plynx ops clips/producer:Produce clips/consumer:consume --json`. A missing declaration invalidates the authored binding. An old run retains its JSON value if the renderer is unavailable. See the [protocol](../PROTOCOL.md#named-json-ports) and the [complete fixture](../../tests/fixtures/typed_ports).
 
 ### Variadic Inputs (`ALLOW_EXTRA_INPUTS`)

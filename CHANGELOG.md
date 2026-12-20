@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 
+- Review named JSON records in headless checkpoints. CLI and HTTP submissions validate against the frozen request, and a pack revision change starts a fresh review with the earlier attempt retained in history.
 - Add built-in Import File and Import Directory operations for sharing one selected input across downstream nodes.
 - Browse for a local file or directory when filling workflow inputs, without uploading its contents.
 

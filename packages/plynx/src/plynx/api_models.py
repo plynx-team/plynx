@@ -196,13 +196,19 @@ class CheckpointState(BaseModel):
     options: list[str] | None = None
     allow_freeform: bool = False
     questions: list[CheckpointQuestionState] = Field(default_factory=list)
+    typed: dict[str, Any] | None = None
     graph_patch: GraphPatchModel | None = None
     answer: str | None = None
     answers: dict[str, str | list[str]] | None = None
     created_at: float
     answered_at: float | None = None
 
-    def validate_answer(self, encoded: str) -> str | dict[str, str | list[str]]:
+    def validate_answer(self, encoded: str) -> str | dict[str, Any]:
+        if self.typed is not None:
+            proposal = json.loads(encoded)
+            if not isinstance(proposal, dict) or set(proposal) != {"$typed"}:
+                raise ValueError("Expected a typed answer")
+            return proposal
         if is_batch_checkpoint(self.questions):
             return validate_batch_answers(
                 [CheckpointQuestion(**q.model_dump()) for q in self.questions], json.loads(encoded)
@@ -295,6 +301,7 @@ class DecisionOccurrence(BaseModel):
     sequence: int
     occurrence_id: str
     kind: Literal["input", "approval", "checkpoint", "dag_changed", "node_reset", "duplicated_from"]
+    typed: dict[str, Any] | None = None
     reset: NodeResetDetail | None = None
     stage_id: str | None = None
     node_id: str | None = None
@@ -398,6 +405,7 @@ class NodeCheckpointData(BaseModel):
     options: list[str] | None = None
     allow_freeform: bool = False
     questions: list[CheckpointQuestionState] = Field(default_factory=list)
+    typed: dict[str, Any] | None = None
     graph_patch: GraphPatchModel | None = None
 
 
@@ -894,6 +902,7 @@ class AnswerCheckpointRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     occurrence_id: str | None = None
 
+    typed: dict[str, Any] | None = None
     answer: str | None = None
     answers: dict[str, str | list[str]] | None = None
 
