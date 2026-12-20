@@ -1285,9 +1285,13 @@ class CheckpointManifest:
                     "sources",
                     "suggestion",
                 },
-                optional={"op", "revision"},
+                optional={"op", "revision", "widget_id", "widget"},
                 context="CheckpointManifest.typed",
             )
+            if self.typed.get("widget_id") is not None and not isinstance(
+                self.typed["widget_id"], str
+            ):
+                raise ProtocolError("CheckpointManifest: 'widget_id' must be a str or null")
             if not isinstance(self.typed["context"], dict) or not isinstance(
                 self.typed["json_schema"], dict
             ):

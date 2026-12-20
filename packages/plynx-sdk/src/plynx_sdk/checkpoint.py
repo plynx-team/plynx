@@ -6,13 +6,14 @@ Standard library only.
 from __future__ import annotations
 
 import os
+import sys
 import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, get_args, get_origin
 
 from plynx_sdk.protocol import (
     SINGLE_QUESTION_ID,
@@ -25,6 +26,7 @@ from plynx_sdk.protocol import (
     validate_batch_answers,
 )
 from plynx_sdk.run_title import current_run_title
+from plynx_sdk.values import Widget
 
 
 class CheckpointInterrupt(BaseException):
@@ -141,23 +143,60 @@ def checkpoint(
     raise _interrupt(manifest, node_dir)
 
 
+def _resolve_checkpoint_widget(
+    record: Any,
+    explicit_widget: Widget | str | None,
+) -> tuple[type, str | None]:
+    target: Any = record
+    chosen: Widget | str | None = explicit_widget
+    if get_origin(record) is Annotated:
+        base, *extras = get_args(record)
+        target = base
+        for meta in extras:
+            if isinstance(meta, (Widget, str)):
+                if chosen is not None:
+                    raise ValueError("Duplicate widget binding on checkpoint_typed")
+                chosen = meta
+            else:
+                raise ValueError(f"Unsupported checkpoint_typed annotation metadata: {meta!r}")
+    declaration = target.__plynx_value__
+    if chosen is None:
+        return target, None
+    if isinstance(chosen, str):
+        return target, chosen
+    if chosen.value is not target or declaration.version not in chosen.versions:
+        raise ValueError("Incompatible widget binding on checkpoint_typed")
+    mod = sys.modules.get(target.__module__)
+    matches = (
+        [name for name, obj in vars(mod).items() if obj is chosen and not name.startswith("_")]
+        if mod is not None
+        else []
+    )
+    if len(matches) != 1:
+        raise ValueError("Widget must be assigned once in the value type's module")
+    pack = target.__module__.split(".")[0]
+    return target, f"{pack}:{matches[0]}"
+
+
 def checkpoint_typed(
     question: str,
-    record: type,
+    record: Any,
     *,
+    widget: Widget | str | None = None,
     context: dict[str, Any] | None = None,
     sources: Sequence[str] = (),
     suggestion: Any = None,
 ) -> Any:
     """Review one named record. Source names refer to materialized artifact input ports."""
-    declaration = record.__plynx_value__  # type: ignore[attr-defined]
+    base_record, widget_id = _resolve_checkpoint_widget(record, widget)
+    declaration = base_record.__plynx_value__  # type: ignore[attr-defined]
     cp_id, answers, node_dir = _next_slot()
     stored = answers.get(cp_id)
     if is_typed_answer(stored):
         return stored["$typed"]
     validator = declaration.validator
-    request = {
-        "id": f"{record.__module__.split('.')[0]}:{record.__name__}",
+    request: dict[str, Any] = {
+        "id": f"{base_record.__module__.split('.')[0]}:{base_record.__name__}",
         "version": declaration.version,
         "json_schema": declaration.json_schema,
         "validator": f"{validator.__module__}:{validator.__name__}",
@@ -165,6 +204,8 @@ def checkpoint_typed(
         "sources": list(sources),
         "suggestion": suggestion,
     }
+    if widget_id is not None:
+        request["widget_id"] = widget_id
     raise _interrupt(
         CheckpointManifest(checkpoint_id=cp_id, question=question, typed=request), node_dir
     )

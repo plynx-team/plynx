@@ -2,6 +2,33 @@ import type { InputPortSpec, OutputPortSpec, RecordedPort, RunState } from "../a
 import { displayValue } from "../utils/displayValue";
 import { extractNodeRef } from "./types";
 
+export function extractRecordedScalarValue(
+  record?: RecordedPort,
+): { present: boolean; value: unknown } {
+  if (
+    !record ||
+    record.status === "unavailable" ||
+    record.status === "never_produced" ||
+    record.status === "cleaned_up"
+  ) {
+    return { present: false, value: undefined };
+  }
+  if (record.status === "submitted") {
+    return { present: true, value: record.value };
+  }
+  const val = record.value;
+  if (
+    val &&
+    typeof val === "object" &&
+    "kind" in val &&
+    (val as Record<string, unknown>).kind === "scalar" &&
+    "value" in val
+  ) {
+    return { present: true, value: (val as Record<string, unknown>).value };
+  }
+  return { present: false, value: undefined };
+}
+
 export function describeRecordedPort(record?: RecordedPort): string {
   if (!record) return "Unavailable";
   const status = record.status.replaceAll("_", " ");
@@ -53,7 +80,8 @@ export function includeRecordedPorts(
         const matchesScalar =
           (scalarType === "string" && declaredType === "str") ||
           (scalarType === "number" && (declaredType === "int" || declaredType === "float")) ||
-          (scalarType === "boolean" && declaredType === "bool");
+          (scalarType === "boolean" && declaredType === "bool") ||
+          (scalarType === "object" && declaredType === "json");
         if (!matchesScalar) ports.outputs[existing] = recorded;
       }
     }

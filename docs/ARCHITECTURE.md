@@ -54,6 +54,7 @@ ui/                       React + TypeScript + Vite
     graph/                React Flow editor, palette, inspector, nodes
     stepper/              Stepper view, stage cards, checkpoint cards
     previewers/           artifact previewers
+    widgets/              sandboxed typed-value widget host and schema fallback
     router/               view router and navigation
 builtin_packs/            Node Packs shipped with plynx (tracked)
   standard_io/            pyproject.toml, src/standard_io/ (stdlib-only, bundled in wheel)
@@ -175,6 +176,7 @@ One operation owns a run at a time. A SQLite write transaction checks eligibilit
 - **Stage declarations.** Workflow YAML owns ordered input and output declarations and their labels. Registry metadata supplies port types and defaults. Declarations are presentation metadata outside the graph and cache key. The run snapshot preserves the declarations used for inspection.
 - **Stage input review:** The registry-backed stage descriptor drives the launch form, terminal prompt and waiting gate. SQLite stores the run review mode, effective input sources and gate occurrence ID. A conditional transaction accepts the values and resolves the matching open gate before dispatch.
 - **Typed reviews.** A proposal reaches the child replay manifest only after the store commits it. Pack validation runs outside the SQLite write transaction. Resume checks source and dependency revisions and archives stale work through the node-reset journal.
+- **Typed widgets.** Built-in and custom packs serve packaged `mini` and `full` views through `/api/v1/widgets/...` into sandboxed `allow-scripts` iframes scoped per mount and field/occurrence. `PortInput`, `CheckpointCard`, output previews, and decision history share one host draft and fall back to the saved value and JSON schema when a renderer is absent, incompatible, or fails. Standalone HTML file artifacts keep their separate report viewer.
 
 - **Decision history.** SQLite orders occurrences across parallel nodes and both gate kinds. The store commits each answer with its resolution. Graph and Stepper use SSE to refresh the selected run. They share stage content for actions, recorded ports, activity and history. The run inspector keeps form drafts in memory by request occurrence across stage and view changes. The store upgrades older v2 databases in place and reconstructs partial history from surviving checkpoint and gate rows. Recorded inputs and results come from execution manifests, including cache hits.
 - **Artifact inspection.** Graph and Stepper share the artifact dialog. Directory browsing derives folders from the existing result manifest. The server resolves individual files through the CAS. New tabs open browser-native media and sandboxed HTML directly. The React viewer handles other previewable files.

@@ -1,0 +1,73 @@
+version: 1
+name: color_review
+stages:
+  review:
+    title: Review colors
+    inputs:
+      - ref: $core_hex.color
+        label: Core color
+      - ref: $variants.mini_only
+        label: Mini only
+      - ref: $variants.mini_readonly
+        label: Mini preview
+      - ref: $variants.full_only
+        label: Full only
+      - ref: $variants.broken
+        label: Broken widget
+    outputs:
+      - ref: $core_ask.color
+        label: Approved core
+      - ref: $variants.full_out
+        label: Full output
+      - ref: $variants.report
+        label: Swatch HTML
+nodes:
+  core_hex:
+    op: standard_io/color:RgbToHex
+    stage: review
+    inputs:
+      color:
+        r: 12
+        g: 34
+        b: 56
+  core_ask:
+    op: standard_io/color:AskRgbColor
+    stage: review
+    inputs:
+      question: "Approve core RGB color"
+      initial: $core_hex.color
+      max_channel: 200
+  ext_review:
+    op: palette/ops:review_color
+    stage: review
+    inputs:
+      max_channel: 200
+      color:
+        r: 32
+        g: 128
+        b: 180
+  variants:
+    op: palette/ops:VariantShowcase
+    stage: review
+    inputs:
+      both: $ext_review.result
+      mini_only:
+        r: 40
+        g: 50
+        b: 60
+      mini_readonly:
+        r: 70
+        g: 80
+        b: 90
+      full_only:
+        r: 100
+        g: 110
+        b: 120
+      broken:
+        r: 130
+        g: 140
+        b: 150
+      plain:
+        r: 0
+        g: 0
+        b: 0

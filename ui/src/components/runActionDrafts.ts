@@ -10,6 +10,8 @@ export type StageFormDraft = {
 
 export type CheckpointDraft = {
   answers: Record<string, { selected: string[]; freeform: string }>;
+  typed?: { hasValue: boolean; value: unknown; raw?: string };
+  fields?: Record<string, string>;
   busy: boolean;
   error: string | null;
 };

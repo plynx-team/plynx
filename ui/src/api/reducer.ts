@@ -93,6 +93,7 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
         options: event.data.options ?? null,
         allow_freeform: event.data.allow_freeform,
         questions: event.data.questions ?? [],
+        typed: event.data.typed ?? existingCp?.typed ?? null,
         graph_patch: event.data.graph_patch ?? existingCp?.graph_patch ?? null,
         answer: null,
         answers: null,

@@ -88,6 +88,8 @@ from plynx.api_models import (
     ValidationIssue,
     ValidatorMode,
     Viewport,
+    WidgetAssetBundle,
+    WidgetViewName,
     WorkflowDocument,
     WorkflowInputSpec,
     WorkflowLayout,
@@ -150,6 +152,7 @@ SCHEMA_MODELS: tuple[type[BaseModel], ...] = (
     NodeLogEvent,
     InputPortSpec,
     OutputPortSpec,
+    WidgetAssetBundle,
     OpEntry,
     NodePosition,
     Viewport,
@@ -206,6 +209,7 @@ ENUM_TYPES: tuple[tuple[str, type[Any]], ...] = (
 
 TYPE_ALIASES: tuple[tuple[str, Any], ...] = (
     ("PortType", PortType),
+    ("WidgetViewName", WidgetViewName),
     ("LogStream", LogStream),
     ("EventType", EventType),
     ("RunEvent", RunEvent),

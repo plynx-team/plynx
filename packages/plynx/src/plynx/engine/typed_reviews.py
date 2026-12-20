@@ -51,7 +51,18 @@ def freeze_review(
         if artifact is None or isinstance(artifact, ScalarValue):
             raise ValueError(f"{port}: expected an artifact input")
         sources[port] = artifact.to_dict()
-    return dict(request, sources=sources, op=op, revision=revision(registry, op, source_cache))
+    widget_id = request.get("widget_id")
+    extra: dict[str, Any] = {}
+    if isinstance(widget_id, str):
+        resolved_widget = registry.resolve_widget(widget_id, request["id"], request["version"])
+        extra["widget"] = resolved_widget.model_dump() if resolved_widget is not None else None
+    return dict(
+        request,
+        **extra,
+        sources=sources,
+        op=op,
+        revision=revision(registry, op, source_cache),
+    )
 
 
 def validate_review(root: Path, request: dict[str, Any], encoded: str) -> PackRegistry:

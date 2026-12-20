@@ -584,6 +584,9 @@ class ValueTypeSpec(BaseModel):
     example: Any
 
 
+WidgetViewName = Literal["mini", "full"]
+
+
 class WidgetViewSpec(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
@@ -597,7 +600,22 @@ class WidgetSpec(BaseModel):
     id: str
     value_id: str
     versions: list[int]
-    views: dict[Literal["mini", "full"], WidgetViewSpec]
+    views: dict[WidgetViewName, WidgetViewSpec]
+
+
+class WidgetAssetBundle(BaseModel):
+    """Packaged HTML/CSS/JS bundle for a registered widget view."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    widget_id: str
+    value_id: str
+    version: int
+    view: WidgetViewName
+    editable: bool
+    html: str
+    css: str | None = None
+    js: str | None = None
 
 
 class InputPortSpec(BaseModel):

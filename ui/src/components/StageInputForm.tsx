@@ -54,13 +54,13 @@ export function StageInputForm({
     const issues: Record<string, string> = {};
     for (const field of fields) {
       const key = field.ref.slice(1);
-      const edit = draft[key];
-      if (edit?.value !== undefined) {
-        inputs[key] = edit.value;
-        if (field.type === "json" && typeof edit.value === "string") {
+      const hasEdit = Object.hasOwn(draft, key) && draft[key].value !== undefined;
+      if (hasEdit) {
+        inputs[key] = draft[key].value;
+        if (field.type === "json" && typeof draft[key].value === "string") {
           issues[key] = `Invalid JSON for ${field.label}`;
         }
-      } else if (field.required && !field.has_preset && !(key in existing)) {
+      } else if (field.required && !field.has_preset && !Object.hasOwn(existing, key)) {
         if (field.type === "bool") inputs[key] = false;
         else issues[key] = `${field.label} is required`;
       }
@@ -98,13 +98,13 @@ export function StageInputForm({
     const effectivePort = field.has_preset
       ? { ...field, default: effectiveDefault, required: effectiveRequired }
       : field;
-    let value = field.has_preset
-      ? field.preset
-      : field.required
-        ? undefined
-        : field.default;
-    if (key in existing) value = existing[key];
-    if (key in draft) value = draft[key].value;
+    const hasDraft = Object.hasOwn(draft, key) && draft[key].value !== undefined;
+    const hasExisting = Object.hasOwn(existing, key);
+    const hasSaved = hasDraft || hasExisting;
+    const hasDefault = Boolean(field.has_preset) || (!field.required && field.default !== undefined);
+    let value = hasDefault ? effectiveDefault : undefined;
+    if (hasExisting) value = existing[key];
+    if (hasDraft) value = draft[key].value;
     const inputId = `${formId}-${key}`;
     const freeText = field.type === "str" && !field.options;
     const label = labels[index];
@@ -123,6 +123,8 @@ export function StageInputForm({
             id={inputId}
             port={effectivePort}
             value={value}
+            hasValue={hasSaved}
+            bindingId={`gate:${occurrenceId ?? "draft"}:${key}`}
             rawText={draft[key]?.raw}
             readOnly={disabled}
             compact={readOnly && field.type === "bool" && !!valueHint}

@@ -19,9 +19,9 @@ A pack widget displays or edits one typed value. Python defines its meaning and 
 
 ### 3. Mount widgets and share one draft
 
-- [ ] Integrate a sandboxed widget host with `PortInput`, `CheckpointCard`, output previews, and decision history. Scope each frame’s channel to its mounted instance. Supply value, context, view, effective editability, theme, and allowed artifact handles. Accept draft changes only for the current editable field. Release listeners and media resources on unmount. Keep standalone HTML reports on their existing viewer.
-- [ ] Require at least one of `mini` or `full`. Each declares edit capability. PLynx also checks field/run permissions. Show host-owned **Open in full** whenever full exists, including history. Full-only gets a graph summary. Mini-only gets a usable Stepper presentation. A missing or incompatible renderer falls back to the value/schema editor or read-only display.
-- [ ] **Verify:** edit in mini, open full, and see the same unsaved draft. Switching views, scrubbing, and playback never submit. Only the host action validates and commits. On error retain the draft. Completed runs allow inspection and playback while rejecting edits.
+- [x] Integrate a sandboxed widget host with `PortInput`, `CheckpointCard`, output previews, and decision history. Scope each frame’s channel to its mounted instance. Supply value, context, view, effective editability, theme, and allowed artifact handles. Accept draft changes only for the current editable field. Release listeners and media resources on unmount. Keep standalone HTML reports on their existing viewer.
+- [x] Require at least one of `mini` or `full`. Each declares edit capability. PLynx also checks field/run permissions. Show host-owned **Open in full** whenever full exists, including history. Full-only gets a graph summary. Mini-only gets a usable Stepper presentation. A missing or incompatible renderer falls back to the value/schema editor or read-only display.
+- [x] **Verify:** edit in mini, open full, and see the same unsaved draft. Switching views, scrubbing, and playback never submit. Only the host action validates and commits. On error retain the draft. Completed runs allow inspection and playback while rejecting edits.
 
 ### 4. Ship a stable styling contract
 

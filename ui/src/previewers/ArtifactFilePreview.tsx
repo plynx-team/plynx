@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
+import type { ValueTypeSpec, WidgetSpec } from "../api/types.gen";
 import { FeatherIcon } from "../components/FeatherIcon";
+import { TypedValueHost } from "../widgets";
 import { ArtifactViewerLink } from "./ArtifactViewerLink";
 import { CsvPreviewer } from "./CsvPreviewer";
 import { HtmlPreviewer } from "./HtmlPreviewer";
@@ -20,6 +22,10 @@ export interface PreviewArtifact {
   initialContent?: string;
   entryPath?: string;
   outputUrl?: string;
+  valueType?: ValueTypeSpec | null;
+  widget?: WidgetSpec | null;
+  scalarValue?: unknown;
+  hasScalarValue?: boolean;
 }
 
 export function entryUrl(outputUrl: string, path: string): string {
@@ -114,6 +120,32 @@ export function ArtifactFilePreview({ artifact, viewerPage = false }: {
     (!reason || openRaw);
   const display = outputKind === "scalar" ? unwrapScalarOutput(raw) : { text: raw, isScalarPrimitive: false };
   const effectiveKind = kind === "json" && display.isScalarPrimitive ? "text" : kind;
+  let parsedScalar: { present: boolean; value: unknown } = {
+    present: Boolean(artifact.hasScalarValue),
+    value: artifact.scalarValue,
+  };
+  if (!parsedScalar.present && outputKind === "scalar" && raw) {
+    try {
+      const envelope = JSON.parse(raw) as unknown;
+      if (
+        envelope &&
+        typeof envelope === "object" &&
+        "kind" in envelope &&
+        (envelope as Record<string, unknown>).kind === "scalar" &&
+        "value" in envelope
+      ) {
+        parsedScalar = {
+          present: true,
+          value: (envelope as Record<string, unknown>).value,
+        };
+      }
+    } catch {
+      // Fall back to JSON text view if unparseable
+    }
+  }
+  const showTypedWidget =
+    outputKind === "scalar" &&
+    Boolean(artifact.valueType && artifact.widget && parsedScalar.present);
 
   return (
     <>
@@ -159,7 +191,25 @@ export function ArtifactFilePreview({ artifact, viewerPage = false }: {
                   className="mx-auto max-h-[75vh] max-w-full" onError={() => setVideoError(true)} />
             )}
             {(kind === "csv" || kind === "tsv") && <CsvPreviewer content={raw} delimiter={kind === "csv" ? "," : "\t"} />}
-            {effectiveKind === "json" && <JsonPreviewer content={display.text} />}
+            {showTypedWidget && artifact.valueType ? (
+              <TypedValueHost
+                label={title}
+                bindingId={`preview-dialog:${url}`}
+                valueType={artifact.valueType}
+                widget={artifact.widget}
+                resolvedValue={{
+                  value: parsedScalar.value,
+                  hasValue: true,
+                  defaultValue: null,
+                  hasDefault: false,
+                }}
+                hostEditable={false}
+                preferFullInline={true}
+                testId="preview-typed-widget"
+              />
+            ) : (
+              effectiveKind === "json" && <JsonPreviewer content={display.text} />
+            )}
             {effectiveKind === "markdown" && <MarkdownPreviewer content={display.text} />}
             {effectiveKind === "text" && <TextPreviewer content={display.text} />}
             {isHtml && (source ? <pre className="whitespace-pre-wrap break-words text-xs">{raw}</pre> : <HtmlPreviewer content={raw} />)}

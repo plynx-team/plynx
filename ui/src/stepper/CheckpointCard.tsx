@@ -1,13 +1,19 @@
 import { useId } from "react";
-import { answerCheckpoint } from "../api/client";
+import { StageFormError, answerCheckpoint, answerTypedCheckpoint } from "../api/client";
 import type {
   CheckpointQuestionState,
   CheckpointState,
+  WidgetSpec,
 } from "../api/types.gen";
 import { useRunActionDraft, type CheckpointDraft } from "../components/runActionDrafts";
 import { FeatherIcon } from "../components/FeatherIcon";
 import { MarkdownPreviewer } from "../previewers/MarkdownPreviewer";
 import { displayValue } from "../utils/displayValue";
+import {
+  TypedValueHost,
+  extractAllowedArtifacts,
+  resolvePresentValue,
+} from "../widgets";
 
 export type CheckpointAnswers = Record<string, string | string[]>;
 
@@ -17,7 +23,7 @@ export interface CheckpointCardProps {
   onAnswered?: (
     nodeId: string,
     checkpointId: string,
-    answer: string | CheckpointAnswers,
+    answer: string | CheckpointAnswers | Record<string, unknown>,
   ) => void;
 }
 
@@ -77,11 +83,10 @@ export function CheckpointCard({
   onAnswered,
 }: CheckpointCardProps) {
   const formId = useId();
-  const [{ answers: drafts, busy: submitting, error }, update] = useRunActionDraft(
-    "checkpoint",
-    checkpoint.occurrence_id ?? `${checkpoint.node_id}.${checkpoint.checkpoint_id}`,
-    initialDraft,
-  );
+  const occurrenceKey =
+    checkpoint.occurrence_id ?? `${checkpoint.node_id}.${checkpoint.checkpoint_id}`;
+  const [{ answers: drafts, typed: typedDraft, fields: fieldErrors, busy: submitting, error }, update] =
+    useRunActionDraft("checkpoint", occurrenceKey, initialDraft);
 
   if (checkpoint.answered_at !== null && checkpoint.answered_at !== undefined) {
     return null;
@@ -90,6 +95,7 @@ export function CheckpointCard({
   const questions = checkpointQuestions(checkpoint);
   const batch = isBatch(questions);
   const graphPatch = checkpoint.graph_patch;
+  const typedRequest = checkpoint.typed;
 
   const resolved = questions.map((q) => resolveAnswer(q, drafts[q.id]));
   const complete = resolved.every((value) => value !== null);
@@ -126,6 +132,176 @@ export function CheckpointCard({
   };
 
   const testId = `checkpoint-card-${checkpoint.checkpoint_id}`;
+
+  if (typedRequest) {
+    const hasSuggestion =
+      Object.hasOwn(typedRequest, "suggestion") &&
+      typedRequest.suggestion !== null &&
+      typedRequest.suggestion !== undefined;
+    const resolvedTyped = resolvePresentValue({
+      hasSaved: Boolean(typedDraft?.hasValue),
+      savedValue: typedDraft?.value,
+      hasDefault: hasSuggestion,
+      defaultValue: typedRequest.suggestion,
+    });
+    const hasCandidate = resolvedTyped.hasValue || resolvedTyped.hasDefault;
+    const widgetSpec =
+      (typedRequest.widget as WidgetSpec | null | undefined) ?? null;
+    const widgetId =
+      typeof typedRequest.widget_id === "string"
+        ? typedRequest.widget_id
+        : (widgetSpec?.id ?? null);
+    const context =
+      typedRequest.context &&
+      typeof typedRequest.context === "object" &&
+      !Array.isArray(typedRequest.context)
+        ? (typedRequest.context as Record<string, unknown>)
+        : {};
+    const artifacts = extractAllowedArtifacts(typedRequest.sources);
+    const fieldErrorEntries = Object.entries(fieldErrors ?? {}).filter(([, msg]) => Boolean(msg));
+
+    const handleTypedSubmit = async () => {
+      if (submitting || !hasCandidate) return;
+      const candidate = resolvedTyped.value;
+      if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) {
+        update((prev) => ({
+          ...prev,
+          error: "Enter a valid JSON record before submitting.",
+          fields: {},
+        }));
+        return;
+      }
+      update((prev) => ({ ...prev, busy: true, error: null, fields: {} }));
+      try {
+        await answerTypedCheckpoint(
+          runId,
+          checkpoint.node_id,
+          checkpoint.checkpoint_id,
+          candidate as Record<string, unknown>,
+          occurrenceKey,
+        );
+        onAnswered?.(
+          checkpoint.node_id,
+          checkpoint.checkpoint_id,
+          candidate as Record<string, unknown>,
+        );
+      } catch (err: unknown) {
+        update((prev) => ({
+          ...prev,
+          busy: false,
+          error: err instanceof Error ? err.message : String(err),
+          fields: err instanceof StageFormError ? err.fields : {},
+        }));
+      }
+    };
+
+    return (
+      <form
+        data-testid={testId}
+        className="rounded p-3.5 space-y-3"
+        style={{
+          backgroundColor: "var(--bg-panel)",
+          border: "1px solid var(--border-strong)",
+          borderLeft: "4px solid var(--color-warning)",
+        }}
+        onSubmit={(e) => {
+          e.preventDefault();
+          void handleTypedSubmit();
+        }}
+      >
+        <div
+          className="flex flex-wrap items-center justify-between gap-2 pb-2"
+          style={{ borderBottom: "1px solid var(--border-subtle)" }}
+        >
+          <div className="flex items-center gap-2">
+            <FeatherIcon
+              name="help-circle"
+              size={15}
+              style={{ color: "var(--color-warning)" }}
+            />
+            <h3 className="text-xs font-bold uppercase tracking-wide">
+              User Input Required (Checkpoint)
+            </h3>
+          </div>
+          <div
+            className="flex items-center gap-2 font-mono text-xs"
+            style={{ color: "var(--text-secondary)" }}
+          >
+            <span>node: {checkpoint.node_id}</span>
+            <span>&bull;</span>
+            <span>id: {checkpoint.checkpoint_id}</span>
+          </div>
+        </div>
+
+        {(error || fieldErrorEntries.length > 0) && (
+          <div
+            role="alert"
+            className="rounded p-2 text-xs space-y-1"
+            style={{
+              border: "1px solid var(--color-error)",
+              backgroundColor: "var(--bg-error-subtle)",
+              color: "var(--color-status-failed)",
+            }}
+          >
+            {error && <div>{error}</div>}
+            {fieldErrorEntries.length > 0 && (
+              <ul className="list-disc pl-4 font-mono text-[11px]">
+                {fieldErrorEntries.map(([fieldPath, msg]) => (
+                  <li key={fieldPath}>
+                    {fieldPath}: {msg}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
+
+        <div className="space-y-2">
+          <p className="text-sm font-semibold whitespace-pre-wrap [overflow-wrap:anywhere]">
+            {checkpoint.question}
+          </p>
+          <TypedValueHost
+            label={checkpoint.question || `${checkpoint.node_id}.${checkpoint.checkpoint_id}`}
+            bindingId={`checkpoint:${occurrenceKey}`}
+            valueType={{
+              id: String(typedRequest.id ?? ""),
+              version: Number(typedRequest.version ?? 1),
+              json_schema:
+                (typedRequest.json_schema as Record<string, unknown> | undefined) ?? null,
+              example: hasSuggestion ? typedRequest.suggestion : undefined,
+            }}
+            widget={widgetSpec}
+            widgetId={widgetId}
+            resolvedValue={resolvedTyped}
+            rawText={typedDraft?.raw}
+            context={context}
+            artifacts={artifacts}
+            hostEditable={!submitting}
+            onChange={(nextVal, raw) =>
+              update((prev) => ({
+                ...prev,
+                error: null,
+                fields: {},
+                typed: { hasValue: nextVal !== undefined, value: nextVal, raw },
+              }))
+            }
+            testId={`checkpoint-typed-${checkpoint.checkpoint_id}`}
+          />
+        </div>
+
+        <button
+          type="submit"
+          data-testid={`btn-submit-typed-${checkpoint.checkpoint_id}`}
+          disabled={submitting || !hasCandidate}
+          className="control-button primary"
+        >
+          <span className="control-button-text">
+            {submitting ? "Submitting..." : "Submit"}
+          </span>
+        </button>
+      </form>
+    );
+  }
 
   if (graphPatch) {
     const addedEntries = Object.entries(graphPatch.add_nodes ?? {});

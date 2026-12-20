@@ -181,6 +181,7 @@ export function RunInputsForm({
           {!stage?.inputs.length && <p>No unbound input parameters required</p>}
           <StageInputForm
             fields={stage?.inputs ?? []}
+            occurrenceId={occurrenceId || undefined}
             action="Start Run"
             onSubmit={startRun}
             onDirtyChange={setFormDirty}

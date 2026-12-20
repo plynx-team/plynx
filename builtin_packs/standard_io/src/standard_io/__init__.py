@@ -7,6 +7,10 @@ from standard_io.agent import (
     AgentText,
     StageSupervisor,
 )
+from standard_io.color import (
+    AskRgbColor,
+    RgbToHex,
+)
 from standard_io.data import (
     CsvSummary,
     JsonExtract,
@@ -43,6 +47,7 @@ __all__ = [
     "AgentText",
     "AskChoice",
     "AskQuestions",
+    "AskRgbColor",
     "BundleDirectory",
     "Concat",
     "CsvSummary",
@@ -57,6 +62,7 @@ __all__ = [
     "MarkdownReport",
     "MathOp",
     "ReadText",
+    "RgbToHex",
     "StageSupervisor",
     "TemplateFormat",
     "WriteText",

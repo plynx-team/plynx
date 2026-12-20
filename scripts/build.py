@@ -70,10 +70,16 @@ def verify_wheel_contents(plynx_wheel: Path) -> None:
         "plynx/builtin_packs/standard_io/pyproject.toml",
         "plynx/builtin_packs/standard_io/src/standard_io/__init__.py",
         "plynx/builtin_packs/standard_io/src/standard_io/agent.py",
+        "plynx/builtin_packs/standard_io/src/standard_io/color.py",
         "plynx/builtin_packs/standard_io/src/standard_io/demo.py",
         "plynx/builtin_packs/standard_io/src/standard_io/http.py",
         "plynx/builtin_packs/standard_io/src/standard_io/interactive.py",
         "plynx/builtin_packs/standard_io/src/standard_io/text.py",
+        "plynx/builtin_packs/standard_io/src/standard_io/types.py",
+        "plynx/builtin_packs/standard_io/src/standard_io/assets/rgb_color_mini.html",
+        "plynx/builtin_packs/standard_io/src/standard_io/assets/rgb_color_full.html",
+        "plynx/builtin_packs/standard_io/src/standard_io/assets/rgb_color.css",
+        "plynx/builtin_packs/standard_io/src/standard_io/assets/rgb_color.js",
     ]
     missing = [entry for entry in required_entries if entry not in names]
     if missing:

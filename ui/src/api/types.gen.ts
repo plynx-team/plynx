@@ -23,6 +23,8 @@ export type NodeLogStream = "stdout" | "stderr" | "combined";
 
 export type PortType = "str" | "int" | "float" | "bool" | "json" | "file" | "directory";
 
+export type WidgetViewName = "mini" | "full";
+
 export type LogStream = "stdout" | "stderr";
 
 export type EventType = "run_status" | "node_status" | "node_checkpoint" | "checkpoint_resolved" | "stage_approval" | "stage_resolved" | "node_log";
@@ -362,6 +364,18 @@ export interface OutputPortSpec {
   widget?: WidgetSpec | null;
   media?: string | null;
   description?: string | null;
+}
+
+/** Packaged HTML/CSS/JS bundle for a registered widget view. */
+export interface WidgetAssetBundle {
+  widget_id: string;
+  value_id: string;
+  version: number;
+  view: "mini" | "full";
+  editable: boolean;
+  html: string;
+  css?: string | null;
+  js?: string | null;
 }
 
 /** Operation registry entry returned by ``GET /ops``. */

@@ -498,3 +498,120 @@ def test_review_artifact_identity(review_workspace: Path) -> None:
     assert cp.typed["suggestion"] == CLIP and cp.answer is None
     request = CheckpointManifest.from_json((directory / "checkpoint.json").read_bytes())
     assert request.typed and request.typed["sources"] == ["media"]
+
+
+def test_core_and_external_color_widget_bundles_and_checkpoint_binding(
+    tmp_path: Path,
+) -> None:
+    """Core standard_io and external palette pack resolve widget bundles through one contract."""
+    import asyncio
+    from typing import Annotated
+
+    import httpx
+    from plynx.server import create_app
+    from plynx_sdk import checkpoint_context, checkpoint_typed
+    from plynx_sdk.checkpoint import CheckpointInterrupt
+    from standard_io.color import AskRgbColor, RgbToHex
+    from standard_io.types import RgbColor, rgb_color_picker
+
+    color_fixture = Path(__file__).parent / "fixtures/color_widgets"
+    ws = tmp_path / "tests/fixtures/color_widgets"
+    copytree(color_fixture, ws, ignore=ignore_patterns(".plynx", "__pycache__"))
+    sdk = Path(__file__).resolve().parents[1] / "packages/plynx-sdk"
+    copytree(
+        sdk,
+        ws.parents[2] / "packages/plynx-sdk",
+        ignore=ignore_patterns("__pycache__", "dist", ".venv"),
+    )
+
+    # Unit-test RgbToHex and AskRgbColor on >= 2 distinct input shapes
+    formatter = RgbToHex()
+    assert formatter.run({"r": 0, "g": 128, "b": 255}) == {
+        "color": {"r": 0, "g": 128, "b": 255},
+        "hex": "#0080FF",
+    }
+    assert formatter.run({"r": 12, "g": 34, "b": 56}) == {
+        "color": {"r": 12, "g": 34, "b": 56},
+        "hex": "#0C2238",
+    }
+
+    asker = AskRgbColor()
+    with pytest.raises(CheckpointInterrupt) as exc_info, checkpoint_context({}):
+        asker.run(
+            question="Pick accent",
+            initial={"r": 10, "g": 20, "b": 30},
+            max_channel=200,
+        )
+    assert exc_info.value.manifest.typed is not None
+    assert exc_info.value.manifest.typed["widget_id"] == "standard_io:rgb_color_picker"
+    assert exc_info.value.manifest.typed["context"] == {"max_channel": 200}
+
+    with checkpoint_context({"cp_0": {"$typed": {"r": 180, "g": 90, "b": 45}}}):
+        assert asker.run() == {
+            "color": {"r": 180, "g": 90, "b": 45},
+            "hex": "#B45A2D",
+        }
+
+    # Explicit keyword widget= and string widget= also bind cleanly; duplicate raises
+    with pytest.raises(CheckpointInterrupt) as kw_exc, checkpoint_context({}):
+        checkpoint_typed("Pick", RgbColor, widget=rgb_color_picker)
+    assert kw_exc.value.manifest.typed is not None
+    assert kw_exc.value.manifest.typed["widget_id"] == "standard_io:rgb_color_picker"
+
+    with pytest.raises(ValueError, match="Duplicate widget binding"), checkpoint_context({}):
+        checkpoint_typed(
+            "Pick",
+            Annotated[RgbColor, rgb_color_picker],
+            widget=rgb_color_picker,
+        )
+
+    async def exercise_routes() -> None:
+        transport = httpx.ASGITransport(app=create_app(ws))
+        async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as client:
+            core_mini = await client.get(
+                "/api/v1/widgets/standard_io/rgb_color_picker/mini",
+                params={"value_id": "standard_io:RgbColor", "version": 1},
+            )
+            assert core_mini.status_code == 200
+            core_bundle = core_mini.json()
+            assert core_bundle["widget_id"] == "standard_io:rgb_color_picker"
+            assert core_bundle["editable"] is True
+            assert "rgb-widget-root" in core_bundle["html"]
+            assert core_bundle["css"] and core_bundle["js"]
+
+            ext_full = await client.get(
+                "/api/v1/widgets/palette/color_full_only/full",
+                params={"value_id": "palette:RgbColor", "version": 1},
+            )
+            assert ext_full.status_code == 200
+            assert ext_full.json()["view"] == "full"
+
+            # Unsupported view on full-only / mini-only returns 404
+            no_mini = await client.get(
+                "/api/v1/widgets/palette/color_full_only/mini",
+                params={"value_id": "palette:RgbColor", "version": 1},
+            )
+            assert no_mini.status_code == 404
+
+            # Incompatible version and missing widget return 404
+            bad_ver = await client.get(
+                "/api/v1/widgets/palette/color_both/mini",
+                params={"value_id": "palette:RgbColor", "version": 2},
+            )
+            assert bad_ver.status_code == 404
+
+            missing = await client.get(
+                "/api/v1/widgets/palette/does_not_exist/mini",
+                params={"value_id": "palette:RgbColor", "version": 1},
+            )
+            assert missing.status_code == 404
+
+            # Removing asset on disk invalidates lookup cleanly (404 fallback)
+            (ws / "custom_packs/palette/src/palette/assets/mini.html").unlink()
+            removed = await client.get(
+                "/api/v1/widgets/palette/color_mini_only/mini",
+                params={"value_id": "palette:RgbColor", "version": 1},
+            )
+            assert removed.status_code == 404
+
+    asyncio.run(exercise_routes())

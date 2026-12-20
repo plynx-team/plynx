@@ -1,0 +1,109 @@
+:root {
+  font-family: system-ui, -apple-system, sans-serif;
+  font-size: 12px;
+}
+
+body {
+  margin: 0;
+  padding: 6px;
+  background: transparent;
+}
+
+.color-widget-mini {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.color-widget-full {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 6px;
+}
+
+.color-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.color-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+}
+
+.color-swatch {
+  display: inline-block;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  border: 1px solid rgba(128, 128, 128, 0.5);
+  flex-shrink: 0;
+}
+
+.color-swatch-large {
+  width: 36px;
+  height: 36px;
+}
+
+.color-widget[data-preview-pulse="true"] .color-swatch {
+  outline: 2px dashed currentColor;
+  outline-offset: 2px;
+}
+
+.color-hex {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+.color-context {
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+.color-channels {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.color-channels label {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 11px;
+}
+
+.color-channels input[type="number"] {
+  width: 48px;
+  padding: 2px 4px;
+  font-size: 11px;
+}
+
+.color-channels-full {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.channel-row {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) 64px;
+  align-items: center;
+  gap: 8px;
+}
+
+.channel-row input[type="number"] {
+  padding: 3px 6px;
+  font-size: 12px;
+}
+
+.color-gesture-btn {
+  padding: 4px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}

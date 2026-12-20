@@ -240,7 +240,26 @@ clip_editor = Widget(
 - Import declarations with `from clips.types import ClipRange, clip_editor` (or `from .types import ...` in a sibling module). Local import aliases are supported. Bind a single port with `Annotated[ClipRange, clip_editor]`. Use bare `ClipRange` for generic editing. A named record return has one output, `result`. In an ordinary `Outputs(TypedDict)`, each field names one port, so `clip: ClipRange` yields one output named `clip`.
 - Each typed port has wire type `json`. Its `value_type` carries `id` (`<pack>:<class>`), `version`, `json_schema`, `example` and `validator`. Its optional `widget` carries `id` (`<pack>:<assignment>`), `value_id`, `versions` and `views`. Typed inputs accept a matching name and version on a wire. An inline mapping must match the schema. Both paths carry the same 1 MiB-limited JSON scalar and deliver a Python dictionary.
 - The input's Python default applies only when the value is absent. Explicit empty collections remain saved values. Examples document the schema. Read-only context is separate from all three.
-- At authoring time an unresolved type, renderer, asset or incompatible binding is a discovery error. For inspection, a saved scalar remains readable when its old widget ID or schema version has no installed renderer. The registry returns no renderer for that lookup. A future host can display the saved value directly.
+- At authoring time an unresolved type, renderer, asset or incompatible binding is a discovery error. For inspection, a saved scalar remains readable when its old widget ID or schema version has no installed renderer. The registry returns no renderer for that lookup, and the host falls back to the saved value and schema.
+
+### Sandboxed widget bridge (`plynx.widget.v1`)
+
+Built-in and custom packs mount widget views through one contract. Standalone HTML file artifacts keep their separate report viewer (`/view`, `/view/report`, and `HtmlPreviewer`).
+
+- **Asset lookup:** `GET /widgets/{pack}/{name}/{view}?value_id=<id>&version=<int>` (`view` in `mini | full`) resolves `<pack>:<name>` through `PackRegistry.resolve_widget` and returns `WidgetAssetBundle` (`{ widget_id, value_id, version, view, editable, html, css, js }`). Missing, uninstalled, or version-incompatible renderers and missing packaged files return `404 widget_not_found`.
+- **Frame isolation:** Each mounted view runs inside `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer">` (`srcdoc`, opaque origin) with `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'`.
+- **Scoped channel:** Every `postMessage` envelope is a plain object carrying `protocol: "plynx.widget.v1"`, a per-frame `instance_id`, a field or occurrence `binding_id`, and `type`. The host verifies `event.source === iframe.contentWindow`, `instance_id`, and `binding_id`, discarding stale, cross-frame, or malformed messages.
+- **Messages and lifecycle:**
+  - Widget to host: `ready` (frame ready for state), `draft` (`{ value }`, proposed JSON record update), and `error` (`{ message }`, runtime renderer failure). A bundled `window.plynxWidget` helper emits `ready` after script startup unless deferred or faulted, traps uncaught errors as `error`, and runs teardown cleanup.
+  - Host to widget: `init` on `ready`, `update` on external value/permission/theme changes, and `teardown` before unmount. `init` and `update` carry `{ payload: { value, has_value, default_value, has_default, context, view, editable, theme, artifacts } }`.
+  - Unmount sends `teardown`, removes host message listeners, aborts pending loads, pauses and detaches `<audio>`/`<video>` elements inside the frame, and clears `srcdoc`.
+- **Value precedence and permissions:** Saved or draft values resolve before presets, suggestions, and Python defaults using property presence, preserving `false`, `0`, `""`, and empty collections (`[]`, `{}`). `context` is frozen read-only metadata, and `artifacts` exposes only declared source handles. Effective editability is `view.editable && host_editable`; the host ignores `draft` messages whenever effective editability is `false`. Local playback and UI gestures stay out of the draft and never submit.
+- **Host actions and view matrix:** Only the host renders **Submit** for checkpoints (retaining the draft and displaying field errors on HTTP 422/409/503) or uses the enclosing workflow Save / stage Start action for inputs. Wired graph inputs remain wires.
+  - `mini` + `full`: mounts `mini` inline and shows **Open in full**, sharing one unsaved draft across both views.
+  - `full`-only: shows a compact record summary inline alongside **Open in full**.
+  - `mini`-only: mounts `mini` inline without **Open in full**, adding the generic schema editor beside `mini` when editing is allowed and `mini.editable` is `false`.
+  - Read-only inspection (completed runs, recorded ports, stage outputs, and decision history) shows **Open in full** whenever `full` exists.
+  - Missing, incompatible, or failed renderers fall back to the generic value/schema editor or read-only value display.
 
 ## 4. Node Pack layout
 
@@ -334,7 +353,7 @@ The engine hashes each output, moves it into the blob store, and writes:
 - `plynx_sdk.checkpoint_batch(questions) -> dict[str, str | list[str]]` (also `self.checkpoint_batch(...)`) asks several questions in one pause. Each item is a `CheckpointQuestion` or a dict with `id` (required, `[A-Za-z_][A-Za-z0-9_]*`, unique, `default` is reserved), `question` (required), `header` (default `""`), `options` (default `[]`), `multi_select` (default `false`), `allow_freeform` (default `true`). The top-level `question` is `""` and `options` is `null`. The answer maps every question id to a `str` (`multi_select: false`) or a `list[str]` (`multi_select: true`). Every question must be answered, unknown ids are rejected, and when a question has `options` and `allow_freeform` is false each value must be one of the options.
 - `questions` is optional when reading a manifest. A manifest without it (written by v2.0.0) is read as one `default` question built from the top-level fields.
 
-A named record can use `checkpoint_typed(question, record, *, context={}, sources=(), suggestion=None)` as an SDK function or an `Op` method. The optional `typed` object in the interrupt contains the declaration ID, version, JSON schema, validator reference, context, source port names and draft suggestion. The scheduler resolves source ports to materialized artifact identities and adds the operation and its source/dependency digests. SQLite schema 9 stores this request in `checkpoints.typed_json` and decision history.
+A named record can use `checkpoint_typed(question, record, *, widget=None, context={}, sources=(), suggestion=None)` as an SDK function or an `Op` method. Bind an optional widget with `Annotated[Record, widget_decl]` or `widget=widget_decl` (or `<pack>:<name>`). The optional `typed` object in the interrupt contains the declaration ID, version, JSON schema, validator reference, context, source port names, draft suggestion, and optional `widget_id`. The scheduler resolves source ports to materialized artifact identities, resolves `widget` (`WidgetSpec` or `null`) from the registry, and adds the operation and its source/dependency digests. SQLite schema 9 stores this request in `checkpoints.typed_json` and decision history.
 
 An answer file uses `{"review.cp_0":{"$typed":{"start_ms":1200,"end_ms":3400}}}`. The replay manifest uses the same envelope under `cp_0`. The reserved key is outside the batch question ID grammar. The terminal prompt accepts the bare JSON record. POST to the normal checkpoint answer route with `{"occurrence_id":"…","typed":{"start_ms":1200,"end_ms":3400}}`. Submit only the proposed record. A missing answer leaves the occurrence open even when a suggestion exists.
 
@@ -635,6 +654,7 @@ JSON over loopback, with no auth. Routes are mounted at `/api/v1` and root `/`.
 |---|---|
 | `GET /health` | `{ "status": "ok", "version": "2.3.0" }` |
 | `GET /ops` | list of registered operations (`OpEntry`) |
+| `GET /widgets/{pack}/{name}/{view}` | packaged widget view bundle (`WidgetAssetBundle`) for `?value_id=<id>&version=<int>` (`view` in `mini \| full`), or `404 widget_not_found` |
 | `GET /workflows` | list of workflow paths with name and stage count (`WorkflowListItem`) |
 | `GET /workflows/{path}` | `{ workflow, layout }` (`WorkflowDocument`) |
 | `PUT /workflows/{path}` | save `{ workflow, layout }` (YAML round-trip, layout sidecar) |

@@ -13,11 +13,11 @@ import threading
 import tomllib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from plynx import __version__
-from plynx.api_models import OpEntry, WidgetSpec
+from plynx.api_models import OpEntry, WidgetAssetBundle, WidgetSpec, WidgetViewName
 from plynx.config import load_workspace_config
 from plynx.registry.extractor import extract_ops_from_file
 from plynx.registry.value_types import discover_declarations
@@ -364,6 +364,63 @@ class PackRegistry:
         if widget and widget.value_id == value_id and version in widget.versions:
             return widget
         return None
+
+    def load_widget_bundle(
+        self,
+        widget_id: str,
+        *,
+        value_id: str,
+        version: int,
+        view: WidgetViewName,
+    ) -> WidgetAssetBundle | None:
+        """Resolve and load packaged HTML/CSS/JS assets for a registered widget view."""
+        widget = self.resolve_widget(widget_id, value_id, version)
+        if widget is None:
+            return None
+        view_spec = widget.views.get(view)
+        if view_spec is None:
+            return None
+        pack_name, sep, _ = widget_id.partition(":")
+        if not sep:
+            return None
+        pack_dir = self._discovered_packs.get(pack_name)
+        if pack_dir is None:
+            return None
+        src_dir = _find_pack_source_dir(pack_dir, pack_name).resolve()
+
+        def _read_asset(rel: str | None, ext: str) -> tuple[bool, str | None]:
+            if rel is None:
+                return True, None
+            if "\\" in rel or PureWindowsPath(rel).anchor or ".." in Path(rel).parts:
+                return False, None
+            candidate = src_dir / rel
+            try:
+                resolved = candidate.resolve()
+                if (
+                    candidate.suffix != f".{ext}"
+                    or not resolved.is_relative_to(src_dir)
+                    or not resolved.is_file()
+                ):
+                    return False, None
+                return True, resolved.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError, ValueError):
+                return False, None
+
+        ok_html, html = _read_asset(view_spec.html, "html")
+        ok_css, css = _read_asset(view_spec.css, "css")
+        ok_js, js = _read_asset(view_spec.js, "js")
+        if not (ok_html and ok_css and ok_js) or html is None:
+            return None
+        return WidgetAssetBundle(
+            widget_id=widget.id,
+            value_id=value_id,
+            version=version,
+            view=view,
+            editable=view_spec.editable,
+            html=html,
+            css=css,
+            js=js,
+        )
 
     def list_ops(self) -> list[OpEntry]:
         """Return all registered ``OpEntry`` items in deterministic sorted order."""

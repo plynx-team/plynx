@@ -160,7 +160,7 @@ function RunInspection({
     <div key={stage.id} className="space-y-3 px-1 pb-3">
       {stagePicker}
       <StageStatus stage={stage} />
-      <StageRunContent run={runState} stage={stage} onApproved={onApproved}
+      <StageRunContent run={runState} stage={stage} opsMap={opsMap} onApproved={onApproved}
         onCheckpointAnswered={onCheckpointAnswered} onPreviewArtifact={onPreviewArtifact} />
       <StageActivity collapsibleHistory run={runState} stage={stage} onSelectNode={selectOperation} />
       {failedNodeId && (
