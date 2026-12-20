@@ -49,6 +49,7 @@ from plynx_sdk.types import (
     TextFile,
     Url,
 )
+from plynx_sdk.values import Widget, value_type
 
 __all__ = [
     "AGENT_PROVIDER_VALUES",
@@ -83,6 +84,7 @@ __all__ = [
     "TextFile",
     "Url",
     "ValidatorMode",
+    "Widget",
     "agent_context",
     "build_provider_command",
     "checkpoint",
@@ -95,5 +97,6 @@ __all__ = [
     "op",
     "save_agent_turns",
     "set_run_title",
+    "value_type",
     "warn",
 ]

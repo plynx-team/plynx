@@ -7,12 +7,14 @@ import json
 import re
 import shlex
 from pathlib import Path
+from shutil import copytree
 
 import pytest
 from click.testing import CliRunner
 from plynx.cli import main as cli_main
 from plynx.registry import PackRegistry
 from plynx.registry.extractor import extract_ops_from_source
+from plynx.registry.value_types import discover_declarations
 from plynx.workflow.models import Workflow
 from plynx.workflow.validator import validate_workflow
 from plynx_sdk.protocol import GraphPatchPayload
@@ -53,7 +55,7 @@ def _extract_code_blocks(path: Path) -> list[tuple[str, str]]:
 
 
 @pytest.mark.parametrize("doc_path", DOC_FILES, ids=lambda p: p.relative_to(ROOT).as_posix())
-def test_doc_yaml_and_python_snippets_are_valid(doc_path: Path) -> None:
+def test_doc_yaml_and_python_snippets_are_valid(doc_path: Path, tmp_path: Path) -> None:
     """Every YAML workflow, plynx.yaml, and Python op block in docs parses and validates cleanly."""
     assert doc_path.is_file(), f"Expected doc file missing: {doc_path}"
     registry = PackRegistry(ROOT)
@@ -82,6 +84,14 @@ def test_doc_yaml_and_python_snippets_are_valid(doc_path: Path) -> None:
 
     for idx, code in enumerate(py_blocks):
         ast.parse(code, filename=f"{doc_path.name}#py-{idx}")
+        if code.startswith("# clips/types.py"):
+            fixture = ROOT / "tests/fixtures/typed_ports/custom_packs/clips/src/clips"
+            copytree(fixture / "assets", tmp_path / "assets")
+            (tmp_path / "types.py").write_text(code, encoding="utf-8")
+            declarations = discover_declarations(tmp_path, "clips")
+            assert declarations.keys() == {"ClipRange", "clip_editor"}
+            assert all(not isinstance(d, str) for d in declarations.values()), declarations
+            continue
         ops = extract_ops_from_source(
             code,
             pack="doc_pack",

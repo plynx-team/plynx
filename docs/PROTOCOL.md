@@ -173,7 +173,7 @@ Port type vocabulary (`type`): `str`, `int`, `float`, `bool`, `json` (`dict` or 
 - `min`, `max`, `step`: numeric bounds for `Range(...)`, or `null`.
 - `media`: MIME string or `null`. A `file` port with `media` accepts a wire from a `file` output with the same `media` or `null`.
 
-Registry entry (served by `GET /api/v1/ops`, cached in `.plynx/registry_cache.json` keyed by `schema`, `plynx_version`, `source`, and mtime):
+Registry entry (served by `GET /api/v1/ops`, cached in `.plynx/registry_cache.json` keyed by `schema`, `plynx_version`, source, mtime and pack declaration signature):
 
 ```json
 {
@@ -196,6 +196,51 @@ Registry entry (served by `GET /api/v1/ops`, cached in `.plynx/registry_cache.js
   "valid": true, "error": null
 }
 ```
+
+### Named JSON ports
+
+A pack exports named records and widgets from its top-level `types.py`. Discovery reads AST and package asset paths. A declaration uses these Python forms:
+
+```python
+# clips/types.py
+from typing import TypedDict
+
+from plynx_sdk import Widget, value_type
+
+
+def validate_clip(value: dict, context: dict) -> None:
+    if not 0 <= value["start_ms"] < value["end_ms"]:
+        raise ValueError("end_ms must follow start_ms")
+
+
+@value_type(version=1, validator=validate_clip, example={"start_ms": 1200, "end_ms": 3400})
+class ClipRange(TypedDict):
+    start_ms: int
+    end_ms: int
+
+
+clip_editor = Widget(
+    value=ClipRange,
+    versions=[1],
+    views={
+        "mini": {"html": "assets/mini.html", "editable": False},
+        "full": {
+            "html": "assets/full.html",
+            "css": "assets/view.css",
+            "js": "assets/view.js",
+            "editable": True,
+        },
+    },
+)
+```
+
+- Declare records as top-level total classes with the single base `TypedDict`. Use direct imports of `TypedDict`, `value_type` and `Widget` under these names. Fields are required annotations of `int`, `float`, `bool`, `str`, an earlier record, or `list[T]` of a supported field type. Shapes are closed and acyclic.
+- Use the three shown decorator keywords. The version is a positive integer and the example is a JSON literal matching the record. The validator references an earlier synchronous module-level Python function taking the value and a separate read-only context argument. Discovery records its import reference. Executing domain validators belongs to checkpoint and input submission.
+- A widget assignment uses the three shown keywords. Its value references an earlier named record. Its versions list contains positive integers. At least one of `mini` and `full` must exist. Each view requires a boolean `editable` and a package-relative HTML path, with optional CSS and JS paths. All paths use forward slashes, stay inside the import package and point to files with the corresponding extension.
+- Import declarations with `from clips.types import ClipRange, clip_editor` (or `from .types import ...` in a sibling module). Local import aliases are supported. Bind a single port with `Annotated[ClipRange, clip_editor]`. Use bare `ClipRange` for generic editing. A named record return has one output, `result`. In an ordinary `Outputs(TypedDict)`, each field names one port, so `clip: ClipRange` yields one output named `clip`.
+- Each typed port has wire type `json`. Its `value_type` carries `id` (`<pack>:<class>`), `version`, `json_schema`, `example` and `validator`. Its optional `widget` carries `id` (`<pack>:<assignment>`), `value_id`, `versions` and `views`. Typed inputs accept a matching name and version on a wire. An inline mapping must match the schema. Both paths carry the same 1 MiB-limited JSON scalar and deliver a Python dictionary.
+- The input's Python default applies only when the value is absent. Explicit empty collections remain saved values. Examples document the schema. Read-only context is separate from all three.
+- At authoring time an unresolved type, renderer, asset or incompatible binding is a discovery error. For inspection, a saved scalar remains readable when its old widget ID or schema version has no installed renderer. The registry returns no renderer for that lookup. A future host can display the saved value directly.
 
 ## 4. Node Pack layout
 

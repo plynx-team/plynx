@@ -6,9 +6,9 @@ A pack widget displays or edits one typed value. Python defines its meaning and 
 
 ### 1. Declare and discover one typed port
 
-- [ ] In the zero-dependency SDK, define a named, versioned JSON value schema, a required Python validator, and an optional explicit widget binding. Support records, lists, and primitive fields needed by both demos. Keep defaults, read-only context, and the saved value distinct. A saved empty value takes precedence over a default.
-- [ ] Extend static pack discovery to resolve pack-local declarations without importing user code. Register namespaced widget IDs, compatible schema versions, packaged HTML/CSS/JS entry points, and supported views. Reject unresolved or duplicate declarations with actionable errors. Expose the schema, default, widget ID, and an example through `plynx ops <op_id> --json`.
-- [ ] **Verify:** a pack declares `ClipRange` once. A producer exposes it as one field in its output declaration, and a consumer accepts that whole record by port reference or YAML literal. Existing multi-port `Outputs(TypedDict)` semantics still pass. A renderer binding on one port does not change other ports of the same underlying type.
+- [x] In the zero-dependency SDK, define a named, versioned JSON value schema, a required Python validator, and an optional explicit widget binding. Support records, lists, and primitive fields needed by both demos. Keep defaults, read-only context, and the saved value distinct. A saved empty value takes precedence over a default.
+- [x] Extend static pack discovery to resolve pack-local declarations without importing user code. Register namespaced widget IDs, compatible schema versions, packaged HTML/CSS/JS entry points, and supported views. Reject unresolved or duplicate declarations with actionable errors. Expose the schema, default, widget ID, and an example through `plynx ops <op_id> --json`.
+- [x] **Verify:** a pack declares `ClipRange` once. A producer exposes it as one field in its output declaration, and a consumer accepts that whole record by port reference or YAML literal. Existing multi-port `Outputs(TypedDict)` semantics still pass. A renderer binding on one port does not change other ports of the same underlying type.
 
 ### 2. Complete a checkpoint headlessly
 

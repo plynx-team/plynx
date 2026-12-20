@@ -7,7 +7,8 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from plynx_sdk.protocol import SideEffect
+from plynx_sdk.protocol import ScalarValue, SideEffect
+from plynx_sdk.values import check_shape
 from pydantic import ValidationError
 
 from plynx.api_models import (
@@ -45,6 +46,14 @@ def literal_matches_port_spec(value: Any, port: InputPortSpec) -> tuple[bool, st
             return False, f"required input '{port.name}' cannot be null"
         if not port.nullable and port.default is not None:
             return False, f"input '{port.name}' cannot be null"
+        return True, None
+
+    if port.value_type:
+        try:
+            ScalarValue(value=value)
+            check_shape(value, port.value_type.json_schema, port.name)
+        except ValueError as exc:
+            return False, str(exc)
         return True, None
 
     type_ok = False
@@ -92,6 +101,12 @@ def literal_matches_port_spec(value: Any, port: InputPortSpec) -> tuple[bool, st
 def ports_compatible(
     src: OutputPortSpec, dst: InputPortSpec | OutputPortSpec
 ) -> tuple[bool, str | None]:
+    if dst.value_type and (
+        not src.value_type
+        or src.value_type.id != dst.value_type.id
+        or src.value_type.version != dst.value_type.version
+    ):
+        return False, f"expected {dst.value_type.id} version {dst.value_type.version}"
     if src.type != dst.type and not (src.type == "int" and dst.type == "float"):
         return (
             False,

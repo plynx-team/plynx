@@ -117,6 +117,8 @@ custom_packs/                   user packs (searched after the packs shipped ins
 14. Every seam has a typed definition (dataclass, pydantic model, or generated TypeScript type) before its implementation.
 15. The server binds to `127.0.0.1` and has no authentication, because it can run arbitrary code. Binding elsewhere is a non-goal.
 
+Named pack records travel as ordinary JSON scalars. Registry discovery reads the pack’s `types.py` and checks renderer assets without importing pack code. Only the harness imports the Python declarations.
+
 ## Executors
 
 The engine talks to a node through the `Executor` protocol in `plynx/engine/executor.py`:

@@ -150,6 +150,49 @@ class CountLines(Op):
 | Directory tree | `Directory` | Imported from `plynx_sdk`. Materialized read-only; hashed via `tree_sha256`. |
 | Optional | `X \| None` or `Optional[X]` | Marks the port optional. |
 
+### Named JSON records
+
+Put the declaration in the pack's top-level `types.py`. The following example belongs to a pack named `clips`. Include the referenced files under `src/clips/assets/` in its wheel.
+
+```python
+# clips/types.py
+from typing import TypedDict
+
+from plynx_sdk import Widget, value_type
+
+
+def validate_clip(value: dict, context: dict) -> None:
+    if not 0 <= value["start_ms"] < value["end_ms"]:
+        raise ValueError("end_ms must follow start_ms")
+
+
+@value_type(version=1, validator=validate_clip, example={"start_ms": 1200, "end_ms": 3400})
+class ClipRange(TypedDict):
+    start_ms: int
+    end_ms: int
+
+
+clip_editor = Widget(
+    value=ClipRange,
+    versions=[1],
+    views={
+        "mini": {"html": "assets/mini.html", "editable": False},
+        "full": {
+            "html": "assets/full.html",
+            "css": "assets/view.css",
+            "js": "assets/view.js",
+            "editable": True,
+        },
+    },
+)
+```
+
+Declare required fields with primitive Python types, earlier total `TypedDict` records, or `list[T]` of either. Use literal metadata, a positive integer version and a reference to an earlier function accepting the proposed value and separate read-only context. The example documents one valid value. Supply an ordinary Python parameter default when an input can be omitted.
+
+In a sibling op module, import `Annotated` from `typing` and `ClipRange, clip_editor` from `.types`. Declare `clip: Annotated[ClipRange, clip_editor]` inside the producer's `Outputs(TypedDict)`. Return `{"clip": {"start_ms": 1200, "end_ms": 3400}}`. A consumer parameter `clip: ClipRange` accepts the whole dictionary via `$producer.clip` or the inline mapping and uses the generic editor binding. Another widget can bind to the same record on another port.
+
+Inspect the packaged paths, supported versions, schema and defaults with `plynx ops clips/producer:Produce clips/consumer:consume --json`. A missing declaration invalidates the authored binding. An old run retains its JSON value if the renderer is unavailable. See the [protocol](../PROTOCOL.md#named-json-ports) and the [complete fixture](../../tests/fixtures/typed_ports).
+
 ### Variadic Inputs (`ALLOW_EXTRA_INPUTS`)
 
 To accept arbitrary named inputs of a uniform type (for example, mixing an arbitrary number of audio tracks), enable `ALLOW_EXTRA_INPUTS = True` (or `@op(..., allow_extra_inputs=True)`) and declare a typed `**kwargs` parameter:

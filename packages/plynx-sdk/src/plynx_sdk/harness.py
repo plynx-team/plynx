@@ -50,6 +50,7 @@ from plynx_sdk.protocol import (
 )
 from plynx_sdk.run_title import title_context
 from plynx_sdk.types import DirectoryMarker, Media, Range
+from plynx_sdk.values import check_shape
 
 EXIT_SUCCESS = 0
 EXIT_OP_ERROR = 1
@@ -70,6 +71,7 @@ class _PortTypeInfo:
     literal_options: tuple[Any, ...] | None = None
     media: str | None = None
     optional: bool = False
+    value_schema: dict[str, Any] | None = None
 
 
 def _atomic_write_text(path: Path, content: str) -> None:
@@ -121,6 +123,14 @@ def _parse_type_annotation(annotation: Any) -> _PortTypeInfo:
             media = meta.mime
         elif isinstance(meta, Range) and annotation not in (int, float):
             raise HarnessProtocolError("Range is only valid on int or float")
+
+    if is_typeddict(annotation) and hasattr(annotation, "__plynx_value__"):
+        return _PortTypeInfo(
+            kind="scalar",
+            scalar_type=dict,
+            optional=optional,
+            value_schema=annotation.__plynx_value__.json_schema,
+        )
 
     if annotation is Path:
         return _PortTypeInfo(kind="file", media=media, optional=optional)
@@ -205,7 +215,7 @@ def _resolve_op_target(
                 f"Op {op_name!r} has no Outputs TypedDict or return annotation"
             )
         ret_ann = run_hints["return"]
-        if is_typeddict(ret_ann):
+        if is_typeddict(ret_ann) and not hasattr(ret_ann, "__plynx_value__"):
             td_hints = get_type_hints(
                 ret_ann, globalns=globalns, localns=vars(target), include_extras=True
             )
@@ -218,7 +228,7 @@ def _resolve_op_target(
         if "return" not in fn_hints:
             raise HarnessProtocolError(f"Op function {op_name!r} is missing a return annotation")
         ret_ann = fn_hints["return"]
-        if is_typeddict(ret_ann):
+        if is_typeddict(ret_ann) and not hasattr(ret_ann, "__plynx_value__"):
             td_hints = get_type_hints(ret_ann, globalns=globalns, include_extras=True)
             out_ports = {name: _parse_type_annotation(ann) for name, ann in td_hints.items()}
             return target, out_ports, False
@@ -238,7 +248,10 @@ def _prepare_call_kwargs(
     module = inspect.getmodule(callable_fn)
     globalns = vars(module) if module is not None else {}
     try:
-        param_hints = get_type_hints(callable_fn, globalns=globalns, include_extras=True)
+        localns = vars(type(callable_fn.__self__)) if inspect.ismethod(callable_fn) else None
+        param_hints = get_type_hints(
+            callable_fn, globalns=globalns, localns=localns, include_extras=True
+        )
     except Exception:
         param_hints = {}
 
@@ -260,6 +273,11 @@ def _prepare_call_kwargs(
                     info = _parse_type_annotation(ann)
                 except HarnessProtocolError:
                     info = None
+                if info is not None and info.value_schema is not None:
+                    try:
+                        check_shape(input_val.value, info.value_schema, port_name)
+                    except ValueError as exc:
+                        raise HarnessProtocolError(str(exc)) from exc
                 if info is not None and info.kind in ("file", "directory"):
                     if not isinstance(input_val.value, str):
                         val_type = type(input_val.value).__name__
@@ -386,8 +404,10 @@ def _validate_scalar_output(raw_value: Any, info: _PortTypeInfo, *, port_name: s
             )
 
     try:
+        if info.value_schema is not None:
+            check_shape(raw_value, info.value_schema, port_name)
         return ScalarValue(value=raw_value)
-    except ProtocolError as exc:
+    except ValueError as exc:
         raise HarnessProtocolError(f"Output {port_name!r}: {exc}") from exc
 
 

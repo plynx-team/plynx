@@ -338,6 +338,8 @@ export interface NodeLogEvent {
 export interface InputPortSpec {
   name: string;
   type: "str" | "int" | "float" | "bool" | "json" | "file" | "directory";
+  value_type?: ValueTypeSpec | null;
+  widget?: WidgetSpec | null;
   media?: string | null;
   options?: Array<string | number> | null;
   suggestions?: Array<string> | null;
@@ -354,6 +356,8 @@ export interface InputPortSpec {
 export interface OutputPortSpec {
   name: string;
   type: "str" | "int" | "float" | "bool" | "json" | "file" | "directory";
+  value_type?: ValueTypeSpec | null;
+  widget?: WidgetSpec | null;
   media?: string | null;
   description?: string | null;
 }
@@ -442,6 +446,8 @@ export interface ValidateWorkflowResponse {
 export interface WorkflowInputSpec {
   name: string;
   type: "str" | "int" | "float" | "bool" | "json" | "file" | "directory";
+  value_type?: ValueTypeSpec | null;
+  widget?: WidgetSpec | null;
   media?: string | null;
   options?: Array<string | number> | null;
   suggestions?: Array<string> | null;
@@ -460,6 +466,8 @@ export interface WorkflowInputSpec {
 export interface StageInputField {
   name: string;
   type: "str" | "int" | "float" | "bool" | "json" | "file" | "directory";
+  value_type?: ValueTypeSpec | null;
+  widget?: WidgetSpec | null;
   media?: string | null;
   options?: Array<string | number> | null;
   suggestions?: Array<string> | null;
@@ -482,6 +490,8 @@ export interface StageInputField {
 export interface StageOutputField {
   name: string;
   type: "str" | "int" | "float" | "bool" | "json" | "file" | "directory";
+  value_type?: ValueTypeSpec | null;
+  widget?: WidgetSpec | null;
   media?: string | null;
   description?: string | null;
   ref: string;
@@ -736,6 +746,28 @@ export interface StageOutputRetarget {
   stage: string;
   from: string;
   to: string;
+}
+
+export interface ValueTypeSpec {
+  id: string;
+  version: number;
+  json_schema: Record<string, unknown>;
+  validator: string;
+  example: unknown;
+}
+
+export interface WidgetSpec {
+  id: string;
+  value_id: string;
+  versions: Array<number>;
+  views: Record<string, WidgetViewSpec>;
+}
+
+export interface WidgetViewSpec {
+  html: string;
+  css?: string | null;
+  js?: string | null;
+  editable: boolean;
 }
 
 export const ACTIVE_ARTIFACT_MEDIA_TYPES = [

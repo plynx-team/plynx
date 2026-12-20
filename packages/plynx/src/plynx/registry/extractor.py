@@ -14,10 +14,27 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal
 
-from plynx_sdk.protocol import AGENT_PROVIDER_VALUES, AgentProvider, GraphEditPolicy, SideEffect
+from plynx_sdk.protocol import (
+    AGENT_PROVIDER_VALUES,
+    AgentProvider,
+    GraphEditPolicy,
+    ScalarValue,
+    SideEffect,
+)
 from plynx_sdk.types import SEMANTIC_MEDIA_ALIASES
+from plynx_sdk.values import check_shape
 
-from plynx.api_models import InputPortSpec, OpEntry, OutputPortSpec, PortType
+from plynx.api_models import (
+    InputPortSpec,
+    OpEntry,
+    OutputPortSpec,
+    PortType,
+    ValueTypeSpec,
+    WidgetSpec,
+)
+from plynx.registry.value_types import Declaration
+
+_Aliases = dict[str, ast.AST | Declaration]
 
 _SNAKE_CASE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _AGENT_BASE_CLASSES = ("AgentOp", "StageValidatorOp")
@@ -29,6 +46,8 @@ class _ParsedAnnotation:
     """Parsed metadata from a port type annotation."""
 
     port_type: PortType
+    value_type: ValueTypeSpec | None = None
+    widget: WidgetSpec | None = None
     nullable: bool = False
     media: str | None = None
     options: list[str | int] | None = None
@@ -176,7 +195,7 @@ def _extract_side_effects(expr: ast.AST, field_name: str, context: str = "") -> 
 
 def _parse_annotation(
     node: ast.AST,
-    module_aliases: dict[str, ast.AST],
+    module_aliases: _Aliases,
     visited_aliases: set[str] | None = None,
 ) -> _ParsedAnnotation:
     """Parse a type annotation AST node into a ``_ParsedAnnotation``."""
@@ -189,6 +208,12 @@ def _parse_annotation(
         if unwrapped.id in visited:
             raise ValueError(f"Circular type alias detected: {unwrapped.id}")
         alias_target = module_aliases.get(unwrapped.id)
+        if isinstance(alias_target, str):
+            raise ValueError(alias_target)
+        if isinstance(alias_target, ValueTypeSpec):
+            return _ParsedAnnotation(port_type="json", value_type=alias_target)
+        if isinstance(alias_target, WidgetSpec):
+            raise ValueError(f"Widget {alias_target.id} is not a value type")
         if alias_target is not None:
             visited.add(unwrapped.id)
             return _parse_annotation(alias_target, module_aliases, visited)
@@ -281,7 +306,25 @@ def _parse_annotation(
             base_options = base.options
             port_type = base.port_type
 
+            widget = base.widget
             for meta in elts[1:]:
+                binding = module_aliases.get(meta.id) if isinstance(meta, ast.Name) else None
+                if isinstance(binding, str):
+                    raise ValueError(binding)
+                if isinstance(binding, WidgetSpec):
+                    if (
+                        widget
+                        or not base.value_type
+                        or base.value_type.id != binding.value_id
+                        or base.value_type.version not in binding.versions
+                    ):
+                        raise ValueError(f"Incompatible or duplicate widget {binding.id}")
+                    widget = binding
+                    continue
+                if base.value_type:
+                    raise ValueError(
+                        f"Expected a declared widget for {base.value_type.id}, got {ast.unparse(meta)}"
+                    )
                 if isinstance(meta, ast.Call):
                     func_name = _get_name_or_attr(meta.func)
                     if func_name == "Media":
@@ -315,6 +358,8 @@ def _parse_annotation(
 
             return _ParsedAnnotation(
                 port_type=port_type,
+                value_type=base.value_type,
+                widget=widget,
                 media=media,
                 nullable=base.nullable,
                 options=base_options,
@@ -471,12 +516,19 @@ def _parse_docstring_args(doc: str) -> dict[str, str]:
     return result
 
 
+def _port_annotation(node: ast.AST, aliases: _Aliases, field: str) -> _ParsedAnnotation:
+    try:
+        return _parse_annotation(node, aliases)
+    except ValueError as exc:
+        raise ValueError(f"{field}: {exc}") from exc
+
+
 def _extract_inputs(
     args: ast.arguments,
     *,
     is_method: bool,
     owner_name: str,
-    module_aliases: dict[str, ast.AST],
+    module_aliases: _Aliases,
     param_descriptions: dict[str, str] | None = None,
     allow_extra_inputs: bool = False,
 ) -> tuple[list[InputPortSpec], InputPortSpec | None]:
@@ -509,6 +561,8 @@ def _extract_inputs(
                 extra_inputs_type = InputPortSpec(
                     name=kwarg_name,
                     type=parsed.port_type,
+                    value_type=parsed.value_type,
+                    widget=parsed.widget,
                     media=parsed.media,
                     options=parsed.options,
                     min=parsed.min,
@@ -536,7 +590,7 @@ def _extract_inputs(
             raise ValueError(
                 f"Input port '{port_name}' in {owner_name} is missing a type annotation"
             )
-        parsed = _parse_annotation(arg.annotation, module_aliases)
+        parsed = _port_annotation(arg.annotation, module_aliases, port_name)
         if i >= offset:
             default_node = args.defaults[i - offset]
             default_val = _extract_literal(default_node)
@@ -549,6 +603,8 @@ def _extract_inputs(
             InputPortSpec(
                 name=port_name,
                 type=parsed.port_type,
+                value_type=parsed.value_type,
+                widget=parsed.widget,
                 media=parsed.media,
                 options=parsed.options,
                 min=parsed.min,
@@ -573,7 +629,7 @@ def _extract_inputs(
             raise ValueError(
                 f"Input port '{port_name}' in {owner_name} is missing a type annotation"
             )
-        parsed = _parse_annotation(kwarg.annotation, module_aliases)
+        parsed = _port_annotation(kwarg.annotation, module_aliases, port_name)
         if kw_default_node is not None:
             default_val = _extract_literal(kw_default_node)
             required = False
@@ -585,6 +641,8 @@ def _extract_inputs(
             InputPortSpec(
                 name=port_name,
                 type=parsed.port_type,
+                value_type=parsed.value_type,
+                widget=parsed.widget,
                 media=parsed.media,
                 options=parsed.options,
                 min=parsed.min,
@@ -597,13 +655,19 @@ def _extract_inputs(
             )
         )
 
+    for port in inputs:
+        if port.value_type and port.default is not None:
+            ScalarValue(value=port.default)
+            check_shape(
+                port.default, port.value_type.json_schema, f"{owner_name}.{port.name} default"
+            )
     return inputs, extra_inputs_type
 
 
 def _extract_outputs(
     returns: ast.AST | None,
     typed_dicts: dict[str, ast.ClassDef],
-    module_aliases: dict[str, ast.AST],
+    module_aliases: _Aliases,
     *,
     allow_default_outputs_typed_dict: bool = False,
 ) -> list[OutputPortSpec]:
@@ -613,7 +677,7 @@ def _extract_outputs(
 
     if returns is not None:
         ret_name = _get_name_or_attr(returns)
-        if ret_name in typed_dicts:
+        if ret_name in typed_dicts and not isinstance(module_aliases.get(ret_name), ValueTypeSpec):
             output_typed_dict = typed_dicts[ret_name]
 
     if output_typed_dict is None and allow_default_outputs_typed_dict and "Outputs" in typed_dicts:
@@ -625,11 +689,13 @@ def _extract_outputs(
                 port_name = out_item.target.id
                 if not _SNAKE_CASE_RE.match(port_name):
                     raise ValueError(f"Output port name '{port_name}' must be snake_case")
-                out_parsed = _parse_annotation(out_item.annotation, module_aliases)
+                out_parsed = _port_annotation(out_item.annotation, module_aliases, port_name)
                 outputs.append(
                     OutputPortSpec(
                         name=port_name,
                         type=out_parsed.port_type,
+                        value_type=out_parsed.value_type,
+                        widget=out_parsed.widget,
                         media=out_parsed.media,
                     )
                 )
@@ -639,6 +705,8 @@ def _extract_outputs(
             OutputPortSpec(
                 name="result",
                 type=out_parsed.port_type,
+                value_type=out_parsed.value_type,
+                widget=out_parsed.widget,
                 media=out_parsed.media,
             )
         )
@@ -695,7 +763,7 @@ def _extract_class_op(
     pack: str,
     module: str,
     source_path: str,
-    module_aliases: dict[str, ast.AST],
+    module_aliases: _Aliases,
     module_typed_dicts: dict[str, ast.ClassDef],
 ) -> OpEntry:
     """Extract an ``OpEntry`` from an ``Op``, ``AgentOp``, or ``StageValidatorOp`` AST node."""
@@ -903,7 +971,7 @@ def _extract_function_op(
     pack: str,
     module: str,
     source_path: str,
-    module_aliases: dict[str, ast.AST],
+    module_aliases: _Aliases,
     module_typed_dicts: dict[str, ast.ClassDef],
 ) -> OpEntry:
     """Extract an ``OpEntry`` from an ``@op(...)`` decorated function AST node."""
@@ -1033,6 +1101,7 @@ def extract_ops_from_source(
     pack: str = "",
     module: str = "",
     source_path: str = "",
+    declarations: dict[str, Declaration] | None = None,
 ) -> list[OpEntry]:
     """Extract PLynx ``Op`` definitions from a Python source string via AST without importing."""
     try:
@@ -1058,13 +1127,27 @@ def extract_ops_from_source(
             )
         ]
 
-    module_aliases: dict[str, ast.AST] = {}
+    module_aliases: _Aliases = {}
+    if declarations:
+        if module == "types":
+            module_aliases.update(declarations)
+        for imp in tree.body:
+            if not isinstance(imp, ast.ImportFrom):
+                continue
+            absolute = imp.level == 0 and imp.module == f"{pack}.types"
+            sibling = imp.level == 1 and imp.module == "types" and "." not in module
+            if absolute or sibling:
+                for alias in imp.names:
+                    if alias.name in declarations:
+                        module_aliases[alias.asname or alias.name] = declarations[alias.name]
     module_typed_dicts: dict[str, ast.ClassDef] = {}
 
     for stmt in tree.body:
         if isinstance(stmt, ast.Assign):
             for t in stmt.targets:
-                if isinstance(t, ast.Name):
+                if isinstance(t, ast.Name) and (
+                    module != "types" or not declarations or t.id not in declarations
+                ):
                     module_aliases[t.id] = stmt.value
         elif (
             isinstance(stmt, ast.AnnAssign)
@@ -1113,6 +1196,7 @@ def extract_ops_from_file(
     module: str | None = None,
     source_path: str | None = None,
     workspace_root: Path | None = None,
+    declarations: dict[str, Declaration] | None = None,
 ) -> list[OpEntry]:
     """Read a Python source file and extract all Op definitions statically via AST."""
     file_path = Path(path)
@@ -1129,6 +1213,7 @@ def extract_ops_from_file(
         pack=final_pack,
         module=final_module,
         source_path=final_source,
+        declarations=declarations,
     )
 
 

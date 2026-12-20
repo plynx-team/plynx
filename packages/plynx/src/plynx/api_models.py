@@ -568,6 +568,30 @@ RunEvent = Annotated[
 # ---------------------------------------------------------------------------
 
 
+class ValueTypeSpec(BaseModel):
+    id: str
+    version: int
+    json_schema: dict[str, Any]
+    validator: str
+    example: Any
+
+
+class WidgetViewSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    html: str
+    css: str | None = None
+    js: str | None = None
+    editable: bool
+
+
+class WidgetSpec(BaseModel):
+    id: str
+    value_id: str
+    versions: list[int]
+    views: dict[Literal["mini", "full"], WidgetViewSpec]
+
+
 class InputPortSpec(BaseModel):
     """Input port schema in a registry entry."""
 
@@ -575,6 +599,8 @@ class InputPortSpec(BaseModel):
 
     name: str
     type: PortType
+    value_type: ValueTypeSpec | None = None
+    widget: WidgetSpec | None = None
     media: str | None = None
     options: list[str | int] | None = None
     suggestions: list[str] | None = None
@@ -594,6 +620,8 @@ class OutputPortSpec(BaseModel):
 
     name: str
     type: PortType
+    value_type: ValueTypeSpec | None = None
+    widget: WidgetSpec | None = None
     media: str | None = None
     description: str | None = None
 
