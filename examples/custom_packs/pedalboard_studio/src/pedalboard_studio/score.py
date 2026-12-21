@@ -23,12 +23,13 @@ from pedalboard_studio.midi_io import (
     write_midi,
 )
 from pedalboard_studio.types import (
-    BASS_PITCHES,
-    DRUM_VELOCITIES,
     INSTRUMENTS,
     DrumPattern,
+    PianoRollPattern,
+    piano_roll,
     sequencer,
     validate_drum_pattern,
+    validate_piano_roll,
 )
 
 # ---------------------------------------------------------------------------
@@ -390,7 +391,7 @@ class ChordProgressionScore(Op):
 
 
 class StepSequencer(Op):
-    """Render a repeating step grid for General MIDI percussion and monophonic bass."""
+    """Render repeating on/off grids for General MIDI percussion and pitched notes."""
 
     TITLE = "Step Sequencer"
     CATEGORY = "Audio / Score"
@@ -409,106 +410,85 @@ class StepSequencer(Op):
                 {
                     "instrument_id": "kick",
                     "cells": [
-                        "hit",
-                        "rest",
-                        "rest",
-                        "rest",
-                        "hit",
-                        "rest",
-                        "rest",
-                        "rest",
-                        "hit",
-                        "rest",
-                        "rest",
-                        "rest",
-                        "hit",
-                        "rest",
-                        "rest",
-                        "rest",
+                        True,
+                        False,
+                        False,
+                        False,
+                        True,
+                        False,
+                        False,
+                        False,
+                        True,
+                        False,
+                        False,
+                        False,
+                        True,
+                        False,
+                        False,
+                        False,
                     ],
                 },
                 {
                     "instrument_id": "snare",
                     "cells": [
-                        "rest",
-                        "rest",
-                        "rest",
-                        "rest",
-                        "hit",
-                        "rest",
-                        "rest",
-                        "rest",
-                        "rest",
-                        "rest",
-                        "rest",
-                        "rest",
-                        "hit",
-                        "rest",
-                        "rest",
-                        "rest",
+                        False,
+                        False,
+                        False,
+                        False,
+                        True,
+                        False,
+                        False,
+                        False,
+                        False,
+                        False,
+                        False,
+                        False,
+                        True,
+                        False,
+                        False,
+                        False,
                     ],
                 },
                 {
                     "instrument_id": "hat",
                     "cells": [
-                        "hit",
-                        "rest",
-                        "ghost",
-                        "rest",
-                        "hit",
-                        "rest",
-                        "ghost",
-                        "rest",
-                        "hit",
-                        "rest",
-                        "ghost",
-                        "rest",
-                        "hit",
-                        "rest",
-                        "ghost",
-                        "rest",
+                        True,
+                        False,
+                        True,
+                        False,
+                        True,
+                        False,
+                        True,
+                        False,
+                        True,
+                        False,
+                        True,
+                        False,
+                        True,
+                        False,
+                        True,
+                        False,
                     ],
                 },
                 {
                     "instrument_id": "clap",
                     "cells": [
-                        "rest",
-                        "rest",
-                        "rest",
-                        "rest",
-                        "accent",
-                        "rest",
-                        "rest",
-                        "rest",
-                        "rest",
-                        "rest",
-                        "rest",
-                        "rest",
-                        "accent",
-                        "rest",
-                        "rest",
-                        "rest",
-                    ],
-                },
-                {
-                    "instrument_id": "bass",
-                    "cells": [
-                        "C2",
-                        "rest",
-                        "rest",
-                        "rest",
-                        "C2",
-                        "rest",
-                        "rest",
-                        "rest",
-                        "G1",
-                        "rest",
-                        "rest",
-                        "rest",
-                        "A1",
-                        "rest",
-                        "rest",
-                        "rest",
+                        False,
+                        False,
+                        False,
+                        False,
+                        True,
+                        False,
+                        False,
+                        False,
+                        False,
+                        False,
+                        False,
+                        False,
+                        True,
+                        False,
+                        False,
+                        False,
                     ],
                 },
             ],
@@ -516,51 +496,59 @@ class StepSequencer(Op):
         bpm: Annotated[int, Range(40, 220)] = 110,
         bars: Annotated[int, Range(1, 32)] = 4,
         swing: Annotated[float, Range(0.0, 0.5)] = 0.0,
+        *,
+        bass_pattern: Annotated[PianoRollPattern, piano_roll] = {  # noqa: B006
+            "steps": 16,
+            "octaves": 2,
+            "rows": [],
+        },
     ) -> Outputs:
-        """Compile one bar of ordered tracks into a multi-channel MIDI file.
+        """Repeat the percussion and piano roll grids in a multi-channel MIDI file.
 
         Args:
-            pattern: Steps per 4/4 bar and instrument tracks with one cell per step.
+            pattern: Ordered percussion tracks with one on/off cell per step.
             bpm: Tempo in beats per minute.
             bars: Number of bars to repeat the pattern.
             swing: Fraction of one step by which to delay odd-indexed steps.
+            bass_pattern: MIDI pitch rows with one on/off cell per step.
         """
         validate_drum_pattern(pattern, {})
-        steps = pattern["steps"]
-        step_sec = (60.0 / bpm) * 4 / steps
+        validate_piano_roll(bass_pattern, {})
+        drum_rows = [
+            (INSTRUMENTS[track["instrument_id"]]["drum_pitch"], track["cells"])
+            for track in pattern["tracks"]
+        ]
+        bass_rows = [(row["pitch"], row["cells"]) for row in bass_pattern["rows"]]
+        bar_sec = (60.0 / bpm) * 4
         notes: list[MidiNote] = []
-        for track in pattern["tracks"]:
-            cells = track["cells"]
-            drum_pitch = INSTRUMENTS[track["instrument_id"]].get("drum_pitch")
-            for step, cell in enumerate(cells):
-                if cell in ("rest", "hold"):
-                    continue
-                swing_offset = step_sec * swing if step % 2 == 1 else 0.0
-                if drum_pitch is not None:
-                    pitch = drum_pitch
-                    channel = DRUM_CHANNEL
-                    velocity = DRUM_VELOCITIES[cell]
-                    duration = min(step_sec * 0.85, step_sec - swing_offset)
-                else:
-                    pitch = BASS_PITCHES[cell]
-                    channel = 0
-                    velocity = 92
-                    end = step + 1
-                    while end < steps and cells[end] == "hold":
-                        end += 1
-                    duration = (step_sec * (end - step) - swing_offset) * 0.92
-                for bar in range(bars):
-                    notes.append(
-                        MidiNote(
-                            pitch=pitch,
-                            start_sec=(bar * steps + step) * step_sec + swing_offset,
-                            duration_sec=duration,
-                            velocity=velocity,
-                            channel=channel,
-                        )
+        for steps, rows, channel, velocity in (
+            (pattern["steps"], drum_rows, DRUM_CHANNEL, 96),
+            (bass_pattern["steps"], bass_rows, 0, 92),
+        ):
+            step_sec = bar_sec / steps
+            for pitch, cells in rows:
+                for step, active in enumerate(cells):
+                    if not active:
+                        continue
+                    swing_offset = step_sec * swing if step % 2 == 1 else 0.0
+                    remaining = step_sec - swing_offset
+                    duration = (
+                        min(step_sec * 0.85, remaining)
+                        if channel == DRUM_CHANNEL
+                        else remaining * 0.92
                     )
+                    for bar in range(bars):
+                        notes.append(
+                            MidiNote(
+                                pitch=pitch,
+                                start_sec=(bar * steps + step) * step_sec + swing_offset,
+                                duration_sec=duration,
+                                velocity=velocity,
+                                channel=channel,
+                            )
+                        )
 
-        total_duration = round(bars * steps * step_sec, 3)
+        total_duration = round(bars * bar_sec, 3)
         score = MidiScore(notes=notes, tempo_bpm=float(bpm), title="Step Sequencer Pattern")
         out_path = Path("sequencer_pattern.mid")
         write_midi(out_path, score)

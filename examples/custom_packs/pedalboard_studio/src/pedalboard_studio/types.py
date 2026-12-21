@@ -1,4 +1,4 @@
-"""Named pattern value and sequencer widget for the MIDI score pack."""
+"""Named patterns and grid widgets for the MIDI score pack."""
 
 from __future__ import annotations
 
@@ -9,14 +9,26 @@ from plynx_sdk import Widget, value_type
 
 class DrumTrack(TypedDict):
     instrument_id: str
-    cells: list[str]
+    cells: list[bool]
+
+
+def _validate_steps(steps: int) -> None:
+    if not MIN_STEPS <= steps <= MAX_STEPS:
+        raise ValueError(f"value.steps: expected {MIN_STEPS} to {MAX_STEPS} steps")
+
+
+def _validate_cells(cells: list[bool], steps: int, prefix: str) -> None:
+    if len(cells) != steps:
+        raise ValueError(f"{prefix}: expected {steps} cells, got {len(cells)}")
+    for step, cell in enumerate(cells):
+        if not isinstance(cell, bool):
+            raise ValueError(f"{prefix}[{step}]: expected a boolean")
 
 
 def validate_drum_pattern(value: DrumPattern, context: dict[str, Any]) -> None:
-    """Validate the grid against the pack's instrument catalog and cell choices."""
+    """Validate the grid against the pack's percussion catalog."""
     steps = value["steps"]
-    if not MIN_STEPS <= steps <= MAX_STEPS:
-        raise ValueError(f"value.steps: expected {MIN_STEPS} to {MAX_STEPS} steps")
+    _validate_steps(steps)
     seen: set[str] = set()
     for row, track in enumerate(value["tracks"]):
         prefix = f"value.tracks[{row}]"
@@ -26,29 +38,19 @@ def validate_drum_pattern(value: DrumPattern, context: dict[str, Any]) -> None:
         if instrument_id in seen:
             raise ValueError(f"{prefix}.instrument_id: duplicate instrument {instrument_id!r}")
         seen.add(instrument_id)
-        cells = track["cells"]
-        if len(cells) != steps:
-            raise ValueError(f"{prefix}.cells: expected {steps} cells, got {len(cells)}")
-        choices = DRUM_VELOCITIES if "drum_pitch" in INSTRUMENTS[instrument_id] else BASS_PITCHES
-        for step, cell in enumerate(cells):
-            if cell not in choices:
-                raise ValueError(
-                    f"{prefix}.cells[{step}]: invalid cell {cell!r} for {instrument_id}"
-                )
-            if cell == "hold" and (step == 0 or cells[step - 1] == "rest"):
-                raise ValueError(f"{prefix}.cells[{step}]: hold must follow a note or another hold")
+        _validate_cells(track["cells"], steps, f"{prefix}.cells")
 
 
 @value_type(
-    version=1,
+    version=2,
     validator=validate_drum_pattern,
     example={
         "steps": 4,
-        "tracks": [{"instrument_id": "kick", "cells": ["hit", "rest", "ghost", "rest"]}],
+        "tracks": [{"instrument_id": "kick", "cells": [True, False, True, False]}],
     },
 )
 class DrumPattern(TypedDict):
-    """One bar of ordered percussion and bass tracks."""
+    """One bar of ordered percussion tracks."""
 
     steps: int
     tracks: list[DrumTrack]
@@ -56,17 +58,17 @@ class DrumPattern(TypedDict):
 
 sequencer = Widget(
     value=DrumPattern,
-    versions=[1],
+    versions=[2],
     views={
         "mini": {
             "html": "assets/sequencer.html",
-            "css": "assets/sequencer.css",
+            "css": "assets/pattern-grid.css",
             "js": "assets/sequencer.js",
             "editable": True,
         },
         "full": {
             "html": "assets/sequencer.html",
-            "css": "assets/sequencer.css",
+            "css": "assets/pattern-grid.css",
             "js": "assets/sequencer.js",
             "editable": True,
         },
@@ -86,44 +88,82 @@ sequencer = Widget(
             "crash": {"label": "Crash", "drum_pitch": 49},
             "high_tom": {"label": "High tom", "drum_pitch": 50},
             "ride": {"label": "Ride", "drum_pitch": 51},
-            "bass": {"label": "Bass"},
         },
-        "drum_velocities": {"rest": 0, "hit": 96, "accent": 120, "ghost": 56},
-        "bass_pitches": {
-            "rest": 0,
-            "hold": 0,
-            "C1": 24,
-            "C#1": 25,
-            "D1": 26,
-            "D#1": 27,
-            "E1": 28,
-            "F1": 29,
-            "F#1": 30,
-            "G1": 31,
-            "G#1": 32,
-            "A1": 33,
-            "A#1": 34,
-            "B1": 35,
-            "C2": 36,
-            "C#2": 37,
-            "D2": 38,
-            "D#2": 39,
-            "E2": 40,
-            "F2": 41,
-            "F#2": 42,
-            "G2": 43,
-            "G#2": 44,
-            "A2": 45,
-            "A#2": 46,
-            "B2": 47,
-        },
-        "toggle": {"drum": "hit", "bass": "C2"},
     },
 )
 
-# This mapping is imported by StepSequencer, so pitch or velocity changes invalidate its cache.
+
+class PianoRollRow(TypedDict):
+    pitch: int
+    cells: list[bool]
+
+
+def validate_piano_roll(value: PianoRollPattern, context: dict[str, Any]) -> None:
+    """Validate a one-bar grid of unique MIDI pitches."""
+    steps = value["steps"]
+    _validate_steps(steps)
+    octaves = value["octaves"]
+    if not MIN_OCTAVES <= octaves <= MAX_OCTAVES:
+        raise ValueError(f"value.octaves: expected {MIN_OCTAVES} to {MAX_OCTAVES} octaves")
+    last_pitch = LOWEST_PITCH + 12 * octaves - 1
+    seen: set[int] = set()
+    for index, row in enumerate(value["rows"]):
+        prefix = f"value.rows[{index}]"
+        pitch = row["pitch"]
+        if not LOWEST_PITCH <= pitch <= last_pitch:
+            raise ValueError(f"{prefix}.pitch: expected MIDI pitch {LOWEST_PITCH} to {last_pitch}")
+        if pitch in seen:
+            raise ValueError(f"{prefix}.pitch: duplicate MIDI pitch {pitch}")
+        seen.add(pitch)
+        _validate_cells(row["cells"], steps, f"{prefix}.cells")
+
+
+@value_type(
+    version=1,
+    validator=validate_piano_roll,
+    example={
+        "steps": 4,
+        "octaves": 2,
+        "rows": [{"pitch": 36, "cells": [True, False, True, False]}],
+    },
+)
+class PianoRollPattern(TypedDict):
+    """One bar of pitched notes with one on/off cell per step."""
+
+    steps: int
+    octaves: int
+    rows: list[PianoRollRow]
+
+
+piano_roll = Widget(
+    value=PianoRollPattern,
+    versions=[1],
+    views={
+        "mini": {
+            "html": "assets/piano-roll.html",
+            "css": "assets/pattern-grid.css",
+            "js": "assets/piano-roll.js",
+            "editable": True,
+        },
+        "full": {
+            "html": "assets/piano-roll.html",
+            "css": "assets/pattern-grid.css",
+            "js": "assets/piano-roll.js",
+            "editable": True,
+        },
+    },
+    context={
+        "min_steps": 1,
+        "max_steps": 32,
+        "lowest_pitch": 24,
+        "min_octaves": 1,
+        "max_octaves": 4,
+    },
+)
+
 INSTRUMENTS: dict[str, dict[str, Any]] = sequencer.context["instruments"]
-DRUM_VELOCITIES: dict[str, int] = sequencer.context["drum_velocities"]
-BASS_PITCHES: dict[str, int] = sequencer.context["bass_pitches"]
 MIN_STEPS: int = sequencer.context["min_steps"]
 MAX_STEPS: int = sequencer.context["max_steps"]
+LOWEST_PITCH: int = piano_roll.context["lowest_pitch"]
+MIN_OCTAVES: int = piano_roll.context["min_octaves"]
+MAX_OCTAVES: int = piano_roll.context["max_octaves"]

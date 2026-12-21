@@ -17,7 +17,13 @@ test.use({ actionTimeout: 10000 });
 
 interface Pattern {
   steps: number;
-  tracks: Array<{ instrument_id: string; cells: string[] }>;
+  tracks: Array<{ instrument_id: string; cells: boolean[] }>;
+}
+
+interface PianoRoll {
+  steps: number;
+  octaves: number;
+  rows: Array<{ pitch: number; cells: boolean[] }>;
 }
 
 async function freePort(): Promise<number> {
@@ -34,7 +40,7 @@ async function freePort(): Promise<number> {
   });
 }
 
-test("saves a mini and full sequencer edit to workflow YAML and runs the edited MIDI", async ({ page }) => {
+test("saves drum and piano roll edits and runs the edited MIDI", async ({ page }) => {
   test.setTimeout(90000);
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
@@ -68,11 +74,21 @@ test("saves a mini and full sequencer edit to workflow YAML and runs the edited 
         .filter((track) => track.instrument_id !== "snare")
         .map((track) => ({ ...track, cells: track.cells.slice(0, 8) })),
     };
-    edited.tracks[0].cells[1] = "hit";
+    edited.tracks[0].cells[1] = true;
     edited.tracks.push({
       instrument_id: "rim",
-      cells: ["rest", "rest", "rest", "accent", "rest", "rest", "rest", "rest"],
+      cells: [false, false, false, true, false, false, false, false],
     });
+
+    const bass = initial.workflow.nodes.drums.inputs.bass_pattern as unknown as PianoRoll;
+    expect(bass.octaves).toBe(2);
+    const editedBass: PianoRoll = {
+      ...bass,
+      octaves: 3,
+      rows: bass.rows.map((row) => ({ ...row, cells: [...row.cells] })),
+    };
+    editedBass.rows.find((row) => row.pitch === 36)!.cells[1] = true;
+    editedBass.rows.push({ pitch: 48, cells: Array.from({ length: bass.steps }, (_, step) => step === 5) });
 
     const mutations: string[] = [];
     page.on("request", (request) => {
@@ -85,14 +101,23 @@ test("saves a mini and full sequencer edit to workflow YAML and runs the edited 
     await page.getByTestId("graph-node-drums").locator(".flow-node-header").click();
     const input = page.getByTestId("inspector-input-pattern");
     const mini = input.locator("iframe").contentFrame();
-    await mini.getByRole("button", { name: "Kick, step 2: Rest", exact: true }).click();
-    await expect(mini.getByRole("button", { name: "Kick, step 2: Hit", exact: true }))
+    await mini.getByRole("button", { name: "Kick, step 2", exact: true }).click();
+    await expect(mini.getByRole("button", { name: "Kick, step 2", exact: true }))
       .toHaveAttribute("aria-pressed", "true");
     await input.getByRole("button", { name: "Open in full" }).click();
 
     const dialog = page.getByTestId("widget-full-dialog");
     const full = dialog.locator("iframe").contentFrame();
-    await expect(full.getByLabel("Kick, step 2", { exact: true })).toHaveValue("hit");
+    await expect(full.getByRole("button", { name: "Kick, step 2", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    const kick1 = await full.getByRole("button", { name: "Kick, step 1", exact: true }).boundingBox();
+    const kick2 = await full.getByRole("button", { name: "Kick, step 2", exact: true }).boundingBox();
+    expect(kick1).not.toBeNull();
+    expect(kick2).not.toBeNull();
+    expect(kick1!.width).toBe(kick1!.height);
+    expect(kick2!.x).toBe(kick1!.x + kick1!.width);
+    const drumLabelWidth = await full.getByRole("rowheader").first()
+      .evaluate((label) => label.getBoundingClientRect().width);
     const steps = full.getByLabel("Steps per bar");
     await steps.fill("8");
     await steps.press("Tab");
@@ -100,12 +125,30 @@ test("saves a mini and full sequencer edit to workflow YAML and runs the edited 
     await full.getByRole("button", { name: "Remove Snare" }).click();
     await full.getByRole("combobox", { name: "Instrument", exact: true }).selectOption("rim");
     await full.getByRole("button", { name: "Add track" }).click();
-    await full.getByLabel("Rimshot, step 4", { exact: true }).selectOption("accent");
+    await full.getByRole("button", { name: "Rimshot, step 4", exact: true }).click();
     await dialog.getByTestId("btn-close-widget-full").click();
-    await expect(mini.getByRole("button", { name: "Rimshot, step 4: Accent" })).toHaveAttribute(
+    await expect(mini.getByRole("button", { name: "Rimshot, step 4", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
+    const bassInput = page.getByTestId("inspector-input-bass_pattern");
+    const bassMini = bassInput.locator("iframe").contentFrame();
+    const bassCell = bassMini.getByRole("button", { name: "C2, step 2", exact: true });
+    await bassCell.click();
+    await expect(bassCell).toHaveAttribute("aria-pressed", "true");
+    await bassInput.getByRole("button", { name: "Open in full" }).click();
+    await expect(full.getByRole("rowheader")).toHaveCount(24);
+    const bassLabelWidth = await full.getByRole("rowheader").first()
+      .evaluate((label) => label.getBoundingClientRect().width);
+    expect(bassLabelWidth).toBe(drumLabelWidth);
+    const octaves = full.getByLabel("Octaves");
+    await octaves.fill("3");
+    await octaves.press("Tab");
+    await expect(full.getByRole("rowheader")).toHaveCount(36);
+    const highNote = full.getByRole("button", { name: "C3, step 6", exact: true });
+    await highNote.click();
+    await expect(highNote).toHaveAttribute("aria-pressed", "true");
+    await dialog.getByTestId("btn-close-widget-full").click();
     expect(mutations).toEqual([]);
 
     const save = page.waitForResponse((res) => res.url() === workflowUrl && res.request().method() === "PUT");
@@ -119,15 +162,19 @@ test("saves a mini and full sequencer edit to workflow YAML and runs the edited 
     await page.reload();
     const saved = (await (await reload).json()) as WorkflowDocument;
     expect(saved.workflow.nodes.drums.inputs.pattern).toEqual(edited);
+    expect(saved.workflow.nodes.drums.inputs.bass_pattern).toEqual(editedBass);
 
     await page.getByTestId("btn-run-workflow").click();
     const launch = page.getByTestId("run-inputs-modal");
     const launchGrid = launch.locator('[data-widget-id="pedalboard_studio:sequencer"] iframe').contentFrame();
-    await expect(launchGrid.getByRole("button", { name: "Snare, step 1: Rest" })).toHaveCount(0);
-    await expect(launchGrid.getByRole("button", { name: "Rimshot, step 4: Accent" })).toHaveAttribute(
+    await expect(launchGrid.getByRole("button", { name: "Snare, step 1", exact: true })).toHaveCount(0);
+    await expect(launchGrid.getByRole("button", { name: "Rimshot, step 4", exact: true })).toHaveAttribute(
       "aria-pressed",
       "true",
     );
+    const launchBass = launch.locator('[data-widget-id="pedalboard_studio:piano_roll"] iframe').contentFrame();
+    await expect(launchBass.getByRole("button", { name: "C3, step 6", exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
     const createRun = page.waitForResponse(
       (res) => res.url() === `${url}/api/v1/runs` && res.request().method() === "POST",
     );
@@ -145,18 +192,41 @@ test("saves a mini and full sequencer edit to workflow YAML and runs the edited 
     writeFileSync(midiPath, await midi.body());
     const notes = JSON.parse(execFileSync(python, ["-c",
       "import json, sys; from pathlib import Path; from pedalboard_studio.midi_io import read_midi; " +
-      "print(json.dumps([[n.start_sec, n.pitch, n.velocity] for n in read_midi(Path(sys.argv[1])).notes if n.channel == 9]))",
+      "print(json.dumps([[n.start_sec, n.pitch, n.velocity, n.channel] for n in read_midi(Path(sys.argv[1])).notes]))",
       midiPath,
-    ], { encoding: "utf8" })) as Array<[number, number, number]>;
-    const rimshots = notes.filter(([, pitch]) => pitch === 37);
+    ], { encoding: "utf8" })) as Array<[number, number, number, number]>;
+    const rimshots = notes.filter(([, pitch, , channel]) => pitch === 37 && channel === 9);
     expect(rimshots).toHaveLength(4);
     const stepSeconds = (60 / 112) * 4 / 8;
     expect(rimshots[0][0]).toBeCloseTo((3 + 0.12) * stepSeconds, 3);
-    expect(rimshots[0][2]).toBe(120);
+    expect(rimshots[0][2]).toBe(96);
     expect(notes.some(([, pitch]) => pitch === 38)).toBe(false);
-    const kicks = notes.filter(([, pitch]) => pitch === 36);
+    const kicks = notes.filter(([, pitch, , channel]) => pitch === 36 && channel === 9);
     expect(kicks[1][0]).toBeCloseTo((1 + 0.12) * stepSeconds, 3);
     expect(kicks[1][2]).toBe(96);
+    const highBass = notes.filter(([, pitch, , channel]) => pitch === 48 && channel === 0);
+    expect(highBass).toHaveLength(4);
+    expect(highBass[0][0]).toBeCloseTo((5 + 0.12) * (60 / 112) * 4 / 16, 3);
+    expect(highBass[0][2]).toBe(92);
+
+    await page.goto(`${url}/#/editor/${workflowPath}?view=stepper&run_id=${run_id}`);
+    const composition = page.getByTestId("stage-card-score_composition");
+    await expect(composition).toBeVisible();
+    if ((await composition.getAttribute("open")) === null) {
+      await composition.locator(":scope > summary").click();
+    }
+    for (const [port, activeCell] of [["pattern", "Kick, step 2"], ["bass_pattern", "C2, step 2"]]) {
+      const recorded = composition.getByTestId(`submitted-input-typed-drums.${port}`);
+      const recordedMini = recorded.locator("iframe").contentFrame();
+      await expect(recordedMini.getByRole("table")).toHaveCSS("opacity", "0.65");
+      const cell = recordedMini.getByRole("button", { name: activeCell, exact: true });
+      await expect(cell).toBeDisabled();
+      await expect(cell).toHaveAttribute("aria-pressed", "true");
+      await recorded.getByRole("button", { name: "Open in full" }).click();
+      await expect(full.getByRole("table")).toHaveCSS("opacity", "0.65");
+      await expect(full.getByRole("button", { name: activeCell, exact: true })).toBeDisabled();
+      await dialog.getByTestId("btn-close-widget-full").click();
+    }
     expect(mutations).toEqual([`/api/v1/workflows/${workflowPath}`, "/api/v1/runs"]);
   } finally {
     const exited = new Promise<void>((resolve) => server.once("exit", () => resolve()));

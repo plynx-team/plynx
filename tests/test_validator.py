@@ -593,6 +593,7 @@ def test_all_curated_showcase_workflows_validate() -> None:
                 "score_composition": [
                     "$chords.progression",
                     "$drums.pattern",
+                    "$drums.bass_pattern",
                     "$chords.bpm",
                     "$chords.bars",
                 ]

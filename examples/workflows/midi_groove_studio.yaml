@@ -9,6 +9,8 @@ stages:
         label: Chord progression
       - ref: $drums.pattern
         label: Drum pattern
+      - ref: $drums.bass_pattern
+        label: Bass piano roll
       - ref: $chords.bpm
         label: Tempo (BPM)
       - ref: $chords.bars
@@ -46,15 +48,23 @@ nodes:
         steps: 16
         tracks:
           - instrument_id: kick
-            cells: [accent, rest, rest, rest, hit, rest, rest, rest, accent, rest, rest, rest, hit, rest, rest, rest]
+            cells: [true, false, false, false, true, false, false, false, true, false, false, false, true, false, false, false]
           - instrument_id: snare
-            cells: [rest, rest, rest, rest, hit, rest, rest, rest, rest, rest, rest, rest, hit, rest, rest, rest]
+            cells: [false, false, false, false, true, false, false, false, false, false, false, false, true, false, false, false]
           - instrument_id: hat
-            cells: [hit, rest, ghost, rest, hit, rest, ghost, rest, hit, rest, ghost, rest, hit, rest, ghost, rest]
+            cells: [true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false]
           - instrument_id: clap
-            cells: [rest, rest, rest, rest, accent, rest, rest, rest, rest, rest, rest, rest, accent, rest, rest, rest]
-          - instrument_id: bass
-            cells: [C2, rest, rest, rest, C2, rest, rest, rest, G1, rest, rest, rest, A1, rest, rest, rest]
+            cells: [false, false, false, false, true, false, false, false, false, false, false, false, true, false, false, false]
+      bass_pattern:
+        steps: 16
+        octaves: 2
+        rows:
+          - pitch: 31 # G1
+            cells: [false, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false]
+          - pitch: 33 # A1
+            cells: [false, false, false, false, false, false, false, false, false, false, false, false, true, false, false, false]
+          - pitch: 36 # C2
+            cells: [true, false, false, false, true, false, false, false, false, false, false, false, false, false, false, false]
       bpm: $chords.bpm
       bars: $chords.bars
       swing: 0.12

@@ -26,7 +26,7 @@ from pedalboard_studio.synth import (
     DrumSynth,
     PolySynth,
 )
-from pedalboard_studio.types import DrumPattern
+from pedalboard_studio.types import DrumPattern, PianoRollPattern
 from PIL import Image
 from plynx.cli import main
 from plynx.registry.pack_registry import PackRegistry
@@ -177,31 +177,41 @@ def test_groove_shared_timing(
 
 
 def test_step_sequencer_and_midi_merge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify StepSequencer outputs Ch 9 drums + melodic bass, and MidiMerge combines N tracks."""
+    """Verify boolean grids produce drum hits and pitched notes before merging."""
     monkeypatch.chdir(tmp_path)
 
     seq_res = StepSequencer().run(
         pattern={
             "steps": 8,
             "tracks": [
-                {"instrument_id": "kick", "cells": ["accent", "rest", "hit", "rest"] * 2},
-                {"instrument_id": "hat", "cells": ["rest", "ghost", "rest", "hit"] * 2},
-                {"instrument_id": "bass", "cells": ["C2", "hold", "rest", "A1"] * 2},
+                {"instrument_id": "kick", "cells": [True, False, True, False] * 2},
+                {"instrument_id": "hat", "cells": [False, True, False, True] * 2},
             ],
         },
         bpm=120,
         bars=2,
         swing=0.15,
+        bass_pattern={
+            "steps": 4,
+            "octaves": 3,
+            "rows": [
+                {"pitch": 36, "cells": [True, True, False, False]},
+                {"pitch": 48, "cells": [False, True, False, True]},
+            ],
+        },
     )
     seq_midi = read_midi(seq_res["midi"])
     drum_notes = [n for n in seq_midi.notes if n.channel == DRUM_CHANNEL]
     bass_notes = [n for n in seq_midi.notes if n.channel != DRUM_CHANNEL]
     assert seq_res["duration_sec"] == 4.0
-    assert next(n for n in drum_notes if n.pitch == 36).velocity == 120
-    ghost = next(n for n in drum_notes if n.pitch == 42)
-    assert ghost.start_sec == pytest.approx(0.2875, abs=0.001)
-    assert ghost.velocity == 56
-    assert bass_notes[0].pitch == 36
+    assert {n.velocity for n in drum_notes} == {96}
+    hat = next(n for n in drum_notes if n.pitch == 42)
+    assert hat.start_sec == pytest.approx(0.2875, abs=0.001)
+    assert [(n.pitch, n.start_sec) for n in bass_notes[:3]] == [
+        (36, 0.0),
+        (36, pytest.approx(0.575, abs=0.001)),
+        (48, pytest.approx(0.575, abs=0.001)),
+    ]
     assert bass_notes[0].duration_sec == pytest.approx(0.46, abs=0.001)
     assert all(n.pitch != 38 for n in drum_notes)
 
@@ -230,13 +240,12 @@ def test_step_sequencer_and_midi_merge(tmp_path: Path, monkeypatch: pytest.Monke
 @pytest.mark.parametrize(
     ("instrument_id", "cells", "error"),
     [
-        ("kick", ["hit"], "expected 4 cells, got 1"),
-        ("kick", ["hit", "rest", "C2", "rest"], "invalid cell 'C2' for kick"),
-        ("missing", ["rest"] * 4, "unknown instrument 'missing'"),
-        ("bass", ["hold", "rest", "rest", "rest"], "hold must follow a note"),
+        ("kick", [True], "expected 4 cells, got 1"),
+        ("kick", [True, False, 1, False], "expected a boolean"),
+        ("missing", [False] * 4, "unknown instrument 'missing'"),
     ],
 )
-def test_invalid_drum_pattern(instrument_id: str, cells: list[str], error: str) -> None:
+def test_invalid_drum_pattern(instrument_id: str, cells: list[bool], error: str) -> None:
     with pytest.raises(ValueError, match=error):
         StepSequencer().run(
             pattern={
@@ -244,6 +253,29 @@ def test_invalid_drum_pattern(instrument_id: str, cells: list[str], error: str) 
                 "tracks": [{"instrument_id": instrument_id, "cells": cells}],
             }
         )
+
+
+@pytest.mark.parametrize(
+    ("pattern", "error"),
+    [
+        ({"steps": 4, "octaves": 0, "rows": []}, "expected 1 to 4 octaves"),
+        (
+            {"steps": 4, "octaves": 2, "rows": [{"pitch": 48, "cells": [True] * 4}]},
+            "expected MIDI pitch 24 to 47",
+        ),
+        (
+            {"steps": 4, "octaves": 2, "rows": [{"pitch": 36, "cells": [True]}]},
+            "expected 4 cells, got 1",
+        ),
+        (
+            {"steps": 4, "octaves": 2, "rows": [{"pitch": 36, "cells": [True] * 4}] * 2},
+            "duplicate MIDI pitch 36",
+        ),
+    ],
+)
+def test_invalid_piano_roll(pattern: PianoRollPattern, error: str) -> None:
+    with pytest.raises(ValueError, match=error):
+        StepSequencer().run(bass_pattern=pattern)
 
 
 def test_empty_tracks_stay_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -262,7 +294,12 @@ def test_drum_pattern_headless(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     )
     pattern: DrumPattern = {
         "steps": 4,
-        "tracks": [{"instrument_id": "rim", "cells": ["rest", "accent", "rest", "ghost"]}],
+        "tracks": [{"instrument_id": "rim", "cells": [False, True, False, True]}],
+    }
+    bass_pattern: PianoRollPattern = {
+        "steps": 4,
+        "octaves": 1,
+        "rows": [{"pitch": 31, "cells": [True, False, False, False]}],
     }
     (tmp_path / "groove.yaml").write_text(
         "version: 1\nname: groove\nnodes:\n"
@@ -277,6 +314,8 @@ def test_drum_pattern_headless(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
             "--non-interactive",
             "--set",
             f"drums.pattern={json.dumps(pattern)}",
+            "--set",
+            f"drums.bass_pattern={json.dumps(bass_pattern)}",
             "groove.yaml",
         ],
     )
@@ -286,12 +325,15 @@ def test_drum_pattern_headless(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     node = store.node_dir(run.id, "drums")
     inputs = json.loads((node / "inputs.json").read_text())
     assert inputs["inputs"]["pattern"] == {"kind": "scalar", "value": pattern}
+    assert inputs["inputs"]["bass_pattern"] == {"kind": "scalar", "value": bass_pattern}
     assert store.get_checkpoint(run.id, "drums", "cp_0") is None
     notes = read_midi(node / "workdir/sequencer_pattern.mid").notes
-    assert [(n.channel, n.pitch, n.velocity) for n in notes] == [
-        (DRUM_CHANNEL, 37, velocity) for velocity in (120, 56, 120, 56)
-    ]
-    assert [n.start_sec for n in notes] == pytest.approx([0.5, 1.5, 2.5, 3.5])
+    drums = [n for n in notes if n.channel == DRUM_CHANNEL]
+    bass = [n for n in notes if n.channel == 0]
+    assert [(n.pitch, n.velocity) for n in drums] == [(37, 96)] * 4
+    assert [n.start_sec for n in drums] == pytest.approx([0.5, 1.5, 2.5, 3.5])
+    assert [(n.pitch, n.velocity) for n in bass] == [(31, 92)] * 2
+    assert [n.start_sec for n in bass] == pytest.approx([0.0, 2.0])
 
 
 def test_polysynth_drumsynth_multitrack_mixer_and_piano_roll(
