@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 
-- Grant typed checkpoint widgets read-only access to declared `FileUri` sources. The video clip review example previews and trims the original video.
+- Grant typed checkpoint widgets read-only access to declared `FileUri` sources. The video clip review example previews and trims the original video, with a still of the clip start in the mini selector.
 
 - Pick chords by bar in MIDI Groove Studio, or paste Roman numerals and chord symbols in the full editor. The widget stores an ordered chord list and key in YAML.
 - Edit MIDI Groove Studio's on/off drum grid inline or in full view. Open the bass piano roll in full view to edit one through four octaves, with two by default. Pack widgets can declare static renderer context for catalogs and other metadata.

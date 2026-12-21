@@ -204,7 +204,7 @@ class ConfirmClip(Op):
         return {"start_ms": selection["start_ms"], "end_ms": selection["end_ms"]}
 ```
 
-The bundled video workflow needs usable duration metadata for the first video stream. It reads timing metadata with `ffprobe` and checks the selected interval against decoded frame timestamps during `ffmpeg` extraction. Playback depends on the browser's container and codec support. If playback fails, enter the clip boundaries numerically or supply a typed checkpoint answer from the CLI. The engine and executor must both be able to read the original path.
+The bundled video workflow needs usable duration metadata for the first video stream. It reads timing metadata with `ffprobe` and checks the selected interval against decoded frame timestamps during `ffmpeg` extraction. The mini selector displays a paused frame at the clip start. The full selector supports scrubbing and playback. Both views depend on the browser's container and codec support. If playback fails, enter the clip boundaries numerically or supply a typed checkpoint answer from the CLI. The engine and executor must both be able to read the original path.
 
 ### Named JSON records
 

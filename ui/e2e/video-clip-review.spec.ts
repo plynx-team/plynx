@@ -161,9 +161,10 @@ async function waitForRunStatus(
 
 async function sampleRenderedVideoRgb(
   frame: FrameLocator,
+  videoId = "clip-preview-video",
 ): Promise<[number, number, number]> {
   return await frame
-    .getByTestId("clip-preview-video")
+    .getByTestId(videoId)
     .evaluate((el) => {
       const video = el as HTMLVideoElement;
       if (video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
@@ -263,6 +264,16 @@ test("proves clip review on nonzero-offset video: drag handles, verify rendered 
   const miniFrame = cpCard.locator("iframe").contentFrame();
   await expect(miniFrame.getByTestId("clip-mini-range")).toHaveText("00:00.300 – 00:02.700");
   await expect(miniFrame.getByTestId("clip-mini-badge")).toHaveText("Suggested");
+
+  const miniVideo = miniFrame.getByTestId("clip-mini-video");
+  await expect(miniVideo).toBeVisible();
+  expect(await miniVideo.evaluate((el) => (el as HTMLVideoElement).paused)).toBe(true);
+  await expect.poll(() => miniVideo.evaluate((el) => (el as HTMLVideoElement).currentTime))
+    .toBeCloseTo(7.8, 2);
+  await expect.poll(async () => {
+    const [r, g, b] = await sampleRenderedVideoRgb(miniFrame, "clip-mini-video");
+    return r > 170 && r > g + 80 && r > b + 80;
+  }).toBe(true);
 
   // 3. Open in full: verify suggestion badge, nonzero source offset, and initial Red frame at 300 ms
   await cpCard.getByRole("button", { name: "Open in full" }).click();
