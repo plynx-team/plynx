@@ -7,6 +7,8 @@ import type {
   RecordedPort,
   RunState,
   Stage,
+  ValueTypeSpec,
+  WidgetSpec,
   Workflow,
 } from "../api/types.gen";
 import {
@@ -42,7 +44,13 @@ import {
   getOrderedStageIds,
   resolveNodePorts,
 } from "./layout";
-import { describeRecordedPort, includeRecordedPorts, recordedInputSource } from "./recordedPorts";
+import {
+  describeRecordedPort,
+  extractRecordedScalarValue,
+  includeRecordedPorts,
+  recordedInputSource,
+} from "./recordedPorts";
+import { TypedValueHost } from "../widgets";
 import { LiteralWidget } from "./LiteralWidget";
 import { toSnakeCaseId } from "./mutations";
 import type { NodeDiff } from "./runDiff";
@@ -64,6 +72,10 @@ export interface ArtifactPreviewTarget {
   mediaType?: string;
   sizeBytes?: number;
   outputKind?: string;
+  valueType?: ValueTypeSpec | null;
+  widget?: WidgetSpec | null;
+  scalarValue?: unknown;
+  hasScalarValue?: boolean;
 }
 
 export type OperationTab = "Inputs" | "Outputs";
@@ -162,6 +174,14 @@ export function buildOutputPreviewTarget(
         };
   if (!isDirectory && sizeBytes !== undefined) target.sizeBytes = sizeBytes;
   if (!isDirectory) target.outputKind = outputKind ?? (output.type === "file" ? "file" : "scalar");
+  if (!isDirectory && output.value_type) {
+    target.valueType = output.value_type;
+    target.widget = output.widget ?? null;
+    if (manifest && manifest.kind === "scalar" && Object.hasOwn(manifest, "value")) {
+      target.scalarValue = manifest.value;
+      target.hasScalarValue = true;
+    }
+  }
   return target;
 }
 
@@ -1597,10 +1617,34 @@ export function NodeInspector({
 
                         <div className="ParameterValueCell">
                           {records ? (
-                            <span className="break-all font-mono text-xs whitespace-pre-wrap">
-                              {describeRecordedPort(record)}
-                              {source && <small className="block">Source · {source}</small>}
-                            </span>
+                            port.value_type && extractRecordedScalarValue(record).present ? (
+                              <div className="space-y-1 w-full">
+                                <TypedValueHost
+                                  label={`${nodeId}.${port.name}`}
+                                  bindingId={`inspector-run-in:${runState?.id ?? "run"}:${nodeId}.${port.name}`}
+                                  valueType={port.value_type}
+                                  widget={port.widget}
+                                  resolvedValue={{
+                                    value: extractRecordedScalarValue(record).value,
+                                    hasValue: true,
+                                    defaultValue: null,
+                                    hasDefault: false,
+                                  }}
+                                  hostEditable={false}
+                                  testId={`inspector-input-${port.name}`}
+                                />
+                                {source && (
+                                  <small className="block font-mono text-xs">
+                                    Source · {source}
+                                  </small>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="break-all font-mono text-xs whitespace-pre-wrap">
+                                {describeRecordedPort(record)}
+                                {source && <small className="block">Source · {source}</small>}
+                              </span>
+                            )
                           ) : ref ? (
                             <div className="flex items-center justify-between gap-1">
                               <span
@@ -1647,6 +1691,12 @@ export function NodeInspector({
                               key={`${nodeId}-${port.name}`}
                               port={port}
                               value={rawVal}
+                              hasValue={Boolean(
+                                spec.inputs &&
+                                  Object.hasOwn(spec.inputs, port.name) &&
+                                  spec.inputs[port.name] !== undefined,
+                              )}
+                              bindingId={`inspector:${nodeId}.${port.name}`}
                               readOnly={effectiveReadOnly}
                               onChange={(nextVal) =>
                                 handleLiteralChange(port.name, nextVal)
@@ -1947,6 +1997,23 @@ export function NodeInspector({
                             </span>
                           )}
                         </p>
+                      ) : out.value_type && target.hasScalarValue ? (
+                        <div className="mt-1">
+                          <TypedValueHost
+                            label={`${nodeId}.${out.name}`}
+                            bindingId={`inspector-out:${runState?.id ?? "run"}:${nodeId}.${out.name}`}
+                            valueType={out.value_type}
+                            widget={out.widget}
+                            resolvedValue={{
+                              value: target.scalarValue,
+                              hasValue: true,
+                              defaultValue: null,
+                              hasDefault: false,
+                            }}
+                            hostEditable={false}
+                            testId={`inline-output-preview-${target.title}`}
+                          />
+                        </div>
                       ) : previewGuard.previewable && detectPreviewKind(target.mediaType, target.filename) !== "html" ? (
                         <InlineOutputPreview
                           target={target}

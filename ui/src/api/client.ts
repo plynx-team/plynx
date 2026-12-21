@@ -2,6 +2,7 @@ import type {
   AgentTurnsResponse,
   AnswerCheckpointRequest,
   ApiErrorDetail,
+  ArtifactGrantsResponse,
   CombinedLogsResponse,
   CreateRunRequest,
   CreateRunResponse,
@@ -22,6 +23,8 @@ import type {
   UploadResponse,
   ValidateWorkflowRequest,
   ValidateWorkflowResponse,
+  WidgetAssetBundle,
+  WidgetViewName,
   Workflow,
   WorkflowDocument,
   StageFields,
@@ -44,6 +47,54 @@ export async function fetchOps(): Promise<Array<OpEntry>> {
     throw new Error(`Failed to fetch ops (${response.status})`);
   }
   return (await response.json()) as Array<OpEntry>;
+}
+
+export async function fetchWidgetBundle(
+  widgetId: string,
+  view: WidgetViewName,
+  valueId: string,
+  version: number,
+  signal?: AbortSignal,
+): Promise<WidgetAssetBundle> {
+  const sep = widgetId.indexOf(":");
+  if (sep <= 0 || sep === widgetId.length - 1) {
+    throw new Error(`Invalid widget ID '${widgetId}'`);
+  }
+  const pack = widgetId.slice(0, sep);
+  const name = widgetId.slice(sep + 1);
+  const params = new URLSearchParams({
+    value_id: valueId,
+    version: String(version),
+  });
+  const response = await fetch(
+    `/api/v1/widgets/${encodeURIComponent(pack)}/${encodeURIComponent(
+      name,
+    )}/${encodeURIComponent(view)}?${params.toString()}`,
+    { signal },
+  );
+  if (!response.ok) throw await stageError(response);
+  return (await response.json()) as WidgetAssetBundle;
+}
+
+export async function createReviewArtifactGrants(
+  runId: string,
+  occurrenceId: string,
+  ports?: Array<string>,
+  signal?: AbortSignal,
+): Promise<ArtifactGrantsResponse> {
+  const response = await fetch(
+    `/api/v1/runs/${encodeURIComponent(runId)}/reviews/${encodeURIComponent(
+      occurrenceId,
+    )}/grants`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(ports ? { ports } : {}),
+      signal,
+    },
+  );
+  if (!response.ok) throw await stageError(response);
+  return (await response.json()) as ArtifactGrantsResponse;
 }
 
 export interface FetchRunsOptions {
@@ -273,6 +324,30 @@ export async function answerCheckpoint(
       `Failed to answer checkpoint ${checkpointId} (${response.status})`,
     );
   }
+}
+
+export async function answerTypedCheckpoint(
+  runId: string,
+  nodeId: string,
+  checkpointId: string,
+  typed: Record<string, unknown>,
+  occurrenceId: string,
+): Promise<void> {
+  const payload: AnswerCheckpointRequest = {
+    occurrence_id: occurrenceId,
+    typed,
+  };
+  const response = await fetch(
+    `/api/v1/runs/${encodeURIComponent(runId)}/checkpoints/${encodeURIComponent(
+      nodeId,
+    )}/${encodeURIComponent(checkpointId)}/answer`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    },
+  );
+  if (!response.ok) throw await stageError(response);
 }
 
 export function approveStage(runId: string, stageId: string, occurrenceId: string): Promise<void> {

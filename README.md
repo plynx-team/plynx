@@ -110,21 +110,32 @@ Run the demos from the root of a full repository checkout with `uv run plynx run
 | [`maintenance_handoff.yaml`](examples/workflows/maintenance_handoff.yaml) | Ticket export. The bundled sample intentionally triggers repair approval to extract the approved window and owner from handoff notes. | Markdown draft notice | Built-in `standard_io` and a configured agent CLI for the sample repair |
 | [`data_bundle_pipeline.yaml`](examples/workflows/data_bundle_pipeline.yaml) | Source CSV with a bundled sample preset | Directory of CSV statistics, merged metadata and release notes, plus a Markdown audit with the file count | Built-in `standard_io` |
 | [`generative_art_studio.yaml`](examples/workflows/generative_art_studio.yaml) | Palette, zoom and poster title | Poster framing an edge-enhanced Mandelbrot image | `media_studio` |
-| [`midi_groove_studio.yaml`](examples/workflows/midi_groove_studio.yaml) | Chord progression, drum pattern, tempo and bars. Presets include 112 BPM and four bars. | Piano roll and mastered WAV | `pedalboard_studio` and `media_studio` |
+| [`video_clip_review.yaml`](examples/workflows/video_clip_review.yaml) | Source video (preset to a bundled nonzero-offset sample) and an interactive start/end clip selector checkpoint | Preview poster, selected millisecond clip, extracted JPEG frames, and timestamp manifest | `media_studio` and `ffmpeg`/`ffprobe` |
+| [`midi_groove_studio.yaml`](examples/workflows/midi_groove_studio.yaml) | Chord progression, drum pattern, bass piano roll, tempo and bars. Presets include 112 BPM and four bars. | Piano roll and mastered WAV | `pedalboard_studio` and `media_studio` |
 | [`bach_prelude_c_major.yaml`](examples/workflows/bach_prelude_c_major.yaml) | Source MIDI and tempo, preset to the bundled prelude at 84 BPM | Piano roll and mastered piano WAV | `pedalboard_studio` and `media_studio` |
 | [`podcast_producer_macos.yaml`](examples/workflows/podcast_producer_macos.yaml) | Script text and voice. Narration and the transcript preserve the script’s surrounding whitespace. | Mixed WAV and Markdown show notes | macOS with `say`, plus `podcast_studio`, `pedalboard_studio` and `media_studio` |
+
+In MIDI Groove Studio, select a **Chord progression** slot and choose a replacement chord, or select **Add chord** and choose a chord to append. In **Open in full**, change the key, use the trash icon labeled **Remove chord**, or paste a progression such as `vi - IV - I - V` and choose **Apply text**. The score plays one chord per bar and repeats the sequence to fill **Bars**.
+
+Click a square in **Drum pattern** to toggle a hit. In **Bass piano roll**, click an empty square to add a one-step note or drag left or right from an empty square to create a held note. Click an existing note to remove it. Drag a note to move it in time or change its pitch. The moved note keeps its length and replaces any notes it overlaps at the destination.
+
+In full view, change either grid’s steps per bar, add or remove drums, or set the bass range to one through four octaves starting at C1. The bass preset uses two octaves. Reducing the grid trims held notes at the new bar boundary and removes notes outside the new range. Save from the Graph editor to keep the patterns and chords in YAML. **Start Run** stays visible below the scrollable inputs and uses the values in the launch form. The demo also runs headlessly with its YAML presets.
+
+Both full grids use the same label width and scroll when their content exceeds the available space. A higher-contrast grid line marks the start of each beat in evenly divided bars. When inspecting submitted patterns, the labels and cells are dimmed and the cells are disabled.
 
 Stage validators can ask for a missing repair value, reuse a completed artifact and redirect a featured result to a fallback. In Stepper, open **Technical details → Activity** to read the validator report, the operator’s decision and any applied change. [Validator repairs](docs/guides/agentic_workflows.md#collecting-repair-inputs)
 
 ## AI Coding Agents
 
-`plynx init` installs and refreshes two bundled skills under `.agents/skills/` (`plynx-create-workflow` for authoring/debugging workflows and Node Packs, and `plynx-run-workflow` for running, answering checkpoints/gates, and resuming workflows), mirroring them into `.claude/skills/` when `.claude/` or `CLAUDE.md` is present. From any workspace, print the full or section-scoped agent reference with:
+`plynx init` installs and refreshes two bundled skills under `.agents/skills/` (`plynx-create-workflow` for authoring/debugging workflows and Node Packs, and `plynx-run-workflow` for running, answering checkpoints/gates, and resuming workflows), mirroring them into `.claude/skills/` when `.claude/` or `CLAUDE.md` is present. Run `plynx agent-guide` for the quick reference or choose a section for details.
 
 ```bash
-plynx agent-guide
 plynx agent-guide --section workflow
 plynx agent-guide --section pack
 plynx agent-guide --section run
+plynx agent-guide --section cache
+plynx agent-guide --section widgets
+plynx agent-guide --all
 ```
 
 ## Documentation

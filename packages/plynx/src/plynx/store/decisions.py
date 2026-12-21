@@ -74,6 +74,7 @@ def checkpoint_request(cp: CheckpointState, stage_id: str | None) -> DecisionOcc
         checkpoint_id=cp.checkpoint_id,
         stage_id=stage_id,
         label=cp.question,
+        typed=cp.typed,
         questions=cp.questions
         or [
             CheckpointQuestionState(

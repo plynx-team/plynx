@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import secrets
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,6 +21,7 @@ from plynx.api_models import (
 )
 from plynx.engine import Executor, Scheduler, SchedulerOptions
 from plynx.registry import OpRegistry
+from plynx.server.artifact_grants import default_artifact_grant_ttl_seconds
 from plynx.store import (
     AmbiguousRunIdError,
     RunNotFoundError,
@@ -32,12 +34,19 @@ logger = logging.getLogger(__name__)
 
 
 def error_response(
-    status_code: int, code: str, message: str, *, fields: dict[str, str] | None = None
+    status_code: int,
+    code: str,
+    message: str,
+    *,
+    fields: dict[str, str] | None = None,
+    headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     """Build a standardized JSON error response."""
     body = ApiErrorResponse(error=ApiErrorDetail(code=code, message=message, fields=fields))
     return JSONResponse(
-        status_code=status_code, content=body.model_dump(mode="json", exclude_none=True)
+        status_code=status_code,
+        content=body.model_dump(mode="json", exclude_none=True),
+        headers=headers,
     )
 
 
@@ -50,6 +59,8 @@ class ServerState:
     registry: OpRegistry
     executor_factory: Callable[[Path | None], Executor]
     ui_static_dir: Path
+    grant_secret: bytes = field(default_factory=lambda: secrets.token_bytes(32))
+    artifact_grant_ttl_seconds: float = field(default_factory=default_artifact_grant_ttl_seconds)
     background_tasks: set[asyncio.Task[Any]] = field(default_factory=set)
     active_run_tasks: dict[asyncio.Task[Any], str] = field(default_factory=dict)
 

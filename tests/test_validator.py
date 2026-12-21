@@ -591,8 +591,9 @@ def test_all_curated_showcase_workflows_validate() -> None:
             "midi_groove_studio",
             {
                 "score_composition": [
-                    "$chords.progression",
+                    "$chords.chord_sequence",
                     "$drums.pattern",
+                    "$drums.bass_pattern",
                     "$chords.bpm",
                     "$chords.bars",
                 ]

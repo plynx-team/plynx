@@ -1,0 +1,13 @@
+[project]
+name = "palette"
+version = "0.1.0"
+description = "External color widget pack fixture."
+requires-python = ">=3.11"
+dependencies = ["plynx-sdk"]
+
+[build-system]
+requires = ["uv_build>=0.9.0,<0.10"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+plynx-sdk = { path = "../../../../../packages/plynx-sdk" }

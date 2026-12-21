@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import math
-import re
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypedDict
 
@@ -19,9 +18,25 @@ from pedalboard_studio.midi_io import (
     DRUM_CHANNEL,
     MidiNote,
     MidiScore,
-    note_name_to_midi,
     read_midi,
     write_midi,
+)
+from pedalboard_studio.types import (
+    CHORD_SEPARATOR,
+    INSTRUMENTS,
+    MAJOR_SCALE_INTERVALS,
+    MINOR_SCALE_INTERVALS,
+    NAMED_CHORD,
+    ROMAN_CHORD,
+    ChordSequence,
+    DrumPattern,
+    PianoRollPattern,
+    chord_picker,
+    piano_roll,
+    sequencer,
+    validate_chord_sequence,
+    validate_drum_pattern,
+    validate_piano_roll,
 )
 
 # ---------------------------------------------------------------------------
@@ -48,9 +63,6 @@ _KEY_ROOT_SEMITONES: dict[str, int] = {
     "B": 11,
 }
 
-_MAJOR_SCALE_INTERVALS = [0, 2, 4, 5, 7, 9, 11]
-_MINOR_SCALE_INTERVALS = [0, 2, 3, 5, 7, 8, 10]
-
 _ROMAN_TO_DEGREE: dict[str, int] = {
     "I": 0,
     "II": 1,
@@ -60,17 +72,6 @@ _ROMAN_TO_DEGREE: dict[str, int] = {
     "VI": 5,
     "VII": 6,
 }
-
-# Match Roman numerals: optional accidental, numeral (I-VII/i-vii), optional quality
-_ROMAN_RE = re.compile(
-    r"^([#b]?)(III|VII|II|IV|VI|I|V|iii|vii|ii|iv|vi|i|v)"
-    r"(maj7|maj9|m7b5|dim7|dim|aug|sus2|sus4|add9|m7|m6|m9|7|9|6|o|°)?$"
-)
-
-# Match explicit chord symbols like Cmaj7, Dm7, F#m, Bb7, Asus4
-_CHORD_NAME_RE = re.compile(
-    r"^([A-G])([#b]?)(maj7|maj9|m7b5|dim7|dim|aug|sus2|sus4|add9|m7|m6|m9|min|m|7|9|6|o|°)?$"
-)
 
 _QUALITY_INTERVALS: dict[str, tuple[int, ...]] = {
     "maj": (0, 4, 7),
@@ -117,30 +118,6 @@ KEY_CHOICES = Literal[
     "Bm",
 ]
 
-# General MIDI Percussion Map (Channel 9)
-_DRUM_MAP: dict[str, int] = {
-    "kick": 36,
-    "bd": 36,
-    "rim": 37,
-    "snare": 38,
-    "sd": 38,
-    "clap": 39,
-    "cp": 39,
-    "hat": 42,
-    "hihat": 42,
-    "ch": 42,
-    "lt": 45,
-    "tom": 45,
-    "ohat": 46,
-    "oh": 46,
-    "mt": 47,
-    "crash": 49,
-    "ht": 50,
-    "ride": 51,
-}
-
-_STEP_NOTE_TOKEN_RE = re.compile(r"([A-Ga-g][#b]?-?\d|\.|~|-)")
-
 
 def _parse_key(key: str) -> tuple[int, bool]:
     """Return ``(root_semitone, is_minor)`` for a key string like ``'C'`` or ``'Dm'``."""
@@ -161,11 +138,11 @@ def _parse_chord_token(
 
     base_midi = (base_octave + 1) * 12
 
-    roman_match = _ROMAN_RE.match(raw)
+    roman_match = ROMAN_CHORD.fullmatch(raw)
     if roman_match:
         accidental, numeral, quality = roman_match.groups()
         degree = _ROMAN_TO_DEGREE[numeral.upper()]
-        scale = _MINOR_SCALE_INTERVALS if is_minor_key else _MAJOR_SCALE_INTERVALS
+        scale = MINOR_SCALE_INTERVALS if is_minor_key else MAJOR_SCALE_INTERVALS
         semitone = key_root + scale[degree]
         if accidental == "#":
             semitone += 1
@@ -182,7 +159,7 @@ def _parse_chord_token(
         root_midi = base_midi + (semitone % 12)
         return [max(24, min(108, root_midi + iv)) for iv in intervals]
 
-    chord_match = _CHORD_NAME_RE.match(raw)
+    chord_match = NAMED_CHORD.fullmatch(raw)
     if chord_match:
         letter, accidental, quality = chord_match.groups()
         root_name = f"{letter}{accidental}"
@@ -197,7 +174,7 @@ def _parse_chord_token(
 
 def _parse_progression_tokens(progression: str) -> list[str]:
     """Split a chord progression string like ``'vi - IV - I - V'`` into tokens."""
-    tokens = [tok for tok in re.split(r"[\s,|/\-]+", progression.strip()) if tok]
+    tokens = [tok for tok in CHORD_SEPARATOR.split(progression.strip()) if tok]
     if not tokens:
         raise ValueError("Chord progression cannot be empty.")
     return tokens
@@ -242,6 +219,8 @@ class ChordProgressionScore(Op):
         bars: Annotated[int, Range(1, 32)] = 8,
         voicing_style: Literal["block", "arpeggio", "waltz", "strumming"] = "arpeggio",
         octave: Annotated[int, Range(2, 6)] = 4,
+        *,
+        chord_sequence: Annotated[ChordSequence, chord_picker] | None = None,
     ) -> Outputs:
         """Render a chord progression into a Standard MIDI File.
 
@@ -252,16 +231,24 @@ class ChordProgressionScore(Op):
             bars: Total number of bars to generate (loops through the progression).
             voicing_style: How each chord is played ('block', 'arpeggio', 'waltz', 'strumming').
             octave: Base octave for chord voicings (bass plays one octave below).
+            chord_sequence: Key and ordered chords. When provided, overrides progression and key.
 
         Returns:
             MIDI file, tempo in BPM, bar count, note count, and duration in seconds.
         """
-        tokens = _parse_progression_tokens(progression)
+        score_key: str = key
+        if chord_sequence is None:
+            tokens = _parse_progression_tokens(progression)
+        else:
+            validate_chord_sequence(chord_sequence, {})
+            tokens = chord_sequence["chords"]
+            score_key = chord_sequence["key"]
+            progression = " - ".join(tokens)
         print(
-            f"Parsing chord progression '{progression}' in key {key} ({len(tokens)} chords)...",
+            f"Parsing chord progression '{progression}' in key {score_key} ({len(tokens)} chords)...",
             flush=True,
         )
-        key_root, is_minor_key = _parse_key(key)
+        key_root, is_minor_key = _parse_key(score_key)
         chords = [_parse_chord_token(tok, key_root, is_minor_key, octave) for tok in tokens]
 
         beat_sec = 60.0 / float(bpm)
@@ -387,11 +374,11 @@ class ChordProgressionScore(Op):
         score = MidiScore(
             notes=notes,
             tempo_bpm=float(bpm),
-            title=f"Chord Progression ({key}): {progression}",
+            title=f"Chord Progression ({score_key}): {progression}",
         )
         out_path = Path("chord_progression.mid")
         write_midi(out_path, score)
-        self.set_run_title(f"{key} ({progression}) · {bpm} BPM · {bars} bars")
+        self.set_run_title(f"{score_key} ({progression}) · {bpm} BPM · {bars} bars")
         print(
             f"Wrote {out_path.name} ({bars} bars, {voicing_style}, {bpm} BPM, "
             f"{len(notes)} notes, {bar_sec * bars:.2f}s)",
@@ -407,28 +394,7 @@ class ChordProgressionScore(Op):
 
 
 class StepSequencer(Op):
-    """Parse a multi-track 16-step ASCII pattern grid into a synced Standard MIDI File.
-
-    Drum tracks are automatically routed to **MIDI Channel 9** (General MIDI Percussion)
-    for ``DrumSynth``, while melodic tracks (`bass`, `lead`, `arp`, `synth`) are routed
-    to melodic channels (`0`, `1`, ...) for ``PolySynth`` or ``AcousticPianoSynth``.
-
-    ### Pattern Syntax
-    One track per line in `name: pattern` format:
-    ```text
-    kick:  x...x...x...x...
-    snare: ....x.......x...
-    hat:   x.x.x.x.x.x.x.x.
-    clap:  ....x.......x..o
-    bass:  C2..C2..G1..A1..
-    ```
-    - **Drum velocity symbols:** `X` = accent (120), `x` = hit (96), `o` = ghost (56),
-      `.` or `-` = rest.
-    - **Supported drum names:** `kick` (`bd`), `snare` (`sd`), `clap` (`cp`), `hat` (`ch`),
-      `ohat` (`oh`), `tom` (`lt`/`mt`/`ht`), `rim`, `crash`, `ride`.
-    - **Melodic symbols:** Note names (`C2`, `F#3`, `Bb2`), `.` = rest,
-      `-` or `~` = sustain previous note.
-    """
+    """Render repeating General MIDI percussion hits and pitched notes."""
 
     TITLE = "Step Sequencer"
     CATEGORY = "Audio / Score"
@@ -441,120 +407,155 @@ class StepSequencer(Op):
 
     def run(
         self,
-        pattern: str = (
-            "kick:  x...x...x...x...\n"
-            "snare: ....x.......x...\n"
-            "hat:   x.o.x.o.x.o.x.o.\n"
-            "clap:  ....X.......X...\n"
-            "bass:  C2..C2..G1..A1.."
-        ),
+        pattern: Annotated[DrumPattern, sequencer] = {  # noqa: B006 - literal port default
+            "steps": 16,
+            "tracks": [
+                {
+                    "instrument_id": "kick",
+                    "cells": [
+                        True,
+                        False,
+                        False,
+                        False,
+                        True,
+                        False,
+                        False,
+                        False,
+                        True,
+                        False,
+                        False,
+                        False,
+                        True,
+                        False,
+                        False,
+                        False,
+                    ],
+                },
+                {
+                    "instrument_id": "snare",
+                    "cells": [
+                        False,
+                        False,
+                        False,
+                        False,
+                        True,
+                        False,
+                        False,
+                        False,
+                        False,
+                        False,
+                        False,
+                        False,
+                        True,
+                        False,
+                        False,
+                        False,
+                    ],
+                },
+                {
+                    "instrument_id": "hat",
+                    "cells": [
+                        True,
+                        False,
+                        True,
+                        False,
+                        True,
+                        False,
+                        True,
+                        False,
+                        True,
+                        False,
+                        True,
+                        False,
+                        True,
+                        False,
+                        True,
+                        False,
+                    ],
+                },
+                {
+                    "instrument_id": "clap",
+                    "cells": [
+                        False,
+                        False,
+                        False,
+                        False,
+                        True,
+                        False,
+                        False,
+                        False,
+                        False,
+                        False,
+                        False,
+                        False,
+                        True,
+                        False,
+                        False,
+                        False,
+                    ],
+                },
+            ],
+        },
         bpm: Annotated[int, Range(40, 220)] = 110,
         bars: Annotated[int, Range(1, 32)] = 4,
         swing: Annotated[float, Range(0.0, 0.5)] = 0.0,
+        *,
+        bass_pattern: Annotated[PianoRollPattern, piano_roll] = {  # noqa: B006
+            "steps": 16,
+            "octaves": 2,
+            "rows": [],
+        },
     ) -> Outputs:
-        """Compile an ASCII step-sequencer grid into a multi-channel MIDI file.
+        """Repeat the percussion and piano roll grids in a multi-channel MIDI file.
 
         Args:
-            pattern: Multi-line `track: steps` grid for drums and melodic lines.
+            pattern: Ordered percussion tracks with one on/off cell per step.
             bpm: Tempo in beats per minute.
-            bars: Number of times to repeat the pattern cycle.
-            swing: Off-beat 16th-note swing delay fraction (0.0 = straight, 0.3 = groove).
-
-        Returns:
-            Dictionary containing `midi`, `note_count`, and `duration_sec`.
+            bars: Number of bars to repeat the pattern.
+            swing: Fraction of one step by which to delay odd-indexed steps.
+            bass_pattern: MIDI pitch rows with note start and duration encoded by step.
         """
-        step_sec = (60.0 / float(bpm)) / 4.0  # 16th note duration
+        validate_drum_pattern(pattern, {})
+        validate_piano_roll(bass_pattern, {})
+        hits = [
+            (INSTRUMENTS[track["instrument_id"]]["drum_pitch"], step, 1)
+            for track in pattern["tracks"]
+            for step, active in enumerate(track["cells"])
+            if active
+        ]
+        bass_notes = [
+            (row["pitch"], step, int(cell))
+            for row in bass_pattern["rows"]
+            for step, cell in enumerate(row["cells"])
+            if cell
+        ]
+        bar_sec = (60.0 / bpm) * 4
         notes: list[MidiNote] = []
-        max_steps_per_bar = 16
-        next_melodic_channel = 0
-
-        parsed_tracks: list[tuple[str, str]] = []
-        for raw_line in pattern.splitlines():
-            line = raw_line.strip()
-            if not line or line.startswith("#") or ":" not in line:
-                continue
-            track_name, grid = line.split(":", 1)
-            name_clean = track_name.strip().lower()
-            grid_clean = grid.strip()
-            if name_clean and grid_clean:
-                parsed_tracks.append((name_clean, grid_clean))
-
-        if not parsed_tracks:
-            raise ValueError("StepSequencer pattern must contain at least one 'track: steps' line.")
-
-        print(
-            f"Parsing step sequencer pattern ({len(parsed_tracks)} tracks, {bars} bars, {bpm} BPM)...",
-            flush=True,
-        )
-
-        for track_name, grid in parsed_tracks:
-            if track_name in _DRUM_MAP:
-                drum_pitch = _DRUM_MAP[track_name]
-                cells = [ch for ch in grid if not ch.isspace()]
-                if not cells:
-                    continue
-                max_steps_per_bar = max(max_steps_per_bar, len(cells))
-                for bar_idx in range(bars):
-                    for step_idx, symbol in enumerate(cells):
-                        if symbol == "X":
-                            vel = 120
-                        elif symbol == "x":
-                            vel = 96
-                        elif symbol == "o":
-                            vel = 56
-                        else:
-                            continue
-                        abs_step = bar_idx * len(cells) + step_idx
-                        swing_offset = (step_sec * swing) if (step_idx % 2 == 1) else 0.0
-                        notes.append(
-                            MidiNote(
-                                pitch=drum_pitch,
-                                start_sec=abs_step * step_sec + swing_offset,
-                                duration_sec=step_sec * 0.85,
-                                velocity=vel,
-                                channel=DRUM_CHANNEL,
-                            )
+        for steps, events, channel, velocity in (
+            (pattern["steps"], hits, DRUM_CHANNEL, 96),
+            (bass_pattern["steps"], bass_notes, 0, 92),
+        ):
+            step_sec = bar_sec / steps
+            for pitch, step, length in events:
+                swing_offset = step_sec * swing if step % 2 == 1 else 0.0
+                remaining = length * step_sec - swing_offset
+                duration = (
+                    min(step_sec * 0.85, remaining)
+                    if channel == DRUM_CHANNEL
+                    else remaining - min(step_sec, remaining) * 0.08
+                )
+                for bar in range(bars):
+                    notes.append(
+                        MidiNote(
+                            pitch=pitch,
+                            start_sec=(bar * steps + step) * step_sec + swing_offset,
+                            duration_sec=duration,
+                            velocity=velocity,
+                            channel=channel,
                         )
-            else:
-                # Melodic track: assign next non-drum channel (skip channel 9)
-                if next_melodic_channel == DRUM_CHANNEL:
-                    next_melodic_channel += 1
-                ch = next_melodic_channel % 16
-                next_melodic_channel += 1
+                    )
 
-                tokens = _STEP_NOTE_TOKEN_RE.findall(grid)
-                if not tokens:
-                    continue
-                max_steps_per_bar = max(max_steps_per_bar, len(tokens))
-
-                for bar_idx in range(bars):
-                    step_idx = 0
-                    while step_idx < len(tokens):
-                        tok = tokens[step_idx]
-                        if tok in (".", "-", "~"):
-                            step_idx += 1
-                            continue
-                        pitch = note_name_to_midi(tok)
-                        # Count following sustain markers ('-' or '~')
-                        sustain_steps = 1
-                        while step_idx + sustain_steps < len(tokens) and tokens[
-                            step_idx + sustain_steps
-                        ] in ("-", "~"):
-                            sustain_steps += 1
-                        abs_step = bar_idx * len(tokens) + step_idx
-                        swing_offset = (step_sec * swing) if (step_idx % 2 == 1) else 0.0
-                        notes.append(
-                            MidiNote(
-                                pitch=pitch,
-                                start_sec=abs_step * step_sec + swing_offset,
-                                duration_sec=step_sec * sustain_steps * 0.92,
-                                velocity=92,
-                                channel=ch,
-                            )
-                        )
-                        step_idx += sustain_steps
-
-        total_duration = round(bars * max_steps_per_bar * step_sec, 3)
+        total_duration = round(bars * bar_sec, 3)
         score = MidiScore(notes=notes, tempo_bpm=float(bpm), title="Step Sequencer Pattern")
         out_path = Path("sequencer_pattern.mid")
         write_midi(out_path, score)

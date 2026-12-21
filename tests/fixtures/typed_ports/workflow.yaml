@@ -1,0 +1,17 @@
+version: 1
+name: typed_ports
+nodes:
+  producer:
+    op: clips/producer:Produce
+  wired:
+    op: clips/consumer:consume
+    inputs:
+      clip: $producer.clip
+  inline:
+    op: clips/consumer:consume
+    inputs:
+      clip: {start_ms: 1200, end_ms: 3400}
+  emptied:
+    op: clips/consumer:consume_list
+    inputs:
+      value: {clips: []}

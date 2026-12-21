@@ -51,7 +51,7 @@ from plynx.workflow.models import (
     parse_workflow_yaml,
 )
 
-USER_VERSION: Final[int] = 8
+USER_VERSION: Final[int] = 9
 PLYNX_VERSION: Final[str] = __version__
 _IDLE_OPERATIONS = ("reset", "duplicate", "rename")
 
@@ -110,7 +110,7 @@ CREATE TABLE checkpoints (
   run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, node_id TEXT NOT NULL,
   checkpoint_id TEXT NOT NULL, occurrence_id TEXT NOT NULL, question TEXT NOT NULL, options_json TEXT,
   allow_freeform INTEGER NOT NULL DEFAULT 0,
-  questions_json TEXT,
+  questions_json TEXT, typed_json TEXT,
   answer TEXT, created_at REAL NOT NULL, answered_at REAL,
   PRIMARY KEY (run_id, node_id, checkpoint_id)
 );
@@ -290,11 +290,15 @@ class RunStore:
                         if cleaned:
                             conn.execute(cleaned)
                     conn.execute(f"PRAGMA user_version = {USER_VERSION};")
-                elif version not in (1, 2, 3, 4, 5, 6, 7, USER_VERSION):
+                elif version not in (1, 2, 3, 4, 5, 6, 7, 8, USER_VERSION):
                     raise StoreVersionError(
                         f"Unknown database version {version}: delete `.plynx/plynx.db`"
                     )
                 elif version < USER_VERSION:
+                    if "typed_json" not in {
+                        r["name"] for r in conn.execute("PRAGMA table_info(checkpoints)")
+                    }:
+                        conn.execute("ALTER TABLE checkpoints ADD COLUMN typed_json TEXT")
                     if version < 4:
                         _upgrade_store(conn, self.runs_dir)
                     columns = {row["name"] for row in conn.execute("PRAGMA table_info(runs)")}
@@ -718,7 +722,7 @@ class RunStore:
     @staticmethod
     def _require_reset_owner(conn: sqlite3.Connection, run_id: str, token: str) -> None:
         if not conn.execute(
-            "SELECT 1 FROM runs WHERE id=? AND owner_token=? AND owner_kind='reset'",
+            "SELECT 1 FROM runs WHERE id=? AND owner_token=? AND owner_kind IN ('reset','resume','auto_resume')",
             (run_id, token),
         ).fetchone():
             raise RunOwnershipError(f"Run {run_id!r} has no matching reset claim")
@@ -1291,6 +1295,7 @@ class RunStore:
         *,
         options: Sequence[str] | None = None,
         allow_freeform: bool = False,
+        typed: dict[str, Any] | None = None,
         questions: Sequence[CheckpointQuestionState] | None = None,
         stage_id: str | None = None,
         created_at: float | None = None,
@@ -1300,16 +1305,19 @@ class RunStore:
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             occurrence_id = f"{node_id}.{checkpoint_id}"
-            if conn.execute(
-                "SELECT 1 FROM runs WHERE id=? AND parent_run_id IS NOT NULL UNION ALL "
-                "SELECT 1 FROM decisions WHERE run_id=? AND kind='checkpoint' AND occurrence_id=?",
-                (run_id, run_id, occurrence_id),
-            ).fetchone():
+            if (
+                typed is not None
+                or conn.execute(
+                    "SELECT 1 FROM runs WHERE id=? AND parent_run_id IS NOT NULL UNION ALL "
+                    "SELECT 1 FROM decisions WHERE run_id=? AND kind='checkpoint' AND occurrence_id=?",
+                    (run_id, run_id, occurrence_id),
+                ).fetchone()
+            ):
                 occurrence_id = secrets.token_hex(16)
             inserted = conn.execute(
                 """
                 INSERT INTO checkpoints (run_id,node_id,checkpoint_id,occurrence_id,question,options_json,
-                    allow_freeform,questions_json,created_at) VALUES (?,?,?,?,?,?,?,?,?)
+                    allow_freeform,questions_json,typed_json,created_at) VALUES (?,?,?,?,?,?,?,?,?,?)
                 ON CONFLICT(run_id,node_id,checkpoint_id) DO NOTHING""",
                 (
                     run_id,
@@ -1320,6 +1328,7 @@ class RunStore:
                     json.dumps(options) if options is not None else None,
                     allow_freeform,
                     json.dumps([q.model_dump() for q in questions or []]),
+                    json.dumps(typed) if typed is not None else None,
                     now,
                 ),
             )
@@ -1349,6 +1358,14 @@ class RunStore:
         now = time.time() if answered_at is None else answered_at
         if occurrence_id is None:
             occurrence_id = f"{node_id}.{checkpoint_id}"
+        frozen = self.get_checkpoint(run_id, node_id, checkpoint_id)
+        if frozen is None or frozen.occurrence_id != occurrence_id:
+            return False
+        validated_registry = None
+        if frozen.typed is not None and frozen.answer is None:
+            from plynx.engine.typed_reviews import ReviewChanged, revision, validate_review
+
+            validated_registry = validate_review(self.workspace_root, frozen.typed, answer)
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute(
@@ -1363,11 +1380,23 @@ class RunStore:
             if row is None:
                 return False
             cp = _row_to_checkpoint(row)
+            if (
+                validated_registry is not None
+                and cp.typed
+                and revision(validated_registry, cp.typed["op"]) != cp.typed["revision"]
+            ):
+                raise ReviewChanged("Operation changed during validation")
+            if cp.typed != frozen.typed:
+                return False
             try:
                 decoded = cp.validate_answer(answer)
             except ValueError:
                 return False
             if cp.answer is not None:
+                if cp.typed is not None:
+                    return allow_retry and decisions.fingerprint(decoded) == decisions.fingerprint(
+                        json.loads(cp.answer)
+                    )
                 return allow_retry and decoded == (
                     cp.answers if cp.answers is not None else cp.answer
                 )
@@ -1416,6 +1445,29 @@ class RunStore:
         if row is None:
             return None
         return _row_to_checkpoint(row, node_dir=self.node_dir(run_id, node_id))
+
+    def get_typed_review(self, run_id: str, occurrence_id: str) -> dict[str, Any] | None:
+        """Return the frozen ``typed`` request for an active or archived checkpoint occurrence."""
+        self.recover_reset(run_id)
+        with self._connect() as conn:
+            row = conn.execute(
+                """SELECT request_json FROM decisions
+                   WHERE run_id = ? AND kind = 'checkpoint' AND occurrence_id = ?""",
+                (run_id, occurrence_id),
+            ).fetchone()
+            if row is not None:
+                typed = json.loads(str(row["request_json"])).get("typed")
+                if isinstance(typed, dict):
+                    return typed
+            cp_row = conn.execute(
+                "SELECT typed_json FROM checkpoints WHERE run_id = ? AND occurrence_id = ?",
+                (run_id, occurrence_id),
+            ).fetchone()
+            if cp_row is not None and cp_row["typed_json"]:
+                typed = json.loads(str(cp_row["typed_json"]))
+                if isinstance(typed, dict):
+                    return typed
+        return None
 
     def create_stage_gate(
         self,
@@ -2069,6 +2121,7 @@ def _row_to_checkpoint(row: sqlite3.Row, *, node_dir: Path | None = None) -> Che
         options=options,
         allow_freeform=bool(row["allow_freeform"]),
         questions=questions,
+        typed=json.loads(row["typed_json"]) if row["typed_json"] else None,
         graph_patch=graph_patch,
         answer=answer,
         answers=answers,

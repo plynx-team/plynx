@@ -7,12 +7,15 @@ import json
 import re
 import shlex
 from pathlib import Path
+from shutil import copytree
+from textwrap import wrap
 
 import pytest
 from click.testing import CliRunner
 from plynx.cli import main as cli_main
 from plynx.registry import PackRegistry
 from plynx.registry.extractor import extract_ops_from_source
+from plynx.registry.value_types import discover_declarations
 from plynx.workflow.models import Workflow
 from plynx.workflow.validator import validate_workflow
 from plynx_sdk.protocol import GraphPatchPayload
@@ -53,7 +56,7 @@ def _extract_code_blocks(path: Path) -> list[tuple[str, str]]:
 
 
 @pytest.mark.parametrize("doc_path", DOC_FILES, ids=lambda p: p.relative_to(ROOT).as_posix())
-def test_doc_yaml_and_python_snippets_are_valid(doc_path: Path) -> None:
+def test_doc_yaml_and_python_snippets_are_valid(doc_path: Path, tmp_path: Path) -> None:
     """Every YAML workflow, plynx.yaml, and Python op block in docs parses and validates cleanly."""
     assert doc_path.is_file(), f"Expected doc file missing: {doc_path}"
     registry = PackRegistry(ROOT)
@@ -82,6 +85,14 @@ def test_doc_yaml_and_python_snippets_are_valid(doc_path: Path) -> None:
 
     for idx, code in enumerate(py_blocks):
         ast.parse(code, filename=f"{doc_path.name}#py-{idx}")
+        if code.startswith("# clips/types.py"):
+            fixture = ROOT / "tests/fixtures/typed_ports/custom_packs/clips/src/clips"
+            copytree(fixture / "assets", tmp_path / "assets")
+            (tmp_path / "types.py").write_text(code, encoding="utf-8")
+            declarations = discover_declarations(tmp_path, "clips")
+            assert declarations.keys() == {"ClipRange", "clip_editor"}
+            assert all(not isinstance(d, str) for d in declarations.values()), declarations
+            continue
         ops = extract_ops_from_source(
             code,
             pack="doc_pack",
@@ -104,17 +115,28 @@ def test_agent_guide_cli_and_blank_repo_workflow_loop(
     monkeypatch.chdir(tmp_path)
     runner = CliRunner()
 
-    # 1. Print agent guide from CLI (full + section-scoped)
+    # 1. Print the quick reference, full guide, and individual task sections.
     guide_res = runner.invoke(cli_main, ["agent-guide"])
     assert guide_res.exit_code == 0, guide_res.output
     expected_guide = (ROOT / "docs" / "AGENT_GUIDE.md").read_text(encoding="utf-8")
-    assert guide_res.output == expected_guide
+    assert guide_res.output == expected_guide.partition("\n## Workflow")[0].rstrip() + "\n"
+    assert sum(len(wrap(line, 80)) or 1 for line in guide_res.output.splitlines()) <= 20
+    assert "plynx ops <op_id> --json" in guide_res.output
+    assert "plynx agent-guide --section widgets" in guide_res.output
     assert "<!--" not in guide_res.stdout
     assert not (tmp_path / ".plynx").exists()
+    full = runner.invoke(cli_main, ["agent-guide", "--all"])
+    assert full.exit_code == 0, full.output
+    assert full.output == expected_guide
+    conflict = runner.invoke(cli_main, ["agent-guide", "--all", "--section", "run"])
+    assert conflict.exit_code == 2
+    assert "--all cannot be combined with --section" in conflict.output
     for section, expected in (
         ("workflow", "retarget_stage_outputs"),
         ("pack", "[project].description"),
         ("run", "--approve-stage"),
+        ("cache", "--no-cache"),
+        ("widgets", "standard_io/color:AskRgbColor"),
     ):
         scoped = runner.invoke(cli_main, ["agent-guide", "--section", section])
         assert scoped.exit_code == 0, scoped.output

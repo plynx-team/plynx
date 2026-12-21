@@ -20,6 +20,7 @@ from plynx_sdk.protocol import (
     CheckpointAnswer,
     CheckpointManifest,
     CheckpointQuestion,
+    is_typed_answer,
 )
 
 from plynx.api_models import StageInputField
@@ -79,7 +80,9 @@ def load_cli_answers(
         if not isinstance(loaded, dict):
             raise click.ClickException("--answers file must contain a JSON object")
         for key, val in loaded.items():
-            if isinstance(val, dict):
+            if is_typed_answer(val):
+                answers[str(key)] = val
+            elif isinstance(val, dict):
                 answers[str(key)] = {
                     str(qid): [str(v) for v in item] if isinstance(item, list) else str(item)
                     for qid, item in val.items()
@@ -222,6 +225,12 @@ def make_terminal_checkpoint_callback(
                 if raw is None:
                     return None
 
+                if cp.typed is not None:
+                    try:
+                        return json.dumps({"$typed": json.loads(raw)})
+                    except ValueError as exc:
+                        click.echo(str(exc), err=True)
+                        continue
                 ok, answer, err_msg = parse_checkpoint_input(raw, cp)
                 if ok and answer is not None:
                     return answer

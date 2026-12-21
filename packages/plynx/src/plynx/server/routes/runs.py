@@ -16,10 +16,10 @@ import zipfile
 from collections.abc import AsyncIterator
 from html import escape
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -32,6 +32,8 @@ from plynx_sdk.protocol import (
     AgentTurnsManifest,
     CheckpointQuestion,
     DirectoryEntry,
+    InputDirectoryValue,
+    InputFileValue,
     ProtocolError,
     ResultDirectoryValue,
     ResultFileValue,
@@ -47,10 +49,12 @@ from plynx.api_models import (
     SINGLE_QUESTION_ID,
     AgentTurnsResponse,
     AnswerCheckpointRequest,
+    ArtifactGrantsResponse,
     CheckpointState,
     CombinedLogEntry,
     CombinedLogSource,
     CombinedLogsResponse,
+    CreateArtifactGrantsRequest,
     CreateRunRequest,
     CreateRunResponse,
     DuplicateRunResponse,
@@ -77,6 +81,15 @@ from plynx.api_models import (
 from plynx.cas import BlobStore
 from plynx.engine import Scheduler, SchedulerOptions
 from plynx.engine.reset import ResetPlanError, apply_reset, plan_reset
+from plynx.engine.typed_reviews import ReviewChanged, ValidatorTimeout
+from plynx.server.artifact_grants import (
+    GRANT_CORS_HEADERS,
+    ExpiredArtifactGrantError,
+    InvalidArtifactGrantError,
+    UndeclaredArtifactPortError,
+    mint_review_artifact_grants,
+    verify_artifact_grant,
+)
 from plynx.server.artifacts import (
     BROWSER_MEDIA_KINDS,
     REPORT_CONTENT_POLICY,
@@ -746,6 +759,17 @@ def _encode_request_answer(
     Single-question checkpoints store the plain string; batch checkpoints store the
     JSON-encoded, normalized answer map.
     """
+    if cp.typed is not None:
+        if (
+            body.typed is None
+            or body.answers is not None
+            or body.answer is not None
+            or body.occurrence_id is None
+        ):
+            return None, "Provide typed and occurrence_id"
+        return json.dumps({"$typed": body.typed}), None
+    if body.typed is not None:
+        return None, "Unexpected typed value"
     if (body.answer is None) == (body.answers is None):
         return None, "Provide exactly one of 'answer' or 'answers'"
     if is_batch_checkpoint(cp.questions):
@@ -803,15 +827,27 @@ async def answer_checkpoint_endpoint(
     except ValueError as exc:
         return error_response(422, "invalid_answer", str(exc))
 
-    applied = await asyncio.to_thread(
-        state.store.answer_checkpoint,
-        resolved_id,
-        node_id,
-        checkpoint_id,
-        stored,
-        occurrence_id=body.occurrence_id,
-        source="api",
-    )
+    try:
+        applied = await asyncio.to_thread(
+            state.store.answer_checkpoint,
+            resolved_id,
+            node_id,
+            checkpoint_id,
+            stored,
+            occurrence_id=body.occurrence_id,
+            source="api",
+        )
+    except ValueError as exc:
+        path, separator, message = str(exc).partition(": ")
+        fields = {path: message} if separator and path.startswith("value.") else {"value": str(exc)}
+        return error_response(422, "invalid_answer", str(exc), fields=fields)
+    except ReviewChanged as exc:
+        await state.auto_resume_if_unowned(resolved_id)
+        return error_response(409, "checkpoint_superseded", str(exc))
+    except ValidatorTimeout as exc:
+        return error_response(503, "validator_timeout", str(exc))
+    except RuntimeError as exc:
+        return error_response(503, "validator_error", str(exc))
     if not applied:
         return error_response(
             409,
@@ -820,6 +856,8 @@ async def answer_checkpoint_endpoint(
         )
     if cp.answer is None:
         await state.auto_resume_if_unowned(resolved_id)
+    if cp.typed is not None:
+        return {"status": "ok", "checkpoint_id": checkpoint_id, "typed": body.typed}
     if is_batch_checkpoint(cp.questions):
         return {"status": "ok", "checkpoint_id": checkpoint_id, "answers": json.loads(stored)}
     return {"status": "ok", "checkpoint_id": checkpoint_id, "answer": stored}
@@ -1546,3 +1584,163 @@ async def stream_run_events(
             "X-Accel-Buffering": "no",
         },
     )
+
+
+@router.post(
+    "/runs/{run_id}/reviews/{occurrence_id}/grants",
+    response_model=ArtifactGrantsResponse,
+)
+async def create_review_artifact_grants(
+    run_id: str,
+    occurrence_id: str,
+    state: ServerStateDep,
+    body: Annotated[CreateArtifactGrantsRequest | None, Body()] = None,
+) -> Any:
+    """Resolve a typed review occurrence's declared artifact handles to renewable read-only grants."""
+    resolved_id, err = await state.resolve_run_id_or_error(run_id)
+    if err is not None:
+        return err
+    assert resolved_id is not None
+
+    typed = await asyncio.to_thread(state.store.get_typed_review, resolved_id, occurrence_id)
+    if typed is None:
+        return error_response(
+            404,
+            "review_not_found",
+            f"Typed review occurrence {occurrence_id!r} not found in run {resolved_id!r}",
+        )
+
+    try:
+        return mint_review_artifact_grants(
+            run_id=resolved_id,
+            occurrence_id=occurrence_id,
+            raw_sources=typed.get("sources"),
+            secret=state.grant_secret,
+            ttl_seconds=state.artifact_grant_ttl_seconds,
+            requested_ports=body.ports if body is not None else None,
+        )
+    except UndeclaredArtifactPortError as exc:
+        return error_response(403, "artifact_not_declared", str(exc))
+
+
+def _grant_error(status_code: int, code: str, message: str) -> JSONResponse:
+    return error_response(status_code, code, message, headers=dict(GRANT_CORS_HEADERS))
+
+
+def _apply_grant_headers(response: Response) -> Response:
+    for header_name, header_val in GRANT_CORS_HEADERS.items():
+        response.headers[header_name] = header_val
+    return response
+
+
+async def _load_granted_source(
+    token: str,
+    expected_kind: str,
+    wrong_kind_code: str,
+    wrong_kind_message: str,
+    state: ServerState,
+) -> tuple[dict[str, Any], dict[str, Any]] | JSONResponse:
+    """Verify a grant token and return ``(payload, raw_source_descriptor)`` or an error."""
+    try:
+        payload = verify_artifact_grant(token, state.grant_secret)
+    except ExpiredArtifactGrantError as exc:
+        return _grant_error(403, "grant_expired", str(exc))
+    except InvalidArtifactGrantError as exc:
+        return _grant_error(403, "invalid_grant", str(exc))
+
+    if payload.get("k") != expected_kind:
+        return _grant_error(400, wrong_kind_code, wrong_kind_message)
+
+    run_id = payload.get("run")
+    occurrence_id = payload.get("occ")
+    port = payload.get("port")
+    if (
+        not isinstance(run_id, str)
+        or not isinstance(occurrence_id, str)
+        or not isinstance(port, str)
+    ):
+        return _grant_error(403, "invalid_grant", "Artifact grant metadata is incomplete")
+
+    typed = await asyncio.to_thread(state.store.get_typed_review, run_id, occurrence_id)
+    raw_sources = typed.get("sources") if isinstance(typed, dict) else None
+    raw_desc = raw_sources.get(port) if isinstance(raw_sources, dict) else None
+    if not isinstance(raw_desc, dict):
+        return _grant_error(404, "artifact_not_found", "Review artifact is no longer available")
+    return payload, raw_desc
+
+
+def _serve_granted_blob(
+    state: ServerState,
+    sha256: str,
+    filename: str,
+    media: str | None,
+) -> Response:
+    blob = _resolve_blob(BlobStore.from_workspace(state.workspace_root), sha256)
+    if isinstance(blob, JSONResponse):
+        return _apply_grant_headers(blob)
+    return _apply_grant_headers(
+        _file_response(blob, filename, media, download=False, render_html=False)
+    )
+
+
+@router.get("/artifact-grants/{token}")
+@router.head("/artifact-grants/{token}", include_in_schema=False)
+async def get_granted_artifact_file(token: str, state: ServerStateDep) -> Response:
+    """Serve a granted review file artifact read-only with HEAD and byte-range support."""
+    loaded = await _load_granted_source(
+        token, "file", "not_a_file", "Artifact grant does not refer to a file", state
+    )
+    if isinstance(loaded, JSONResponse):
+        return loaded
+    payload, raw_desc = loaded
+    sha256 = payload.get("sha")
+    filename = payload.get("fn")
+    media = payload.get("mt")
+    if not isinstance(sha256, str) or not isinstance(filename, str):
+        return _grant_error(403, "invalid_grant", "Artifact grant metadata is incomplete")
+    try:
+        file_ref = InputFileValue.from_dict(raw_desc)
+    except ProtocolError:
+        return _grant_error(404, "artifact_not_found", "Review artifact descriptor is invalid")
+    if file_ref.sha256 != sha256:
+        return _grant_error(403, "invalid_grant", "Artifact grant digest does not match review")
+    return _serve_granted_blob(state, sha256, filename, media if isinstance(media, str) else None)
+
+
+@router.get("/artifact-grants/{token}/entries/{entry_path:path}")
+@router.head("/artifact-grants/{token}/entries/{entry_path:path}", include_in_schema=False)
+async def get_granted_artifact_directory_entry(
+    token: str,
+    entry_path: str,
+    state: ServerStateDep,
+) -> Response:
+    """Serve a granted review directory entry read-only with HEAD and byte-range support."""
+    loaded = await _load_granted_source(
+        token, "dir", "not_a_directory", "Artifact grant does not refer to a directory", state
+    )
+    if isinstance(loaded, JSONResponse):
+        return loaded
+    payload, raw_desc = loaded
+    try:
+        validate_relative_path(entry_path, field_name="path", context="Directory entry")
+        if "\x00" in entry_path:
+            raise ProtocolError("Directory entry path contains a null byte")
+    except ProtocolError as exc:
+        return _grant_error(400, "invalid_directory_entry", str(exc))
+    tree_sha256 = payload.get("tree")
+    if not isinstance(tree_sha256, str):
+        return _grant_error(403, "invalid_grant", "Artifact grant metadata is incomplete")
+    try:
+        dir_ref = InputDirectoryValue.from_dict(raw_desc)
+    except ProtocolError:
+        return _grant_error(404, "artifact_not_found", "Review artifact descriptor is invalid")
+    if dir_ref.tree_sha256 != tree_sha256:
+        return _grant_error(403, "invalid_grant", "Artifact grant digest does not match review")
+    matched = next((item for item in (dir_ref.entries or []) if item.path == entry_path), None)
+    if matched is None:
+        return _grant_error(
+            404,
+            "entry_not_found",
+            f"Directory entry {entry_path!r} not found in declared artifact",
+        )
+    return _serve_granted_blob(state, matched.sha256, matched.path.rsplit("/", 1)[-1], None)

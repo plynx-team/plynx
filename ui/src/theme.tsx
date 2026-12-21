@@ -72,3 +72,12 @@ export function useTheme() {
   if (!theme) throw new Error("useTheme requires a ThemeProvider");
   return theme;
 }
+
+export function useResolvedTheme(): ResolvedTheme {
+  const theme = useContext(ThemeContext);
+  if (theme) return theme.resolvedTheme;
+  if (typeof document !== "undefined") {
+    return document.documentElement.dataset.theme === "day" ? "day" : "night";
+  }
+  return "night";
+}

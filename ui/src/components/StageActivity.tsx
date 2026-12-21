@@ -1,11 +1,12 @@
 import { useId } from "react";
-import type { DecisionOccurrence, RunState } from "../api/types.gen";
+import type { DecisionOccurrence, RunState, WidgetSpec } from "../api/types.gen";
 import { MarkdownPreviewer } from "../previewers/MarkdownPreviewer";
 import { displayValue } from "../utils/displayValue";
+import { TypedValueHost, extractAllowedArtifacts } from "../widgets";
 import { stageActionId, type RunStage } from "./runStages";
 
-function DecisionAnswer({ decision }: { decision: DecisionOccurrence }) {
-  const { answer, kind, outcome, questions, fields } = decision;
+function DecisionAnswer({ runId, decision }: { runId: string; decision: DecisionOccurrence }) {
+  const { answer, kind, outcome, questions, fields, typed } = decision;
   const answers = answer !== null && typeof answer === "object" ? answer as Record<string, unknown> : {};
   if (kind === "dag_changed") return null;
   if (kind === "duplicated_from") {
@@ -26,12 +27,81 @@ function DecisionAnswer({ decision }: { decision: DecisionOccurrence }) {
   const badge = outcome === "superseded" ? <p className="opacity-75">superseded</p> : null;
   if (kind === "approval") return <>{badge}<p>Approved</p></>;
   if (kind === "input") {
-    return <>{badge}<dl>{Object.entries(answers).map(([key, value]) => (
-      <div key={key}>
-        <dt>{fields.find(field => field.ref === `$${key}`)?.label ?? key}</dt>
-        <dd className="font-mono whitespace-pre-wrap">{displayValue(value)}{decision.input_sources[key] && ` · ${decision.input_sources[key]}`}</dd>
-      </div>
-    ))}</dl></>;
+    return <>{badge}<dl className="space-y-1">{Object.entries(answers).map(([key, value]) => {
+      const matchedField = fields.find(field => field.ref === `$${key}`);
+      const label = matchedField?.label ?? key;
+      const sourceText = decision.input_sources[key];
+      return (
+        <div key={key}>
+          <dt>{label}</dt>
+          <dd className="font-mono whitespace-pre-wrap">
+            {matchedField?.value_type ? (
+              <div className="mt-0.5 space-y-0.5 font-sans">
+                <TypedValueHost
+                  label={label}
+                  bindingId={`history-in:${runId}:${decision.sequence}:${key}`}
+                  valueType={matchedField.value_type}
+                  widget={matchedField.widget}
+                  resolvedValue={{
+                    value,
+                    hasValue: true,
+                    defaultValue: null,
+                    hasDefault: false,
+                  }}
+                  hostEditable={false}
+                  testId={`history-input-typed-${decision.sequence}-${key}`}
+                />
+                {sourceText && <small className="font-mono text-[11px]">{sourceText}</small>}
+              </div>
+            ) : (
+              <>{displayValue(value)}{sourceText && ` · ${sourceText}`}</>
+            )}
+          </dd>
+        </div>
+      );
+    })}</dl></>;
+  }
+  if (kind === "checkpoint" && typed && Object.hasOwn(answers, "$typed")) {
+    const typedValue = answers.$typed;
+    const widgetSpec = (typed.widget as WidgetSpec | null | undefined) ?? null;
+    const widgetId =
+      typeof typed.widget_id === "string"
+        ? typed.widget_id
+        : (widgetSpec?.id ?? null);
+    const context =
+      typed.context && typeof typed.context === "object" && !Array.isArray(typed.context)
+        ? (typed.context as Record<string, unknown>)
+        : {};
+    return (
+      <>
+        {badge}
+        <div className="mt-1">
+          <TypedValueHost
+            label={decision.label || `${decision.node_id ?? "node"}.${decision.checkpoint_id ?? "cp"}`}
+            bindingId={`history-cp:${runId}:${decision.sequence}`}
+            valueType={{
+              id: String(typed.id ?? ""),
+              version: Number(typed.version ?? 1),
+              json_schema:
+                (typed.json_schema as Record<string, unknown> | undefined) ?? null,
+            }}
+            widget={widgetSpec}
+            widgetId={widgetId}
+            resolvedValue={{
+              value: typedValue,
+              hasValue: true,
+              defaultValue: null,
+              hasDefault: false,
+            }}
+            context={context}
+            artifacts={extractAllowedArtifacts(typed.sources)}
+            artifactGrantSource={{ runId, occurrenceId: decision.occurrence_id }}
+            hostEditable={false}
+            testId={`history-typed-${decision.sequence}`}
+          />
+        </div>
+      </>
+    );
   }
   if (typeof answer === "string") return <>{badge}<p className="whitespace-pre-wrap">{answer}</p></>;
   return <>{badge}<dl>{Object.entries(answers).map(([id, value]) => (
@@ -94,7 +164,7 @@ export function StageActivity({ run, stage, onSelectNode, collapsibleHistory }: 
           {decision.source && <small> · {decision.source}</small>}
           {reason && <MarkdownPreviewer content={reason} allowLinks={false} />}
           {decision.historical_detail === "partial" && <p>Some historical detail is unavailable.</p>}
-          <DecisionAnswer decision={decision} />
+          <DecisionAnswer runId={run.id} decision={decision} />
         </li>;
       })}
   </ol>;

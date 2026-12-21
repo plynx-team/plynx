@@ -16,6 +16,8 @@ from plynx.api_models import (
     HealthResponse,
     OpEntry,
     UploadResponse,
+    WidgetAssetBundle,
+    WidgetViewName,
 )
 from plynx.cas import clean
 from plynx.server.state import ServerStateDep, error_response
@@ -35,6 +37,37 @@ async def get_ops(state: ServerStateDep) -> list[OpEntry]:
     if hasattr(state.registry, "refresh"):
         await asyncio.to_thread(state.registry.refresh)
     return await asyncio.to_thread(state.registry.list_ops)
+
+
+@router.get("/widgets/{pack}/{name}/{view}", response_model=WidgetAssetBundle)
+async def get_widget_bundle(
+    pack: str,
+    name: str,
+    view: WidgetViewName,
+    value_id: str,
+    version: int,
+    state: ServerStateDep,
+) -> Any:
+    """Resolve and load packaged HTML/CSS/JS assets for a registered widget view."""
+    if hasattr(state.registry, "refresh"):
+        await asyncio.to_thread(state.registry.refresh)
+    loader = getattr(state.registry, "load_widget_bundle", None)
+    if loader is None:
+        return error_response(404, "widget_not_found", "Widget registry is unavailable")
+    bundle = await asyncio.to_thread(
+        loader,
+        f"{pack}:{name}",
+        value_id=value_id,
+        version=version,
+        view=view,
+    )
+    if bundle is None:
+        return error_response(
+            404,
+            "widget_not_found",
+            f"Widget '{pack}:{name}' ({view}) is unavailable for {value_id} v{version}",
+        )
+    return bundle
 
 
 @router.post("/uploads", response_model=UploadResponse, status_code=201)

@@ -15,7 +15,7 @@ from plynx_sdk.protocol import (
 from plynx_sdk.protocol import (
     AgentTurnStatus as AgentTurnStatus,
 )
-from plynx_sdk.protocol import CheckpointQuestion, validate_batch_answers
+from plynx_sdk.protocol import CheckpointQuestion, is_typed_answer, validate_batch_answers
 from plynx_sdk.protocol import (
     CombinedLogSource as CombinedLogSource,
 )
@@ -196,13 +196,19 @@ class CheckpointState(BaseModel):
     options: list[str] | None = None
     allow_freeform: bool = False
     questions: list[CheckpointQuestionState] = Field(default_factory=list)
+    typed: dict[str, Any] | None = None
     graph_patch: GraphPatchModel | None = None
     answer: str | None = None
     answers: dict[str, str | list[str]] | None = None
     created_at: float
     answered_at: float | None = None
 
-    def validate_answer(self, encoded: str) -> str | dict[str, str | list[str]]:
+    def validate_answer(self, encoded: str) -> str | dict[str, Any]:
+        if self.typed is not None:
+            proposal = json.loads(encoded)
+            if not is_typed_answer(proposal):
+                raise ValueError("Expected a typed answer")
+            return dict(proposal)
         if is_batch_checkpoint(self.questions):
             return validate_batch_answers(
                 [CheckpointQuestion(**q.model_dump()) for q in self.questions], json.loads(encoded)
@@ -295,6 +301,7 @@ class DecisionOccurrence(BaseModel):
     sequence: int
     occurrence_id: str
     kind: Literal["input", "approval", "checkpoint", "dag_changed", "node_reset", "duplicated_from"]
+    typed: dict[str, Any] | None = None
     reset: NodeResetDetail | None = None
     stage_id: str | None = None
     node_id: str | None = None
@@ -398,6 +405,7 @@ class NodeCheckpointData(BaseModel):
     options: list[str] | None = None
     allow_freeform: bool = False
     questions: list[CheckpointQuestionState] = Field(default_factory=list)
+    typed: dict[str, Any] | None = None
     graph_patch: GraphPatchModel | None = None
 
 
@@ -568,6 +576,55 @@ RunEvent = Annotated[
 # ---------------------------------------------------------------------------
 
 
+class ValueTypeSpec(BaseModel):
+    """Named JSON record schema with a version, validator reference, and example."""
+
+    id: str
+    version: int
+    json_schema: dict[str, Any]
+    validator: str
+    example: Any
+
+
+WidgetViewName = Literal["mini", "full"]
+
+
+class WidgetViewSpec(BaseModel):
+    """Package-relative view assets and the view's edit capability."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    html: str
+    css: str | None = None
+    js: str | None = None
+    editable: bool
+
+
+class WidgetSpec(BaseModel):
+    """Port-specific renderer binding with compatible schema versions and static context."""
+
+    id: str
+    value_id: str
+    versions: list[int]
+    views: dict[WidgetViewName, WidgetViewSpec]
+    context: dict[str, Any] = Field(default_factory=dict)
+
+
+class WidgetAssetBundle(BaseModel):
+    """Loaded HTML/CSS/JS for a compatible view. Runtime state arrives over the bridge."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    widget_id: str
+    value_id: str
+    version: int
+    view: WidgetViewName
+    editable: bool
+    html: str
+    css: str | None = None
+    js: str | None = None
+
+
 class InputPortSpec(BaseModel):
     """Input port schema in a registry entry."""
 
@@ -575,6 +632,8 @@ class InputPortSpec(BaseModel):
 
     name: str
     type: PortType
+    value_type: ValueTypeSpec | None = None
+    widget: WidgetSpec | None = None
     media: str | None = None
     options: list[str | int] | None = None
     suggestions: list[str] | None = None
@@ -594,6 +653,8 @@ class OutputPortSpec(BaseModel):
 
     name: str
     type: PortType
+    value_type: ValueTypeSpec | None = None
+    widget: WidgetSpec | None = None
     media: str | None = None
     description: str | None = None
 
@@ -866,8 +927,58 @@ class AnswerCheckpointRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     occurrence_id: str | None = None
 
+    typed: dict[str, Any] | None = None
     answer: str | None = None
     answers: dict[str, str | list[str]] | None = None
+
+
+class CreateArtifactGrantsRequest(BaseModel):
+    """Optional request body for ``POST /runs/{id}/reviews/{occurrence_id}/grants``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ports: list[str] | None = None
+
+
+class GrantedDirectoryEntry(BaseModel):
+    """A directory entry resolved inside a scoped review artifact grant."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str
+    sha256: str
+    size_bytes: int
+    media: str
+    url: str
+
+
+class ArtifactGrantHandle(BaseModel):
+    """Renewable, read-only media access handle for one declared review artifact."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    port: str
+    kind: Literal["file", "directory"]
+    filename: str | None = None
+    sha256: str | None = None
+    tree_sha256: str | None = None
+    size_bytes: int | None = None
+    media: str | None = None
+    url: str | None = None
+    entry_url_prefix: str | None = None
+    expires_at: float
+    entries: list[GrantedDirectoryEntry] | None = None
+
+
+class ArtifactGrantsResponse(BaseModel):
+    """Response body for ``POST /runs/{id}/reviews/{occurrence_id}/grants``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    occurrence_id: str
+    expires_at: float
+    grants: dict[str, ArtifactGrantHandle] = Field(default_factory=dict)
 
 
 class StageApproveRequest(BaseModel):

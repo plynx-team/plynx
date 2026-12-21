@@ -1326,9 +1326,7 @@ def _find_agent_guide() -> Path | None:
     return None
 
 
-def _slice_agent_guide(full_text: str, section: str | None) -> str:
-    if section is None:
-        return full_text
+def _slice_agent_guide(full_text: str, section: str) -> str:
     title, *sections = full_text.split("\n## ")
     for block in sections:
         heading, _, _ = block.partition("\n")
@@ -1340,12 +1338,15 @@ def _slice_agent_guide(full_text: str, section: str | None) -> str:
 @main.command("agent-guide")
 @click.option(
     "--section",
-    type=click.Choice(("workflow", "pack", "run")),
+    type=click.Choice(("workflow", "pack", "run", "cache", "widgets")),
     default=None,
     help="Print only a specific section of the agent reference.",
 )
-def agent_guide_cmd(section: str | None) -> None:
-    """Print the self-contained PLynx reference guide for AI coding agents."""
+@click.option("--all", "show_all", is_flag=True, help="Print the complete agent reference.")
+def agent_guide_cmd(section: str | None, show_all: bool) -> None:
+    """Print the PLynx agent quick reference. Use --all for the complete guide."""
+    if section is not None and show_all:
+        raise click.UsageError("--all cannot be combined with --section")
     guide_path = _find_agent_guide()
     if guide_path is None:
         click.echo("error: AGENT_GUIDE.md not found in installation", err=True)
@@ -1360,4 +1361,5 @@ def agent_guide_cmd(section: str | None) -> None:
             "Let the user know they can upgrade (`uv tool upgrade plynx` or `pip install -U plynx`); "
             "do NOT upgrade automatically without asking.\n"
         )
-    click.echo(_slice_agent_guide(guide_path.read_text(encoding="utf-8"), section), nl=False)
+    guide = guide_path.read_text(encoding="utf-8")
+    click.echo(guide if show_all else _slice_agent_guide(guide, section or "start here"), nl=False)

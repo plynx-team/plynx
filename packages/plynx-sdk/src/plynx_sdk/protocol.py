@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
 from pathlib import PurePosixPath, PureWindowsPath
-from typing import Any, Final, Literal, TypeVar
+from typing import Any, Final, Literal, TypedDict, TypeGuard, TypeVar
 
 _T = TypeVar("_T")
 
@@ -27,8 +27,15 @@ JsonValue = ScalarPrimitive | list["JsonValue"] | dict[str, "JsonValue"]
 ScalarData = str | int | float | bool | list[JsonValue] | dict[str, JsonValue] | None
 # One answer value: ``str`` (single-select / freeform) or ``list[str]`` (multi-select).
 AnswerValue = str | list[str]
-# Stored answer for one checkpoint: ``str`` for ``checkpoint()``, a map for ``checkpoint_batch()``.
-CheckpointAnswer = str | dict[str, AnswerValue]
+TypedAnswer = TypedDict("TypedAnswer", {"$typed": ScalarData})
+CheckpointAnswer = str | dict[str, AnswerValue] | TypedAnswer
+
+
+def is_typed_answer(answer: object) -> TypeGuard[TypedAnswer]:
+    """The reserved envelope key cannot be a batch question ID."""
+    return isinstance(answer, dict) and set(answer) == {"$typed"}
+
+
 SINGLE_QUESTION_ID: Final[str] = "default"
 LOG_MUX_ENV: Final[str] = "PLYNX_LOG_MUX"
 LOG_MUX_PREFIX: Final[str] = "\x1ePLYNX:"
@@ -765,6 +772,9 @@ def _validate_checkpoint_answer(answer: object, *, context: str) -> None:
     if isinstance(answer, str):
         return
     if isinstance(answer, dict):
+        if is_typed_answer(answer):
+            _validate_scalar_value(answer["$typed"], context=context)
+            return
         for qid, value in answer.items():
             if not isinstance(qid, str):
                 raise ProtocolError(f"{context}: answer keys must be str")
@@ -1228,6 +1238,8 @@ class CheckpointManifest:
     schema: int = SCHEMA_VERSION
     run_title: str | None = None
 
+    typed: dict[str, Any] | None = None
+
     def __post_init__(self) -> None:
         if not self.questions and isinstance(self.question, str) and self.question:
             self.questions = [
@@ -1254,6 +1266,40 @@ class CheckpointManifest:
     def validate(self) -> None:
         """Validate this ``CheckpointManifest``."""
         _validate_schema(self.schema, context="CheckpointManifest")
+        if self.typed is not None:
+            if (
+                not isinstance(self.typed, dict)
+                or self.is_batch
+                or not self.question
+                or self.options
+            ):
+                raise ProtocolError("CheckpointManifest: expected a single typed prompt")
+            _check_keys(
+                self.typed,
+                required={
+                    "id",
+                    "version",
+                    "json_schema",
+                    "validator",
+                    "context",
+                    "sources",
+                    "suggestion",
+                },
+                optional={"op", "revision", "widget_id", "widget"},
+                context="CheckpointManifest.typed",
+            )
+            if self.typed.get("widget_id") is not None and not isinstance(
+                self.typed["widget_id"], str
+            ):
+                raise ProtocolError("CheckpointManifest: 'widget_id' must be a str or null")
+            if not isinstance(self.typed["context"], dict) or not isinstance(
+                self.typed["json_schema"], dict
+            ):
+                raise ProtocolError("CheckpointManifest: expected schema and context objects")
+            _validate_scalar_value(self.typed["context"], context="CheckpointManifest.context")
+            _validate_scalar_value(
+                self.typed["suggestion"], context="CheckpointManifest.suggestion"
+            )
         if self.run_title is not None and not isinstance(self.run_title, str):
             raise ProtocolError("CheckpointManifest: 'run_title' must be a str or null")
         _validate_checkpoint_id(self.checkpoint_id, context="CheckpointManifest")
@@ -1294,6 +1340,8 @@ class CheckpointManifest:
             "questions": [q.to_dict() for q in self.questions],
         }
 
+        if self.typed is not None:
+            data["typed"] = self.typed
         if self.run_title is not None:
             data["run_title"] = self.run_title
         return data
@@ -1304,7 +1352,7 @@ class CheckpointManifest:
         _check_keys(
             data,
             required={"schema", "checkpoint_id"},
-            optional={"question", "options", "allow_freeform", "questions", "run_title"},
+            optional={"question", "options", "allow_freeform", "questions", "run_title", "typed"},
             context="CheckpointManifest",
         )
         _validate_schema(data["schema"], context="CheckpointManifest")
@@ -1319,6 +1367,7 @@ class CheckpointManifest:
             questions=[CheckpointQuestion.from_dict(q) for q in raw_questions],
             schema=data["schema"],
             run_title=data.get("run_title"),
+            typed=data.get("typed"),
         )
 
     def to_json(self) -> str:

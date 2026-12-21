@@ -5,10 +5,12 @@ stages:
   score_composition:
     title: "1. Multi-Track MIDI Composition"
     inputs:
-      - ref: $chords.progression
+      - ref: $chords.chord_sequence
         label: Chord progression
       - ref: $drums.pattern
         label: Drum pattern
+      - ref: $drums.bass_pattern
+        label: Bass piano roll
       - ref: $chords.bpm
         label: Tempo (BPM)
       - ref: $chords.bars
@@ -32,22 +34,38 @@ nodes:
     title: "Cinematic Chords (MIDI)"
     stage: score_composition
     inputs:
-      progression: "vi - IV - I - V"
-      key: "C"
+      chord_sequence:
+        key: C
+        chords: [vi, IV, I, V]
       bpm: 112
       bars: 4
       voicing_style: "arpeggio"
   drums:
     op: pedalboard_studio/score:StepSequencer
-    title: "16-Step Drum & Bass Sequencer"
+    title: "Drum & Bass Sequencer"
     stage: score_composition
     inputs:
-      pattern: |-
-        kick:  X...x...X...x...
-        snare: ....x.......x...
-        hat:   x.o.x.o.x.o.x.o.
-        clap:  ....X.......X...
-        bass:  C2...C2...G1...A1...
+      pattern:
+        steps: 16
+        tracks:
+          - instrument_id: kick
+            cells: [true, false, false, false, true, false, false, false, true, false, false, false, true, false, false, false]
+          - instrument_id: snare
+            cells: [false, false, false, false, true, false, false, false, false, false, false, false, true, false, false, false]
+          - instrument_id: hat
+            cells: [true, false, true, false, true, false, true, false, true, false, true, false, true, false, true, false]
+          - instrument_id: clap
+            cells: [false, false, false, false, true, false, false, false, false, false, false, false, true, false, false, false]
+      bass_pattern:
+        steps: 16
+        octaves: 2
+        rows:
+          - pitch: 31 # G1
+            cells: [false, false, false, false, false, false, false, false, true, false, false, false, false, false, false, false]
+          - pitch: 33 # A1
+            cells: [false, false, false, false, false, false, false, false, false, false, false, false, true, false, false, false]
+          - pitch: 36 # C2
+            cells: [true, false, false, false, true, false, false, false, false, false, false, false, false, false, false, false]
       bpm: $chords.bpm
       bars: $chords.bars
       swing: 0.12

@@ -1,0 +1,13 @@
+[project]
+name = "clips"
+version = "0.1.0"
+description = "Typed port integration fixture."
+requires-python = ">=3.11"
+dependencies = ["plynx-sdk"]
+
+[build-system]
+requires = ["uv_build>=0.9.0,<0.10"]
+build-backend = "uv_build"
+
+[tool.uv.sources]
+plynx-sdk = { path = "../../../../../packages/plynx-sdk" }

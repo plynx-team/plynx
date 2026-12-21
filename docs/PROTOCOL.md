@@ -173,7 +173,7 @@ Port type vocabulary (`type`): `str`, `int`, `float`, `bool`, `json` (`dict` or 
 - `min`, `max`, `step`: numeric bounds for `Range(...)`, or `null`.
 - `media`: MIME string or `null`. A `file` port with `media` accepts a wire from a `file` output with the same `media` or `null`.
 
-Registry entry (served by `GET /api/v1/ops`, cached in `.plynx/registry_cache.json` keyed by `schema`, `plynx_version`, `source`, and mtime):
+Registry entry (served by `GET /api/v1/ops`, cached in `.plynx/registry_cache.json` keyed by `schema`, `plynx_version`, source, mtime and pack declaration signature):
 
 ```json
 {
@@ -196,6 +196,74 @@ Registry entry (served by `GET /api/v1/ops`, cached in `.plynx/registry_cache.js
   "valid": true, "error": null
 }
 ```
+
+### Named JSON ports
+
+A pack exports named records and widgets from its top-level `types.py`. Discovery reads AST and package asset paths. A declaration uses these Python forms:
+
+```python
+# clips/types.py
+from typing import TypedDict
+
+from plynx_sdk import Widget, value_type
+
+
+def validate_clip(value: dict, context: dict) -> None:
+    if not 0 <= value["start_ms"] < value["end_ms"]:
+        raise ValueError("end_ms must follow start_ms")
+
+
+@value_type(version=1, validator=validate_clip, example={"start_ms": 1200, "end_ms": 3400})
+class ClipRange(TypedDict):
+    start_ms: int
+    end_ms: int
+
+
+clip_editor = Widget(
+    value=ClipRange,
+    versions=[1],
+    views={
+        "mini": {"html": "assets/mini.html", "editable": False},
+        "full": {
+            "html": "assets/full.html",
+            "css": "assets/view.css",
+            "js": "assets/view.js",
+            "editable": True,
+        },
+    },
+)
+```
+
+- Declare records as top-level total classes with the single base `TypedDict`. Use direct imports of `TypedDict`, `value_type` and `Widget` under these names. Fields are required annotations of `int`, `float`, `bool`, `str`, a union of these primitives using `|`, an earlier record, or `list[T]` of a supported field type. Primitive unions use a JSON Schema `type` array. Shapes are closed and acyclic.
+- Use the three shown decorator keywords. The version is a positive integer and the example is a JSON literal matching the record. The validator references an earlier synchronous module-level Python function taking the value and a separate read-only context argument. Discovery records its import reference. Executing domain validators belongs to checkpoint and input submission.
+- A widget assignment requires the three shown keywords and accepts an optional `context` keyword containing a JSON object literal. Its value references an earlier named record. Its versions list contains positive integers. At least one of `mini` and `full` must exist. Each view requires a boolean `editable` and a package-relative HTML path, with optional CSS and JS paths. All paths use forward slashes, stay inside the import package and point to files with the corresponding extension.
+- Import declarations with `from clips.types import ClipRange, clip_editor` (or `from .types import ...` in a sibling module). Local import aliases are supported. Bind a single port with `Annotated[ClipRange, clip_editor]`. Use bare `ClipRange` for generic editing. A named record return has one output, `result`. In an ordinary `Outputs(TypedDict)`, each field names one port, so `clip: ClipRange` yields one output named `clip`.
+- Each typed port has wire type `json`. Its `value_type` carries `id` (`<pack>:<class>`), `version`, `json_schema`, `example` and `validator`. Its optional `widget` carries `id` (`<pack>:<assignment>`), `value_id`, `versions`, `views` and `context` (empty by default). Typed inputs accept a matching name and version on a wire. An inline mapping must match the schema. Both paths carry the same 1 MiB-limited JSON scalar and deliver a Python dictionary.
+- The input's Python default applies only when the value is absent. Explicit empty collections remain saved values. Examples document the schema. Read-only context is separate from all three.
+- At authoring time an unresolved type, renderer, asset or incompatible binding is a discovery error. For inspection, a saved scalar remains readable when its old widget ID or schema version has no installed renderer. The registry returns no renderer for that lookup, and the host falls back to the saved value and schema.
+
+### Sandboxed widget bridge (`plynx.widget.v1`)
+
+Built-in and custom packs mount widget views through one contract. Standalone HTML file artifacts keep their separate report viewer (`/view`, `/view/report`, and `HtmlPreviewer`).
+
+- **Asset lookup:** `GET /widgets/{pack}/{name}/{view}?value_id=<id>&version=<int>` (`view` in `mini | full`) resolves `<pack>:<name>` through `PackRegistry.resolve_widget` and returns `WidgetAssetBundle` (`{ widget_id, value_id, version, view, editable, html, css, js }`). Missing, uninstalled, or version-incompatible renderers and missing packaged files return `404 widget_not_found`.
+- **Frame isolation:** Each mounted view runs inside `<iframe sandbox="allow-scripts" referrerpolicy="no-referrer">` (`srcdoc`, opaque origin) with `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; media-src data: blob:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'`. When a review occurrence declares artifact `sources`, `img-src` and `media-src` additionally allow only that server's `/api/v1/artifact-grants/` prefix while `connect-src` remains `'none'`.
+- **Scoped channel:** Every `postMessage` envelope is a plain object carrying `protocol: "plynx.widget.v1"`, a per-frame `instance_id`, a field or occurrence `binding_id`, and `type`. The host verifies `event.source === iframe.contentWindow`, `instance_id`, and `binding_id`, discarding stale, cross-frame, or malformed messages.
+- **Messages and lifecycle:**
+  - Widget to host: `ready` (frame ready for state), `draft` (`{ value }`, proposed JSON record update), `resize` (`{ height }`, preferred content height as a nonnegative integer in CSS pixels), `renew_artifacts` (request fresh media grants when a token expires), and `error` (`{ message }`, runtime renderer failure). A bundled `window.plynxWidget` helper (`onInit`, `onUpdate`, `onTeardown`, `setDraft`, `fitContent`, `renewArtifacts`, `deferReady`, `ready`, `error`) emits `ready` after script startup unless deferred or faulted, traps uncaught errors as `error`, and runs teardown cleanup.
+  - After initialization the bridge observes the document body and includes the frame padding in `resize` messages. Call `fitContent(element)` to measure a specific element's border box plus the frame and body padding. Calling it again replaces the observed element. The host accepts resize messages from ready frames and applies the [widget height limits](UI_STYLE.md#pack-widget-styling-api-v1).
+  - Host to widget: `init` on `ready`, `update` on external value/permission/theme/grant changes, and `teardown` before unmount. `init` and `update` carry `{ payload: { value, has_value, default_value, has_default, context, view, editable, theme, styling, artifacts } }`.
+  - The host supplies the widget declaration's `context` and overlays binding context, such as the frozen context of a typed checkpoint, by top-level key. This metadata is for rendering. Named input validators receive the supplied scalar inputs as validation context. Checkpoint validators receive the occurrence's frozen context.
+  - `theme` is `"day" | "night"`. `styling` is the read-only object `{ version: 1, color_scheme: "light" | "dark", tokens: Record<string, string> }`. Its keys in `tokens` are public CSS variable names with resolved values. The host injects the initial style before pack markup and applies updated styling to the same document root before calling pack update listeners. See [Pack widget styling API v1](UI_STYLE.md#pack-widget-styling-api-v1) for token names and compatibility.
+  - Unmount sends `teardown`, removes host message listeners, aborts pending loads, pauses and detaches `<audio>`/`<video>` elements inside the frame, and clears `srcdoc`.
+- **Value precedence and permissions:** Saved or draft values resolve before presets, suggestions, and Python defaults using property presence, preserving `false`, `0`, `""`, and empty collections (`[]`, `{}`). `context` is frozen read-only metadata, and `artifacts` exposes only declared source handles. SQLite and manifests persist only durable CAS digests/paths in `typed.sources`; on open or `renew_artifacts`, the host calls `POST /runs/{id}/reviews/{occurrence_id}/grants` and populates short-lived, read-only `url` (or directory `entries[].url`) and `expires_at` fields on those declared handles. Effective editability is `view.editable && host_editable`; the host ignores `draft` messages whenever effective editability is `false`. Local playback and UI gestures stay out of the draft and never submit.
+- The bridge payload's `value` already incorporates that precedence. Use `has_value` to tell an explicit value from an initial default or suggestion, and `has_default` to tell whether a default was supplied. For a runnable example, see the [RGB review](AGENT_GUIDE.md#widgets).
+- **Host actions and view matrix:** Only the host renders **Submit** for checkpoints (retaining the draft and displaying field errors on HTTP 422/409/503) or uses the enclosing workflow Save / stage Start action for inputs. Wired graph inputs remain wires.
+  - `mini` + `full`: mounts `mini` inline and shows **Open in full**, sharing one unsaved draft across both views.
+  - `full`-only: shows a compact record summary inline alongside **Open in full**.
+  - `mini`-only: mounts `mini` inline without **Open in full**, adding the generic schema editor beside `mini` when editing is allowed and `mini.editable` is `false`.
+  - Read-only inspection (completed runs, recorded ports, stage outputs, and decision history) shows **Open in full** whenever `full` exists.
+  - Missing, incompatible, or failed renderers fall back to the generic value/schema editor or read-only value display.
 
 ## 4. Node Pack layout
 
@@ -288,6 +356,16 @@ The engine hashes each output, moves it into the blob store, and writes:
 - `plynx_sdk.checkpoint(question, options=None, allow_freeform=False) -> str` (also `self.checkpoint(...)`) asks one question. `questions` holds one item with id `default`, mirrored in the top-level `question`, `options`, and `allow_freeform`. The answer is a string.
 - `plynx_sdk.checkpoint_batch(questions) -> dict[str, str | list[str]]` (also `self.checkpoint_batch(...)`) asks several questions in one pause. Each item is a `CheckpointQuestion` or a dict with `id` (required, `[A-Za-z_][A-Za-z0-9_]*`, unique, `default` is reserved), `question` (required), `header` (default `""`), `options` (default `[]`), `multi_select` (default `false`), `allow_freeform` (default `true`). The top-level `question` is `""` and `options` is `null`. The answer maps every question id to a `str` (`multi_select: false`) or a `list[str]` (`multi_select: true`). Every question must be answered, unknown ids are rejected, and when a question has `options` and `allow_freeform` is false each value must be one of the options.
 - `questions` is optional when reading a manifest. A manifest without it (written by v2.0.0) is read as one `default` question built from the top-level fields.
+
+A named record can use `checkpoint_typed(question, record, *, widget=None, context={}, sources=(), suggestion=None)` as an SDK function or an `Op` method. Bind an optional widget with `Annotated[Record, widget_decl]` or `widget=widget_decl` (or `<pack>:<name>`). The optional `typed` object in the interrupt contains the declaration ID, version, JSON schema, validator reference, context, source port names, draft suggestion, and optional `widget_id`. The scheduler resolves source ports to materialized artifact identities, resolves `widget` (`WidgetSpec` or `null`) from the registry, and adds the operation and its source/dependency digests. SQLite schema 9 stores this request in `checkpoints.typed_json` and decision history.
+
+An answer file uses `{"review.cp_0":{"$typed":{"start_ms":1200,"end_ms":3400}}}`. The replay manifest uses the same envelope under `cp_0`. The reserved key is outside the batch question ID grammar. The terminal prompt accepts the bare JSON record. POST to the normal checkpoint answer route with `{"occurrence_id":"…","typed":{"start_ms":1200,"end_ms":3400}}`. Submit only the proposed record. A missing answer leaves the occurrence open even when a suggestion exists.
+
+The bundled `standard_io/color:AskRgbColor` op accepts an optional `reference`
+PNG input. When supplied, the review declares that port in `sources` so its
+full view can read it through the occurrence's artifact grant.
+
+The host checks shape and the 1 MiB JSON scalar limit, then invokes the validator in the pack interpreter with the frozen context. Validators may raise `ValueError("value.field: reason")` for a field error (HTTP 422). Validator crashes return HTTP 503 with `validator_error`. The ten-second timeout returns HTTP 503 with `validator_timeout`. The store rechecks revision, occurrence and state before committing. An identical retry succeeds and a conflicting or retired submission returns HTTP 409. Replaying returns the Python record and includes the accepted answer in the node cache key. On revision drift, resume archives the affected attempts, supersedes their checkpoints and reruns the changed roots with cache lookup disabled.
 
 The harness includes optional `run_title` in `outputs.json` and `checkpoint.json` when an operation requests a title. The engine copies it into `result.json` and replays it on cache hits. All three manifests omit the field when it is null.
 
@@ -422,7 +500,7 @@ Run titles are display metadata and are excluded from the cache key.
 
 ## 7. SQLite (`.plynx/plynx.db`)
 
-Pragmas on every connection: `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`. The current schema has `PRAGMA user_version = 8`. Versions 1 through 7 upgrade in place. Runs that predate review mode use `missing`. Migration preserves existing gate IDs and assigns IDs to older gates.
+Pragmas on every connection: `journal_mode=WAL`, `foreign_keys=ON`, `busy_timeout=5000`. The current schema has `PRAGMA user_version = 9`. Versions 1 through 8 upgrade in place. Runs that predate review mode use `missing`. Migration preserves existing gate IDs and assigns IDs to older gates.
 
 ```sql
 CREATE TABLE runs (
@@ -443,7 +521,7 @@ CREATE TABLE node_runs (
 CREATE TABLE checkpoints (
   run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, node_id TEXT NOT NULL,
   checkpoint_id TEXT NOT NULL, occurrence_id TEXT NOT NULL, question TEXT NOT NULL, options_json TEXT, allow_freeform INTEGER NOT NULL DEFAULT 0,
-  questions_json TEXT,
+  questions_json TEXT, typed_json TEXT,
   answer TEXT, created_at REAL NOT NULL, answered_at REAL,
   PRIMARY KEY (run_id, node_id, checkpoint_id)
 );
@@ -584,6 +662,7 @@ JSON over loopback, with no auth. Routes are mounted at `/api/v1` and root `/`.
 |---|---|
 | `GET /health` | `{ "status": "ok", "version": "2.3.0" }` |
 | `GET /ops` | list of registered operations (`OpEntry`) |
+| `GET /widgets/{pack}/{name}/{view}` | packaged widget view bundle (`WidgetAssetBundle`) for `?value_id=<id>&version=<int>` (`view` in `mini \| full`), or `404 widget_not_found` |
 | `GET /workflows` | list of workflow paths with name and stage count (`WorkflowListItem`) |
 | `GET /workflows/{path}` | `{ workflow, layout }` (`WorkflowDocument`) |
 | `PUT /workflows/{path}` | save `{ workflow, layout }` (YAML round-trip, layout sidecar) |
@@ -602,7 +681,10 @@ JSON over loopback, with no auth. Routes are mounted at `/api/v1` and root `/`.
 | `POST /runs/{id}/reset/preview` | send `{roots: [node_id, ...]}` to read the reset plan described in section 8 |
 | `POST /runs/{id}/reset/apply` | send the preview’s `roots`, `plan_id` and `acknowledged_writes`. Returns `{receipt, run}` with the decision and full run state. The list must match every previewed `{node_id, op}` pair and can be omitted for an empty list. A mismatch returns 422. A stale plan or busy run returns 409 |
 | `POST /runs/{id}/resume` | claim a pending, waiting, failed or canceled run and continue it, returns `{ run_id }` or HTTP 409 when busy or ineligible |
-| `POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer` | `{ answer: string }` for a single-question checkpoint, or `{ answers: { "<question_id>": string \| string[] } }` for a batch checkpoint. Send exactly one answer shape and echo the checkpoint’s `occurrence_id`. Older clients can omit the ID for the first occurrence. A duplicated run requires the child occurrence ID for every checkpoint. After reset or cancellation, a reissued checkpoint requires its new occurrence ID. A submission for the previous occurrence returns 409. Invalid answers return `422 invalid_answer`. `RunState.checkpoints[]` carries `questions`, `answer`, and the decoded `answers` for batch checkpoints. |
+| `POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer` | `{ answer: string }` for a single-question checkpoint, or `{ answers: { "<question_id>": string \| string[] } }` for a batch checkpoint, or `{ typed: record, occurrence_id: string }` for a typed checkpoint. Send exactly one answer shape and echo the checkpoint’s `occurrence_id`. Older clients can omit the ID for the first occurrence. A duplicated run requires the child occurrence ID for every checkpoint. After reset or cancellation, a reissued checkpoint requires its new occurrence ID. A submission for the previous occurrence returns 409. Invalid answers return `422 invalid_answer`. `RunState.checkpoints[]` carries `questions`, `answer`, and the decoded `answers` for batch checkpoints. |
+| `POST /runs/{id}/reviews/{occurrence_id}/grants` | resolve a typed checkpoint occurrence's declared `sources` (active or archived in decision history) to short-lived, renewable, read-only capability grants (`ArtifactGrantsResponse`, optional body `{ ports?: string[] }`). Undeclared port names return `403 artifact_not_declared`; missing occurrences return `404 review_not_found`. |
+| `GET /artifact-grants/{token}` | stream a granted review file artifact read-only with `HEAD` and HTTP `Range` byte-range support (`Cache-Control: private, no-store`, `Access-Control-Allow-Origin: *`). Expired tokens return `403 grant_expired`; tampered tokens return `403 invalid_grant`. |
+| `GET /artifact-grants/{token}/entries/{entry_path}` | stream a single declared directory entry under a review directory grant with `HEAD` and byte-range support. Undeclared or missing entries return `404 entry_not_found`. |
 | `POST /runs/{id}/stages/{stage_id}/approve` | approve the end-of-stage gate with `{ occurrence_id }` |
 | `POST /runs/{id}/stages/{stage_id}/inputs` | submit deferred stage inputs (body `{ occurrence_id, inputs: { "node.name": value } }`) and resolve its `input` gate |
 | `GET /runs/{id}/stream` | SSE (section 9, supports `?last_event_id=N&log_offset=N&follow=true` or `Last-Event-ID` header) |
@@ -657,9 +739,11 @@ For the example in section 2, `compose.inputs` contains `Suffix` (`$join.b`, def
 | `plynx ops [OP_IDS...] [--packs] [--pack P] [--json]` | progressively discover packs (`--packs`) or registered operations filtered by `--pack` and/or `<pack>/<module>:<Name>` (or unique bare `<Name>`); `--packs` accepts pack filters. Positional IDs select operations and require omitting `--packs`. Operation tables truncate summaries to 100 characters. JSON contains full schemas for operations and summaries for packs |
 | `plynx clean [--days 14] [--dry-run]` | mark-and-sweep garbage collection of old unpinned runs and unreferenced blobs |
 | `plynx ui [--port 8080] [--host 127.0.0.1] [--no-browser]` | start the server on loopback host and open the UI |
-| `plynx agent-guide [--section workflow\|pack\|run]` | print the full User Agent Reference (`AGENT_GUIDE.md`) or a scoped section (`workflow`, `pack`, `run`) to stdout |
+| `plynx agent-guide` | print the short overview and task index to stdout |
+| `plynx agent-guide --section workflow\|pack\|run\|cache\|widgets` | print one reference section |
+| `plynx agent-guide --all` | print the complete `AGENT_GUIDE.md`; mutually exclusive with `--section` |
 
-`plynx run` options: `--title TEXT` (optional display title), `--set node.port=value` (repeatable, scalar), `--input node.port=path` (repeatable, file or directory), `--answers file.json` (`{ "node.cp_n": "value" }`, or `{ "node.cp_n": { "question_id": "value" | ["v1", "v2"] } }` for batch checkpoints), `--answer node.cp_n=value` (repeatable; `--answer node.cp_n.question_id=value` for a batch question, repeat it to build a `multi_select` list), `--concurrency N`, `--agent-provider <provider>`, `--agent-model <model>`, `--max-injected-nodes N`, `--non-interactive` (also when `CI=true`), `--no-cache`.
+`plynx run` options: `--title TEXT` (optional display title), `--set node.port=value` (repeatable, scalar), `--input node.port=path` (repeatable, file or directory), `--answers file.json` (`{ "node.cp_n": "value" }`, or `{ "node.cp_n": { "question_id": "value" | ["v1", "v2"] } }` for batch checkpoints, or `{"node.cp_n":{"$typed":record}}` for typed checkpoints), `--answer node.cp_n=value` (repeatable; `--answer node.cp_n.question_id=value` for a batch question, repeat it to build a `multi_select` list), `--concurrency N`, `--agent-provider <provider>`, `--agent-model <model>`, `--max-injected-nodes N`, `--non-interactive` (also when `CI=true`), `--no-cache`.
 
 `plynx runs --title` requires a run ID and is incompatible with `--stats`. Pass an empty string to clear the title. Both title flags use the REST title validation rules. Renaming a busy run exits 1.
 

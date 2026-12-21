@@ -1,0 +1,186 @@
+#pattern-editor {
+  --cell-size: clamp(0.875rem, calc((100cqw - var(--row-label-width) - 1px) / var(--steps, 16)), 1rem);
+  --cell-surface: var(--plynx-widget-surface-inset);
+  --grid-line: var(--plynx-widget-border-color);
+  --row-label-width: 5rem;
+  display: flow-root;
+  container-type: inline-size;
+}
+
+#pattern-editor[data-view="full"] {
+  --cell-size: clamp(1.125rem, calc((100cqw - var(--row-label-width) - 1px) / var(--steps, 16)), 1.25rem);
+  --row-label-width: 8rem;
+}
+
+#pattern-controls:not([hidden]) {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: var(--plynx-widget-space-2);
+  padding: var(--plynx-widget-space-2);
+}
+
+#pattern-controls label {
+  display: grid;
+  gap: var(--plynx-widget-space-1);
+}
+
+#pattern-controls input {
+  width: 5rem;
+}
+
+#pattern {
+  border-inline-end: 1px solid var(--grid-line);
+  border-spacing: 0;
+  text-align: center;
+  white-space: nowrap;
+  font-size: var(--plynx-widget-font-size-sm);
+}
+
+#pattern-editor[data-editable="false"] #pattern {
+  opacity: 0.65;
+}
+
+#pattern :is(th, td) {
+  padding: 0;
+  vertical-align: middle;
+}
+
+#pattern :is(th, thead td, .cell) {
+  box-shadow:
+    inset 1px 0 var(--column-line, var(--grid-line)),
+    inset 0 1px var(--top-line, transparent),
+    inset 0 -1px var(--grid-line);
+}
+
+#pattern:not(:has(thead)) tbody tr:first-child {
+  --top-line: var(--grid-line);
+}
+
+#pattern thead {
+  --top-line: var(--grid-line);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--plynx-widget-surface);
+  line-height: var(--cell-size);
+}
+
+#pattern thead td:first-child {
+  position: sticky;
+  left: 0;
+  background: var(--plynx-widget-surface);
+}
+
+#pattern th[scope="row"] {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  inline-size: var(--row-label-width);
+  min-inline-size: var(--row-label-width);
+  max-inline-size: var(--row-label-width);
+  block-size: var(--cell-size);
+  padding-inline: var(--plynx-widget-space-1);
+  background: var(--plynx-widget-surface);
+  line-height: 1;
+  text-align: left;
+}
+
+#pattern .track-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--plynx-widget-space-1);
+}
+
+#pattern .track-label span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+#pattern .remove-track {
+  flex: none;
+  width: var(--cell-size);
+  height: var(--cell-size);
+  padding: 0;
+  line-height: 1;
+}
+
+#pattern .cell {
+  display: block;
+  width: var(--cell-size);
+  height: var(--cell-size);
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: var(--cell-surface);
+}
+
+#pattern tr.sharp {
+  --cell-surface: var(--plynx-widget-surface-raised);
+}
+
+#pattern tr.sharp th[scope="row"] {
+  background: var(--cell-surface);
+}
+
+#pattern .beat {
+  --column-line: var(--plynx-widget-border-color-strong);
+}
+
+#pattern .cell[aria-pressed="false"]:hover:enabled {
+  background: color-mix(in srgb, var(--plynx-widget-accent) 25%, var(--cell-surface));
+}
+
+#pattern .cell[aria-pressed="true"] {
+  background: var(--plynx-widget-accent);
+}
+
+#pattern-editor[data-grid="piano-roll"] .cell {
+  position: relative;
+  touch-action: none;
+}
+
+#pattern-editor[data-grid="piano-roll"] .cell:enabled {
+  cursor: crosshair;
+}
+
+#pattern-editor[data-grid="piano-roll"] .cell[aria-pressed="true"] {
+  background: var(--cell-surface);
+}
+
+#pattern-editor[data-grid="piano-roll"] .cell[aria-pressed="true"]:enabled {
+  cursor: grab;
+}
+
+#pattern-editor[data-grid="piano-roll"] .cell[aria-pressed="true"]::after {
+  position: absolute;
+  inset: 3px 0;
+  background: var(--plynx-widget-accent);
+  pointer-events: none;
+  content: "";
+}
+
+#pattern-editor[data-grid="piano-roll"] .cell[data-note-start]::after {
+  inset-inline-start: 2px;
+  border-start-start-radius: 3px;
+  border-end-start-radius: 3px;
+}
+
+#pattern-editor[data-grid="piano-roll"] .cell[data-note-end]::after {
+  inset-inline-end: 2px;
+  border-start-end-radius: 3px;
+  border-end-end-radius: 3px;
+}
+
+#pattern-editor[data-grid="piano-roll"] .cell[data-note-preview]::after {
+  opacity: 0.65;
+}
+
+#pattern .cell:focus-visible {
+  outline-offset: calc(-1 * var(--plynx-widget-focus-width));
+}
+
+#empty {
+  margin: var(--plynx-widget-space-1);
+}

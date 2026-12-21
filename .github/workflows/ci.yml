@@ -38,6 +38,14 @@ jobs:
           cache: "npm"
           cache-dependency-path: ui/package-lock.json
 
+      - name: Setup FFmpeg (Linux)
+        if: runner.os == 'Linux'
+        uses: FedericoCarboni/setup-ffmpeg@v3
+        with:
+          ffmpeg-version: release
+          linking-type: static
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Sync workspace dependencies
         run: uv sync
 
@@ -103,6 +111,14 @@ jobs:
           node-version: "24"
           cache: "npm"
           cache-dependency-path: ui/package-lock.json
+
+      - name: Setup FFmpeg (Linux)
+        if: runner.os == 'Linux'
+        uses: FedericoCarboni/setup-ffmpeg@v3
+        with:
+          ffmpeg-version: release
+          linking-type: static
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Sync workspace dependencies
         run: uv sync

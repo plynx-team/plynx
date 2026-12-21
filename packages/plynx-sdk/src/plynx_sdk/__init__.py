@@ -16,6 +16,7 @@ from plynx_sdk.checkpoint import (
     checkpoint,
     checkpoint_batch,
     checkpoint_context,
+    checkpoint_typed,
 )
 from plynx_sdk.op import Op, OpMetadata, op
 from plynx_sdk.protocol import (
@@ -49,6 +50,7 @@ from plynx_sdk.types import (
     TextFile,
     Url,
 )
+from plynx_sdk.values import Widget, value_type
 
 __all__ = [
     "AGENT_PROVIDER_VALUES",
@@ -83,11 +85,13 @@ __all__ = [
     "TextFile",
     "Url",
     "ValidatorMode",
+    "Widget",
     "agent_context",
     "build_provider_command",
     "checkpoint",
     "checkpoint_batch",
     "checkpoint_context",
+    "checkpoint_typed",
     "execute_provider_turn",
     "generate_turn_schema",
     "load_agent_turns",
@@ -95,5 +99,6 @@ __all__ = [
     "op",
     "save_agent_turns",
     "set_run_title",
+    "value_type",
     "warn",
 ]

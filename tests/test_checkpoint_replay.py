@@ -7,10 +7,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from plynx_sdk.protocol import (
     CheckpointManifest,
     InputsManifest,
     OutputsManifest,
+    ProtocolError,
     ScalarValue,
 )
 
@@ -171,3 +173,18 @@ def test_multiple_checkpoints_by_call_index(tmp_path: Path) -> None:
     assert p3.returncode == 0, f"stderr={p3.stderr}"
     outputs = OutputsManifest.from_json((node_dir / "outputs.json").read_text(encoding="utf-8"))
     assert outputs.outputs == {"combined": ScalarValue(value="b:custom")}
+
+
+def test_replay_wire_discriminates_typed_and_batch_answers() -> None:
+    wire = {
+        "schema": 1,
+        "inputs": {},
+        "checkpoint_answers": {
+            "cp_0": "text",
+            "cp_1": {"kind": "typed", "value": "legacy"},
+            "cp_2": {"$typed": {"start_ms": 1200, "end_ms": 3400}},
+        },
+    }
+    assert InputsManifest.from_dict(wire).to_dict() == wire
+    with pytest.raises(ProtocolError, match="exceeds"):
+        InputsManifest(checkpoint_answers={"cp_0": {"$typed": {"text": "x" * (1024 * 1024)}}})

@@ -1,0 +1,27 @@
+<div class="color-widget color-widget-full" data-testid="rgb-widget-root" data-view="full">
+  <div class="color-header">
+    <span class="color-swatch color-swatch-large" data-testid="color-swatch"></span>
+    <div class="color-meta">
+      <code class="color-hex" data-testid="color-hex">#000000</code>
+      <div class="color-context" data-testid="color-context"></div>
+    </div>
+  </div>
+  <img class="color-reference" alt="Color reference" hidden>
+  <div class="color-channels-full">
+    <div class="channel-row">
+      <label for="ch-r">Red</label>
+      <input id="ch-r-range" type="range" min="0" max="255" step="1" aria-label="Red slider" data-slider="r">
+      <input id="ch-r" type="number" aria-label="Red" data-channel="r" min="0" max="255" step="1">
+    </div>
+    <div class="channel-row">
+      <label for="ch-g">Green</label>
+      <input id="ch-g-range" type="range" min="0" max="255" step="1" aria-label="Green slider" data-slider="g">
+      <input id="ch-g" type="number" aria-label="Green" data-channel="g" min="0" max="255" step="1">
+    </div>
+    <div class="channel-row">
+      <label for="ch-b">Blue</label>
+      <input id="ch-b-range" type="range" min="0" max="255" step="1" aria-label="Blue slider" data-slider="b">
+      <input id="ch-b" type="number" aria-label="Blue" data-channel="b" min="0" max="255" step="1">
+    </div>
+  </div>
+</div>

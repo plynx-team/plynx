@@ -1,4 +1,4 @@
-import { describeRecordedPort } from "./recordedPorts";
+import { describeRecordedPort, extractRecordedScalarValue } from "./recordedPorts";
 import { useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import type { InputPortSpec, NodeStatus } from "../api/types.gen";
@@ -11,6 +11,7 @@ import {
 import { PortInput } from "../components/PortInput";
 import { canPreviewArtifact } from "../previewers/ArtifactPreviewDialog";
 import { MarkdownPreviewer } from "../previewers/MarkdownPreviewer";
+import { TypedValueHost } from "../widgets";
 import {
   extractNodeRef,
   getCacheHint,
@@ -399,7 +400,42 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
           >
             {visibleWidgets.map((port) => {
               if (records) {
-                const text = describeRecordedPort(records.find(p => p.direction === "input" && p.port === port.name));
+                const matchedRecord = records.find(
+                  (p) => p.direction === "input" && p.port === port.name,
+                );
+                if (port.value_type) {
+                  const recScalar = extractRecordedScalarValue(matchedRecord);
+                  if (recScalar.present) {
+                    return (
+                      <div key={port.name} className="comfy-widget-multiline">
+                        <span className="comfy-widget-label">
+                          <FeatherIcon
+                            name={getPortIconName(port.type, port.media)}
+                            size={10}
+                            style={{ color: getPortIconColor(port.type, port.media) }}
+                          />
+                          <span>{port.name}</span>
+                        </span>
+                        <TypedValueHost
+                          label={`${nodeId}.${port.name}`}
+                          bindingId={`graph-run:${nodeId}.${port.name}`}
+                          valueType={port.value_type}
+                          widget={port.widget}
+                          resolvedValue={{
+                            value: recScalar.value,
+                            hasValue: true,
+                            defaultValue: null,
+                            hasDefault: false,
+                          }}
+                          hostEditable={false}
+                          compact={true}
+                          testId={`node-input-${nodeId}-${port.name}`}
+                        />
+                      </div>
+                    );
+                  }
+                }
+                const text = describeRecordedPort(matchedRecord);
                 return <div key={port.name} className="comfy-widget-pill" title={text}>
                   <span className="comfy-widget-label">{port.name}</span>
                   <span className="truncate">{text}</span>
@@ -418,7 +454,47 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
                     inputDiff.runValue ?? null,
                   )} → Editor: ${JSON.stringify(inputDiff.editorValue ?? null)})`
                 : undefined;
-              const rawVal = spec.inputs?.[port.name];
+              const hasSaved = Boolean(
+                spec.inputs &&
+                  Object.hasOwn(spec.inputs, port.name) &&
+                  spec.inputs[port.name] !== undefined,
+              );
+              const rawVal = hasSaved ? spec.inputs?.[port.name] : undefined;
+
+              if (port.value_type) {
+                return (
+                  <div
+                    key={port.name}
+                    title={diffTitle}
+                    className={`comfy-widget-multiline ${
+                      inputDiff ? "is-diff" : ""
+                    }`}
+                  >
+                    <span className="comfy-widget-label">
+                      <FeatherIcon
+                        name={getPortIconName(port.type, port.media)}
+                        size={10}
+                        style={{ color: getPortIconColor(port.type, port.media) }}
+                      />
+                      <span>{port.name}</span>
+                    </span>
+                    <PortInput
+                      port={port}
+                      value={rawVal}
+                      hasValue={hasSaved}
+                      bindingId={`node:${nodeId}.${port.name}`}
+                      readOnly={readOnly}
+                      compact={true}
+                      showPresets={false}
+                      allowListEditor={false}
+                      testId={`node-input-${nodeId}-${port.name}`}
+                      onChange={(nextVal) =>
+                        onLiteralChange?.(nodeId, port.name, nextVal)
+                      }
+                    />
+                  </div>
+                );
+              }
               const effectiveVal =
                 rawVal !== undefined
                   ? rawVal

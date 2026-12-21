@@ -54,6 +54,7 @@ ui/                       React + TypeScript + Vite
     graph/                React Flow editor, palette, inspector, nodes
     stepper/              Stepper view, stage cards, checkpoint cards
     previewers/           artifact previewers
+    widgets/              sandboxed typed-value widget host and schema fallback
     router/               view router and navigation
 builtin_packs/            Node Packs shipped with plynx (tracked)
   standard_io/            pyproject.toml, src/standard_io/ (stdlib-only, bundled in wheel)
@@ -117,6 +118,8 @@ custom_packs/                   user packs (searched after the packs shipped ins
 14. Every seam has a typed definition (dataclass, pydantic model, or generated TypeScript type) before its implementation.
 15. The server binds to `127.0.0.1` and has no authentication, because it can run arbitrary code. Binding elsewhere is a non-goal.
 
+Named pack records travel as ordinary JSON scalars. Registry discovery reads the pack’s `types.py` and checks renderer assets without importing pack code. Only the harness imports the Python declarations.
+
 ## Executors
 
 The engine talks to a node through the `Executor` protocol in `plynx/engine/executor.py`:
@@ -172,6 +175,12 @@ One operation owns a run at a time. A SQLite write transaction checks eligibilit
 - **Warnings:** `self.warn(message)` records a non-fatal anomaly. The harness writes `warnings` to `outputs.json`, the engine copies them to `result.json`, and they are kept on cache hits. A warning never changes the exit code.
 - **Stage declarations.** Workflow YAML owns ordered input and output declarations and their labels. Registry metadata supplies port types and defaults. Declarations are presentation metadata outside the graph and cache key. The run snapshot preserves the declarations used for inspection.
 - **Stage input review:** The registry-backed stage descriptor drives the launch form, terminal prompt and waiting gate. SQLite stores the run review mode, effective input sources and gate occurrence ID. A conditional transaction accepts the values and resolves the matching open gate before dispatch.
+- **Typed reviews.** A proposal reaches the child replay manifest only after the store commits it. Pack validation runs outside the SQLite write transaction. Resume checks source and dependency revisions and archives stale work through the node-reset journal. Declared review `sources` persist only durable CAS digests; on open or expiry, `/api/v1/runs/{id}/reviews/{occurrence_id}/grants` issues short-lived, read-only media grants supporting byte-range streaming across open and archived decisions.
+- **Typed widgets.** Built-in and custom packs serve packaged `mini` and `full` views through `/api/v1/widgets/...` into sandboxed `allow-scripts` iframes scoped per mount and field/occurrence. `PortInput`, `CheckpointCard`, output previews, and decision history share one host draft and fall back to the saved value and JSON schema when a renderer is absent, incompatible, or fails. Standalone HTML file artifacts keep their separate report viewer.
+- **Widget context.** The registry reads static JSON context from widget declarations. The host combines it with any binding-specific context and sends it separately from the draft and default. Packs own domain rules for both ordinary inputs and typed checkpoints.
+- **Widget styling.** `ui/src/widgets/widgetTheme.ts` resolves host CSS values into the public widget tokens. The frame bootstrap installs the v1 base stylesheet and tokens before rendering pack markup. Theme messages update CSS and native color scheme on the mounted document, retaining local interaction and media state.
+- **Agent reference.** The CLI reads `docs/AGENT_GUIDE.md` in the checkout and the copy bundled by the Hatch hook in an installed wheel. The quick reference, task sections, and complete guide come from that source. The runnable RGB review uses the same `standard_io` operation discovery and installed asset loader as other built-in widgets.
+
 - **Decision history.** SQLite orders occurrences across parallel nodes and both gate kinds. The store commits each answer with its resolution. Graph and Stepper use SSE to refresh the selected run. They share stage content for actions, recorded ports, activity and history. The run inspector keeps form drafts in memory by request occurrence across stage and view changes. The store upgrades older v2 databases in place and reconstructs partial history from surviving checkpoint and gate rows. Recorded inputs and results come from execution manifests, including cache hits.
 - **Artifact inspection.** Graph and Stepper share the artifact dialog. Directory browsing derives folders from the existing result manifest. The server resolves individual files through the CAS. New tabs open browser-native media and sandboxed HTML directly. The React viewer handles other previewable files.
 - **CLI resume decisions.** The CLI captures the open occurrence. After acquiring ownership and validating the snapshot, the scheduler resolves the matching gate or patch checkpoint. Partial input submissions and their sources are stored in SQLite and the run manifest.

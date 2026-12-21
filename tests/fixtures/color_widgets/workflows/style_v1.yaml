@@ -1,0 +1,8 @@
+version: 1
+name: style_v1
+nodes:
+  caption:
+    op: palette/ops:read_caption
+    inputs:
+      caption:
+        text: Draft caption

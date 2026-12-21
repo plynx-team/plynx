@@ -193,7 +193,7 @@ export function StepperView({
               hasDraftErrors={Boolean(errors)}
               runDiff={runState ? runDiff : undefined} selectedNodeId={selectedNodeId} onSelectNode={selectOperation} onViewLogs={selectOperation} opsMap={opsMap}>
               {runState ? (
-                <StageRunContent run={runState} stage={stage} onApproved={onApproved}
+                <StageRunContent run={runState} stage={stage} opsMap={opsMap} onApproved={onApproved}
                   onCheckpointAnswered={onCheckpointAnswered} onPreviewArtifact={onPreviewArtifact} />
               ) : draft && workflowPath && (
                 <section aria-label="Inputs" className="space-y-2">

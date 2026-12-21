@@ -1,0 +1,19 @@
+version = 1
+revision = 3
+requires-python = ">=3.11"
+
+[[package]]
+name = "palette"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "plynx-sdk" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "plynx-sdk", directory = "../../../../../packages/plynx-sdk" }]
+
+[[package]]
+name = "plynx-sdk"
+version = "2.3.0"
+source = { directory = "../../../../../packages/plynx-sdk" }

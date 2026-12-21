@@ -4,6 +4,8 @@ import { PortInput } from "../components/PortInput";
 export interface LiteralWidgetProps {
   port: InputPortSpec;
   value: unknown;
+  hasValue?: boolean;
+  bindingId?: string;
   readOnly?: boolean;
   onChange: (value: unknown) => void;
   testIdPrefix?: string;
@@ -13,6 +15,8 @@ export interface LiteralWidgetProps {
 export function LiteralWidget({
   port,
   value,
+  hasValue,
+  bindingId,
   readOnly = false,
   onChange,
   testIdPrefix = "inspector-input",
@@ -21,6 +25,8 @@ export function LiteralWidget({
     <PortInput
       port={port}
       value={value}
+      hasValue={hasValue}
+      bindingId={bindingId}
       readOnly={readOnly}
       onChange={(nextVal) => onChange(nextVal)}
       testId={`${testIdPrefix}-${port.name}`}

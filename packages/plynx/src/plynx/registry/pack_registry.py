@@ -6,6 +6,7 @@ manifests in ``.plynx/registry_cache.json`` keyed by source file path and mtime.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
@@ -16,12 +17,13 @@ from pathlib import Path
 from typing import Any
 
 from plynx import __version__
-from plynx.api_models import OpEntry
+from plynx.api_models import OpEntry, WidgetAssetBundle, WidgetSpec, WidgetViewName
 from plynx.config import load_workspace_config
 from plynx.registry.extractor import extract_ops_from_file
+from plynx.registry.value_types import discover_declarations, resolve_pack_asset
 from plynx.store.run_store import atomic_write_text
 
-CACHE_SCHEMA_VERSION = 7
+CACHE_SCHEMA_VERSION = 9
 
 _PLACEHOLDER_PACK_DESCRIPTIONS = frozenset(
     {
@@ -319,6 +321,7 @@ class PackRegistry:
             if cache_path is not None
             else self.workspace_root / ".plynx" / "registry_cache.json"
         )
+        self._widgets: dict[str, WidgetSpec] = {}
         self._ops: dict[str, OpEntry] = {}
         self._reparsed_files: list[str] = []
         self._discovered_packs: dict[str, Path] = {}
@@ -355,6 +358,63 @@ class PackRegistry:
         """Return the ``OpEntry`` for ``op_id`` (``<pack>/<module>:<Name>``), or ``None``."""
         return self._ops.get(op_id)
 
+    def resolve_widget(self, widget_id: str, value_id: str, version: int) -> WidgetSpec | None:
+        """Look up a renderer for a saved schema. Missing/incompatible views are optional."""
+        widget = self._widgets.get(widget_id)
+        if widget and widget.value_id == value_id and version in widget.versions:
+            return widget
+        return None
+
+    def load_widget_bundle(
+        self,
+        widget_id: str,
+        *,
+        value_id: str,
+        version: int,
+        view: WidgetViewName,
+    ) -> WidgetAssetBundle | None:
+        """Resolve and load packaged HTML/CSS/JS assets for a registered widget view."""
+        widget = self.resolve_widget(widget_id, value_id, version)
+        if widget is None:
+            return None
+        view_spec = widget.views.get(view)
+        if view_spec is None:
+            return None
+        pack_name, sep, _ = widget_id.partition(":")
+        if not sep:
+            return None
+        pack_dir = self._discovered_packs.get(pack_name)
+        if pack_dir is None:
+            return None
+        src_dir = _find_pack_source_dir(pack_dir, pack_name).resolve()
+
+        def _read_asset(rel: str | None, ext: str) -> tuple[bool, str | None]:
+            if rel is None:
+                return True, None
+            resolved = resolve_pack_asset(src_dir, rel, ext)
+            if resolved is None:
+                return False, None
+            try:
+                return True, resolved.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                return False, None
+
+        ok_html, html = _read_asset(view_spec.html, "html")
+        ok_css, css = _read_asset(view_spec.css, "css")
+        ok_js, js = _read_asset(view_spec.js, "js")
+        if not (ok_html and ok_css and ok_js) or html is None:
+            return None
+        return WidgetAssetBundle(
+            widget_id=widget.id,
+            value_id=value_id,
+            version=version,
+            view=view,
+            editable=view_spec.editable,
+            html=html,
+            css=css,
+            js=js,
+        )
+
     def list_ops(self) -> list[OpEntry]:
         """Return all registered ``OpEntry`` items in deterministic sorted order."""
         ops = self._ops
@@ -368,6 +428,7 @@ class PackRegistry:
         """Scan packs, consult ``registry_cache.json``, and parse modified files."""
         with self._refresh_lock:
             new_reparsed: list[str] = []
+            widgets: dict[str, WidgetSpec] = {}
             new_ops: dict[str, OpEntry] = {}
 
             cache_data: dict[str, Any] = {}
@@ -399,6 +460,36 @@ class PackRegistry:
                 raw_desc = read_raw_pack_description(pack_dir)
                 new_raw_pack_descs[pack_name] = raw_desc
                 src_dir = _find_pack_source_dir(pack_dir, pack_name)
+                try:
+                    declarations = discover_declarations(src_dir, pack_name)
+                except (ValueError, SyntaxError, OSError) as exc:
+                    declarations = {"<module>": f"{pack_name}/types: {exc}"}
+                errors = [d for d in declarations.values() if isinstance(d, str)]
+                if errors:
+                    entry = OpEntry(
+                        id=f"{pack_name}/types:<declaration_error>",
+                        pack=pack_name,
+                        module="types",
+                        name="<declaration_error>",
+                        kind="class",
+                        title="Invalid declaration",
+                        source=str(src_dir / "types.py"),
+                        valid=False,
+                        error="\n".join(errors),
+                    )
+                    new_ops[entry.id] = entry
+                widgets.update(
+                    (d.id, d) for d in declarations.values() if isinstance(d, WidgetSpec)
+                )
+                signature = hashlib.sha256(
+                    json.dumps(
+                        {
+                            key: spec if isinstance(spec, str) else spec.model_dump()
+                            for key, spec in declarations.items()
+                        },
+                        sort_keys=True,
+                    ).encode()
+                ).hexdigest()
                 for py_path in sorted(src_dir.rglob("*.py")):
                     if py_path.name.startswith((".", "#")) or "__pycache__" in py_path.parts:
                         continue
@@ -429,6 +520,7 @@ class PackRegistry:
                         not force
                         and cached_entry is not None
                         and isinstance(cached_entry, dict)
+                        and cached_entry.get("declarations") == signature
                         and "mtime" in cached_entry
                         and abs(cached_entry["mtime"] - current_mtime) < 1e-3
                     ):
@@ -452,11 +544,13 @@ class PackRegistry:
                             module=module_name,
                             source_path=rel_source,
                             workspace_root=self.workspace_root,
+                            declarations=declarations,
                         )
                         for op in ops:
                             new_ops[op.id] = op
                         cached_files[rel_source] = {
                             "mtime": current_mtime,
+                            "declarations": signature,
                             "ops": [op.model_dump() for op in ops],
                         }
                         cache_dirty = True
@@ -495,6 +589,7 @@ class PackRegistry:
 
             self._discovered_packs = discovered_packs
             self._raw_pack_descriptions = new_raw_pack_descs
+            self._widgets = widgets
             self._ops = new_ops
             self._reparsed_files = new_reparsed
 

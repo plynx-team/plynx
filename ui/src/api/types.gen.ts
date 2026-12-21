@@ -23,6 +23,8 @@ export type NodeLogStream = "stdout" | "stderr" | "combined";
 
 export type PortType = "str" | "int" | "float" | "bool" | "json" | "file" | "directory";
 
+export type WidgetViewName = "mini" | "full";
+
 export type LogStream = "stdout" | "stderr";
 
 export type EventType = "run_status" | "node_status" | "node_checkpoint" | "checkpoint_resolved" | "stage_approval" | "stage_resolved" | "node_log";
@@ -128,6 +130,7 @@ export interface CheckpointState {
   options?: Array<string> | null;
   allow_freeform: boolean;
   questions: Array<CheckpointQuestionState>;
+  typed?: Record<string, unknown> | null;
   graph_patch?: GraphPatchModel | null;
   answer?: string | null;
   answers?: Record<string, string | Array<string>> | null;
@@ -221,6 +224,7 @@ export interface NodeCheckpointData {
   options?: Array<string> | null;
   allow_freeform: boolean;
   questions: Array<CheckpointQuestionState>;
+  typed?: Record<string, unknown> | null;
   graph_patch?: GraphPatchModel | null;
 }
 
@@ -338,6 +342,8 @@ export interface NodeLogEvent {
 export interface InputPortSpec {
   name: string;
   type: "str" | "int" | "float" | "bool" | "json" | "file" | "directory";
+  value_type?: ValueTypeSpec | null;
+  widget?: WidgetSpec | null;
   media?: string | null;
   options?: Array<string | number> | null;
   suggestions?: Array<string> | null;
@@ -354,8 +360,22 @@ export interface InputPortSpec {
 export interface OutputPortSpec {
   name: string;
   type: "str" | "int" | "float" | "bool" | "json" | "file" | "directory";
+  value_type?: ValueTypeSpec | null;
+  widget?: WidgetSpec | null;
   media?: string | null;
   description?: string | null;
+}
+
+/** Loaded HTML/CSS/JS for a compatible view. Runtime state arrives over the bridge. */
+export interface WidgetAssetBundle {
+  widget_id: string;
+  value_id: string;
+  version: number;
+  view: "mini" | "full";
+  editable: boolean;
+  html: string;
+  css?: string | null;
+  js?: string | null;
 }
 
 /** Operation registry entry returned by ``GET /ops``. */
@@ -442,6 +462,8 @@ export interface ValidateWorkflowResponse {
 export interface WorkflowInputSpec {
   name: string;
   type: "str" | "int" | "float" | "bool" | "json" | "file" | "directory";
+  value_type?: ValueTypeSpec | null;
+  widget?: WidgetSpec | null;
   media?: string | null;
   options?: Array<string | number> | null;
   suggestions?: Array<string> | null;
@@ -460,6 +482,8 @@ export interface WorkflowInputSpec {
 export interface StageInputField {
   name: string;
   type: "str" | "int" | "float" | "bool" | "json" | "file" | "directory";
+  value_type?: ValueTypeSpec | null;
+  widget?: WidgetSpec | null;
   media?: string | null;
   options?: Array<string | number> | null;
   suggestions?: Array<string> | null;
@@ -482,6 +506,8 @@ export interface StageInputField {
 export interface StageOutputField {
   name: string;
   type: "str" | "int" | "float" | "bool" | "json" | "file" | "directory";
+  value_type?: ValueTypeSpec | null;
+  widget?: WidgetSpec | null;
   media?: string | null;
   description?: string | null;
   ref: string;
@@ -614,8 +640,46 @@ export interface RunListResponse {
 /** Request body for ``POST /runs/{id}/checkpoints/{node_id}/{checkpoint_id}/answer``. */
 export interface AnswerCheckpointRequest {
   occurrence_id?: string | null;
+  typed?: Record<string, unknown> | null;
   answer?: string | null;
   answers?: Record<string, string | Array<string>> | null;
+}
+
+/** Optional request body for ``POST /runs/{id}/reviews/{occurrence_id}/grants``. */
+export interface CreateArtifactGrantsRequest {
+  ports?: Array<string> | null;
+}
+
+/** A directory entry resolved inside a scoped review artifact grant. */
+export interface GrantedDirectoryEntry {
+  path: string;
+  sha256: string;
+  size_bytes: number;
+  media: string;
+  url: string;
+}
+
+/** Renewable, read-only media access handle for one declared review artifact. */
+export interface ArtifactGrantHandle {
+  port: string;
+  kind: "file" | "directory";
+  filename?: string | null;
+  sha256?: string | null;
+  tree_sha256?: string | null;
+  size_bytes?: number | null;
+  media?: string | null;
+  url?: string | null;
+  entry_url_prefix?: string | null;
+  expires_at: number;
+  entries?: Array<GrantedDirectoryEntry> | null;
+}
+
+/** Response body for ``POST /runs/{id}/reviews/{occurrence_id}/grants``. */
+export interface ArtifactGrantsResponse {
+  run_id: string;
+  occurrence_id: string;
+  expires_at: number;
+  grants: Record<string, ArtifactGrantHandle>;
 }
 
 /** Request body for ``POST /clean``. */
@@ -693,6 +757,7 @@ export interface DecisionOccurrence {
   sequence: number;
   occurrence_id: string;
   kind: "input" | "approval" | "checkpoint" | "dag_changed" | "node_reset" | "duplicated_from";
+  typed?: Record<string, unknown> | null;
   reset?: NodeResetDetail | null;
   stage_id?: string | null;
   node_id?: string | null;
@@ -736,6 +801,32 @@ export interface StageOutputRetarget {
   stage: string;
   from: string;
   to: string;
+}
+
+/** Named JSON record schema with a version, validator reference, and example. */
+export interface ValueTypeSpec {
+  id: string;
+  version: number;
+  json_schema: Record<string, unknown>;
+  validator: string;
+  example: unknown;
+}
+
+/** Port-specific renderer binding with compatible schema versions and static context. */
+export interface WidgetSpec {
+  id: string;
+  value_id: string;
+  versions: Array<number>;
+  views: Record<string, WidgetViewSpec>;
+  context: Record<string, unknown>;
+}
+
+/** Package-relative view assets and the view's edit capability. */
+export interface WidgetViewSpec {
+  html: string;
+  css?: string | null;
+  js?: string | null;
+  editable: boolean;
 }
 
 export const ACTIVE_ARTIFACT_MEDIA_TYPES = [

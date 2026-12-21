@@ -150,6 +150,71 @@ class CountLines(Op):
 | Directory tree | `Directory` | Imported from `plynx_sdk`. Materialized read-only; hashed via `tree_sha256`. |
 | Optional | `X \| None` or `Optional[X]` | Marks the port optional. |
 
+### Named JSON records
+
+Run `plynx agent-guide --section widgets` for a complete RGB review using the
+installed `standard_io` pack. For a custom pack, include each declared HTML,
+CSS, and JS asset under its import package so the installed pack can resolve it.
+
+Put the declaration in the pack's top-level `types.py`. The following example belongs to a pack named `clips`. Include the referenced files under `src/clips/assets/` in its wheel.
+
+```python
+# clips/types.py
+from typing import TypedDict
+
+from plynx_sdk import Widget, value_type
+
+
+def validate_clip(value: dict, context: dict) -> None:
+    if not 0 <= value["start_ms"] < value["end_ms"]:
+        raise ValueError("end_ms must follow start_ms")
+
+
+@value_type(version=1, validator=validate_clip, example={"start_ms": 1200, "end_ms": 3400})
+class ClipRange(TypedDict):
+    start_ms: int
+    end_ms: int
+
+
+clip_editor = Widget(
+    value=ClipRange,
+    versions=[1],
+    views={
+        "mini": {"html": "assets/mini.html", "editable": False},
+        "full": {
+            "html": "assets/full.html",
+            "css": "assets/view.css",
+            "js": "assets/view.js",
+            "editable": True,
+        },
+    },
+)
+```
+
+Declare required fields with primitive Python types, earlier total `TypedDict` records, or `list[T]` of either. Use literal metadata, a positive integer version and a reference to an earlier function accepting the proposed value and separate read-only context. The example documents one valid value. Supply an ordinary Python parameter default when an input can be omitted.
+
+In a sibling op module, import `Annotated` from `typing` and `ClipRange, clip_editor` from `.types`. Declare `clip: Annotated[ClipRange, clip_editor]` inside the producer's `Outputs(TypedDict)`. Return `{"clip": {"start_ms": 1200, "end_ms": 3400}}`. A consumer parameter `clip: ClipRange` accepts the whole dictionary via `$producer.clip` or the inline mapping and uses the generic editor binding. Another widget can bind to the same record on another port.
+
+Use the optional `Widget(context={...})` JSON literal for renderer metadata such as a fixed choice catalog. The host exposes it in the frame's `context` and overlays binding-specific context by top-level key. Keep the selected values in the named record and the initial value in the operation's input default. Validators enforce domain rules in Python.
+
+The MIDI Groove Studio sequencer binds two ordinary inputs to grid widgets. The drum pattern supports mini and full views. The bass piano roll uses a full view. Both share their table renderer and stylesheet in `pedalboard_studio`. `DrumPattern` v2 stores `steps` per 4/4 bar and ordered `tracks`. Each track pairs a unique catalog `instrument_id` with exactly `steps` boolean cells. A `true` cell triggers one hit.
+
+`PianoRollPattern` v2 stores `steps`, `octaves`, and `rows`. Each row pairs a unique MIDI `pitch` with exactly `steps` cells. A `true` cell starts a one-step note and an integer of two or more starts a note held for that many steps. All cells without a note start are `false`, including the remaining steps of a held note. For example, `[2, false, true, false]` starts a two-step note at the first step and a separate one-step note at the third. Notes stay within the bar. Notes of different pitches can overlap. Existing boolean patterns keep their separate note attacks. The range starts at C1 (MIDI 24) and spans one to four octaves. Either grid can use 1–32 steps. Empty collections silence their grid.
+
+If omitted, the drum input uses a 16-step default and the piano roll uses an empty 16-step, two-octave default. Both grids share the sequencer's tempo, bar count, and swing. The downstream drum synth takes its procedural kit as an explicit `kit` input. [Pattern declarations](../../examples/custom_packs/pedalboard_studio/src/pedalboard_studio/types.py) · [Demo workflow](../../examples/workflows/midi_groove_studio.yaml)
+
+The demo also binds the chord picker to `ChordProgressionScore.chord_sequence`. The `ChordSequence` record carries a `key` and a nonempty, ordered `chords` list of Roman numerals or chord symbols. The record supplies both the key and progression when present. An omitted record uses the operation's text `progression` and `key` inputs. Text entry in the full widget splits a progression into the same tokens used by the score operation. [Chord sequence declaration](../../examples/custom_packs/pedalboard_studio/src/pedalboard_studio/types.py)
+
+A named record validator receives the proposed JSON value and a separate context mapping. Typed checkpoints supply frozen operation context. Bound inputs receive the other resolved scalar inputs as context. Raise `ValueError("value.field: reason")` for an invalid field. Use `checkpoint_typed(prompt, Annotated[Record, editor], context=..., sources=["input_port"], suggestion=...)` (or `widget=editor`) to review a record before returning it.
+
+Inside a packaged widget script, listen with `window.plynxWidget.onInit(state => ...)` and `window.plynxWidget.onUpdate(state => ...)`. Call `window.plynxWidget.setDraft(nextValue)` only when `state.editable` is `true`, and keep local playback or preview gestures out of the draft. When `checkpoint_typed` declares `sources=["preview"]`, the host resolves those handles to short-lived, read-only URLs on `state.artifacts.preview.url` (with `expires_at` and byte-range streaming); load media with `crossOrigin="anonymous"` and call `window.plynxWidget.renewArtifacts()` to refresh an expired grant in place. PLynx renders **Open in full** whenever `full` exists and owns **Submit** and workflow Save/Run actions. See the [widget bridge payload](../PROTOCOL.md#sandboxed-widget-bridge-plynxwidgetv1).
+
+Plain HTML labels, inputs, and buttons use the default Day/Night styles. Use the [public widget CSS tokens](../UI_STYLE.md#pack-widget-styling-api-v1) for custom layouts. For example, a grid can use `gap: var(--plynx-widget-space-2)` and `background: var(--plynx-widget-surface-raised)`. Styles update in place. Preserve the existing controls and media when an update only changes the theme.
+
+Use a root whose height follows its content as controls wrap or rows change. PLynx provides outer padding and measures the body automatically. Use the iframe scrollbar when the content exceeds the host's height limit. Declare only `full` if essential controls or enough context cannot fit in a 128-pixel mini preview. [Widget styling and sizing](../UI_STYLE.md#pack-widget-styling-api-v1)
+
+Inspect the packaged paths, supported versions, schema and defaults with `plynx ops clips/producer:Produce clips/consumer:consume --json`. A missing declaration invalidates the authored binding. An old run retains its JSON value if the renderer is unavailable. See the [protocol](../PROTOCOL.md#named-json-ports) and the [complete fixture](../../tests/fixtures/typed_ports).
+
 ### Variadic Inputs (`ALLOW_EXTRA_INPUTS`)
 
 To accept arbitrary named inputs of a uniform type (for example, mixing an arbitrary number of audio tracks), enable `ALLOW_EXTRA_INPUTS = True` (or `@op(..., allow_extra_inputs=True)`) and declare a typed `**kwargs` parameter:

@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 import { uploadFile } from "../api/client";
-import type { PortType } from "../api/types.gen";
+import type { PortType, ValueTypeSpec, WidgetSpec } from "../api/types.gen";
+import { TypedValueHost, resolvePresentValue } from "../widgets";
 import { LocalPathPicker } from "./LocalPathPicker";
 import { FeatherIcon } from "./FeatherIcon";
 
 export interface PortInputSpec {
   name: string;
   type: PortType | string;
+  value_type?: ValueTypeSpec | null;
+  widget?: WidgetSpec | null;
   media?: string | null;
   options?: ReadonlyArray<string | number> | null;
   suggestions?: ReadonlyArray<string> | null;
@@ -21,6 +24,12 @@ export interface PortInputSpec {
 export interface PortInputProps {
   port: PortInputSpec;
   value: unknown;
+  /** Explicit presence flag so saved false, 0, and empty collections take precedence over defaults. */
+  hasValue?: boolean;
+  /** Stable binding key for scoped widget bridge channels. */
+  bindingId?: string;
+  /** Immutable read-only context passed to typed widgets. */
+  widgetContext?: Record<string, unknown>;
   /** Optional controlled raw text (useful for form JSON validation on submit). */
   rawText?: string;
   readOnly?: boolean;
@@ -60,6 +69,9 @@ function getFileAccept(media?: string | null): string | undefined {
 export function PortInput({
   port,
   value,
+  hasValue,
+  bindingId,
+  widgetContext,
   rawText,
   readOnly = false,
   onChange,
@@ -74,12 +86,13 @@ export function PortInput({
   onUploadError,
 }: PortInputProps) {
   const effectiveTestId = testId ?? `port-input-${port.name}`;
+  const isValuePresent = hasValue ?? (value !== undefined && value !== "");
   const [multiline, setMultiline] = useState<boolean>(
     typeof value === "string" && value.includes("\n"),
   );
   const [jsonDraft, setJsonDraft] = useState<string>(() => {
     if (rawText !== undefined) return rawText;
-    if (value !== undefined && value !== null && value !== "") {
+    if (isValuePresent && value !== null) {
       return typeof value === "string" ? value : JSON.stringify(value, null, 2);
     }
     if (port.default !== null && port.default !== undefined) {
@@ -97,7 +110,7 @@ export function PortInput({
 
   const [jsonMode, setJsonMode] = useState<"raw" | "list">(() =>
     allowListEditor &&
-    (Array.isArray(value) || (!value && Array.isArray(port.default)))
+    (Array.isArray(value) || (!isValuePresent && Array.isArray(port.default)))
       ? "list"
       : "raw",
   );
@@ -108,7 +121,7 @@ export function PortInput({
         setJsonDraft(rawText);
       } else {
         setJsonDraft(
-          value !== undefined && value !== null && value !== ""
+          isValuePresent && value !== null
             ? typeof value === "string"
               ? value
               : JSON.stringify(value, null, 2)
@@ -117,7 +130,7 @@ export function PortInput({
       }
       setJsonError(null);
     }
-  }, [port.type, port.name, value, rawText]);
+  }, [port.type, port.name, value, isValuePresent, rawText]);
 
   const handleUpload = async (file: File) => {
     try {
@@ -380,7 +393,35 @@ export function PortInput({
     );
   }
 
-  // 4. JSON (dict or list)
+  // 4. Named typed JSON value (with optional pack widget)
+  if (port.value_type) {
+    const hasSavedValue = hasValue ?? value !== undefined;
+    const hasDefaultValue =
+      !port.required && port.default !== undefined && port.default !== null;
+    const resolved = resolvePresentValue({
+      hasSaved: hasSavedValue,
+      savedValue: value,
+      hasDefault: hasDefaultValue,
+      defaultValue: port.default,
+    });
+    return (
+      <TypedValueHost
+        label={port.name}
+        bindingId={bindingId ?? id ?? effectiveTestId}
+        valueType={port.value_type}
+        widget={port.widget}
+        resolvedValue={resolved}
+        rawText={rawText}
+        context={widgetContext}
+        hostEditable={!readOnly}
+        compact={compact}
+        onChange={onChange}
+        testId={effectiveTestId}
+      />
+    );
+  }
+
+  // 4b. JSON (dict or list)
   if (port.type === "json") {
     const listItems: Array<string> = Array.isArray(value)
       ? value.map((item) =>

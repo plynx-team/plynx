@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from click.testing import CliRunner
 from media_studio.inspect import AudioWaveformVisualizer
 from pedalboard.io import AudioFile
 from pedalboard_studio.effects import (
@@ -25,8 +26,11 @@ from pedalboard_studio.synth import (
     DrumSynth,
     PolySynth,
 )
+from pedalboard_studio.types import ChordSequence, DrumPattern, PianoRollPattern
 from PIL import Image
+from plynx.cli import main
 from plynx.registry.pack_registry import PackRegistry
+from plynx.store import RunStore
 from plynx.workflow.models import NodeRef, Workflow, load_workflow
 from plynx.workflow.validator import validate_workflow
 
@@ -139,6 +143,41 @@ def test_chord_progression_jazz_and_explicit_chords(
     assert read_midi(res_explicit["midi"]).notes
 
 
+@pytest.mark.parametrize(
+    ("sequence", "bass_pitches"),
+    [
+        ({"key": "C", "chords": ["vi", "V7", "Fmaj7"]}, [57, 55, 53, 57, 55]),
+        ({"key": "Cm", "chords": ["i", "VI", "v"]}, [48, 56, 55, 48, 56]),
+    ],
+)
+def test_chord_sequence_plays_one_chord_per_bar(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sequence: ChordSequence,
+    bass_pitches: list[int],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    result = ChordProgressionScore().run(
+        progression="D", key="D", bpm=120, bars=5, voicing_style="block", chord_sequence=sequence
+    )
+    bass = [note for note in read_midi(result["midi"]).notes if note.pitch < 60]
+    assert [note.pitch for note in bass] == bass_pitches
+    assert [note.start_sec for note in bass] == pytest.approx([0, 2, 4, 6, 8])
+
+
+@pytest.mark.parametrize(
+    ("sequence", "error"),
+    [
+        ({"key": "H", "chords": ["I"]}, "unsupported key"),
+        ({"key": "C", "chords": []}, "enter at least one chord"),
+        ({"key": "C", "chords": ["I", "IV - V"]}, r"value\.chords\[1\]"),
+    ],
+)
+def test_invalid_chord_sequence(sequence: ChordSequence, error: str) -> None:
+    with pytest.raises(ValueError, match=error):
+        ChordProgressionScore().run(chord_sequence=sequence)
+
+
 @pytest.mark.parametrize(("bpm", "bars"), [(112, 4), (48, 17)])
 def test_groove_shared_timing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bpm: int, bars: int
@@ -173,25 +212,43 @@ def test_groove_shared_timing(
 
 
 def test_step_sequencer_and_midi_merge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify StepSequencer outputs Ch 9 drums + melodic bass, and MidiMerge combines N tracks."""
+    """Verify boolean grids produce drum hits and pitched notes before merging."""
     monkeypatch.chdir(tmp_path)
 
     seq_res = StepSequencer().run(
-        pattern=(
-            "kick:  X...x...X...x...\n"
-            "snare: ....x.......x...\n"
-            "hat:   x.o.x.o.x.o.x.o.\n"
-            "bass:  C2-.C2..G1-.A1.."
-        ),
+        pattern={
+            "steps": 8,
+            "tracks": [
+                {"instrument_id": "kick", "cells": [True, False, True, False] * 2},
+                {"instrument_id": "hat", "cells": [False, True, False, True] * 2},
+            ],
+        },
         bpm=120,
         bars=2,
         swing=0.15,
+        bass_pattern={
+            "steps": 4,
+            "octaves": 3,
+            "rows": [
+                {"pitch": 36, "cells": [True, True, False, False]},
+                {"pitch": 48, "cells": [False, True, False, True]},
+            ],
+        },
     )
     seq_midi = read_midi(seq_res["midi"])
     drum_notes = [n for n in seq_midi.notes if n.channel == DRUM_CHANNEL]
     bass_notes = [n for n in seq_midi.notes if n.channel != DRUM_CHANNEL]
-    assert len(drum_notes) > 0
-    assert len(bass_notes) > 0
+    assert seq_res["duration_sec"] == 4.0
+    assert {n.velocity for n in drum_notes} == {96}
+    hat = next(n for n in drum_notes if n.pitch == 42)
+    assert hat.start_sec == pytest.approx(0.2875, abs=0.001)
+    assert [(n.pitch, n.start_sec) for n in bass_notes[:3]] == [
+        (36, 0.0),
+        (36, pytest.approx(0.575, abs=0.001)),
+        (48, pytest.approx(0.575, abs=0.001)),
+    ]
+    assert bass_notes[0].duration_sec == pytest.approx(0.46, abs=0.001)
+    assert all(n.pitch != 38 for n in drum_notes)
 
     chords_res = ChordProgressionScore().run(
         progression="I - V - vi - IV", key="C", bpm=120, bars=2
@@ -213,6 +270,127 @@ def test_step_sequencer_and_midi_merge(tmp_path: Path, monkeypatch: pytest.Monke
     assert DRUM_CHANNEL in channels
     melodic_channels = channels - {DRUM_CHANNEL}
     assert len(melodic_channels) >= 3  # bass, chords, lead on separate channels
+
+
+@pytest.mark.parametrize(
+    ("instrument_id", "cells", "error"),
+    [
+        ("kick", [True], "expected 4 cells, got 1"),
+        ("kick", [True, False, 1, False], "expected a boolean"),
+        ("missing", [False] * 4, "unknown instrument 'missing'"),
+    ],
+)
+def test_invalid_drum_pattern(instrument_id: str, cells: list[bool], error: str) -> None:
+    with pytest.raises(ValueError, match=error):
+        StepSequencer().run(
+            pattern={
+                "steps": 4,
+                "tracks": [{"instrument_id": instrument_id, "cells": cells}],
+            }
+        )
+
+
+@pytest.mark.parametrize(
+    ("pattern", "error"),
+    [
+        ({"steps": 4, "octaves": 0, "rows": []}, "expected 1 to 4 octaves"),
+        (
+            {"steps": 4, "octaves": 2, "rows": [{"pitch": 48, "cells": [True] * 4}]},
+            "expected MIDI pitch 24 to 47",
+        ),
+        (
+            {"steps": 4, "octaves": 2, "rows": [{"pitch": 36, "cells": [True]}]},
+            "expected 4 cells, got 1",
+        ),
+        (
+            {"steps": 4, "octaves": 2, "rows": [{"pitch": 36, "cells": [True] * 4}] * 2},
+            "duplicate MIDI pitch 36",
+        ),
+        (
+            {"steps": 4, "octaves": 2, "rows": [{"pitch": 36, "cells": [False, False, 3, False]}]},
+            "duration that fits in the bar",
+        ),
+        (
+            {"steps": 4, "octaves": 2, "rows": [{"pitch": 36, "cells": [3, False, True, False]}]},
+            "overlaps an earlier note",
+        ),
+    ],
+)
+def test_invalid_piano_roll(pattern: PianoRollPattern, error: str) -> None:
+    with pytest.raises(ValueError, match=error):
+        StepSequencer().run(bass_pattern=pattern)
+
+
+def test_empty_tracks_stay_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    seq = StepSequencer()
+    assert seq.run(bars=1)["note_count"] > 0
+    out = seq.run(pattern={"steps": 4, "tracks": []}, bars=1)
+    assert out["note_count"] == 0
+    assert read_midi(out["midi"]).notes == []
+
+
+@pytest.mark.parametrize(
+    ("bass_cells", "bass_starts", "bass_durations"),
+    [
+        ([True, False, False, False], [0.0, 2.0], [0.46, 0.46]),
+        ([False, 2, False, True], [0.5, 1.5, 2.5, 3.5], [0.96, 0.46, 0.96, 0.46]),
+    ],
+)
+def test_patterns_headless(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bass_cells: list[bool | int],
+    bass_starts: list[float],
+    bass_durations: list[float],
+) -> None:
+    root = Path(__file__).resolve().parents[1]
+    (tmp_path / "plynx.yaml").write_text(
+        f"packs: [{json.dumps((root / 'examples/custom_packs').as_posix())}]\n"
+    )
+    pattern: DrumPattern = {
+        "steps": 4,
+        "tracks": [{"instrument_id": "rim", "cells": [False, True, False, True]}],
+    }
+    bass_pattern: PianoRollPattern = {
+        "steps": 4,
+        "octaves": 1,
+        "rows": [{"pitch": 31, "cells": bass_cells}],
+    }
+    (tmp_path / "groove.yaml").write_text(
+        "version: 1\nname: groove\nnodes:\n"
+        "  drums:\n    op: pedalboard_studio/score:StepSequencer\n"
+        "    inputs: {bpm: 120, bars: 2}\n"
+    )
+    monkeypatch.chdir(tmp_path)
+    result = CliRunner().invoke(
+        main,
+        [
+            "run",
+            "--non-interactive",
+            "--set",
+            f"drums.pattern={json.dumps(pattern)}",
+            "--set",
+            f"drums.bass_pattern={json.dumps(bass_pattern)}",
+            "groove.yaml",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    store = RunStore(tmp_path)
+    (run,) = store.list_runs()
+    node = store.node_dir(run.id, "drums")
+    inputs = json.loads((node / "inputs.json").read_text())
+    assert inputs["inputs"]["pattern"] == {"kind": "scalar", "value": pattern}
+    assert inputs["inputs"]["bass_pattern"] == {"kind": "scalar", "value": bass_pattern}
+    assert store.get_checkpoint(run.id, "drums", "cp_0") is None
+    notes = read_midi(node / "workdir/sequencer_pattern.mid").notes
+    drums = [n for n in notes if n.channel == DRUM_CHANNEL]
+    bass = [n for n in notes if n.channel == 0]
+    assert [(n.pitch, n.velocity) for n in drums] == [(37, 96)] * 4
+    assert [n.start_sec for n in drums] == pytest.approx([0.5, 1.5, 2.5, 3.5])
+    assert [(n.pitch, n.velocity) for n in bass] == [(31, 92)] * len(bass_starts)
+    assert [n.start_sec for n in bass] == pytest.approx(bass_starts)
+    assert [n.duration_sec for n in bass] == pytest.approx(bass_durations, abs=0.001)
 
 
 def test_polysynth_drumsynth_multitrack_mixer_and_piano_roll(

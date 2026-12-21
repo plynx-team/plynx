@@ -1,5 +1,5 @@
 import { useId } from "react";
-import type { RecordedPort, RunState } from "../api/types.gen";
+import type { OpEntry, OutputPortSpec, RecordedPort, RunState } from "../api/types.gen";
 import { buildOutputPreviewTarget, type ArtifactPreviewTarget } from "../graph/NodeInspector";
 import { describeRecordedPort } from "../graph/recordedPorts";
 import { canPreviewArtifact, detectPreviewKind } from "../previewers/ArtifactPreviewDialog";
@@ -12,6 +12,7 @@ import {
 } from "../previewers/DirectoryPreviewer";
 import { displayValue } from "../utils/displayValue";
 import { extractSafeHttpUrl } from "../utils/url";
+import { TypedValueHost } from "../widgets";
 import { StageTextExcerpt, excerpt } from "./StageTextExcerpt";
 import { SubmittedStageInputs } from "./SubmittedStageInputs";
 import { stageActionId } from "./runStages";
@@ -23,6 +24,7 @@ import type { RunStage } from "./runStages";
 interface StageRunContentProps {
   run: RunState;
   stage: RunStage;
+  opsMap?: Record<string, OpEntry>;
   onApproved?: (stageId: string) => void;
   onCheckpointAnswered?: () => void;
   onPreviewArtifact?: (target: ArtifactPreviewTarget) => void;
@@ -30,11 +32,12 @@ interface StageRunContentProps {
 
 const portRef = (record: RecordedPort) => `$${record.node_id}.${record.port}`;
 
-function Result({ runId, label, refName, record, onPreviewArtifact }: {
+function Result({ runId, label, refName, record, outputSpec, onPreviewArtifact }: {
   runId: string;
   label: string;
   refName: string;
   record?: RecordedPort;
+  outputSpec?: OutputPortSpec;
   onPreviewArtifact?: StageRunContentProps["onPreviewArtifact"];
 }) {
   const value = record?.value;
@@ -53,7 +56,7 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
     ...buildOutputPreviewTarget(
       runId,
       record.node_id,
-      { name: record.port, type: kind === "file" ? "file" : isDirectory ? "directory" : "json", media },
+      outputSpec ?? { name: record.port, type: kind === "file" ? "file" : isDirectory ? "directory" : "json", media },
       record,
     ),
     title: label,
@@ -138,7 +141,25 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
       </div>
       <div className="min-w-0">
         {target ? (
-          previewGuard.previewable && isInlineScalar ? (
+          kind === "scalar" && "value" in manifest && outputSpec?.value_type ? (
+            <div className="space-y-1.5">
+              <TypedValueHost
+                label={label}
+                bindingId={`stage-out:${runId}:${refName}`}
+                valueType={outputSpec.value_type}
+                widget={outputSpec.widget}
+                resolvedValue={{
+                  value: scalarValue,
+                  hasValue: true,
+                  defaultValue: null,
+                  hasDefault: false,
+                }}
+                hostEditable={false}
+                testId={`stage-output-typed-${refName}`}
+              />
+              {actions && <div className="flex justify-end">{actions}</div>}
+            </div>
+          ) : previewGuard.previewable && isInlineScalar ? (
             <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
               {safeHref ? (
                 <a
@@ -223,12 +244,18 @@ function Result({ runId, label, refName, record, onPreviewArtifact }: {
   );
 }
 
-export function StageRunContent({ run, stage, onApproved, onCheckpointAnswered, onPreviewArtifact }: StageRunContentProps) {
+export function StageRunContent({ run, stage, opsMap, onApproved, onCheckpointAnswered, onPreviewArtifact }: StageRunContentProps) {
   const id = useId();
   const stageNodeIds = new Set(stage.nodes.map(node => node.id));
   const stageRecords = (run.recorded_ports ?? []).filter(record => stageNodeIds.has(record.node_id) || record.node_id === stage.validator?.id);
   const outputs = new Map(stageRecords.filter(record => record.direction === "output").map(record => [portRef(record), record]));
   const featured = stage.definition?.outputs ?? [];
+  const resolveOutputSpec = (ref: string): OutputPortSpec | undefined => {
+    const [nodeId, portName] = ref.slice(1).split(".");
+    const node = stage.nodes.find(n => n.id === nodeId);
+    const opEntry = node?.spec ? opsMap?.[node.spec.op] : undefined;
+    return opEntry?.outputs.find(out => out.name === portName);
+  };
   const otherOutputs = stage.nodes.flatMap(node => stageRecords.filter(record =>
     record.node_id === node.id && record.direction === "output" &&
     !featured.some(field => field.ref === portRef(record))
@@ -264,7 +291,7 @@ export function StageRunContent({ run, stage, onApproved, onCheckpointAnswered, 
           <StageApprovalCard runId={run.id} stageId={stage.id} stageTitle={stage.title}
             gateState={inputAction.gate} runInputs={run.run_inputs} onApproved={onApproved} />
         </div>
-      ) : <SubmittedStageInputs run={run} stage={stage} />}
+      ) : <SubmittedStageInputs run={run} stage={stage} opsMap={opsMap} />}
       {(visible.length > 0 || remaining.length > 0) && (
         <section aria-labelledby={`${id}-results`} className="space-y-2">
           <h3 id={`${id}-results`} className="text-[length:var(--font-size-sm)] font-semibold">Outputs</h3>
@@ -272,7 +299,7 @@ export function StageRunContent({ run, stage, onApproved, onCheckpointAnswered, 
             <ul className="stage-fields divide-y divide-[var(--border-subtle)]">
               {visible.map(({ ref, label }) => (
                 <Result key={ref} runId={run.id} refName={ref.slice(1)} label={label ?? ref.split(".")[1]}
-                  record={outputs.get(ref)} onPreviewArtifact={onPreviewArtifact} />
+                  record={outputs.get(ref)} outputSpec={resolveOutputSpec(ref)} onPreviewArtifact={onPreviewArtifact} />
               ))}
             </ul>
           )}
@@ -282,7 +309,7 @@ export function StageRunContent({ run, stage, onApproved, onCheckpointAnswered, 
               <ul className="stage-fields mt-2 divide-y divide-[var(--border-subtle)]">
                 {remaining.map(record => (
                   <Result key={portRef(record)} runId={run.id} refName={portRef(record).slice(1)} label={`${record.node_id}.${record.port}`}
-                    record={record} onPreviewArtifact={onPreviewArtifact} />
+                    record={record} outputSpec={resolveOutputSpec(portRef(record))} onPreviewArtifact={onPreviewArtifact} />
                 ))}
               </ul>
             </details>

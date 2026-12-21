@@ -1,5 +1,24 @@
 # PLynx User Agent Reference
 
+## Start here
+
+- Reuse registered ops. Give each op one result you can inspect and rerun.
+- Wire named, typed outputs. Use a record port for one structured value.
+- Split expensive steps from formatting and review so cache hits reuse work.
+- Ask for checkpoint answers. Obtain approval before external writes.
+
+| Task | Command |
+| --- | --- |
+| Find ops and inspect ports | `plynx ops --packs`, `plynx ops <op_id> --json` |
+| Author YAML | `plynx agent-guide --section workflow` |
+| Author Python ops | `plynx agent-guide --section pack` |
+| Run, answer or resume | `plynx agent-guide --section run` |
+| Understand reuse | `plynx agent-guide --section cache` |
+| Complete reference | `plynx agent-guide --all` |
+
+Widgets: use `plynx ops <op_id> --json` to inspect the port schema.
+To author one, read `plynx agent-guide --section widgets`.
+
 ## Workflow
 
 ### Authoring loop
@@ -141,11 +160,12 @@ def count_files(folder: Directory) -> int:
 - Discovery reads the Python AST. Use literal metadata, decorator arguments and port defaults, or `SideEffect` enum members for side effects. Check `valid` and `error` with `plynx ops --pack <pack_name> --json`.
 - Use `SideEffect.NONE` for local computation, `READ` for external queries and `WRITE` for external mutations. `WRITE` implies `CACHEABLE = False`. Disable caching on a `READ` op that needs fresh data.
 - Class inputs are `run` parameters; use concise `1–2` word `snake_case` port names (`repo`, `state`, `limit`) and give optional filter/tuning ports sensible Python defaults. Declare outputs with `Outputs(TypedDict)`, and never emit duplicate scalar and file output ports for the same payload unless downstream wiring requires both.
+- For a named JSON record, declare a versioned `@value_type` on a total `TypedDict` in the pack’s `types.py`. Inspect `value_type` and the optional port-specific `widget` with `plynx ops <op_id> --json`. See the [pack guide](guides/author_pack.md#named-json-records).
 - For variadic inputs use `ALLOW_EXTRA_INPUTS = True` and typed `**extra`. Use typed file outputs such as `MarkdownFile`, `JsonFile`, `CsvFile` or `TextFile`, `Url` for a link, and `Directory` only when file count or filenames are dynamic or unknown at authoring time (such as `N` generated images, split WAV stems or exported trees). Never use `Directory` as a grab-bag for fixed known outputs—declare separate typed file ports so stages can feature and preview each artifact directly. Read inputs without modifying them. Write output files inside the current `workdir/` and return their paths. The scalar/JSON limit is 1 MiB.
+- For a named record, call `checkpoint_typed("Choose interval", ClipRange, context={"duration_ms": duration}, suggestion=clip)`. Headless callers pass `{"review.cp_0":{"$typed":{"start_ms":1200,"end_ms":3400}}}` in the run or resume answer file.
 - `self.checkpoint(...)` asks one question. `self.checkpoint_batch([...])` returns a map from question IDs to answers. The ID `default` is reserved for single questions. Answering replays `run()` from the top. Keep earlier steps idempotent and let checkpoint interrupts propagate.
 - Use `self.warn(...)` when downstream can consume the output. Raise when the operation cannot produce its promised result. Stage validators can inspect the warning or failure log.
 - `AgentOp` can inherit `run()` and materialize its declared outputs, or implement `run()` with `self.run_agent(...)` or `self.agent_turn(...)`. Recorded turns replay from `agent_turns.json`.
-- Execution cache keys include the op entrypoint and source, statically imported helpers within the pack, bundled package data, `pyproject.toml`, `uv.lock` when present, inputs, scalar parameters and checkpoint answers. Use `plynx run --no-cache` when an untracked dependency changes, such as a dynamically imported module, a host binary or an environment variable.
 
 Use `self.set_run_title(title)` in an operation class or `plynx_sdk.set_run_title(title)` in an `@op` function to name the run from its inputs or results. The SDK collapses whitespace, ignores blank titles and adds an ellipsis when truncating to 120 characters. The title takes effect when the attempt succeeds or pauses at a checkpoint. Cache hits replay the recorded title.
 
@@ -176,6 +196,7 @@ A path-only index is optional because the inspector lists the directory entries.
 | Open request | Response |
 | --- | --- |
 | Checkpoint | Ask the user. Use `--answer node.cp_0=value`. For a batch, use `--answer node.cp_0.question_id=value` or `--answers file.json`. |
+| Typed checkpoint | Ask the user for a record. Pass `{"node.cp_0":{"$typed":record}}` in `--answers file.json`, replacing `record` with the JSON object. |
 | Input gate | Read `fields` and the stored `run_inputs`. Supply missing values with `--set` or `--input`. |
 | Approval gate | Show the stage outputs and what will run next. Obtain explicit user confirmation before `--approve-stage <stage_id>`. |
 | Validator patch | Show the `graph_patch` reason, nodes and wiring. Obtain explicit user confirmation before `--approve-patch <stage_id>`. Use `--ignore-patch <stage_id>` to continue without applying it, or `--reject-patch <stage_id>` to reject it and fail the run. |
@@ -187,3 +208,72 @@ A busy resume exits 1 before applying inputs or decisions. Inspect the run again
 Use `plynx duplicate <run_id>` or **Duplicate run** in the top toolbar to try another answer while preserving the source run. The child inherits completed results and pending requests. Pending, waiting, successful, failed and canceled runs can be copied when idle. The copy starts in the same status. Duplication executes no operations. Answer a pending request in the child to continue from the pause. To revise an earlier answer, use `plynx reset <child_id> <node_id>` or select that node in the child and click **Reset Operation**, then resume it. The original run can resume independently. Inspect `parent_run_id` and the first `duplicated_from` decision with `plynx runs <child_id> --json`.
 
 To inspect a prior result, find the `node_reset` decision in `plynx runs <run_id> --json` or open **Reset receipts** in the affected operation’s properties. Its occurrence ID is the directory name under `.plynx/runs/<run_id>/nodes/<node_id>/attempts/`. Read the archived `result.json` for scalar values and file hashes. A file’s bytes are in `.plynx/cache/blobs/<first-two-hex>/<sha256>`. Decision history preserves the superseded checkpoint answer alongside the new occurrence.
+
+## Cache
+
+- Cacheable ops reuse results when the op ID, source, transitive static imports within the pack, bundled package data, `pyproject.toml`, `uv.lock` if present, file and directory content digests, scalar parameters, and accepted checkpoint answers match.
+- Wire expensive preprocessing into separate review and formatting nodes. If a producer reruns and publishes identical content, its consumers can still hit cache.
+- Pass settings and artifact inputs explicitly. Dynamic imports, environment variables, host tools, current time and remote state are outside the key. Use `CACHEABLE = False` for queries that must be fresh. External writes are always non-cacheable.
+- Inspect cache hits and durations with `plynx runs --stats`. Use `plynx run --no-cache` to start without cache lookup. To revise a review, preview and reset its node, then resume. A reset bypasses lookup on the selected roots but preserves completed upstream results.
+
+## Widgets
+
+The bundled `standard_io` pack has an RGB picker with mini and full views.
+Inspect its schema with `plynx ops standard_io/color:AskRgbColor --json`.
+Its `initial` port shows the record schema, example, literal default, and
+view assets. The `color` output carries the accepted record as one port.
+
+- In `standard_io/types.py`, declare a total `TypedDict` with `@value_type(version=1, validator=validate_rgb_color, example={"r": 64, "g": 128, "b": 192})`. The validator checks each channel against the byte range and the context's `max_channel`. Raise `ValueError("value.r: reason")` to report a field error. Declare a `Widget` with the record, supported schema versions, and package-relative HTML, CSS and JS paths for each view.
+- In `standard_io/color.py`, bind `Annotated[RgbColor, rgb_color_picker]` to the input, output and `checkpoint_typed`. The input's Python default initializes the input editor. At the checkpoint, pass `suggestion=initial`, `context={"max_channel": max_channel}`, and `sources=("reference",)` when the reference port is wired. PLynx freezes context and sources with the occurrence and replays the accepted value in Python.
+- In `standard_io/assets/rgb_color.js`, register the same state handler with `window.plynxWidget.onInit` and `onUpdate`. Render `state.value`, which already resolves the current value or draft before any default or suggestion. Use `has_value` and `has_default` to distinguish them. Read rendering metadata from `state.context`. Disable controls when `state.editable` is false. While editable, call `window.plynxWidget.setDraft({r, g, b})` on input.
+- The bundled RGB picker rounds edits to integers and clamps them to 0–255 in both views. A lower `max_channel` in the checkpoint context applies to the number fields and sliders.
+- Use native controls and public CSS tokens such as `var(--plynx-widget-space-3)`. The frame applies `state.styling` before the initial render and updates it in place on a theme change. In full view, the picker uses `state.artifacts.reference.url` as an image source when the host grants access. Handles arrive on init or update. For media that needs fresh access on expiry, call `window.plynxWidget.renewArtifacts()`. Use `onTeardown` to clear local media and timers.
+- Give the widget a natural height based on its children. PLynx pads and sizes the iframe automatically. Let controls wrap and allow excess content to scroll. Mini views have 24–128 CSS pixels. Full views grow up to the available dialog height. Leave `mini` out of `views` when a useful inline preview cannot fit. [Widget styling and sizing](UI_STYLE.md#pack-widget-styling-api-v1)
+- PLynx owns **Submit** for the checkpoint and Save or Run for ordinary inputs. A draft or a local preview gesture has no durable effect. The widget also renders the accepted color with editing disabled in run history.
+
+Save this as `workflows/rgb_widget_review.yaml` in a workspace initialized with
+`plynx init`. The upstream operation publishes the supplied PNG and the review
+operation declares it as a reference image for the full view.
+
+```yaml
+version: 1
+name: rgb_widget_review
+stages:
+  review:
+    title: Review RGB color
+    inputs:
+      - ref: $source.file
+        label: Reference PNG
+    outputs:
+      - ref: $review.color
+        label: Reviewed color
+      - ref: $review.hex
+        label: Hex color
+nodes:
+  source:
+    op: standard_io/files:ImportFile
+    stage: review
+  review:
+    op: standard_io/color:AskRgbColor
+    stage: review
+    inputs:
+      reference: $source.file
+      max_channel: 200
+```
+
+Open the workflow in `plynx ui`, choose any PNG when starting the run, and
+**Open in full** on the review card to see the granted image. Adjust the color,
+use the card's **Submit**, then reopen the result in read-only mode.
+
+For a headless run, save this JSON as `answers.json` and substitute your PNG path.
+
+```json
+{"review.cp_0":{"$typed":{"r":32,"g":96,"b":160}}}
+```
+
+```bash
+plynx validate workflows/rgb_widget_review.yaml
+plynx run workflows/rgb_widget_review.yaml --non-interactive --input source.file=reference.png --answers answers.json
+```
+
+The review emits `{"r":32,"g":96,"b":160}` and `#2060A0`.

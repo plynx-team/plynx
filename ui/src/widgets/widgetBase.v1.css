@@ -1,0 +1,78 @@
+@layer plynx-widget-base {
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+
+  html, body {
+    margin: 0;
+    padding: 0;
+    color: var(--plynx-widget-text);
+    background: var(--plynx-widget-surface);
+    font: var(--plynx-widget-font-weight-regular) var(--plynx-widget-font-size-base) /
+      var(--plynx-widget-line-height) var(--plynx-widget-font-sans);
+    accent-color: var(--plynx-widget-accent);
+  }
+
+  html {
+    --plynx-widget-frame-padding: var(--plynx-widget-space-2);
+    padding: var(--plynx-widget-frame-padding);
+  }
+
+  html[data-view="full"] {
+    --plynx-widget-frame-padding: var(--plynx-widget-space-4);
+  }
+
+  body {
+    display: flow-root;
+  }
+
+  label {
+    color: var(--plynx-widget-text-muted);
+    font-size: var(--plynx-widget-font-size-sm);
+    font-weight: var(--plynx-widget-font-weight-semibold);
+  }
+
+  code, kbd, pre, samp {
+    font-family: var(--plynx-widget-font-mono);
+  }
+
+  input, select, textarea, button {
+    max-inline-size: 100%;
+    font: inherit;
+    color: inherit;
+  }
+
+  input:not([type]), input:is([type="text"], [type="search"], [type="email"], [type="url"],
+    [type="tel"], [type="password"], [type="number"], [type="date"], [type="month"],
+    [type="week"], [type="time"], [type="datetime-local"]), select, textarea,
+  button, input:is([type="button"], [type="submit"], [type="reset"]) {
+    border: var(--plynx-widget-border-width) solid var(--plynx-widget-border-color);
+    border-radius: var(--plynx-widget-border-radius);
+    background: var(--plynx-widget-surface-inset);
+    padding: var(--plynx-widget-space-1) var(--plynx-widget-space-3);
+  }
+
+  button, input:is([type="button"], [type="submit"], [type="reset"]) {
+    background: var(--plynx-widget-surface-button);
+    cursor: pointer;
+  }
+
+  :is(button, input:is([type="button"], [type="submit"], [type="reset"])):hover:enabled {
+    background: var(--plynx-widget-surface-button-hover);
+    border-color: var(--plynx-widget-border-color-strong);
+  }
+
+  :is(input, select, textarea, button):disabled {
+    color: var(--plynx-widget-text-disabled);
+    cursor: default;
+  }
+
+  :is(input, select, textarea)[aria-invalid="true"] {
+    border-color: var(--plynx-widget-error);
+  }
+
+  :focus-visible {
+    outline: var(--plynx-widget-focus-width) solid var(--plynx-widget-focus-color);
+    outline-offset: var(--plynx-widget-focus-offset);
+  }
+}
