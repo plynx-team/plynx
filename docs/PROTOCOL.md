@@ -78,7 +78,7 @@ Rules:
 - `nodes.<id>.meta`: optional provenance mapping `{ injected_by?: str, reason?: str, superseded_by?: str }` written into `workflow.snapshot.yaml` when an agent or outer harness splices or supersedes nodes at runtime.
 - `inputs` is one map for every port of the op (the old parameter/input split is gone). A value is one of:
   - a **reference**: the string `$<node_id>.<output_name>`, or the mapping `{ from_node: <node_id>, output: <output_name> }`;
-  - a **literal**: any YAML scalar, list or mapping. For `Path` and `Directory` ports a string literal is a workspace-relative path;
+  - a **literal**: any YAML scalar, list or mapping. Relative paths for `Path`, `Directory`, `FileUri`, and `DirectoryUri` inputs resolve from the workspace root.
   - an **escaped string**: a string starting with `$$` stands for the literal string with one `$` removed.
   - Any other string starting with `$` is a validation error.
 - A port with no value and no default is a **run input**. Supply it with `--set` or `--input`, or answer the input form when its stage is ready.
@@ -161,6 +161,7 @@ def concat(a: str, b: str = " ") -> ConcatOut:
   - Bounded numbers: `Annotated[int, Range(min, max, step=1)]` and `Annotated[float, Range(min, max, step=...)]` (from `plynx_sdk`; arguments are numeric literals, `step` optional; yields `min`, `max`, `step` in registry).
   - Media files: `Annotated[Path, Media("<mime>")]`, aliases from `plynx_sdk.types` (`PdfFile`, `AudioWav`, `MidiFile`, `MarkdownFile`, `JsonFile`, `ImageFile`, `CsvFile`, `TextFile`), module-level aliases defined in the same file as `Name = Annotated[Path, Media("<mime>")]`, `Name = Literal[...]`, or `Name = Annotated[int | float, Range(...)]`.
   - URLs: `Url` from `plynx_sdk` is `Annotated[str, Media("text/uri-list")]`. It is registered with `type: "str"` and `media: "text/uri-list"`. URL ports accept wires to and from plain `str` ports.
+  - `FileUri` and `DirectoryUri` from `plynx_sdk` are string annotations for local references. The optional `uri_kind` field is `"file"` or `"directory"` on their input schemas. They accept string output wires. `Annotated[FileUri, Media("video/*")]` filters file pickers by MIME type. Server Browse infers MIME from filename extensions.
   - Optionals: `X | None` / `Optional[X]` of any of the above.
 - Defaults are literals. Port names are `snake_case`.
 - Variadic operations: An op can declare `ALLOW_EXTRA_INPUTS = True` (class form) or `@op(..., allow_extra_inputs=True)` (function form). Variadic inputs are declared via typed keyword arguments `**extra: <Type>` (e.g. `**tracks: AudioWav`). When enabled, the workflow engine accepts arbitrary named input ports matching `<Type>`.
@@ -172,6 +173,8 @@ Port type vocabulary (`type`): `str`, `int`, `float`, `bool`, `json` (`dict` or 
 - `required` means the Python parameter has no default. `nullable` indicates that the annotation or Python default accepts `None`.
 - `min`, `max`, `step`: numeric bounds for `Range(...)`, or `null`.
 - `media`: MIME string or `null`. A `file` port with `media` accepts a wire from a `file` output with the same `media` or `null`.
+
+URI inputs accept absolute paths, workspace-relative paths, and absolute local `file://` URIs with an empty authority or `localhost`. PLynx checks existence and kind and passes a canonical, percent-encoded URI string. It resolves symlinks and uses filesystem metadata to validate the reference. Content stays in place, with no recursive scan, blob ingestion, or run-directory copy. Pass a local or mounted drive path on Windows. UNC paths and remote URI schemes are unsupported. Call `plynx_sdk.path_from_file_uri` to obtain a native `Path`.
 
 Registry entry (served by `GET /api/v1/ops`, cached in `.plynx/registry_cache.json` keyed by `schema`, `plynx_version`, source, mtime and pack declaration signature):
 
@@ -491,6 +494,7 @@ cache_key = sha256("\n".join([
 - Pack scans, import edges, and file hashes are memoized for the current scheduler execution. Each new run or resume starts with a fresh memo.
 - `inputs_hash` = sha256 of canonical JSON (sorted keys, separators `,` `:`, no ASCII escaping) of `{port: sha256 | tree_sha256}` for every file and directory port (from a reference or a literal path).
 - `params_hash` = same canonical JSON of `{port: value}` for every scalar port, plus `"__checkpoint_answers__": {...}` when answers exist and `"__allow_graph_edits__": "<policy>"` when `allow_graph_edits` is non-`forbidden`.
+- URI ports contribute the resolved URI string to `params_hash`. Changes to file contents or directory entries at the same URI can reuse a cached result. Use `CACHEABLE = False` for operations that require fresh reads and `plynx run --no-cache` to bypass a lookup.
 - Stage Validators (`__stage_validator__<stage_id>`) are never stored in `cache_index`, but are skipped in 0ms (`cache_hit = true`, `attempt = 0`) when every active stage node and every explicit input producer hit the cache and the stage has zero warnings, or skipped (`cache_hit = false`, `attempt = 0`) when `ValidatorMode` trigger rules (`on_anomaly` / `on_failure`) are not met.
 - Dynamic imports such as `importlib.import_module()`, host binaries, environment variables, system time, and network state are outside the hash. Use `plynx run --no-cache` to bypass cache lookup.
 - A pending node can use cache lookup when its op is `CACHEABLE = True`. Selected reset roots bypass lookup across checkpoint interruptions until they succeed. A missing blob turns a lookup into a miss.
@@ -667,10 +671,12 @@ JSON over loopback, with no auth. Routes are mounted at `/api/v1` and root `/`.
 | `GET /workflows/{path}` | `{ workflow, layout }` (`WorkflowDocument`) |
 | `PUT /workflows/{path}` | save `{ workflow, layout }` (YAML round-trip, layout sidecar) |
 | `POST /workflows/validate` | body `{ workflow }`, returns `{ issues: [{ severity, message, node_id?, port_name?, stage_id? }] }` |
-| `GET /workflows/{path}/inputs` | run inputs still unbound: `[{ node_id, name, type, media, required, default, stage_id, options, min, max, step, description }]` (`WorkflowInputSpec`) |
+| `GET /workflows/{path}/inputs` | unbound run inputs (`WorkflowInputSpec`), including optional `uri_kind` metadata |
 | `GET /workflows/{path}/stage-fields` | ordered `[{ stage_id, inputs, outputs }]` (`StageFields`). Static validation errors return `422 validation_failed`. |
 | `POST /workflows/stage-fields` | body `{ workflow }`, returns the same ordered descriptors for an unsaved draft |
-| `POST /uploads` | multipart file upload. Returns `{ path }` (workspace-relative, under `.plynx/uploads/`) |
+| `GET /filesystem?kind=file\|directory&path=.&media=video/*` | list the requested server directory. `media` is optional and filters only file entries. Requires a loopback Host. Returns `{ path, parent, value, entries }`. |
+| `POST /uploads` | multipart `file` up to 100 MiB. Returns `{ path }` (workspace-relative, under `.plynx/uploads/`). |
+| `POST /uploads/directory` | multipart `paths` JSON array of paths relative to the selected folder's parent and repeated `files` parts in the same order. Returns `{ uri }` for the completed managed root. |
 | `POST /runs` | `{ workflow_path, title?: str, workflow?: Workflow, layout?: WorkflowLayout, input_review_mode?: "missing" | "review", reviewed_stage?: str, occurrence_id?: str, inputs?: { "node.name": value }, no_cache?: bool, agent_provider?: AgentProvider, agent_model?: str, max_injected_nodes?: int }`, returns `{ run_id }` |
 | `GET /runs` | list runs, newest first, `?limit=50&cursor=...&workflow_path=...`, returns `{ runs: [...], next_cursor: ..., drift_alerts?: [...] }` |
 | `GET /runs/stats` | aggregated per-node execution stats & baseline drift alerts (`?workflow_path=...`), returns `{ total_runs, nodes: [...], drift_alerts: [...] }` (`RunStatsResponse`) |
@@ -723,6 +729,12 @@ On later input gates, use `stage_gates[stage_id].fields` in display order. Submi
 The input and approval endpoints require the occurrence ID from the open request. Resuming an ordinary wait preserves it. Resuming a canceled run opens a fresh occurrence for each pending gate. An identical retry succeeds. A conflicting or stale answer returns 409. Checkpoints retain their own answer endpoint.
 
 For the example in section 2, `compose.inputs` contains `Suffix` (`$join.b`, default `" "`) followed by `a` (`$join.a`, required). `compose.outputs` contains `Message` (`$join.text`, `str`).
+
+In the operation and stage forms, **Browse server** opens the workspace on the machine running PLynx. Open a directory and choose **Use this directory** to select it. **Upload from device** opens the browser's file or folder picker and transfers the chosen data to the server. With a loopback tunnel, the browser device and the server can be different machines. Folder upload requires browser support for directory selection, with at least one file. It preserves the hierarchy of the selected files and skips empty subfolders.
+
+Folder uploads allow 1,000 files, 100 MiB per file and 1 GiB of file data in total. Paths use `/` and include a common top-level folder. Each path segment must be a portable filename. Traversal, duplicate destinations and file/directory conflicts fail the upload. PLynx stages each folder separately, discards staged files on errors or cancellation before publication, and returns one URI after publishing the entire tree. Files and folders in `.plynx/uploads/` remain until manually removed. `plynx clean` does not remove them. Clearing a field or deleting a run leaves any completed upload available to other runs.
+
+PLynx checks submitted URI fields against the server filesystem and checks references again when preparing a node, before cache lookup. The SDK also checks the path from the executor before calling the operation. A container or executor on another machine must see the file or directory at the same absolute path. Mount a shared path where needed. Each reference stays in place even if the executor cannot access it.
 
 ## 11. CLI
 

@@ -16,6 +16,7 @@ from plynx.api_models import (
     StageFields,
     StageInputField,
 )
+from plynx.local_uri import resolve_local_uri
 from plynx.workflow.validator import literal_matches_port_spec
 
 
@@ -39,6 +40,11 @@ def field_error(field: InputPortSpec, value: Any, root: Path) -> str | None:
         offset = Fraction(str(value)) - Fraction(str(field.min or 0))
         if offset % Fraction(str(field.step)):
             return f"Expected increments of {field.step} from {field.min or 0}"
+    if field.uri_kind:
+        try:
+            resolve_local_uri(value, root, field.uri_kind)
+        except ValueError as exc:
+            return str(exc)
     if field.type in ("file", "directory"):
         try:
             path = root / value

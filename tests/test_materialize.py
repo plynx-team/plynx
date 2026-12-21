@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from plynx.api_models import InputPortSpec, OpEntry
@@ -208,6 +209,50 @@ def test_materialize_literal_file_input(tmp_path: Path) -> None:
     assert disk_file.is_file()
     with pytest.raises(PermissionError), open(disk_file, "a") as f:
         f.write("fail")
+
+
+@pytest.mark.parametrize("selection", ["absolute", "relative", "uri"])
+@pytest.mark.parametrize("kind", ["file", "directory"])
+def test_uri_input_preserves_the_source_in_place(
+    tmp_path: Path, selection: str, kind: Literal["file", "directory"]
+) -> None:
+    workspace = tmp_path / "workspace"
+    path = workspace / "media" / "café #1 %23.mp4"
+    path.parent.mkdir(parents=True)
+    if kind == "file":
+        path.write_bytes(b"video")
+    else:
+        path.mkdir()
+    binding = {
+        "absolute": str(path),
+        "relative": path.relative_to(workspace).as_posix(),
+        "uri": path.as_uri(),
+    }[selection]
+    op = OpEntry(
+        id="test/demo:Source",
+        pack="test",
+        module="demo",
+        name="Source",
+        kind="class",
+        title="Source",
+        inputs=[InputPortSpec(name="source", type="str", uri_kind=kind)],
+        source="demo.py",
+    )
+    node_dir = tmp_path / "runs" / "run_1" / "nodes" / "reader"
+    blobs = tmp_path / "blobs"
+    manifest = materialize_inputs(
+        node_id="reader",
+        spec=NodeSpec(op=op.id),
+        dst_node_dir=node_dir,
+        completed_outputs={},
+        blob_store=BlobStore(blobs),
+        workspace_root=workspace,
+        registry=FakeRegistry([op]),
+        run_inputs={"reader.source": binding},
+    )
+    assert manifest.inputs["source"] == ScalarValue(value=path.resolve().as_uri())
+    assert not (node_dir / "inputs").exists()
+    assert not any(candidate.is_file() for candidate in blobs.rglob("*"))
 
 
 def test_harness_fails_when_op_attempts_write_to_input(tmp_path: Path) -> None:

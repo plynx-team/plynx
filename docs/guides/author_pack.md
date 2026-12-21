@@ -148,7 +148,34 @@ class CountLines(Op):
 | Typed media file | `Annotated[Path, Media("image/png")]` | Enforces MIME compatibility and selects UI previewer. |
 | Built-in media aliases | `PdfFile`, `AudioWav`, `MidiFile`, `MarkdownFile`, `JsonFile`, `ImageFile`, `CsvFile`, `TextFile` | Imported from `plynx_sdk` (or `plynx_sdk.types`). |
 | Directory tree | `Directory` | Imported from `plynx_sdk`. Materialized read-only; hashed via `tree_sha256`. |
+| Local references | `FileUri`, `DirectoryUri` | Absolute URI strings that refer to an existing file or directory. |
 | Optional | `X \| None` or `Optional[X]` | Marks the port optional. |
+
+### Local file and directory URIs
+
+```python
+from typing import Annotated
+
+from plynx_sdk import DirectoryUri, FileUri, Media, op, path_from_file_uri
+
+
+@op(title="Video File Size", cacheable=False, side_effects="read")
+def video_size(video: Annotated[FileUri, Media("video/*")]) -> int:
+    """Return the size of the selected video file in bytes."""
+    return path_from_file_uri(video).stat().st_size
+
+
+@op(title="Count Directory Entries", cacheable=False, side_effects="read")
+def count_entries(dataset: DirectoryUri) -> int:
+    """Count the immediate children of the selected directory."""
+    return sum(1 for _ in path_from_file_uri(dataset).iterdir())
+```
+
+In YAML, bind `video: "media/Clip #1.mp4"` or `dataset: "data/samples"`.
+For a CLI override, use `--input 'inspect.video=media/Clip #1.mp4'` or
+`--input 'inspect.dataset=data/samples'`. In the browser, paste the path,
+choose it with **Browse server**, or transfer it with **Upload from device**.
+See the [protocol](../PROTOCOL.md#10-rest-api) for upload limits and executor visibility.
 
 ### Named JSON records
 

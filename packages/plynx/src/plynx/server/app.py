@@ -17,12 +17,15 @@ from plynx import __version__
 from plynx.api_models import FilesystemEntry, FilesystemListing
 from plynx.engine import Executor, create_executor
 from plynx.registry import OpRegistry, PackRegistry, find_workspace_root
+from plynx.server.artifacts import artifact_media_type
 from plynx.server.routes import ops_router, runs_router, workflows_router
 from plynx.server.state import ServerState, error_response
 from plynx.store import RunOwnershipError, RunStore
 
 DEFAULT_STATIC_DIR = Path(__file__).resolve().parent.parent / "static"
 MAX_UPLOAD_SIZE_BYTES: int = 100 * 1024 * 1024  # 100 MiB
+MAX_DIRECTORY_UPLOAD_SIZE_BYTES: int = 1024 * 1024 * 1024  # 1 GiB
+MAX_DIRECTORY_UPLOAD_FILES: int = 1000
 UPLOAD_CHUNK_SIZE: int = 64 * 1024  # 64 KiB
 
 DEV_ORIGINS: list[str] = [
@@ -118,7 +121,10 @@ def create_app(
 
     @api_router.get("/filesystem", response_model=FilesystemListing)
     def browse_filesystem(
-        request: Request, kind: Literal["file", "directory"], path: str = "."
+        request: Request,
+        kind: Literal["file", "directory"],
+        path: str = ".",
+        media: str | None = None,
     ) -> FilesystemListing | Response:
         """List selectable entries on the machine running PLynx."""
         if not is_loopback_host(request.url.hostname or ""):
@@ -126,10 +132,19 @@ def create_app(
         try:
             folder = (ws_root / path).resolve(strict=True)
             entries = []
+            mime = (media or "").strip().lower()
             for child in folder.iterdir():
                 is_dir = child.is_dir()
-                if is_dir or (kind == "file" and child.is_file()):
+                if is_dir:
                     entries.append(FilesystemEntry(name=child.name, directory=is_dir))
+                elif kind == "file" and child.is_file():
+                    inferred = artifact_media_type(child.name, None)
+                    if (
+                        not mime
+                        or mime == inferred
+                        or (mime.endswith("/*") and inferred.startswith(mime[:-1]))
+                    ):
+                        entries.append(FilesystemEntry(name=child.name, directory=False))
             entries.sort(key=lambda entry: (not entry.directory, entry.name.casefold()))
         except (OSError, ValueError, RuntimeError):
             return error_response(400, "invalid_directory", "Cannot open this directory.")

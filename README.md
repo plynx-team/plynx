@@ -83,6 +83,8 @@ plynx ui
 
 The unattended run supplies all three editable fields and produces `Hello, world!`. To review the fields at each stage, run `plynx run workflows/stage_example.yaml` in a terminal, or open the workflow in the browser and select **Run**. Enter the required **Message** and review **Suffix**, which defaults to one space. After **Compose message** finishes, check **Draft message** in **Results**, then enter **Ending** and select **Start stage**.
 
+For large videos or datasets, declare a `FileUri` or `DirectoryUri` input to reference data in place. In the browser, paste a path, browse the PLynx server, or upload from your device. [SDK examples](docs/guides/author_pack.md#local-file-and-directory-uris)
+
 ## Built-in Operations (`standard_io`)
 
 The `plynx` wheel ships with **23 stdlib-only operations** in `standard_io`:

@@ -42,6 +42,7 @@ packages/
       engine/             scheduler, executor, runner, procgroup
       store/              SQLite access, run directories, event log, baseline drift & stats telemetry (telemetry.py)
       cas/                blob store, hashing, cache key, GC
+      local_uri.py        workspace-relative resolution for filesystem references
       server/             FastAPI app, routes (ops, runs, workflows), state, REST, SSE
       _files.py           stdlib-only atomic file writes shared by the store and notifier
       config.py           plynx.yaml workspace config loader
@@ -81,7 +82,8 @@ custom_packs/                   user packs (searched after the packs shipped ins
   runs/<run_id>/          run directories
   cache/blobs/ab/ab12...  content-addressed blobs
   envs/<pack>-<hash>/     uv virtual environments
-  registry_cache.json       AST cache scoped to the installed PLynx version
+  registry_cache.json       AST cache scoped to the extraction schema and PLynx version
+  uploads/                 explicitly uploaded files and isolated folder trees
   update_check.json       24h-cached PyPI release check
 ```
 
@@ -113,7 +115,7 @@ custom_packs/                   user packs (searched after the packs shipped ins
 9. Files shared between processes are written atomically (write temp, then `os.replace`).
 10. Secrets live in `.env` or the host environment. They are never written to snapshots, manifests, logs by the engine, or the database.
 11. Workflows are strict DAGs. Inter-stage edges go forward only.
-12. Node outputs enter the blob store read-only. Nodes receive inputs read-only.
+12. Node outputs enter the blob store read-only. Materialized artifact inputs are read-only. URI inputs use the referenced filesystem object's permissions.
 13. Engine code is split so that only `engine/procgroup.py` contains OS-specific process-tree code.
 14. Every seam has a typed definition (dataclass, pydantic model, or generated TypeScript type) before its implementation.
 15. The server binds to `127.0.0.1` and has no authentication, because it can run arbitrary code. Binding elsewhere is a non-goal.
@@ -206,7 +208,7 @@ One operation owns a run at a time. A SQLite write transaction checks eligibilit
 | 1 | SDK is stdlib-only with dataclass wire models. Pydantic is engine-only. TypeScript types are generated from pydantic. |
 | 2 | Op reference in YAML: `op: <pack>/<module>:<Name>`, for example `standard_io/text:Concat`. |
 | 3 | Environments live in `.plynx/envs/`, not in pack directories. |
-| 4 | Node inputs are materialized as read-only hard links (or copies) under `inputs/<port>/<original_filename>` so file extensions survive. |
+| 4 | Artifact inputs are materialized as read-only hard links (or copies) under `inputs/<port>/<original_filename>` so file extensions survive. URI inputs travel as strings. |
 | 5 | Directories are stored as a tree of file blobs and rebuilt on demand. |
 | 6 | `events.jsonl` per run is the SSE source. SQLite polling is the cross-process bus. |
 | 7 | CLI is `click`. UI uses Tailwind and native React state with no component library. |

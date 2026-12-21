@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - Review named JSON records in headless checkpoints. CLI and HTTP submissions validate against the frozen request, and a pack revision change starts a fresh review with the earlier attempt retained in history.
 - Add built-in Import File and Import Directory operations for sharing one selected input across downstream nodes.
 - Browse for a local file or directory when filling workflow inputs, without uploading its contents.
+- Use `FileUri` and `DirectoryUri` ports to reference a file or directory in place. Browse server paths or explicitly upload a file or a nested folder from the browser device.
 
 - Browse and search nested directory outputs from Graph and Stepper. Preview matching files in a keyboard-navigable gallery and download individual files independently of the ZIP size limit.
 - Preview self-contained HTML reports in an isolated frame with source and download actions.

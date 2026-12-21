@@ -8,9 +8,11 @@ function joinPath(folder: string, name: string) {
   return folder === "." ? name : folder.replace(/\/$/, "") + "/" + name;
 }
 
-export function LocalPathPicker({ kind, disabled, onSelect }: {
+export function LocalPathPicker({ kind, disabled, server, media, onSelect }: {
   kind: "file" | "directory";
   disabled: boolean;
+  server?: boolean;
+  media?: string;
   onSelect: (path: string) => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -30,7 +32,9 @@ export function LocalPathPicker({ kind, disabled, onSelect }: {
     const controller = new AbortController();
     async function load(path: string) {
       try {
-        const result = await browseFilesystem(kind, path, controller.signal);
+        const result = media
+          ? await browseFilesystem(kind, path, controller.signal, media)
+          : await browseFilesystem(kind, path, controller.signal);
         if (!controller.signal.aborted) {
           setListing(result);
           setAddress(result.path);
@@ -41,7 +45,7 @@ export function LocalPathPicker({ kind, disabled, onSelect }: {
     }
     void load(folder);
     return () => controller.abort();
-  }, [folder, kind]);
+  }, [folder, kind, media]);
 
   const select = (path: string) => {
     onSelect(path);
@@ -56,23 +60,23 @@ export function LocalPathPicker({ kind, disabled, onSelect }: {
         type="button"
         className="control-button path-picker-action"
         disabled={disabled}
-        aria-label={`Browse for local ${kind}`}
+        aria-label={server ? `Browse server for ${kind}` : `Browse for local ${kind}`}
         onClick={() => {
           navigate(".");
           dialog.current?.showModal();
         }}
       >
         <FeatherIcon name="folder" size={11} />
-        <span>Browse…</span>
+        <span>{server ? "Browse server" : "Browse…"}</span>
       </button>
       <dialog
         ref={dialog}
         onClose={() => setFolder(null)}
-        aria-label={`Choose local ${kind}`}
+        aria-label={server ? `Choose ${kind} on server` : `Choose local ${kind}`}
         className="local-path-dialog"
       >
         <header className="local-path-dialog-header">
-          <h3>Choose local {kind}</h3>
+          <h3>{server ? `Choose ${kind} on server` : `Choose local ${kind}`}</h3>
         </header>
         <div className="local-path-toolbar">
           <button

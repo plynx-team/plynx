@@ -345,6 +345,7 @@ export interface InputPortSpec {
   value_type?: ValueTypeSpec | null;
   widget?: WidgetSpec | null;
   media?: string | null;
+  uri_kind?: "file" | "directory" | null;
   options?: Array<string | number> | null;
   suggestions?: Array<string> | null;
   min?: number | null;
@@ -465,6 +466,7 @@ export interface WorkflowInputSpec {
   value_type?: ValueTypeSpec | null;
   widget?: WidgetSpec | null;
   media?: string | null;
+  uri_kind?: "file" | "directory" | null;
   options?: Array<string | number> | null;
   suggestions?: Array<string> | null;
   min?: number | null;
@@ -485,6 +487,7 @@ export interface StageInputField {
   value_type?: ValueTypeSpec | null;
   widget?: WidgetSpec | null;
   media?: string | null;
+  uri_kind?: "file" | "directory" | null;
   options?: Array<string | number> | null;
   suggestions?: Array<string> | null;
   min?: number | null;
@@ -538,6 +541,11 @@ export interface FilesystemListing {
 /** Response body for ``POST /uploads``. */
 export interface UploadResponse {
   path: string;
+}
+
+/** Published URI of a complete managed directory upload. */
+export interface DirectoryUploadResponse {
+  uri: string;
 }
 
 /** Request body for ``POST /runs``. */
