@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 
+- Pick chords by bar in MIDI Groove Studio, or paste Roman numerals and chord symbols in the full editor. The widget stores an ordered chord list and key in YAML.
 - Edit MIDI Groove Studio's on/off drum grid and separate bass piano roll in mini and full views. The piano roll defaults to two octaves and supports one through four. Pack widgets can declare static renderer context for catalogs and other metadata.
 - Resolve declared typed-review artifact handles to renewable, read-only media grants with byte-range streaming across open and archived occurrences, and add a video clip review workflow and selector widget in `media_studio`.
 - Theme pack widgets with a versioned base stylesheet and public CSS tokens. Day/Night changes update the mounted frame in place.

@@ -40,7 +40,7 @@ async function freePort(): Promise<number> {
   });
 }
 
-test("saves drum and piano roll edits and runs the edited MIDI", async ({ page }) => {
+test("saves chord, drum, and bass edits and runs the edited MIDI", async ({ page }) => {
   test.setTimeout(90000);
   const port = await freePort();
   const url = `http://127.0.0.1:${port}`;
@@ -98,6 +98,32 @@ test("saves drum and piano roll edits and runs the edited MIDI", async ({ page }
     });
 
     await page.goto(`${url}/#/editor/${workflowPath}?view=graph`);
+    const dialog = page.getByTestId("widget-full-dialog");
+    const full = dialog.locator("iframe").contentFrame();
+    await page.getByTestId("graph-node-chords").locator(".flow-node-header").click();
+    const chordInput = page.getByTestId("inspector-input-chord_sequence");
+    const chordMini = chordInput.locator("iframe").contentFrame();
+    await chordMini.getByRole("button", { name: "Bar 1: vi", exact: true }).click();
+    await chordMini.getByLabel("Choose chord").selectOption("ii");
+    await chordInput.getByRole("button", { name: "Open in full" }).click();
+    await expect(full.getByRole("button", { name: "Bar 1: ii", exact: true })).toBeVisible();
+    await full.getByRole("combobox", { name: "Key", exact: true }).selectOption("Cm");
+    await full.getByRole("button", { name: "i Cm", exact: true }).click();
+    const appended = full.getByRole("button", { name: "Bar 5: i", exact: true });
+    await appended.click();
+    await full.getByRole("button", { name: "Remove chord", exact: true }).click();
+    await expect(appended).toHaveCount(0);
+    const text = full.getByLabel("Progression text");
+    await text.fill("i - invalid");
+    await full.getByRole("button", { name: "Apply text" }).click();
+    await expect(full.getByRole("alert")).toHaveText("Unrecognized chord: invalid");
+    await expect(full.getByRole("button", { name: "Bar 1: ii", exact: true })).toBeVisible();
+    const editedChords = { key: "Cm", chords: ["i", "VI", "Fmaj7", "V7"] };
+    await text.fill(editedChords.chords.join("\n"));
+    await full.getByRole("button", { name: "Apply text" }).click();
+    await expect(full.getByRole("button", { name: "Bar 3: Fmaj7", exact: true })).toBeVisible();
+    await dialog.getByTestId("btn-close-widget-full").click();
+
     await page.getByTestId("graph-node-drums").locator(".flow-node-header").click();
     const input = page.getByTestId("inspector-input-pattern");
     const mini = input.locator("iframe").contentFrame();
@@ -106,8 +132,6 @@ test("saves drum and piano roll edits and runs the edited MIDI", async ({ page }
       .toHaveAttribute("aria-pressed", "true");
     await input.getByRole("button", { name: "Open in full" }).click();
 
-    const dialog = page.getByTestId("widget-full-dialog");
-    const full = dialog.locator("iframe").contentFrame();
     await expect(full.getByRole("button", { name: "Kick, step 2", exact: true }))
       .toHaveAttribute("aria-pressed", "true");
     const kick1 = await full.getByRole("button", { name: "Kick, step 1", exact: true }).boundingBox();
@@ -161,11 +185,14 @@ test("saves drum and piano roll edits and runs the edited MIDI", async ({ page }
     );
     await page.reload();
     const saved = (await (await reload).json()) as WorkflowDocument;
+    expect(saved.workflow.nodes.chords.inputs.chord_sequence).toEqual(editedChords);
     expect(saved.workflow.nodes.drums.inputs.pattern).toEqual(edited);
     expect(saved.workflow.nodes.drums.inputs.bass_pattern).toEqual(editedBass);
 
     await page.getByTestId("btn-run-workflow").click();
     const launch = page.getByTestId("run-inputs-modal");
+    const launchChords = launch.locator('[data-widget-id="pedalboard_studio:chord_picker"] iframe').contentFrame();
+    await expect(launchChords.getByRole("button", { name: "Bar 3: Fmaj7", exact: true })).toBeVisible();
     const launchGrid = launch.locator('[data-widget-id="pedalboard_studio:sequencer"] iframe').contentFrame();
     await expect(launchGrid.getByRole("button", { name: "Snare, step 1", exact: true })).toHaveCount(0);
     await expect(launchGrid.getByRole("button", { name: "Rimshot, step 4", exact: true })).toHaveAttribute(
@@ -186,15 +213,20 @@ test("saves drum and piano roll edits and runs the edited MIDI", async ({ page }
     await expect.poll(async () => (await fetchRun()).status, { timeout: 55000 }).toBe("SUCCESS");
     expect((await fetchRun()).checkpoints).toEqual([]);
 
-    const midi = await page.request.get(`${url}/api/v1/runs/${run_id}/nodes/drums/outputs/midi?download=true`);
-    expect(midi.ok()).toBeTruthy();
-    const midiPath = path.join(workspace, "drums.mid");
-    writeFileSync(midiPath, await midi.body());
-    const notes = JSON.parse(execFileSync(python, ["-c",
-      "import json, sys; from pathlib import Path; from pedalboard_studio.midi_io import read_midi; " +
-      "print(json.dumps([[n.start_sec, n.pitch, n.velocity, n.channel] for n in read_midi(Path(sys.argv[1])).notes]))",
-      midiPath,
-    ], { encoding: "utf8" })) as Array<[number, number, number, number]>;
+    async function readNotes(node: string): Promise<Array<[number, number, number, number]>> {
+      const midi = await page.request.get(`${url}/api/v1/runs/${run_id}/nodes/${node}/outputs/midi?download=true`);
+      expect(midi.ok()).toBeTruthy();
+      const midiPath = path.join(workspace, `${node}.mid`);
+      writeFileSync(midiPath, await midi.body());
+      return JSON.parse(execFileSync(python, ["-c",
+        "import json, sys; from pathlib import Path; from pedalboard_studio.midi_io import read_midi; " +
+        "print(json.dumps([[n.start_sec, n.pitch, n.velocity, n.channel] for n in read_midi(Path(sys.argv[1])).notes]))",
+        midiPath,
+      ], { encoding: "utf8" }));
+    }
+    const harmony = await readNotes("chords");
+    expect(harmony.filter(([, pitch]) => pitch < 60).map(([, pitch]) => pitch)).toEqual([48, 56, 53, 55]);
+    const notes = await readNotes("drums");
     const rimshots = notes.filter(([, pitch, , channel]) => pitch === 37 && channel === 9);
     expect(rimshots).toHaveLength(4);
     const stepSeconds = (60 / 112) * 4 / 8;
@@ -215,6 +247,9 @@ test("saves drum and piano roll edits and runs the edited MIDI", async ({ page }
     if ((await composition.getAttribute("open")) === null) {
       await composition.locator(":scope > summary").click();
     }
+    const recordedChords = composition.getByTestId("submitted-input-typed-chords.chord_sequence");
+    const recordedChordMini = recordedChords.locator("iframe").contentFrame();
+    await expect(recordedChordMini.getByRole("button", { name: "Bar 3: Fmaj7", exact: true })).toBeDisabled();
     for (const [port, activeCell] of [["pattern", "Kick, step 2"], ["bass_pattern", "C2, step 2"]]) {
       const recorded = composition.getByTestId(`submitted-input-typed-drums.${port}`);
       const recordedMini = recorded.locator("iframe").contentFrame();

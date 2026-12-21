@@ -1,10 +1,99 @@
-"""Named patterns and grid widgets for the MIDI score pack."""
+"""Named patterns and widgets for the MIDI score pack."""
 
 from __future__ import annotations
 
+import re
 from typing import Any, TypedDict
 
 from plynx_sdk import Widget, value_type
+
+
+def validate_chord_sequence(value: ChordSequence, context: dict[str, Any]) -> None:
+    """Validate the key and individual chord tokens in a progression."""
+    if value["key"] not in chord_picker.context["keys"]:
+        raise ValueError(f"value.key: unsupported key {value['key']!r}")
+    if not value["chords"]:
+        raise ValueError("value.chords: enter at least one chord")
+    for index, chord in enumerate(value["chords"]):
+        if not (ROMAN_CHORD.fullmatch(chord) or NAMED_CHORD.fullmatch(chord)):
+            raise ValueError(f"value.chords[{index}]: unrecognized chord {chord!r}")
+
+
+@value_type(
+    version=1,
+    validator=validate_chord_sequence,
+    example={"key": "C", "chords": ["vi", "IV", "I", "V"]},
+)
+class ChordSequence(TypedDict):
+    """Key and ordered chord tokens, one chord per bar."""
+
+    key: str
+    chords: list[str]
+
+
+chord_picker = Widget(
+    value=ChordSequence,
+    versions=[1],
+    views={
+        "mini": {
+            "html": "assets/chord-picker.html",
+            "css": "assets/chord-picker.css",
+            "js": "assets/chord-picker.js",
+            "editable": True,
+        },
+        "full": {
+            "html": "assets/chord-picker.html",
+            "css": "assets/chord-picker.css",
+            "js": "assets/chord-picker.js",
+            "editable": True,
+        },
+    },
+    context={
+        "keys": [
+            "C",
+            "Cm",
+            "Db",
+            "D",
+            "Dm",
+            "Eb",
+            "E",
+            "Em",
+            "F",
+            "Fm",
+            "F#",
+            "G",
+            "Gm",
+            "Ab",
+            "A",
+            "Am",
+            "Bb",
+            "B",
+            "Bm",
+        ],
+        "major": {
+            "degrees": ["I", "ii", "iii", "IV", "V", "vi", "vii°"],
+            "intervals": [0, 2, 4, 5, 7, 9, 11],
+        },
+        "minor": {
+            "degrees": ["i", "ii°", "III", "iv", "v", "VI", "VII"],
+            "intervals": [0, 2, 3, 5, 7, 8, 10],
+        },
+        "roman_pattern": (
+            r"^([#b]?)(III|VII|II|IV|VI|I|V|iii|vii|ii|iv|vi|i|v)"
+            r"(maj7|maj9|m7b5|dim7|dim|aug|sus2|sus4|add9|m7|m6|m9|7|9|6|o|°)?$"
+        ),
+        "named_pattern": (
+            r"^([A-G])([#b]?)(maj7|maj9|m7b5|dim7|dim|aug|sus2|sus4|add9|m7|m6|m9|min|m|7|9|6|o|°)?$"
+        ),
+        "separator_pattern": r"[\s,|/\-]+",
+    },
+)
+
+ROMAN_CHORD = re.compile(chord_picker.context["roman_pattern"])
+NAMED_CHORD = re.compile(chord_picker.context["named_pattern"])
+CHORD_SEPARATOR = re.compile(chord_picker.context["separator_pattern"])
+MAJOR_SCALE_INTERVALS: list[int] = chord_picker.context["major"]["intervals"]
+MINOR_SCALE_INTERVALS: list[int] = chord_picker.context["minor"]["intervals"]
 
 
 class DrumTrack(TypedDict):

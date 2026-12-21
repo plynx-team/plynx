@@ -26,7 +26,7 @@ from pedalboard_studio.synth import (
     DrumSynth,
     PolySynth,
 )
-from pedalboard_studio.types import DrumPattern, PianoRollPattern
+from pedalboard_studio.types import ChordSequence, DrumPattern, PianoRollPattern
 from PIL import Image
 from plynx.cli import main
 from plynx.registry.pack_registry import PackRegistry
@@ -141,6 +141,41 @@ def test_chord_progression_jazz_and_explicit_chords(
         progression="Am7 - Fmaj7 - Cmaj7 - G7", key="C", bars=4
     )
     assert read_midi(res_explicit["midi"]).notes
+
+
+@pytest.mark.parametrize(
+    ("sequence", "bass_pitches"),
+    [
+        ({"key": "C", "chords": ["vi", "V7", "Fmaj7"]}, [57, 55, 53, 57, 55]),
+        ({"key": "Cm", "chords": ["i", "VI", "v"]}, [48, 56, 55, 48, 56]),
+    ],
+)
+def test_chord_sequence_plays_one_chord_per_bar(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sequence: ChordSequence,
+    bass_pitches: list[int],
+) -> None:
+    monkeypatch.chdir(tmp_path)
+    result = ChordProgressionScore().run(
+        progression="D", key="D", bpm=120, bars=5, voicing_style="block", chord_sequence=sequence
+    )
+    bass = [note for note in read_midi(result["midi"]).notes if note.pitch < 60]
+    assert [note.pitch for note in bass] == bass_pitches
+    assert [note.start_sec for note in bass] == pytest.approx([0, 2, 4, 6, 8])
+
+
+@pytest.mark.parametrize(
+    ("sequence", "error"),
+    [
+        ({"key": "H", "chords": ["I"]}, "unsupported key"),
+        ({"key": "C", "chords": []}, "enter at least one chord"),
+        ({"key": "C", "chords": ["I", "IV - V"]}, r"value\.chords\[1\]"),
+    ],
+)
+def test_invalid_chord_sequence(sequence: ChordSequence, error: str) -> None:
+    with pytest.raises(ValueError, match=error):
+        ChordProgressionScore().run(chord_sequence=sequence)
 
 
 @pytest.mark.parametrize(("bpm", "bars"), [(112, 4), (48, 17)])

@@ -5,7 +5,7 @@ stages:
   score_composition:
     title: "1. Multi-Track MIDI Composition"
     inputs:
-      - ref: $chords.progression
+      - ref: $chords.chord_sequence
         label: Chord progression
       - ref: $drums.pattern
         label: Drum pattern
@@ -34,8 +34,9 @@ nodes:
     title: "Cinematic Chords (MIDI)"
     stage: score_composition
     inputs:
-      progression: "vi - IV - I - V"
-      key: "C"
+      chord_sequence:
+        key: C
+        chords: [vi, IV, I, V]
       bpm: 112
       bars: 4
       voicing_style: "arpeggio"

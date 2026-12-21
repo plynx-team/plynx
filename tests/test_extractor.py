@@ -647,6 +647,11 @@ def test_midi_file_semantic_alias_extraction() -> None:
     midi_out = next(out for out in chord_op.outputs if out.name == "midi")
     assert midi_out.type == "file"
     assert midi_out.media == "audio/midi"
+    chord_sequence = next(port for port in chord_op.inputs if port.name == "chord_sequence")
+    legacy_key = next(port for port in chord_op.inputs if port.name == "key")
+    assert chord_sequence.widget is not None
+    assert chord_sequence.widget.id == "pedalboard_studio:chord_picker"
+    assert chord_sequence.widget.context["keys"] == legacy_key.options
 
     piano_op = reg.get("pedalboard_studio/synth:AcousticPianoSynth")
     assert piano_op is not None

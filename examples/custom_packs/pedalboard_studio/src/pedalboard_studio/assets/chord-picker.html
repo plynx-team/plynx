@@ -1,0 +1,20 @@
+<div id="chord-editor">
+  <label id="key-field" hidden>Key <select id="key"></select></label>
+  <div class="progression">
+    <div id="slots" role="group" aria-label="Chord slots"></div>
+    <select id="compact-picker" aria-label="Choose chord" hidden></select>
+  </div>
+  <div id="full-picker" hidden>
+    <div id="palette" role="group" aria-label="Chords in key"></div>
+    <button id="remove-chord" type="button">Remove chord</button>
+  </div>
+  <div id="text-editor" hidden>
+    <label for="progression-text">Progression text</label>
+    <div class="text-row">
+      <textarea id="progression-text" rows="2" placeholder="vi - IV - I - V"
+        spellcheck="false" autocomplete="off" aria-describedby="text-error"></textarea>
+      <button id="apply-text" type="button">Apply text</button>
+    </div>
+    <div id="text-error" role="alert"></div>
+  </div>
+</div>

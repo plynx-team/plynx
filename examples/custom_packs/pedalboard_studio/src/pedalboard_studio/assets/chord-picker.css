@@ -1,0 +1,109 @@
+#chord-editor {
+  --slot-accent: color-mix(in srgb, var(--plynx-widget-accent) 25%, var(--plynx-widget-surface-inset));
+  padding: var(--plynx-widget-space-1);
+  font-size: var(--plynx-widget-font-size-sm);
+}
+
+#chord-editor[data-view="full"] {
+  padding: var(--plynx-widget-space-4);
+  display: grid;
+  align-content: start;
+  gap: var(--plynx-widget-space-4);
+}
+
+#chord-editor[data-editable="false"] .progression {
+  opacity: 0.65;
+}
+
+#key-field:not([hidden]) {
+  display: flex;
+  align-items: center;
+  gap: var(--plynx-widget-space-2);
+}
+
+.progression,
+#slots {
+  display: flex;
+  align-items: center;
+  gap: var(--plynx-widget-space-1);
+}
+
+#slots {
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+}
+
+#chord-editor[data-view="full"] #slots {
+  flex-wrap: wrap;
+}
+
+#slots button {
+  flex: none;
+  min-width: 2rem;
+  padding-inline: var(--plynx-widget-space-2);
+  font-family: var(--plynx-widget-font-mono);
+}
+
+#slots button:focus-visible {
+  outline-offset: calc(-1 * var(--plynx-widget-focus-width));
+}
+
+#compact-picker {
+  flex: none;
+  max-width: 50%;
+}
+
+#full-picker:not([hidden]) {
+  display: flex;
+  align-items: start;
+  flex-wrap: wrap;
+  gap: var(--plynx-widget-space-2);
+}
+
+#palette {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--plynx-widget-space-1);
+}
+
+#palette button {
+  display: grid;
+  justify-items: center;
+  min-width: 3.25rem;
+}
+
+#palette span {
+  color: var(--plynx-widget-text-muted);
+}
+
+#chord-editor button[aria-pressed="true"] {
+  border-color: var(--plynx-widget-accent);
+  background: var(--slot-accent);
+}
+
+#chord-editor button[aria-pressed="false"]:hover:enabled {
+  background: color-mix(in srgb, var(--plynx-widget-accent) 15%, var(--plynx-widget-surface-inset));
+}
+
+#text-editor:not([hidden]) {
+  display: grid;
+  gap: var(--plynx-widget-space-1);
+}
+
+.text-row {
+  display: flex;
+  align-items: start;
+  gap: var(--plynx-widget-space-2);
+}
+
+#progression-text {
+  flex: 1;
+  min-width: 0;
+  resize: vertical;
+  font-family: var(--plynx-widget-font-mono);
+}
+
+#text-error {
+  color: var(--plynx-widget-error);
+}

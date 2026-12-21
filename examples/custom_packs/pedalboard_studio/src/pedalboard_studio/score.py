@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import math
-import re
 from pathlib import Path
 from typing import Annotated, Any, Literal, TypedDict
 
@@ -23,11 +22,19 @@ from pedalboard_studio.midi_io import (
     write_midi,
 )
 from pedalboard_studio.types import (
+    CHORD_SEPARATOR,
     INSTRUMENTS,
+    MAJOR_SCALE_INTERVALS,
+    MINOR_SCALE_INTERVALS,
+    NAMED_CHORD,
+    ROMAN_CHORD,
+    ChordSequence,
     DrumPattern,
     PianoRollPattern,
+    chord_picker,
     piano_roll,
     sequencer,
+    validate_chord_sequence,
     validate_drum_pattern,
     validate_piano_roll,
 )
@@ -56,9 +63,6 @@ _KEY_ROOT_SEMITONES: dict[str, int] = {
     "B": 11,
 }
 
-_MAJOR_SCALE_INTERVALS = [0, 2, 4, 5, 7, 9, 11]
-_MINOR_SCALE_INTERVALS = [0, 2, 3, 5, 7, 8, 10]
-
 _ROMAN_TO_DEGREE: dict[str, int] = {
     "I": 0,
     "II": 1,
@@ -68,17 +72,6 @@ _ROMAN_TO_DEGREE: dict[str, int] = {
     "VI": 5,
     "VII": 6,
 }
-
-# Match Roman numerals: optional accidental, numeral (I-VII/i-vii), optional quality
-_ROMAN_RE = re.compile(
-    r"^([#b]?)(III|VII|II|IV|VI|I|V|iii|vii|ii|iv|vi|i|v)"
-    r"(maj7|maj9|m7b5|dim7|dim|aug|sus2|sus4|add9|m7|m6|m9|7|9|6|o|°)?$"
-)
-
-# Match explicit chord symbols like Cmaj7, Dm7, F#m, Bb7, Asus4
-_CHORD_NAME_RE = re.compile(
-    r"^([A-G])([#b]?)(maj7|maj9|m7b5|dim7|dim|aug|sus2|sus4|add9|m7|m6|m9|min|m|7|9|6|o|°)?$"
-)
 
 _QUALITY_INTERVALS: dict[str, tuple[int, ...]] = {
     "maj": (0, 4, 7),
@@ -145,11 +138,11 @@ def _parse_chord_token(
 
     base_midi = (base_octave + 1) * 12
 
-    roman_match = _ROMAN_RE.match(raw)
+    roman_match = ROMAN_CHORD.fullmatch(raw)
     if roman_match:
         accidental, numeral, quality = roman_match.groups()
         degree = _ROMAN_TO_DEGREE[numeral.upper()]
-        scale = _MINOR_SCALE_INTERVALS if is_minor_key else _MAJOR_SCALE_INTERVALS
+        scale = MINOR_SCALE_INTERVALS if is_minor_key else MAJOR_SCALE_INTERVALS
         semitone = key_root + scale[degree]
         if accidental == "#":
             semitone += 1
@@ -166,7 +159,7 @@ def _parse_chord_token(
         root_midi = base_midi + (semitone % 12)
         return [max(24, min(108, root_midi + iv)) for iv in intervals]
 
-    chord_match = _CHORD_NAME_RE.match(raw)
+    chord_match = NAMED_CHORD.fullmatch(raw)
     if chord_match:
         letter, accidental, quality = chord_match.groups()
         root_name = f"{letter}{accidental}"
@@ -181,7 +174,7 @@ def _parse_chord_token(
 
 def _parse_progression_tokens(progression: str) -> list[str]:
     """Split a chord progression string like ``'vi - IV - I - V'`` into tokens."""
-    tokens = [tok for tok in re.split(r"[\s,|/\-]+", progression.strip()) if tok]
+    tokens = [tok for tok in CHORD_SEPARATOR.split(progression.strip()) if tok]
     if not tokens:
         raise ValueError("Chord progression cannot be empty.")
     return tokens
@@ -226,6 +219,8 @@ class ChordProgressionScore(Op):
         bars: Annotated[int, Range(1, 32)] = 8,
         voicing_style: Literal["block", "arpeggio", "waltz", "strumming"] = "arpeggio",
         octave: Annotated[int, Range(2, 6)] = 4,
+        *,
+        chord_sequence: Annotated[ChordSequence, chord_picker] | None = None,
     ) -> Outputs:
         """Render a chord progression into a Standard MIDI File.
 
@@ -236,16 +231,24 @@ class ChordProgressionScore(Op):
             bars: Total number of bars to generate (loops through the progression).
             voicing_style: How each chord is played ('block', 'arpeggio', 'waltz', 'strumming').
             octave: Base octave for chord voicings (bass plays one octave below).
+            chord_sequence: Key and ordered chords. When provided, overrides progression and key.
 
         Returns:
             MIDI file, tempo in BPM, bar count, note count, and duration in seconds.
         """
-        tokens = _parse_progression_tokens(progression)
+        score_key: str = key
+        if chord_sequence is None:
+            tokens = _parse_progression_tokens(progression)
+        else:
+            validate_chord_sequence(chord_sequence, {})
+            tokens = chord_sequence["chords"]
+            score_key = chord_sequence["key"]
+            progression = " - ".join(tokens)
         print(
-            f"Parsing chord progression '{progression}' in key {key} ({len(tokens)} chords)...",
+            f"Parsing chord progression '{progression}' in key {score_key} ({len(tokens)} chords)...",
             flush=True,
         )
-        key_root, is_minor_key = _parse_key(key)
+        key_root, is_minor_key = _parse_key(score_key)
         chords = [_parse_chord_token(tok, key_root, is_minor_key, octave) for tok in tokens]
 
         beat_sec = 60.0 / float(bpm)
@@ -371,11 +374,11 @@ class ChordProgressionScore(Op):
         score = MidiScore(
             notes=notes,
             tempo_bpm=float(bpm),
-            title=f"Chord Progression ({key}): {progression}",
+            title=f"Chord Progression ({score_key}): {progression}",
         )
         out_path = Path("chord_progression.mid")
         write_midi(out_path, score)
-        self.set_run_title(f"{key} ({progression}) · {bpm} BPM · {bars} bars")
+        self.set_run_title(f"{score_key} ({progression}) · {bpm} BPM · {bars} bars")
         print(
             f"Wrote {out_path.name} ({bars} bars, {voicing_style}, {bpm} BPM, "
             f"{len(notes)} notes, {bar_sec * bars:.2f}s)",
