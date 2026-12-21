@@ -1,13 +1,14 @@
 #pattern-editor {
-  --cell-size: clamp(0.875rem, calc((100vw - var(--row-label-width) - 1px) / var(--steps, 16)), 1rem);
+  --cell-size: clamp(0.875rem, calc((100cqw - var(--row-label-width) - 1px) / var(--steps, 16)), 1rem);
   --cell-surface: var(--plynx-widget-surface-inset);
   --grid-line: var(--plynx-widget-border-color);
   --row-label-width: 5rem;
   display: flow-root;
+  container-type: inline-size;
 }
 
 #pattern-editor[data-view="full"] {
-  --cell-size: clamp(1.125rem, calc((100vw - var(--row-label-width) - 1px) / var(--steps, 16)), 1.25rem);
+  --cell-size: clamp(1.125rem, calc((100cqw - var(--row-label-width) - 1px) / var(--steps, 16)), 1.25rem);
   --row-label-width: 8rem;
 }
 

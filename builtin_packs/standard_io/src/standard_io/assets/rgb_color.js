@@ -12,6 +12,7 @@
 
   var current = { r: 0, g: 0, b: 0 };
   var editable = false;
+  var maxChannel = 255;
 
   function clampByte(n) {
     if (!Number.isFinite(n)) return 0;
@@ -45,6 +46,7 @@
     numberInputs.forEach(function (input) {
       var ch = input.getAttribute("data-channel");
       var next = String(current[ch]);
+      input.max = String(maxChannel);
       if (document.activeElement !== input || input.value !== next) {
         input.value = next;
       }
@@ -52,6 +54,7 @@
     });
     sliderInputs.forEach(function (slider) {
       var ch = slider.getAttribute("data-slider");
+      slider.max = String(maxChannel);
       slider.value = String(clampByte(current[ch]));
       slider.disabled = !editable;
     });
@@ -59,6 +62,8 @@
 
   function applyState(state) {
     editable = Boolean(state.editable);
+    var maxCh = state.context && state.context.max_channel;
+    maxChannel = Number.isInteger(maxCh) ? clampByte(maxCh) : 255;
     var v = state.value;
     if (v && typeof v === "object") {
       current = {
@@ -72,7 +77,6 @@
       root.setAttribute("data-has-value", String(Boolean(state.has_value)));
     }
     if (ctxNode) {
-      var maxCh = state.context && state.context.max_channel;
       ctxNode.textContent = typeof maxCh === "number" ? "Max channel: " + maxCh : "";
     }
     if (referenceImage) {
@@ -88,25 +92,31 @@
     renderVisuals();
   }
 
-  function emitChannelChange(channel, rawValue) {
-    if (!editable) return;
-    var parsed = Number.parseInt(rawValue, 10);
-    if (Number.isNaN(parsed)) return;
-    current = { r: current.r, g: current.g, b: current.b };
-    current[channel] = parsed;
+  function emitChannelChange(channel, value) {
+    if (!editable || !Number.isFinite(value)) return;
+    var next = { r: current.r, g: current.g, b: current.b };
+    next[channel] = value;
+    current = {
+      r: Math.min(maxChannel, clampByte(next.r)),
+      g: Math.min(maxChannel, clampByte(next.g)),
+      b: Math.min(maxChannel, clampByte(next.b)),
+    };
     renderVisuals();
     window.plynxWidget.setDraft({ r: current.r, g: current.g, b: current.b });
   }
 
   numberInputs.forEach(function (input) {
     input.addEventListener("input", function (event) {
-      emitChannelChange(input.getAttribute("data-channel"), event.target.value);
+      emitChannelChange(input.getAttribute("data-channel"), event.target.valueAsNumber);
+    });
+    input.addEventListener("blur", function () {
+      input.value = String(current[input.getAttribute("data-channel")]);
     });
   });
 
   sliderInputs.forEach(function (slider) {
     slider.addEventListener("input", function (event) {
-      emitChannelChange(slider.getAttribute("data-slider"), event.target.value);
+      emitChannelChange(slider.getAttribute("data-slider"), event.target.valueAsNumber);
     });
   });
 

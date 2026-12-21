@@ -13,6 +13,19 @@
     accent-color: var(--plynx-widget-accent);
   }
 
+  html {
+    --plynx-widget-frame-padding: var(--plynx-widget-space-2);
+    padding: var(--plynx-widget-frame-padding);
+  }
+
+  html[data-view="full"] {
+    --plynx-widget-frame-padding: var(--plynx-widget-space-4);
+  }
+
+  body {
+    display: flow-root;
+  }
+
   label {
     color: var(--plynx-widget-text-muted);
     font-size: var(--plynx-widget-font-size-sm);

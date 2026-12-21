@@ -101,11 +101,12 @@ test("saves chord, drum, and bass edits and runs the edited MIDI", async ({ page
     await page.goto(`${url}/#/editor/${workflowPath}?view=graph`);
     const dialog = page.getByTestId("widget-full-dialog");
     const full = dialog.locator("iframe").contentFrame();
-    const expectContentFit = async (selector: string) => {
-      await expect.poll(() => full.locator(selector).evaluate((content) => ({
-        extraHeight: window.innerHeight - Math.ceil(content.getBoundingClientRect().height),
-        verticalOverflow: document.documentElement.scrollHeight > window.innerHeight,
-      }))).toEqual({ extraHeight: 0, verticalOverflow: false });
+    const expectContentFit = async (frame: FrameLocator, padding: number) => {
+      await expect(frame.locator("html")).toHaveCSS("padding", `${padding}px`);
+      await expect.poll(() => frame.locator("body").evaluate((body, inset) => ({
+        extraHeight: document.documentElement.clientHeight - Math.ceil(body.getBoundingClientRect().height + 2 * inset),
+        verticalOverflow: document.documentElement.scrollHeight > document.documentElement.clientHeight,
+      }), padding)).toEqual({ extraHeight: 0, verticalOverflow: false });
     };
     const expectBeatDivider = async () => {
       const row = full.locator("tbody tr").first();
@@ -144,10 +145,11 @@ test("saves chord, drum, and bass edits and runs the edited MIDI", async ({ page
     const chordMini = chordInput.locator("iframe").contentFrame();
     await chordMini.getByRole("button", { name: "Bar 1: vi", exact: true }).click();
     await chordMini.getByLabel("Choose chord").selectOption("ii");
-    await expect.poll(() => chordMini.locator("html").evaluate(() => window.innerHeight)).toBe(56);
+    await expectContentFit(chordMini, 6);
+    expect(await chordMini.locator("html").evaluate(() => window.innerHeight)).toBeLessThan(56);
     await chordInput.getByRole("button", { name: "Open in full" }).click();
     await expect(full.getByRole("button", { name: "Bar 1: ii", exact: true })).toBeVisible();
-    await expectContentFit("#chord-editor");
+    await expectContentFit(full, 12);
     const removeChord = full.getByRole("button", { name: "Remove chord", exact: true });
     const paletteChord = full.getByRole("button", { name: "I C", exact: true });
     expect((await removeChord.boundingBox())!.height).toBe((await paletteChord.boundingBox())!.height);
@@ -162,7 +164,7 @@ test("saves chord, drum, and bass edits and runs the edited MIDI", async ({ page
     await text.fill("i - invalid");
     await full.getByRole("button", { name: "Apply text" }).click();
     await expect(full.getByRole("alert")).toHaveText("Unrecognized chord: invalid");
-    await expectContentFit("#chord-editor");
+    await expectContentFit(full, 12);
     await expect(full.getByRole("button", { name: "Bar 1: ii", exact: true })).toBeVisible();
     const editedChords = { key: "Cm", chords: ["i", "VI", "Fmaj7", "V7"] };
     await text.fill(editedChords.chords.join("\n"));
@@ -176,15 +178,13 @@ test("saves chord, drum, and bass edits and runs the edited MIDI", async ({ page
     await mini.getByRole("button", { name: "Kick, step 2", exact: true }).click();
     await expect(mini.getByRole("button", { name: "Kick, step 2", exact: true }))
       .toHaveAttribute("aria-pressed", "true");
-    await expect.poll(() => mini.locator("#pattern-editor").evaluate((grid) =>
-      window.innerHeight - Math.max(56, Math.ceil(grid.getBoundingClientRect().height)),
-    )).toBe(0);
+    await expectContentFit(mini, 6);
     await expectAlignedGrid(mini, false);
     await input.getByRole("button", { name: "Open in full" }).click();
 
     await expect(full.getByRole("button", { name: "Kick, step 2", exact: true }))
       .toHaveAttribute("aria-pressed", "true");
-    await expectContentFit("#pattern-editor");
+    await expectContentFit(full, 12);
     await expectBeatDivider();
     await expectAlignedGrid(full, true);
     const kick1 = await full.getByRole("button", { name: "Kick, step 1", exact: true }).boundingBox();
@@ -213,7 +213,7 @@ test("saves chord, drum, and bass edits and runs the edited MIDI", async ({ page
     await expect(bassInput.locator("iframe")).toHaveCount(0);
     await bassInput.getByRole("button", { name: "Open in full" }).click();
     await expect(full.getByRole("rowheader")).toHaveCount(24);
-    await expectContentFit("#pattern-editor");
+    await expectContentFit(full, 12);
     await expectBeatDivider();
     await expectAlignedGrid(full, true);
     const twoOctaveHeight = (await dialog.locator("iframe").boundingBox())!.height;

@@ -9,7 +9,6 @@
   display: flex;
   flex-direction: column;
   gap: var(--plynx-widget-space-4);
-  padding: var(--plynx-widget-space-2);
 }
 
 .color-header {
@@ -62,6 +61,7 @@
 
 .color-channels {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--plynx-widget-space-1);
 }

@@ -4,6 +4,10 @@
   box-sizing: border-box;
 }
 
+:root {
+  --plynx-widget-sizing: viewport;
+}
+
 .clip-mono {
   font-family: var(--plynx-widget-font-mono);
   font-size: var(--plynx-widget-font-size-sm);
@@ -27,13 +31,12 @@
   white-space: nowrap;
 }
 
-/* Mini view (fits 46px frame cleanly) */
+/* Mini view */
 .clip-mini {
-  height: 100vh;
+  height: calc(100vh - 2 * var(--plynx-widget-frame-padding, 0px));
   display: flex;
   align-items: center;
   gap: var(--plynx-widget-space-2);
-  padding: var(--plynx-widget-space-1) var(--plynx-widget-space-3);
   background: var(--plynx-widget-surface);
   overflow: hidden;
 }
@@ -83,11 +86,10 @@
 
 /* Full view */
 .clip-full {
-  height: 100vh;
+  height: calc(100vh - 2 * var(--plynx-widget-frame-padding, 0px));
   display: flex;
   flex-direction: column;
   gap: var(--plynx-widget-space-2);
-  padding: var(--plynx-widget-space-3);
   background: var(--plynx-widget-surface);
   color: var(--plynx-widget-text);
   overflow: hidden;

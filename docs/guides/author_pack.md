@@ -211,7 +211,7 @@ Inside a packaged widget script, listen with `window.plynxWidget.onInit(state =>
 
 Plain HTML labels, inputs, and buttons use the default Day/Night styles. Use the [public widget CSS tokens](../UI_STYLE.md#pack-widget-styling-api-v1) for custom layouts. For example, a grid can use `gap: var(--plynx-widget-space-2)` and `background: var(--plynx-widget-surface-raised)`. Styles update in place. Preserve the existing controls and media when an update only changes the theme.
 
-Call `window.plynxWidget.fitContent(root)` from `onInit` after rendering a content-sized view. Use a root whose height follows its content as controls wrap or rows change. Use the iframe scrollbar when the content exceeds the host's height limit. Declare only `full` if essential controls or enough context cannot fit in a 128-pixel mini preview. [Widget height limits](../UI_STYLE.md#pack-widget-styling-api-v1)
+Use a root whose height follows its content as controls wrap or rows change. PLynx provides outer padding and measures the body automatically. Use the iframe scrollbar when the content exceeds the host's height limit. Declare only `full` if essential controls or enough context cannot fit in a 128-pixel mini preview. [Widget styling and sizing](../UI_STYLE.md#pack-widget-styling-api-v1)
 
 Inspect the packaged paths, supported versions, schema and defaults with `plynx ops clips/producer:Produce clips/consumer:consume --json`. A missing declaration invalidates the authored binding. An old run retains its JSON value if the renderer is unavailable. See the [protocol](../PROTOCOL.md#named-json-ports) and the [complete fixture](../../tests/fixtures/typed_ports).
 

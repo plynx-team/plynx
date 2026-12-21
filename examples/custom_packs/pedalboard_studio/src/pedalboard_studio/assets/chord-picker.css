@@ -1,11 +1,9 @@
 #chord-editor {
   --slot-accent: color-mix(in srgb, var(--plynx-widget-accent) 25%, var(--plynx-widget-surface-inset));
-  padding: var(--plynx-widget-space-1);
   font-size: var(--plynx-widget-font-size-sm);
 }
 
 #chord-editor[data-view="full"] {
-  padding: var(--plynx-widget-space-4);
   display: grid;
   align-content: start;
   gap: var(--plynx-widget-space-4);

@@ -11,9 +11,11 @@ Visual, interaction, and styling invariants for `ui/`.
 
 ### Pack widget styling API v1
 
-PLynx owns frame placement and outer margins. The frame loads the v1 base stylesheet before the pack markup. The stylesheet gives the document a themed background and typography, removes the default body margin and padding, and styles labels, native controls, buttons, and visible keyboard focus. Use normal HTML labels and focusable elements. Pack CSS can override the base rules.
+PLynx owns frame placement and spacing around the widget content. The v1 base stylesheet provides a themed background, typography, native controls and visible keyboard focus. The frame adds 6 CSS pixels of padding for mini views and 12 for full views. Use normal HTML labels and focusable elements. Packs that need edge-to-edge content can set `--plynx-widget-frame-padding: 0px` on `:root`.
 
-Mini views use 56–128 CSS pixels of height. Full views have a 120-pixel baseline minimum and a maximum of 90% of the dynamic viewport height, reduced further by the dialog's available space. Views that call `plynxWidget.fitContent(element)` grow or shrink within those limits. The default heights are 56 pixels for mini and 440 pixels for full. Use a naturally sized root with padding inside its measured box. Let controls wrap and let excess content scroll inside the iframe. Omit `mini` when a useful preview cannot fit. PLynx then shows a value summary, an inline-preview message and **Open in full**.
+The iframe automatically fits its document body and padding, growing or shrinking when content changes. Both views have a 24-pixel minimum. Mini views cap at 128 pixels. Full views cap at 90% of the dynamic viewport height or the space available inside the dialog. Let controls wrap and let excess content scroll inside the iframe. Omit `mini` when a useful preview cannot fit. PLynx then shows a value summary, an inline-preview message and **Open in full**.
+
+For layouts that scale to the iframe viewport, set `--plynx-widget-sizing: viewport` on `:root` to use the host's 56-pixel mini or 440-pixel full default. Size the content with `calc(100vh - 2 * var(--plynx-widget-frame-padding))` to account for the inset. A widget can also call `plynxWidget.fitContent(element)` to measure a specific element plus the frame padding.
 
 All public CSS variables start with `--plynx-widget-`. The host sends resolved values for Day and Night and applies them to the existing document root along with the native `color-scheme`. Use the tokens below for widget internals, including margins, padding, and gaps. Host CSS variables, Tailwind utilities, and React component styles are private.
 

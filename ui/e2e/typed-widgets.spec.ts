@@ -166,7 +166,18 @@ test("mounts core and external widgets, shares one draft across views, preserves
     .locator('[data-widget-id="standard_io:rgb_color_picker"][data-widget-view="mini"] iframe')
     .contentFrame();
   await expect(coreMiniFrame.getByTestId("color-hex")).toHaveText("#0C2238");
-  await coreMiniFrame.getByLabel("Red").fill("90");
+  await expect(coreMiniFrame.locator("html")).toHaveCSS("padding", "6px");
+  await expect.poll(() => coreMiniFrame.locator("body").evaluate((body) => ({
+    inset: window.innerHeight - Math.ceil(body.getBoundingClientRect().height),
+    compact: window.innerHeight < 56,
+  }))).toEqual({ inset: 12, compact: true });
+  const miniRed = coreMiniFrame.getByLabel("Red");
+  await miniRed.fill("-1");
+  await expect(miniRed).toHaveValue("0");
+  await miniRed.fill("256");
+  await expect(miniRed).toHaveValue("255");
+  await expect(coreMiniFrame.getByTestId("color-hex")).toHaveText("#FF2238");
+  await miniRed.fill("90");
   await expect(coreMiniFrame.getByTestId("color-hex")).toHaveText("#5A2238");
 
   // Expand core widget to full, verify shared unsaved draft, exercise local UI gesture, edit Green, and close
@@ -179,12 +190,20 @@ test("mounts core and external widgets, shares one draft across views, preserves
   await expect(fullDialog).toBeVisible();
   const coreFullFrame = fullDialog.locator("iframe").contentFrame();
   await expect(coreFullFrame.getByTestId("color-hex")).toHaveText("#5A2238");
+  await expect(coreFullFrame.locator("html")).toHaveCSS("padding", "12px");
+  await expect.poll(() => coreFullFrame.locator("body").evaluate((body) =>
+    window.innerHeight - Math.ceil(body.getBoundingClientRect().height),
+  )).toBe(24);
   await coreFullFrame.getByTestId("toggle-preview-pulse").click();
   await expect(coreFullFrame.getByTestId("rgb-widget-root")).toHaveAttribute(
     "data-preview-pulse",
     "true",
   );
-  await coreFullFrame.getByLabel("Green", { exact: true }).fill("140");
+  const fullGreen = coreFullFrame.getByLabel("Green", { exact: true });
+  await fullGreen.fill("999");
+  await expect(fullGreen).toHaveValue("255");
+  await expect(coreFullFrame.getByRole("slider", { name: "Green slider" })).toHaveValue("255");
+  await fullGreen.fill("140");
   await expect(coreFullFrame.getByTestId("color-hex")).toHaveText("#5A8C38");
   await fullDialog.getByTestId("btn-close-widget-full").click();
   await expect(fullDialog).toHaveCount(0);
@@ -326,7 +345,13 @@ test("mounts core and external widgets, shares one draft across views, preserves
   ).toHaveText("#5A8C38");
   await coreCard.getByRole("button", { name: "Open in full" }).click();
   const coreReviewDialog = page.getByTestId("widget-full-dialog");
-  const reference = coreReviewDialog.locator("iframe").contentFrame().getByAltText("Color reference");
+  const reviewFrame = coreReviewDialog.locator("iframe").contentFrame();
+  const reviewRed = reviewFrame.getByLabel("Red", { exact: true });
+  await expect(reviewFrame.getByRole("slider", { name: "Red slider" })).toHaveAttribute("max", "200");
+  await reviewRed.fill("245");
+  await expect(reviewRed).toHaveValue("200");
+  await reviewRed.fill("90");
+  const reference = reviewFrame.getByAltText("Color reference");
   await expect(reference).toHaveAttribute("src", /\/api\/v1\/artifact-grants\//);
   await expect.poll(() => reference.evaluate((image: HTMLImageElement) => image.naturalWidth))
     .toBeGreaterThan(0);
@@ -610,10 +635,14 @@ async function expectWidgetStyles(frame: FrameLocator, scheme: ColorScheme) {
   const input = frame.getByRole("textbox", { name: "Caption" });
   const button = frame.getByRole("button", { name: "Clear" });
   await expect(frame.locator("html")).toHaveCSS("color-scheme", scheme);
+  await expect(frame.locator("html")).toHaveCSS("padding", "6px");
   await expect(frame.locator("#plynx-widget-base-v1")).toHaveCount(1);
   await expect(body).toHaveCSS("background-color", theme.body);
   await expect(body).toHaveCSS("margin", "0px");
   await expect(body).toHaveCSS("padding", "0px");
+  await expect.poll(() => body.evaluate((element) =>
+    window.innerHeight - Math.ceil(element.getBoundingClientRect().height),
+  )).toBe(12);
   await expect(grid).toHaveCSS("background-color", theme.grid);
   await expect(grid).toHaveCSS("display", "grid");
   await expect(grid).toHaveCSS("gap", "6px");

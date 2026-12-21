@@ -386,8 +386,8 @@ export function WidgetFrame({
   }, [mountSession, bindingId, currentPayload]);
 
   const height = view === "mini"
-    ? `clamp(56px, ${contentHeight ?? 56}px, 128px)`
-    : `min(90dvh, max(120px, ${contentHeight ?? 440}px))`;
+    ? `clamp(24px, ${contentHeight ?? 56}px, 128px)`
+    : `min(90dvh, max(24px, ${contentHeight ?? 440}px))`;
 
   return (
     <div

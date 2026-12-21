@@ -457,6 +457,7 @@ export function buildWidgetSrcDoc(
   var failed = false;
   var tornDown = false;
   var sizeObserver;
+  var sizeElement;
   var lastHeight;
 
   function deepFreeze(obj) {
@@ -514,6 +515,30 @@ export function buildWidgetSrcDoc(
     releaseMedia();
   }
 
+  function observeHeight() {
+    if (sizeObserver) sizeObserver.disconnect();
+    var body = document.body;
+    var element = sizeElement || body;
+    var root = document.documentElement;
+    sizeObserver = new ResizeObserver(function () {
+      if (failed || tornDown) return;
+      var frameStyle = getComputedStyle(root);
+      if (!sizeElement && frameStyle.getPropertyValue("--plynx-widget-sizing").trim() === "viewport") return;
+      var padding = parseFloat(frameStyle.paddingTop) + parseFloat(frameStyle.paddingBottom);
+      if (element !== body) {
+        var bodyStyle = getComputedStyle(body);
+        padding += parseFloat(bodyStyle.paddingTop) + parseFloat(bodyStyle.paddingBottom);
+      }
+      var horizontalScrollbar = window.innerHeight - root.clientHeight;
+      var height = Math.ceil(element.getBoundingClientRect().height + padding + horizontalScrollbar);
+      if (height === lastHeight) return;
+      lastHeight = height;
+      post("resize", { height: height });
+    });
+    sizeObserver.observe(element, { box: "border-box" });
+    sizeObserver.observe(root, { box: "border-box" });
+  }
+
   function applyTheme(theme, styling) {
     var root = document.documentElement;
     root.dataset.theme = theme;
@@ -567,6 +592,7 @@ export function buildWidgetSrcDoc(
         for (var i = 0; i < initListeners.length; i += 1) {
           initListeners[i](latestState);
         }
+        if (!sizeObserver) observeHeight();
       } else {
         for (var j = 0; j < updateListeners.length; j += 1) {
           updateListeners[j](latestState);
@@ -605,15 +631,8 @@ export function buildWidgetSrcDoc(
     },
     fitContent: function (element) {
       if (failed || tornDown) return;
-      if (sizeObserver) sizeObserver.disconnect();
-      sizeObserver = new ResizeObserver(function () {
-        if (failed || tornDown) return;
-        var height = Math.ceil(element.getBoundingClientRect().height);
-        if (height === lastHeight) return;
-        lastHeight = height;
-        post("resize", { height: height });
-      });
-      sizeObserver.observe(element, { box: "border-box" });
+      sizeElement = element;
+      if (initialized) observeHeight();
     },
     renewArtifacts: function () {
       if (failed || tornDown) return;
@@ -641,7 +660,7 @@ export function buildWidgetSrcDoc(
 `;
 
   return `<!doctype html>
-<html lang="en">
+<html lang="en" data-view="${bundle.view === "full" ? "full" : "mini"}">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="${frameCsp}">

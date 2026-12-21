@@ -333,8 +333,5 @@ function receive(state) {
   render();
 }
 
-plynxWidget.onInit((state) => {
-  receive(state);
-  plynxWidget.fitContent(root);
-});
+plynxWidget.onInit(receive);
 plynxWidget.onUpdate(receive);
