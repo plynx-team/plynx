@@ -288,6 +288,7 @@ describe("TypedValueHost lifecycle, permissions, and fallbacks", () => {
     // Ready from mounted frame triggers init
     window.dispatchEvent(
       new MessageEvent("message", {
+        origin: "null",
         source: iframe.contentWindow,
         data: {
           protocol: WIDGET_PROTOCOL,
@@ -333,6 +334,7 @@ describe("TypedValueHost lifecycle, permissions, and fallbacks", () => {
     // Valid draft from mounted frame updates host draft
     window.dispatchEvent(
       new MessageEvent("message", {
+        origin: "null",
         source: iframe.contentWindow,
         data: {
           protocol: WIDGET_PROTOCOL,
@@ -402,6 +404,7 @@ describe("TypedValueHost lifecycle, permissions, and fallbacks", () => {
 
     window.dispatchEvent(
       new MessageEvent("message", {
+        origin: "null",
         source: iframe.contentWindow,
         data: {
           protocol: WIDGET_PROTOCOL,
@@ -677,6 +680,7 @@ describe("TypedValueHost lifecycle, permissions, and fallbacks", () => {
     const postSpy = vi.spyOn(iframe.contentWindow!, "postMessage");
     window.dispatchEvent(
       new MessageEvent("message", {
+        origin: "null",
         source: iframe.contentWindow,
         data: {
           protocol: WIDGET_PROTOCOL,
@@ -704,6 +708,7 @@ describe("TypedValueHost lifecycle, permissions, and fallbacks", () => {
 
     window.dispatchEvent(
       new MessageEvent("message", {
+        origin: "null",
         source: iframe.contentWindow,
         data: {
           protocol: WIDGET_PROTOCOL,

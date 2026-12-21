@@ -194,11 +194,6 @@ test("mounts core and external widgets, shares one draft across views, preserves
   await expect.poll(() => coreFullFrame.locator("body").evaluate((body) =>
     window.innerHeight - Math.ceil(body.getBoundingClientRect().height),
   )).toBe(24);
-  await coreFullFrame.getByTestId("toggle-preview-pulse").click();
-  await expect(coreFullFrame.getByTestId("rgb-widget-root")).toHaveAttribute(
-    "data-preview-pulse",
-    "true",
-  );
   const fullGreen = coreFullFrame.getByLabel("Green", { exact: true });
   await fullGreen.fill("999");
   await expect(fullGreen).toHaveValue("255");
@@ -217,9 +212,7 @@ test("mounts core and external widgets, shares one draft across views, preserves
   await expect(
     miniOnlyContainer.locator("..").getByRole("button", { name: "Open in full" }),
   ).toHaveCount(0);
-  const miniOnlyFrame = miniOnlyContainer.contentFrame
-    ? miniOnlyContainer.locator("iframe").contentFrame()
-    : miniOnlyContainer.locator("iframe").contentFrame();
+  const miniOnlyFrame = miniOnlyContainer.locator("iframe").contentFrame();
   await expect(miniOnlyFrame.getByTestId("color-hex")).toHaveText("#28323C");
   await miniOnlyFrame.getByLabel("Blue").fill("75");
   await expect(miniOnlyFrame.getByTestId("color-hex")).toHaveText("#28324B");

@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from plynx_sdk.protocol import InputsManifest, ScalarValue
+from plynx_sdk.protocol import InputsManifest, ScalarValue, is_typed_answer
 from plynx_sdk.values import check_shape
 
 from plynx.cas.cache_key import SourceHashCache
@@ -67,7 +67,7 @@ def freeze_review(
 
 def validate_review(root: Path, request: dict[str, Any], encoded: str) -> PackRegistry:
     proposal = json.loads(encoded)
-    if not isinstance(proposal, dict) or set(proposal) != {"$typed"}:
+    if not is_typed_answer(proposal):
         raise ValueError("Expected a typed proposal")
     value = proposal["$typed"]
     ScalarValue(value)
@@ -103,7 +103,13 @@ def validate_review(root: Path, request: dict[str, Any], encoded: str) -> PackRe
     except OSError as exc:
         raise RuntimeError(f"Validator could not start: {exc}") from exc
     if result.returncode == 3 and result.stdout:
-        raise ValueError(json.loads(result.stdout)["error"])
+        try:
+            payload = json.loads(result.stdout)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(f"Validator crashed: {result.stdout.strip()}") from exc
+        if isinstance(payload, dict) and isinstance(payload.get("error"), str):
+            raise ValueError(payload["error"])
+        raise RuntimeError(f"Validator crashed: {result.stdout.strip()}")
     if result.returncode:
         raise RuntimeError(f"Validator crashed: {result.stderr.strip()}")
     return registry

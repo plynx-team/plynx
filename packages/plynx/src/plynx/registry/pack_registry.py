@@ -13,14 +13,14 @@ import threading
 import tomllib
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 from typing import Any
 
 from plynx import __version__
 from plynx.api_models import OpEntry, WidgetAssetBundle, WidgetSpec, WidgetViewName
 from plynx.config import load_workspace_config
 from plynx.registry.extractor import extract_ops_from_file
-from plynx.registry.value_types import discover_declarations
+from plynx.registry.value_types import discover_declarations, resolve_pack_asset
 from plynx.store.run_store import atomic_write_text
 
 CACHE_SCHEMA_VERSION = 9
@@ -391,19 +391,12 @@ class PackRegistry:
         def _read_asset(rel: str | None, ext: str) -> tuple[bool, str | None]:
             if rel is None:
                 return True, None
-            if "\\" in rel or PureWindowsPath(rel).anchor or ".." in Path(rel).parts:
+            resolved = resolve_pack_asset(src_dir, rel, ext)
+            if resolved is None:
                 return False, None
-            candidate = src_dir / rel
             try:
-                resolved = candidate.resolve()
-                if (
-                    candidate.suffix != f".{ext}"
-                    or not resolved.is_relative_to(src_dir)
-                    or not resolved.is_file()
-                ):
-                    return False, None
                 return True, resolved.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError, ValueError):
+            except (OSError, UnicodeDecodeError):
                 return False, None
 
         ok_html, html = _read_asset(view_spec.html, "html")

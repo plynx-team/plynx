@@ -16,6 +16,22 @@ from plynx.api_models import ValueTypeSpec, WidgetSpec
 Declaration = ValueTypeSpec | WidgetSpec | str
 
 
+def resolve_pack_asset(root: Path, rel: str, ext: str) -> Path | None:
+    """Resolve a pack-relative asset path with extension and containment checks."""
+    if "\\" in rel or PureWindowsPath(rel).anchor or ".." in Path(rel).parts:
+        return None
+    candidate = root / rel
+    if candidate.suffix != f".{ext}":
+        return None
+    try:
+        resolved = candidate.resolve()
+        if not resolved.is_relative_to(root.resolve()) or not resolved.is_file():
+            return None
+        return resolved
+    except (OSError, ValueError):
+        return None
+
+
 def _keywords(
     call: ast.Call, expected: set[str], *, optional: frozenset[str] = frozenset()
 ) -> dict[str, ast.expr]:
@@ -109,15 +125,7 @@ def _widget(
             asset = getattr(view, ext)
             if asset is None:
                 continue
-            file = root / asset
-            if (
-                "\\" in asset
-                or PureWindowsPath(asset).anchor
-                or ".." in Path(asset).parts
-                or file.suffix != "." + ext
-                or not file.resolve().is_relative_to(root.resolve())
-                or not file.is_file()
-            ):
+            if resolve_pack_asset(root, asset, ext) is None:
                 raise ValueError(
                     f"{view_name}.{ext}: expected packaged .{ext} asset, got {asset!r}"
                 )

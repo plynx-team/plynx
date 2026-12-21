@@ -11,8 +11,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - Pick chords by bar in MIDI Groove Studio, or paste Roman numerals and chord symbols in the full editor. The widget stores an ordered chord list and key in YAML.
 - Edit MIDI Groove Studio's on/off drum grid inline or in full view. Open the bass piano roll in full view to edit one through four octaves, with two by default. Pack widgets can declare static renderer context for catalogs and other metadata.
 - Draw held notes in the bass piano roll, move them between pitches and replace overlapping notes. Existing boolean patterns still play separate one-step notes. Drum and bass editors share their grid renderer and use aligned one-pixel borders.
-- Size widget frames to their content within shared height limits. Keep the Run Workflow header and launch controls visible while its inputs scroll.
-- Provide shared widget padding and automatic content sizing so short widgets fit their controls.
+- Size widget frames to their content within shared height limits, with shared padding so short widgets fit their controls. Keep the Run Workflow header and launch controls visible while its inputs scroll.
 - Resolve declared typed-review artifact handles to renewable, read-only media grants with byte-range streaming across open and archived occurrences, and add a video clip review workflow and selector widget in `media_studio`.
 - Theme pack widgets with a versioned base stylesheet and public CSS tokens. Day/Night changes update the mounted frame in place.
 - Mount sandboxed `mini` and `full` pack widgets across workflow inputs, stage forms, typed checkpoints, output previews, and decision history, sharing one host draft with schema fallbacks.

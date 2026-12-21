@@ -92,6 +92,7 @@ export function TypedSchemaEditor({
   const [mode, setMode] = useState<"fields" | "json">(() =>
     flatFields && typeof currentValue !== "string" ? "fields" : "json",
   );
+  const [numericDrafts, setNumericDrafts] = useState<Record<string, string>>({});
   const [jsonText, setJsonText] = useState<string>(() => {
     if (rawText !== undefined) return rawText;
     if (isPresent && currentValue !== undefined) {
@@ -181,7 +182,10 @@ export function TypedSchemaEditor({
         }}
       >
         <div className="flex items-center justify-between gap-2 text-[10px]">
-          <span style={{ color: "var(--text-tertiary)" }}>
+          <span
+            style={{ color: "var(--text-tertiary)" }}
+            title={fallbackReason ?? undefined}
+          >
             {fallbackReason ? "Schema editor (widget fallback)" : "Schema fields"}
           </span>
           <button
@@ -237,22 +241,48 @@ export function TypedSchemaEditor({
                   aria-label={field.name}
                   data-testid={`${testId}-field-${field.name}`}
                   step={field.type === "integer" ? "1" : isNumeric ? "any" : undefined}
-                  value={fieldVal === undefined || fieldVal === null ? "" : String(fieldVal)}
+                  value={
+                    isNumeric && Object.hasOwn(numericDrafts, field.name)
+                      ? numericDrafts[field.name]
+                      : fieldVal === undefined || fieldVal === null
+                        ? ""
+                        : String(fieldVal)
+                  }
                   onChange={(e) => {
                     const raw = e.target.value;
                     if (isNumeric) {
-                      if (raw.trim() === "" || raw === "-") return;
-                      const parsed =
-                        field.type === "integer"
-                          ? Number.parseInt(raw, 10)
-                          : Number.parseFloat(raw);
-                      if (Number.isNaN(parsed)) return;
+                      if (raw.trim() === "" || raw === "-") {
+                        setNumericDrafts((prev) => ({ ...prev, [field.name]: raw }));
+                        return;
+                      }
+                      const parsed = Number(raw);
+                      if (
+                        !Number.isFinite(parsed) ||
+                        (field.type === "integer" && !Number.isInteger(parsed))
+                      ) {
+                        setNumericDrafts((prev) => ({ ...prev, [field.name]: raw }));
+                        return;
+                      }
+                      setNumericDrafts((prev) => {
+                        if (!Object.hasOwn(prev, field.name)) return prev;
+                        const copy = { ...prev };
+                        delete copy[field.name];
+                        return copy;
+                      });
                       const next = { ...record, [field.name]: parsed };
                       onChange?.(next, JSON.stringify(next, null, 2));
                     } else {
                       const next = { ...record, [field.name]: raw };
                       onChange?.(next, JSON.stringify(next, null, 2));
                     }
+                  }}
+                  onBlur={() => {
+                    if (!isNumeric || !Object.hasOwn(numericDrafts, field.name)) return;
+                    setNumericDrafts((prev) => {
+                      const copy = { ...prev };
+                      delete copy[field.name];
+                      return copy;
+                    });
                   }}
                   className="w-full px-1.5 py-1 font-mono text-xs"
                 />

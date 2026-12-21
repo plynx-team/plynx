@@ -149,7 +149,9 @@
   var dragUpdates = 0;
   var dispatchedSeeks = 0;
   var coalescedSeeks = 0;
+  var MAX_RENEWAL_RETRIES = 2;
   var grantRenewals = 0;
+  var consecutiveRenewalFailures = 0;
   var renewalPending = false;
   var lastProposalsJson = "";
 
@@ -190,6 +192,15 @@
   function requestRenewal(targetMs, role) {
     pendingPostLoadSeek = { ms: targetMs, role: role };
     if (renewalPending || typeof bridge.renewArtifacts !== "function") return;
+    if (consecutiveRenewalFailures >= MAX_RENEWAL_RETRIES) {
+      if (placeholderEl) {
+        placeholderEl.hidden = false;
+        placeholderEl.textContent = "Preview video could not be loaded.";
+      }
+      if (videoEl) videoEl.hidden = true;
+      return;
+    }
+    consecutiveRenewalFailures += 1;
     renewalPending = true;
     grantRenewals += 1;
     syncAttributes();
@@ -241,9 +252,7 @@
       return;
     }
     if (seekInFlight) {
-      if (queuedSeekMs !== null && !settle) {
-        coalescedSeeks += 1;
-      } else if (!settle) {
+      if (!settle) {
         coalescedSeeks += 1;
       }
       queuedSeekMs = targetMs;
@@ -579,6 +588,9 @@
       }
       playheadMs = startMs;
       displayedMs = startMs;
+      queuedSeekMs = null;
+      queuedSeekRole = null;
+      seekInFlight = false;
       previewTarget = "playing";
       playingSelection = true;
       playBtnEl.textContent = "Pause";
@@ -602,6 +614,7 @@
     videoEl.addEventListener("loadedmetadata", function () {
       videoReady = true;
       renewalPending = false;
+      consecutiveRenewalFailures = 0;
       if (placeholderEl) placeholderEl.hidden = true;
       videoEl.hidden = false;
       syncAttributes();
@@ -725,5 +738,9 @@
 
   bridge.onTeardown(function () {
     stopSelectionPlayback();
+    if (videoEl) {
+      videoEl.removeAttribute("src");
+      videoEl.load();
+    }
   });
 })();

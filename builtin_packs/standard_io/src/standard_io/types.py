@@ -10,7 +10,7 @@ def validate_rgb_color(value: dict[str, Any], context: dict[str, Any]) -> None:
     max_channel = context.get("max_channel", 255)
     for channel in ("r", "g", "b"):
         raw = value[channel]
-        if not 0 <= raw <= 255:
+        if not isinstance(raw, int) or isinstance(raw, bool) or not 0 <= raw <= 255:
             raise ValueError(f"value.{channel}: expected integer in 0..255, got {raw}")
         if isinstance(max_channel, int) and not isinstance(max_channel, bool) and raw > max_channel:
             raise ValueError(f"value.{channel}: exceeds max_channel {max_channel}")

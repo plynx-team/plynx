@@ -83,7 +83,7 @@ from plynx.cas.cache_key import SourceHashCache
 from plynx.config import load_workspace_config, resolve_max_injected_nodes
 from plynx.engine.executor import ExecutionRequest, Executor, NodeResult
 from plynx.engine.runner import append_node_log_line
-from plynx.engine.typed_reviews import revision
+from plynx.engine.typed_reviews import ReviewChanged, freeze_review, revision
 from plynx.registry import OpRegistry, PackRegistry, summarize_op_description
 from plynx.store.event_log import EventLog
 from plynx.store.node_reset import ResetApplication
@@ -1300,8 +1300,6 @@ class _RunExecution:
         assert cp is not None
         await self._apply_run_title(nid, cp.run_title)
         if cp.typed is not None:
-            from plynx.engine.typed_reviews import freeze_review
-
             cp.typed = await asyncio.to_thread(
                 freeze_review,
                 self.store.workspace_root,
@@ -2171,6 +2169,7 @@ class Scheduler:
             PackRegistry(store.workspace_root) if registry is None else registry
         )
         self.blob_store = blob_store or BlobStore.from_workspace(store.workspace_root)
+        self._stale_review_retries: set[str] = set()
 
     async def validate_and_prepare_resume_snapshot(
         self,
@@ -2426,8 +2425,11 @@ class Scheduler:
         finally:
             await asyncio.to_thread(self.store.release_ownership, resolved_id, claim)
 
-    def _review_revision(self, op: str) -> list[str]:
-        return revision(PackRegistry(self.store.workspace_root), op)
+    def _review_revision(self, op: str) -> list[str] | None:
+        try:
+            return revision(PackRegistry(self.store.workspace_root), op)
+        except ReviewChanged:
+            return None
 
     def _changed_review_nodes(self, workflow: Workflow, state: RunState) -> set[str]:
         waiting = [
@@ -2443,7 +2445,12 @@ class Scheduler:
         checked: set[str] = set()
         for cp in waiting:
             assert cp.typed is not None
-            if revision(registry, cp.typed["op"]) != cp.typed["revision"]:
+            try:
+                current_rev = revision(registry, cp.typed["op"])
+            except ReviewChanged:
+                stale.add(cp.node_id)
+                continue
+            if current_rev != cp.typed["revision"]:
                 stale.add(cp.node_id)
             for nid in ancestors.get(cp.node_id, set()) - checked:
                 checked.add(nid)
@@ -2744,13 +2751,18 @@ class Scheduler:
             store=self.store,
             blob_store=self.blob_store,
         )
-        if status == RunStatus.WAITING_FOR_USER and bool(
-            await asyncio.to_thread(self._changed_review_nodes, workflow, final_state)
+        if (
+            status == RunStatus.WAITING_FOR_USER
+            and run_id not in self._stale_review_retries
+            and bool(await asyncio.to_thread(self._changed_review_nodes, workflow, final_state))
         ):
+            self._stale_review_retries.add(run_id)
             try:
                 return await self.resume(run_id, options=opts)
             except RunOwnershipError:
                 pass
+            finally:
+                self._stale_review_retries.discard(run_id)
         return final_state
 
     def _build_inputs_manifest(

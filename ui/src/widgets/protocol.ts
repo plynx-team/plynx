@@ -17,17 +17,15 @@ export const WIDGET_FRAME_CSP =
   "img-src data: blob:; media-src data: blob:; connect-src 'none'; " +
   "form-action 'none'; base-uri 'none'; frame-src 'none'";
 
-const CSP_AUTHORITY_RE = /^[a-zA-Z0-9.-]+(?::[0-9]+)?$/;
+const CSP_AUTHORITY_RE = /^(?:\[[0-9a-fA-F:]+\]|[a-zA-Z0-9.-]+)(?::[0-9]+)?$/;
 
 export function resolveArtifactGrantCspScope(origin?: string | null): string | null {
   if (!origin) return null;
   try {
     const parsed = new URL(origin);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-    if (CSP_AUTHORITY_RE.test(parsed.host)) {
-      return `${parsed.origin}/api/v1/artifact-grants/`;
-    }
-    return parsed.origin;
+    if (!CSP_AUTHORITY_RE.test(parsed.host)) return null;
+    return `${parsed.origin}/api/v1/artifact-grants/`;
   } catch {
     return null;
   }
@@ -197,6 +195,8 @@ export function isValidWidgetDraftValue(value: unknown): boolean {
   try {
     const serialized = JSON.stringify(value);
     if (typeof serialized !== "string") return false;
+    if (serialized.length > MAX_WIDGET_DRAFT_BYTES) return false;
+    if (serialized.length * 3 <= MAX_WIDGET_DRAFT_BYTES) return true;
     return new TextEncoder().encode(serialized).byteLength <= MAX_WIDGET_DRAFT_BYTES;
   } catch {
     return false;

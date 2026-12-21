@@ -15,7 +15,7 @@ from plynx_sdk.protocol import (
 from plynx_sdk.protocol import (
     AgentTurnStatus as AgentTurnStatus,
 )
-from plynx_sdk.protocol import CheckpointQuestion, validate_batch_answers
+from plynx_sdk.protocol import CheckpointQuestion, is_typed_answer, validate_batch_answers
 from plynx_sdk.protocol import (
     CombinedLogSource as CombinedLogSource,
 )
@@ -206,9 +206,9 @@ class CheckpointState(BaseModel):
     def validate_answer(self, encoded: str) -> str | dict[str, Any]:
         if self.typed is not None:
             proposal = json.loads(encoded)
-            if not isinstance(proposal, dict) or set(proposal) != {"$typed"}:
+            if not is_typed_answer(proposal):
                 raise ValueError("Expected a typed answer")
-            return proposal
+            return dict(proposal)
         if is_batch_checkpoint(self.questions):
             return validate_batch_answers(
                 [CheckpointQuestion(**q.model_dump()) for q in self.questions], json.loads(encoded)

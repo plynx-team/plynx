@@ -285,16 +285,25 @@ export function TypedValueHost({
   const effectiveTestId = testId ?? `typed-host-${bindingId}`;
   const requestedWidgetId = widget?.id ?? widgetId ?? null;
   const rendererKey = `${requestedWidgetId ?? "none"}@${valueType.id}:v${valueType.version}`;
-  const [failures, setFailures] = useState<Record<string, string>>({});
+  const [failure, setFailure] = useState<{ key: string; reason: string } | null>(null);
   const [fullOpen, setFullOpen] = useState(false);
   const openFullBtnRef = useRef<HTMLButtonElement | null>(null);
+  const refocusTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (refocusTimerRef.current !== null) {
+        window.clearTimeout(refocusTimerRef.current);
+      }
+    };
+  }, []);
 
   const compatible = isCompatibleWidget(widget, valueType);
   const widgetContext = useMemo(
     () => ({ ...widget?.context, ...context }),
     [widget?.context, context],
   );
-  const runtimeFailure = failures[rendererKey] ?? null;
+  const runtimeFailure = failure?.key === rendererKey ? failure.reason : null;
 
   const fallbackReason =
     runtimeFailure ??
@@ -306,8 +315,10 @@ export function TypedValueHost({
 
   const handleFailure = useCallback(
     (reason: string) => {
-      setFailures((prev) =>
-        prev[rendererKey] === reason ? prev : { ...prev, [rendererKey]: reason },
+      setFailure((prev) =>
+        prev?.key === rendererKey && prev.reason === reason
+          ? prev
+          : { key: rendererKey, reason },
       );
     },
     [rendererKey],
@@ -465,7 +476,13 @@ export function TypedValueHost({
           onRendererFailure={handleFailure}
           onClose={() => {
             setFullOpen(false);
-            window.setTimeout(() => openFullBtnRef.current?.focus(), 0);
+            if (refocusTimerRef.current !== null) {
+              window.clearTimeout(refocusTimerRef.current);
+            }
+            refocusTimerRef.current = window.setTimeout(() => {
+              refocusTimerRef.current = null;
+              openFullBtnRef.current?.focus();
+            }, 0);
           }}
         />
       )}

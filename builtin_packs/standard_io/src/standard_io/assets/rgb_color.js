@@ -5,7 +5,6 @@
   var swatch = document.querySelector("[data-testid='color-swatch']");
   var hexNode = document.querySelector("[data-testid='color-hex']");
   var ctxNode = document.querySelector("[data-testid='color-context']");
-  var pulseBtn = document.querySelector("[data-testid='toggle-preview-pulse']");
   var referenceImage = document.querySelector(".color-reference");
   var numberInputs = Array.prototype.slice.call(document.querySelectorAll("[data-channel]"));
   var sliderInputs = Array.prototype.slice.call(document.querySelectorAll("[data-slider]"));
@@ -119,13 +118,6 @@
       emitChannelChange(slider.getAttribute("data-slider"), event.target.valueAsNumber);
     });
   });
-
-  if (pulseBtn && root) {
-    pulseBtn.addEventListener("click", function () {
-      var next = root.getAttribute("data-preview-pulse") !== "true";
-      root.setAttribute("data-preview-pulse", String(next));
-    });
-  }
 
   window.plynxWidget.onInit(applyState);
   window.plynxWidget.onUpdate(applyState);

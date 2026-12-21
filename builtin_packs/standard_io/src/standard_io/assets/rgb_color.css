@@ -38,11 +38,6 @@
   height: 36px;
 }
 
-.color-widget[data-preview-pulse="true"] .color-swatch {
-  outline: 2px dashed currentColor;
-  outline-offset: 2px;
-}
-
 .color-hex {
   font-family: var(--plynx-widget-font-mono);
   font-size: var(--plynx-widget-font-size-sm);

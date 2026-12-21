@@ -20,22 +20,35 @@ import {
 } from "./protocol";
 import { readWidgetStyling, type WidgetStyling } from "./widgetTheme";
 
+const EMPTY_RECORD: Record<string, unknown> = {};
+const EMPTY_ARTIFACTS: Record<string, WidgetArtifactHandle> = {};
+
 export const WIDGET_READY_TIMEOUT_MS = 5000;
 
 type WidgetState = Omit<WidgetHostStatePayload, "styling">;
 type WidgetSnapshot = Pick<
   WidgetState,
-  "value" | "has_value" | "editable" | "theme" | "artifacts"
+  | "value"
+  | "has_value"
+  | "default_value"
+  | "has_default"
+  | "context"
+  | "editable"
+  | "theme"
+  | "artifacts"
 >;
 
 function snapshot({
   value,
   has_value,
+  default_value,
+  has_default,
+  context,
   editable,
   theme,
   artifacts,
 }: WidgetState): WidgetSnapshot {
-  return { value, has_value, editable, theme, artifacts };
+  return { value, has_value, default_value, has_default, context, editable, theme, artifacts };
 }
 
 export interface WidgetFrameProps {
@@ -71,8 +84,8 @@ export function WidgetFrame({
   bindingId,
   title,
   resolvedValue,
-  context = {},
-  artifacts = {},
+  context = EMPTY_RECORD,
+  artifacts = EMPTY_ARTIFACTS,
   artifactGrantSource = null,
   hostEditable,
   declaredEditable,
@@ -95,7 +108,6 @@ export function WidgetFrame({
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const isReadyRef = useRef(false);
-  const renewInFlightRef = useRef(false);
   const onDraftChangeRef = useRef(onDraftChange);
   onDraftChangeRef.current = onDraftChange;
   const onFailureRef = useRef(onRendererFailure);
@@ -107,6 +119,7 @@ export function WidgetFrame({
   );
   const grantRunId = artifactGrantSource?.runId ?? null;
   const grantOccurrenceId = artifactGrantSource?.occurrenceId ?? null;
+  const hasGrantScope = Boolean(grantRunId && grantOccurrenceId && declaredPortsKey);
   const currentOrigin =
     typeof window !== "undefined" ? window.location.origin : null;
 
@@ -145,38 +158,18 @@ export function WidgetFrame({
     let active = true;
     const controller = new AbortController();
     setLoaded(null);
-    setGrantResponse(null);
     setReady(false);
     isReadyRef.current = false;
-    renewInFlightRef.current = false;
 
-    const ports = declaredPortsKey ? declaredPortsKey.split(",") : [];
-    const needsGrants = Boolean(grantRunId && grantOccurrenceId && ports.length > 0);
-    const grantPromise =
-      needsGrants && grantRunId && grantOccurrenceId
-        ? createReviewArtifactGrants(
-            grantRunId,
-            grantOccurrenceId,
-            ports,
-            controller.signal,
-          ).catch(() => null)
-        : Promise.resolve(null);
-
-    Promise.all([
-      fetchWidgetBundle(widgetId, view, valueId, version, controller.signal),
-      grantPromise,
-    ])
-      .then(([bundle, grants]) => {
+    fetchWidgetBundle(widgetId, view, valueId, version, controller.signal)
+      .then((bundle) => {
         if (!active || controller.signal.aborted) return;
         const activeTheme = latestPayloadRef.current.theme;
-        if (grants) {
-          setGrantResponse(grants);
-        }
         setLoaded({
           bundle,
           theme: activeTheme,
           styling: readWidgetStyling(activeTheme),
-          artifactGrantCspScope: needsGrants
+          artifactGrantCspScope: hasGrantScope
             ? resolveArtifactGrantCspScope(
                 typeof window !== "undefined" ? window.location.origin : null,
               )
@@ -193,15 +186,36 @@ export function WidgetFrame({
       active = false;
       controller.abort();
     };
-  }, [
-    widgetId,
-    view,
-    valueId,
-    version,
-    grantRunId,
-    grantOccurrenceId,
-    declaredPortsKey,
-  ]);
+  }, [widgetId, view, valueId, version, hasGrantScope]);
+
+  useEffect(() => {
+    if (!grantRunId || !grantOccurrenceId || !declaredPortsKey) {
+      setGrantResponse(null);
+      return;
+    }
+    let active = true;
+    const controller = new AbortController();
+    const ports = declaredPortsKey.split(",");
+    createReviewArtifactGrants(
+      grantRunId,
+      grantOccurrenceId,
+      ports,
+      controller.signal,
+    )
+      .then((grants) => {
+        if (!active || controller.signal.aborted) return;
+        setGrantResponse(grants);
+      })
+      .catch(() => {
+        if (!active || controller.signal.aborted) return;
+        setGrantResponse(null);
+      });
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [grantRunId, grantOccurrenceId, declaredPortsKey]);
 
   const mountSession = useMemo(() => {
     if (!loaded) return null;
@@ -243,11 +257,13 @@ export function WidgetFrame({
     }, WIDGET_READY_TIMEOUT_MS);
 
     const renewController = new AbortController();
+    let renewInFlight = false;
 
     const handleMessage = (event: MessageEvent) => {
       if (
         !mountedFrame ||
         !mountedFrame.contentWindow ||
+        event.origin !== "null" ||
         event.source !== mountedFrame.contentWindow
       ) {
         return;
@@ -290,11 +306,11 @@ export function WidgetFrame({
           !grantRunId ||
           !grantOccurrenceId ||
           ports.length === 0 ||
-          renewInFlightRef.current
+          renewInFlight
         ) {
           return;
         }
-        renewInFlightRef.current = true;
+        renewInFlight = true;
         createReviewArtifactGrants(
           grantRunId,
           grantOccurrenceId,
@@ -310,7 +326,7 @@ export function WidgetFrame({
             // Leave existing handles in place if renewal cannot reach server
           })
           .finally(() => {
-            renewInFlightRef.current = false;
+            renewInFlight = false;
           });
         return;
       }
@@ -332,7 +348,6 @@ export function WidgetFrame({
 
     return () => {
       renewController.abort();
-      renewInFlightRef.current = false;
       window.clearTimeout(readyTimer);
       window.removeEventListener("message", handleMessage);
       isReadyRef.current = false;

@@ -10,7 +10,7 @@ import json
 import math
 import os
 import time
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 from typing import Any, Final
 from urllib.parse import quote
 
@@ -211,7 +211,7 @@ def mint_review_artifact_grants(
             prefix = f"/api/v1/artifact-grants/{token}/entries"
             granted_entries: list[GrantedDirectoryEntry] = []
             for entry in dir_ref.entries or []:
-                entry_name = Path(entry.path).name
+                entry_name = PurePosixPath(entry.path).name
                 entry_media = artifact_media_type(entry_name, None)
                 granted_entries.append(
                     GrantedDirectoryEntry(
