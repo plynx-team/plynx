@@ -38,6 +38,10 @@ jobs:
           cache: "npm"
           cache-dependency-path: ui/package-lock.json
 
+      - name: Install FFmpeg (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+
       - name: Sync workspace dependencies
         run: uv sync
 
@@ -103,6 +107,10 @@ jobs:
           node-version: "24"
           cache: "npm"
           cache-dependency-path: ui/package-lock.json
+
+      - name: Install FFmpeg (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
       - name: Sync workspace dependencies
         run: uv sync
