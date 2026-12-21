@@ -6,6 +6,7 @@
   var hexNode = document.querySelector("[data-testid='color-hex']");
   var ctxNode = document.querySelector("[data-testid='color-context']");
   var pulseBtn = document.querySelector("[data-testid='toggle-preview-pulse']");
+  var referenceImage = document.querySelector(".color-reference");
   var numberInputs = Array.prototype.slice.call(document.querySelectorAll("[data-channel]"));
   var sliderInputs = Array.prototype.slice.call(document.querySelectorAll("[data-slider]"));
 
@@ -74,6 +75,16 @@
       var maxCh = state.context && state.context.max_channel;
       ctxNode.textContent = typeof maxCh === "number" ? "Max channel: " + maxCh : "";
     }
+    if (referenceImage) {
+      var reference = state.artifacts.reference;
+      var url = reference && reference.url;
+      referenceImage.hidden = !url;
+      if (url && referenceImage.getAttribute("src") !== url) {
+        referenceImage.src = url;
+      } else if (!url) {
+        referenceImage.removeAttribute("src");
+      }
+    }
     renderVisuals();
   }
 
@@ -108,4 +119,9 @@
 
   window.plynxWidget.onInit(applyState);
   window.plynxWidget.onUpdate(applyState);
+  if (referenceImage) {
+    window.plynxWidget.onTeardown(function () {
+      referenceImage.removeAttribute("src");
+    });
+  }
 })();

@@ -8,6 +8,7 @@ import re
 import shlex
 from pathlib import Path
 from shutil import copytree
+from textwrap import wrap
 
 import pytest
 from click.testing import CliRunner
@@ -114,17 +115,28 @@ def test_agent_guide_cli_and_blank_repo_workflow_loop(
     monkeypatch.chdir(tmp_path)
     runner = CliRunner()
 
-    # 1. Print agent guide from CLI (full + section-scoped)
+    # 1. Print the quick reference, full guide, and individual task sections.
     guide_res = runner.invoke(cli_main, ["agent-guide"])
     assert guide_res.exit_code == 0, guide_res.output
     expected_guide = (ROOT / "docs" / "AGENT_GUIDE.md").read_text(encoding="utf-8")
-    assert guide_res.output == expected_guide
+    assert guide_res.output == expected_guide.partition("\n## Workflow")[0].rstrip() + "\n"
+    assert sum(len(wrap(line, 80)) or 1 for line in guide_res.output.splitlines()) <= 20
+    assert "plynx ops <op_id> --json" in guide_res.output
+    assert "plynx agent-guide --section widgets" in guide_res.output
     assert "<!--" not in guide_res.stdout
     assert not (tmp_path / ".plynx").exists()
+    full = runner.invoke(cli_main, ["agent-guide", "--all"])
+    assert full.exit_code == 0, full.output
+    assert full.output == expected_guide
+    conflict = runner.invoke(cli_main, ["agent-guide", "--all", "--section", "run"])
+    assert conflict.exit_code == 2
+    assert "--all cannot be combined with --section" in conflict.output
     for section, expected in (
         ("workflow", "retarget_stage_outputs"),
         ("pack", "[project].description"),
         ("run", "--approve-stage"),
+        ("cache", "--no-cache"),
+        ("widgets", "standard_io/color:AskRgbColor"),
     ):
         scoped = runner.invoke(cli_main, ["agent-guide", "--section", section])
         assert scoped.exit_code == 0, scoped.output

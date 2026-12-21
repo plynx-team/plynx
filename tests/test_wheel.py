@@ -11,6 +11,7 @@ import sys
 import time
 import urllib.request
 import zipfile
+from base64 import b64decode
 from pathlib import Path
 
 import pytest
@@ -228,27 +229,24 @@ def test_installed_wheel_validates_and_runs_standard_io_workflow_isolated(
             source_skill.read_text(encoding="utf-8")
         )
 
-    guide_res = subprocess.run(
-        [str(venv_plynx), "agent-guide"],
-        cwd=workspace,
-        env={**clean_env, "PYTHONIOENCODING": "utf-8"},
-        capture_output=True,
-        text=True,
-        check=False,
-        encoding="utf-8",
-    )
-    assert guide_res.returncode == 0, guide_res.stderr
-    assert guide_res.stdout == (ROOT / "docs" / "AGENT_GUIDE.md").read_text(encoding="utf-8")
-
-    for section in ("workflow", "pack", "run"):
-        scoped = subprocess.run(
-            [str(venv_plynx), "agent-guide", "--section", section],
+    def installed_cli(*args: str) -> subprocess.CompletedProcess[str]:
+        return subprocess.run(
+            [str(venv_plynx), *args],
             cwd=workspace,
             env={**clean_env, "PYTHONIOENCODING": "utf-8"},
             capture_output=True,
             encoding="utf-8",
             check=True,
         )
+
+    guide = (ROOT / "docs" / "AGENT_GUIDE.md").read_text(encoding="utf-8")
+    assert (
+        installed_cli("agent-guide").stdout == guide.partition("\n## Workflow")[0].rstrip() + "\n"
+    )
+    assert installed_cli("agent-guide", "--all").stdout == guide
+
+    for section in ("workflow", "pack", "run", "cache", "widgets"):
+        scoped = installed_cli("agent-guide", "--section", section)
         assert [line for line in scoped.stdout.splitlines() if line.startswith("## ")] == [
             f"## {section.title()}"
         ]
@@ -359,6 +357,74 @@ nodes:
     finally:
         if saved_modes:
             _restore_modes(saved_modes)
+
+    # Use the copy of the example shipped in the wheel, including its documented answer.
+    widgets = installed_cli("agent-guide", "--section", "widgets").stdout
+    workflow = widgets.split("```yaml\n", 1)[1].split("```", 1)[0]
+    answer = widgets.split("```json\n", 1)[1].split("```", 1)[0]
+    example = "workflows/rgb_widget_review.yaml"
+    (workspace / example).write_text(workflow, encoding="utf-8")
+    (workspace / "answers.json").write_text(answer, encoding="utf-8")
+    # A one-pixel PNG keeps the wheel smoke independent of image libraries.
+    (workspace / "reference.png").write_bytes(
+        b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jr1sAAAAASUVORK5CYII="
+        )
+    )
+
+    (review_op,) = json.loads(
+        installed_cli("ops", "standard_io/color:AskRgbColor", "--json").stdout
+    )
+    initial = next(port for port in review_op["inputs"] if port["name"] == "initial")
+    record = initial["value_type"]
+    widget = initial["widget"]
+    assert review_op["valid"] is True
+    assert record["id"] == "standard_io:RgbColor"
+    assert record["version"] == 1
+    assert record["json_schema"]["required"] == ["r", "g", "b"]
+    assert record["validator"] == "standard_io.types:validate_rgb_color"
+    assert initial["default"] == record["example"] == {"r": 64, "g": 128, "b": 192}
+    assert widget["id"] == "standard_io:rgb_color_picker"
+    assert set(widget["views"]) == {"mini", "full"}
+
+    subprocess.run(
+        [
+            str(venv_python),
+            "-B",
+            "-c",
+            "from pathlib import Path\n"
+            "from plynx.registry import PackRegistry\n"
+            "registry = PackRegistry(Path.cwd())\n"
+            "for view in ('mini', 'full'):\n"
+            "    bundle = registry.load_widget_bundle('standard_io:rgb_color_picker', "
+            "value_id='standard_io:RgbColor', version=1, view=view)\n"
+            "    assert bundle is not None and bundle.editable\n"
+            "    assert 'rgb-widget-root' in bundle.html\n"
+            "    assert '--plynx-widget-space-3' in bundle.css\n"
+            "    assert 'setDraft' in bundle.js\n",
+        ],
+        cwd=workspace,
+        env=clean_env,
+        check=True,
+    )
+
+    installed_cli("validate", example)
+    installed_cli(
+        "run",
+        example,
+        "--non-interactive",
+        "--input",
+        "source.file=reference.png",
+        "--answers",
+        "answers.json",
+    )
+    (result_path,) = runs_dir.glob("*/nodes/review/result.json")
+    review_result = json.loads(result_path.read_text(encoding="utf-8"))
+    assert review_result["status"] == "SUCCESS"
+    assert review_result["outputs"] == {
+        "color": {"kind": "scalar", "value": {"r": 32, "g": 96, "b": 160}},
+        "hex": {"kind": "scalar", "value": "#2060A0"},
+    }
 
 
 def test_uvx_serves_ui_in_clean_machine_environment(tmp_path: Path) -> None:

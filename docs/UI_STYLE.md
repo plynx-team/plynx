@@ -32,6 +32,8 @@ The styling major version is independent of the record schema version. Within v1
 
 The Chromium suite runs the [v1 compatibility fixture](../tests/fixtures/color_widgets/workflows/style_v1.yaml) in Day and Night and tests an additive token update with the same pack assets.
 
+The [RGB review example](AGENT_GUIDE.md#widgets) uses native controls and v1 spacing, type, and border tokens. Its full view displays the declared PNG reference using the host's artifact grant. Field controls are disabled during read-only inspection.
+
 ## 2. Icons & Assets
 
 - **Icons**: Render via typed `<FeatherIcon name="..." size={16} />` from `feather-icons` package with `stroke="currentColor"`. No static SVG icon files or `img` icon tags.

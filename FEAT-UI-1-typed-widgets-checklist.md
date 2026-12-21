@@ -42,9 +42,9 @@ A pack widget displays or edits one typed value. Python defines its meaning and 
 
 ### 7. Document and release
 
-- [ ] Make bare `plynx agent-guide` a one-screen guide to op granularity, typed outputs, cache reuse, human review, and task lookup. Give widgets one entry: inspect the op schema to use one; read `--section widgets` to author one. Keep `workflow|pack|run`, add on-demand cache details and an explicit full guide. Keep bundled skills short.
-- [ ] In the widget section, ship one runnable pack example covering declaration, validation, drafts, read-only views, theme, and artifact access. Update protocol, architecture, UI style, and pack docs alongside each behavior change. Regenerate API types via `uv run python scripts/gen_ts_types.py`.
-- [ ] **Release check:** run the repository [verification commands](AGENTS.md#verification-before-every-commit), browser tests for both demos, and installed-wheel tests for pack assets and guide discovery. Check off milestones after their end-to-end verification passes.
+- [x] Make bare `plynx agent-guide` a one-screen guide to op granularity, typed outputs, cache reuse, human review, and task lookup. Give widgets one entry: inspect the op schema to use one; read `--section widgets` to author one. Keep `workflow|pack|run`, add on-demand cache details and an explicit full guide. Keep bundled skills short.
+- [x] In the widget section, ship one runnable pack example covering declaration, validation, drafts, read-only views, theme, and artifact access. Update protocol, architecture, UI style, and pack docs alongside each behavior change. Regenerate API types via `uv run python scripts/gen_ts_types.py`.
+- [x] **Release check:** run the repository [verification commands](AGENTS.md#verification-before-every-commit), browser tests for both demos, and installed-wheel tests for pack assets and guide discovery. Check off milestones after their end-to-end verification passes.
 
 ### Implementation prompts and recommended settings
 

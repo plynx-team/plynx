@@ -70,6 +70,9 @@ plynx agent-guide --section workflow
 plynx ui
 ```
 
+Run `plynx agent-guide` for the quick reference, `--section widgets` for a
+runnable RGB review example, or `--all` for the complete guide.
+
 ## Documentation
 
 - [GitHub Repository](https://github.com/plynx-team/plynx)

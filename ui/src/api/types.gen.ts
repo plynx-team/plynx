@@ -366,7 +366,7 @@ export interface OutputPortSpec {
   description?: string | null;
 }
 
-/** Packaged HTML/CSS/JS bundle for a registered widget view. */
+/** Loaded HTML/CSS/JS for a compatible view. Runtime state arrives over the bridge. */
 export interface WidgetAssetBundle {
   widget_id: string;
   value_id: string;
@@ -803,6 +803,7 @@ export interface StageOutputRetarget {
   to: string;
 }
 
+/** Named JSON record schema with a version, validator reference, and example. */
 export interface ValueTypeSpec {
   id: string;
   version: number;
@@ -811,6 +812,7 @@ export interface ValueTypeSpec {
   example: unknown;
 }
 
+/** Port-specific renderer binding with compatible schema versions and static context. */
 export interface WidgetSpec {
   id: string;
   value_id: string;
@@ -819,6 +821,7 @@ export interface WidgetSpec {
   context: Record<string, unknown>;
 }
 
+/** Package-relative view assets and the view's edit capability. */
 export interface WidgetViewSpec {
   html: string;
   css?: string | null;

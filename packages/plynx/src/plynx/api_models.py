@@ -577,6 +577,8 @@ RunEvent = Annotated[
 
 
 class ValueTypeSpec(BaseModel):
+    """Named JSON record schema with a version, validator reference, and example."""
+
     id: str
     version: int
     json_schema: dict[str, Any]
@@ -588,6 +590,8 @@ WidgetViewName = Literal["mini", "full"]
 
 
 class WidgetViewSpec(BaseModel):
+    """Package-relative view assets and the view's edit capability."""
+
     model_config = ConfigDict(extra="forbid", strict=True)
 
     html: str
@@ -597,6 +601,8 @@ class WidgetViewSpec(BaseModel):
 
 
 class WidgetSpec(BaseModel):
+    """Port-specific renderer binding with compatible schema versions and static context."""
+
     id: str
     value_id: str
     versions: list[int]
@@ -605,7 +611,7 @@ class WidgetSpec(BaseModel):
 
 
 class WidgetAssetBundle(BaseModel):
-    """Packaged HTML/CSS/JS bundle for a registered widget view."""
+    """Loaded HTML/CSS/JS for a compatible view. Runtime state arrives over the bridge."""
 
     model_config = ConfigDict(extra="forbid")
 

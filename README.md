@@ -121,13 +121,15 @@ Stage validators can ask for a missing repair value, reuse a completed artifact 
 
 ## AI Coding Agents
 
-`plynx init` installs and refreshes two bundled skills under `.agents/skills/` (`plynx-create-workflow` for authoring/debugging workflows and Node Packs, and `plynx-run-workflow` for running, answering checkpoints/gates, and resuming workflows), mirroring them into `.claude/skills/` when `.claude/` or `CLAUDE.md` is present. From any workspace, print the full or section-scoped agent reference with:
+`plynx init` installs and refreshes two bundled skills under `.agents/skills/` (`plynx-create-workflow` for authoring/debugging workflows and Node Packs, and `plynx-run-workflow` for running, answering checkpoints/gates, and resuming workflows), mirroring them into `.claude/skills/` when `.claude/` or `CLAUDE.md` is present. Run `plynx agent-guide` for the quick reference or choose a section for details.
 
 ```bash
-plynx agent-guide
 plynx agent-guide --section workflow
 plynx agent-guide --section pack
 plynx agent-guide --section run
+plynx agent-guide --section cache
+plynx agent-guide --section widgets
+plynx agent-guide --all
 ```
 
 ## Documentation

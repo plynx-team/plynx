@@ -152,6 +152,10 @@ class CountLines(Op):
 
 ### Named JSON records
 
+Run `plynx agent-guide --section widgets` for a complete RGB review using the
+installed `standard_io` pack. For a custom pack, include each declared HTML,
+CSS, and JS asset under its import package so the installed pack can resolve it.
+
 Put the declaration in the pack's top-level `types.py`. The following example belongs to a pack named `clips`. Include the referenced files under `src/clips/assets/` in its wheel.
 
 ```python

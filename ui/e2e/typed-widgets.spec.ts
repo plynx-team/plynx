@@ -77,6 +77,7 @@ test.beforeAll(async () => {
     workspaceDir,
     { recursive: true },
   );
+  cpSync(path.join(repoRoot, "ui", "public", "logo.png"), path.join(workspaceDir, "reference.png"));
   cpSync(
     path.join(repoRoot, "packages", "plynx-sdk"),
     path.join(tempRoot, "packages", "plynx-sdk"),
@@ -323,6 +324,15 @@ test("mounts core and external widgets, shares one draft across views, preserves
   await expect(
     coreCard.locator("iframe").contentFrame().getByTestId("color-hex"),
   ).toHaveText("#5A8C38");
+  await coreCard.getByRole("button", { name: "Open in full" }).click();
+  const coreReviewDialog = page.getByTestId("widget-full-dialog");
+  const reference = coreReviewDialog.locator("iframe").contentFrame().getByAltText("Color reference");
+  await expect(reference).toHaveAttribute("src", /\/api\/v1\/artifact-grants\//);
+  await expect.poll(() => reference.evaluate((image: HTMLImageElement) => image.naturalWidth))
+    .toBeGreaterThan(0);
+  expect((await fetchRun(page, runId)).checkpoints.find((c) => c.node_id === "core_ask")?.answer)
+    .toBeNull();
+  await coreReviewDialog.getByTestId("btn-close-widget-full").click();
   await coreCard.getByRole("button", { name: "Submit" }).click();
 
   // 4. Completed run inspection: outputs & decision history support mini + Open in full and ignore attempted draft writes

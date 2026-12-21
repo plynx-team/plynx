@@ -22,6 +22,11 @@ stages:
       - ref: $variants.report
         label: Swatch HTML
 nodes:
+  source:
+    op: standard_io/files:ImportFile
+    stage: review
+    inputs:
+      file: reference.png
   core_hex:
     op: standard_io/color:RgbToHex
     stage: review
@@ -37,6 +42,7 @@ nodes:
       question: "Approve core RGB color"
       initial: $core_hex.color
       max_channel: 200
+      reference: $source.file
   ext_review:
     op: palette/ops:review_color
     stage: review

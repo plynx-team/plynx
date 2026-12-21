@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Changed
 
+- Bare `plynx agent-guide` prints a short task index. Use `--all` for the complete reference, or choose `--section workflow|pack|run|cache|widgets`. The widget section includes a runnable RGB checkpoint review with a reference image.
 - `StepSequencer.pattern` uses a structured `DrumPattern` value in YAML and headless runs. Saved patterns keep their step count, track order, and deletions.
 - The artifact output endpoint serves HTML as plain text and applies a sandbox policy to SVG. Downloads preserve the original file bytes.
 
