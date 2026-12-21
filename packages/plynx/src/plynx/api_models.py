@@ -601,6 +601,7 @@ class WidgetSpec(BaseModel):
     value_id: str
     versions: list[int]
     views: dict[WidgetViewName, WidgetViewSpec]
+    context: dict[str, Any] = Field(default_factory=dict)
 
 
 class WidgetAssetBundle(BaseModel):

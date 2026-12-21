@@ -37,8 +37,8 @@ A pack widget displays or edits one typed value. Python defines its meaning and 
 
 ### 6. Prove reuse with MIDI Groove Studio
 
-- [ ] Rewrite the example `StepSequencer.pattern` as a structured pack value. Seed new patterns from defaults. Supply the available instrument catalog as context. Persist ordered tracks, stable instrument IDs, step count, and cells. Declare any sound-affecting kit or sample mapping as an operation dependency.
-- [ ] **Verify:** toggle a hit in mini, add/remove a track in full, save once, reload from YAML, and produce MIDI. An intentionally removed default track stays removed. Exercise two pattern sizes. Keep sequencer logic in the example pack. Instrument audition is deferred.
+- [x] Rewrite the example `StepSequencer.pattern` as a structured pack value. Seed new patterns from defaults. Supply the available instrument catalog as context. Persist ordered tracks, stable instrument IDs, step count, and cells. Declare any sound-affecting kit or sample mapping as an operation dependency.
+- [x] **Verify:** toggle a hit in mini, add/remove a track in full, save once, reload from YAML, and produce MIDI. An intentionally removed default track stays removed. Exercise two pattern sizes. Keep sequencer logic in the example pack. Instrument audition is deferred.
 
 ### 7. Document and release
 

@@ -1,0 +1,76 @@
+#sequencer {
+  --cell-size: 1.5rem;
+}
+
+#sequencer[data-view="full"] {
+  --cell-size: 4.75rem;
+}
+
+#pattern-controls:not([hidden]) {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: var(--plynx-widget-space-2);
+  margin-block-end: var(--plynx-widget-space-2);
+}
+
+#pattern-controls label {
+  display: grid;
+  gap: var(--plynx-widget-space-1);
+}
+
+#steps {
+  width: 5rem;
+}
+
+.grid-scroll {
+  overflow: auto;
+  max-height: 46px;
+}
+
+[data-view="full"] .grid-scroll {
+  max-height: 355px;
+}
+
+#pattern {
+  border-spacing: var(--plynx-widget-space-1);
+  text-align: center;
+  white-space: nowrap;
+  font-size: var(--plynx-widget-font-size-sm);
+}
+
+#pattern th[scope="row"] {
+  position: sticky;
+  left: 0;
+  min-width: 5rem;
+  padding-inline: var(--plynx-widget-space-1);
+  background: var(--plynx-widget-surface);
+  text-align: left;
+}
+
+#pattern button.cell {
+  display: block;
+  width: var(--cell-size);
+  min-height: 1.25rem;
+  padding: 0;
+}
+
+#pattern .cell[data-active="true"] {
+  background: var(--plynx-widget-accent);
+  color: var(--plynx-widget-text-on-accent);
+}
+
+#pattern .cell[data-cell="ghost"] {
+  background: var(--plynx-widget-surface-raised);
+  color: var(--plynx-widget-text);
+}
+
+#pattern select.cell {
+  width: var(--cell-size);
+  padding: var(--plynx-widget-space-1);
+  font-size: inherit;
+}
+
+#empty {
+  margin: var(--plynx-widget-space-1);
+}

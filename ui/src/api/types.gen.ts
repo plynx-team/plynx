@@ -816,6 +816,7 @@ export interface WidgetSpec {
   value_id: string;
   versions: Array<number>;
   views: Record<string, WidgetViewSpec>;
+  context: Record<string, unknown>;
 }
 
 export interface WidgetViewSpec {

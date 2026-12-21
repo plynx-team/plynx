@@ -16,9 +16,15 @@ from plynx.api_models import ValueTypeSpec, WidgetSpec
 Declaration = ValueTypeSpec | WidgetSpec | str
 
 
-def _keywords(call: ast.Call, expected: set[str]) -> dict[str, ast.expr]:
+def _keywords(
+    call: ast.Call, expected: set[str], *, optional: frozenset[str] = frozenset()
+) -> dict[str, ast.expr]:
     values = {kw.arg: kw.value for kw in call.keywords if kw.arg}
-    if call.args or len(values) != len(call.keywords) or values.keys() != expected:
+    if (
+        call.args
+        or len(values) != len(call.keywords)
+        or not expected <= values.keys() <= expected | optional
+    ):
         raise ValueError(f"expected keyword arguments {sorted(expected)}")
     return values
 
@@ -60,7 +66,7 @@ def _schema(
 def _widget(
     name: str, call: ast.Call, declarations: dict[str, Declaration], root: Path
 ) -> WidgetSpec:
-    args = _keywords(call, {"value", "versions", "views"})
+    args = _keywords(call, {"value", "versions", "views"}, optional=frozenset({"context"}))
     record = declarations.get(ast.unparse(args["value"]))
     if not isinstance(record, ValueTypeSpec):
         raise ValueError("value must reference an earlier named record")
@@ -71,8 +77,16 @@ def _widget(
         or any(type(v) is not int or v < 1 for v in versions)
     ):
         raise ValueError("versions must be a nonempty list of positive integers")
+    context = ast.literal_eval(args["context"]) if "context" in args else {}
+    if not isinstance(context, dict):
+        raise ValueError("context must be a JSON object")
+    ScalarValue(value=context)
     widget = WidgetSpec(
-        id=name, value_id=record.id, versions=versions, views=ast.literal_eval(args["views"])
+        id=name,
+        value_id=record.id,
+        versions=versions,
+        views=ast.literal_eval(args["views"]),
+        context=context,
     )
     if not widget.views:
         raise ValueError("views must include mini or full")

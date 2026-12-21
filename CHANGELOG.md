@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 
+- Edit MIDI Groove Studio's drum and bass grid in mini and full sequencer views. Pack widgets can declare static renderer context for catalogs and other metadata.
 - Resolve declared typed-review artifact handles to renewable, read-only media grants with byte-range streaming across open and archived occurrences, and add a video clip review workflow and selector widget in `media_studio`.
 - Theme pack widgets with a versioned base stylesheet and public CSS tokens. Day/Night changes update the mounted frame in place.
 - Mount sandboxed `mini` and `full` pack widgets across workflow inputs, stage forms, typed checkpoints, output previews, and decision history, sharing one host draft with schema fallbacks.
@@ -21,6 +22,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Changed
 
+- `StepSequencer.pattern` uses a structured `DrumPattern` value in YAML and headless runs. Saved patterns keep their step count, track order, and deletions.
 - The artifact output endpoint serves HTML as plain text and applies a sandbox policy to SVG. Downloads preserve the original file bytes.
 
 ## [2.3.0] - 2026-12-13

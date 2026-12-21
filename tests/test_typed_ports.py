@@ -58,6 +58,7 @@ def test_typed_workflow(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> Non
         "id": "clips:clip_editor",
         "value_id": "clips:ClipRange",
         "versions": [1],
+        "context": {},
         "views": {
             "mini": {"html": "assets/mini.html", "editable": False, "css": None, "js": None},
             "full": {
@@ -127,6 +128,46 @@ def test_old_renderer_lookup(workspace: Path) -> None:
     assert consumer and consumer.valid
     error = registry.get("clips/types:<declaration_error>")
     assert error and "mini.html" in str(error.error)
+
+
+@pytest.mark.parametrize(
+    ("fixture", "op_id", "port_name", "direction", "widget_name", "context"),
+    [
+        ("typed_ports", "clips/producer:Produce", "clip", "outputs", "clip_editor", {"unit": "ms"}),
+        (
+            "color_widgets",
+            "palette/ops:VariantShowcase",
+            "mini_only",
+            "inputs",
+            "color_mini_only",
+            {"channels": ["red", "green", "blue"]},
+        ),
+    ],
+)
+def test_declared_widget_context(
+    tmp_path: Path,
+    fixture: str,
+    op_id: str,
+    port_name: str,
+    direction: str,
+    widget_name: str,
+    context: dict[str, Any],
+) -> None:
+    workspace = tmp_path / fixture
+    copytree(FIXTURE.parent / fixture, workspace, ignore=ignore_patterns(".plynx", "__pycache__"))
+    pack = op_id.split("/")[0]
+    path = workspace / f"custom_packs/{pack}/src/{pack}/types.py"
+    declaration = f"{widget_name} = Widget(\n"
+    source = path.read_text()
+    assert declaration in source
+    path.write_text(source.replace(declaration, f"{declaration}    context={context!r},\n"))
+
+    registry = PackRegistry(workspace)
+    entry = registry.get(op_id)
+    assert entry and entry.valid, entry
+    port = next(port for port in getattr(entry, direction) if port.name == port_name)
+    assert port.widget and port.widget.model_dump()["context"] == context
+    assert port.value_type and "context" not in port.value_type.json_schema["properties"]
 
 
 @pytest.mark.parametrize(

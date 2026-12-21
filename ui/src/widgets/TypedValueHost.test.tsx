@@ -46,6 +46,7 @@ const BOTH_WIDGET: WidgetSpec = {
   id: "palette:color_both",
   value_id: "palette:RgbColor",
   versions: [1],
+  context: {},
   views: {
     mini: { html: "assets/mini.html", editable: true },
     full: { html: "assets/full.html", editable: true },
@@ -56,6 +57,7 @@ const MINI_READONLY_WIDGET: WidgetSpec = {
   id: "palette:color_mini_ro",
   value_id: "palette:RgbColor",
   versions: [1],
+  context: {},
   views: {
     mini: { html: "assets/mini.html", editable: false },
   },
@@ -65,6 +67,7 @@ const FULL_ONLY_WIDGET: WidgetSpec = {
   id: "palette:color_full_only",
   value_id: "palette:RgbColor",
   versions: [1],
+  context: {},
   views: {
     full: { html: "assets/full.html", editable: true },
   },
@@ -247,7 +250,7 @@ describe("TypedValueHost lifecycle, permissions, and fallbacks", () => {
         label="Color"
         bindingId="cp:occ-1"
         valueType={RGB_VALUE_TYPE}
-        widget={BOTH_WIDGET}
+        widget={{ ...BOTH_WIDGET, context: { max_channel: 255, unit: "RGB" } }}
         resolvedValue={{
           value: { r: 10, g: 20, b: 30 },
           hasValue: true,
@@ -289,7 +292,7 @@ describe("TypedValueHost lifecycle, permissions, and fallbacks", () => {
         payload: expect.objectContaining({
           value: { r: 10, g: 20, b: 30 },
           has_value: true,
-          context: { max_channel: 200 },
+          context: { max_channel: 200, unit: "RGB" },
           view: "mini",
           editable: true,
         }),

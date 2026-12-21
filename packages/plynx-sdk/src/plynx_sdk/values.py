@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, TypeVar, get_args, get_origin, get_type_hints, is_typeddict
 
 _Record = TypeVar("_Record", bound=type)
@@ -90,3 +90,4 @@ class Widget:
     value: type
     versions: list[int]
     views: dict[str, dict[str, str | bool]]
+    context: dict[str, Any] = field(default_factory=dict)

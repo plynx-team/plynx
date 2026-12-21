@@ -115,6 +115,8 @@ Run the demos from the root of a full repository checkout with `uv run plynx run
 | [`bach_prelude_c_major.yaml`](examples/workflows/bach_prelude_c_major.yaml) | Source MIDI and tempo, preset to the bundled prelude at 84 BPM | Piano roll and mastered piano WAV | `pedalboard_studio` and `media_studio` |
 | [`podcast_producer_macos.yaml`](examples/workflows/podcast_producer_macos.yaml) | Script text and voice. Narration and the transcript preserve the script’s surrounding whitespace. | Mixed WAV and Markdown show notes | macOS with `say`, plus `podcast_studio`, `pedalboard_studio` and `media_studio` |
 
+In MIDI Groove Studio, toggle cells in the **Drum pattern** grid. Choose **Open in full** to change the step count, add or remove tracks, or set drum accents, ghost hits and bass notes. Save the workflow from the Graph editor to keep the pattern in YAML. **Start Run** uses the pattern in the launch form. The demo also runs headlessly with its YAML preset. Instrument audition is deferred.
+
 Stage validators can ask for a missing repair value, reuse a completed artifact and redirect a featured result to a fallback. In Stepper, open **Technical details → Activity** to read the validator report, the operator’s decision and any applied change. [Validator repairs](docs/guides/agentic_workflows.md#collecting-repair-inputs)
 
 ## AI Coding Agents

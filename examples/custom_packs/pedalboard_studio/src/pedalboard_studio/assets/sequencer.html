@@ -1,0 +1,11 @@
+<div id="sequencer">
+  <div id="pattern-controls" hidden>
+    <label>Steps per bar <input id="steps" type="number" step="1" /></label>
+    <label>Instrument <select id="instrument"></select></label>
+    <button id="add-track" type="button">Add track</button>
+  </div>
+  <div class="grid-scroll" role="region" aria-label="Pattern grid" tabindex="0">
+    <table aria-label="Sequencer pattern" id="pattern"></table>
+    <p id="empty" hidden>No tracks</p>
+  </div>
+</div>

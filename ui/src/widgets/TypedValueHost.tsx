@@ -3,6 +3,7 @@ import {
   useEffect,
   useId,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -289,6 +290,10 @@ export function TypedValueHost({
   const openFullBtnRef = useRef<HTMLButtonElement | null>(null);
 
   const compatible = isCompatibleWidget(widget, valueType);
+  const widgetContext = useMemo(
+    () => ({ ...widget?.context, ...context }),
+    [widget?.context, context],
+  );
   const runtimeFailure = failures[rendererKey] ?? null;
 
   const fallbackReason =
@@ -350,7 +355,7 @@ export function TypedValueHost({
           bindingId={bindingId}
           title={label}
           resolvedValue={resolvedValue}
-          context={context}
+          context={widgetContext}
           artifacts={artifacts}
           artifactGrantSource={artifactGrantSource}
           hostEditable={hostEditable}
@@ -393,7 +398,7 @@ export function TypedValueHost({
             bindingId={bindingId}
             title={label}
             resolvedValue={resolvedValue}
-            context={context}
+            context={widgetContext}
             artifacts={artifacts}
             artifactGrantSource={artifactGrantSource}
             hostEditable={hostEditable}
@@ -450,7 +455,7 @@ export function TypedValueHost({
           version={valueType.version}
           bindingId={bindingId}
           resolvedValue={resolvedValue}
-          context={context}
+          context={widgetContext}
           artifacts={artifacts}
           artifactGrantSource={artifactGrantSource}
           hostEditable={hostEditable}

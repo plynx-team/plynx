@@ -39,15 +39,22 @@ nodes:
       voicing_style: "arpeggio"
   drums:
     op: pedalboard_studio/score:StepSequencer
-    title: "16-Step Drum & Bass Sequencer"
+    title: "Drum & Bass Sequencer"
     stage: score_composition
     inputs:
-      pattern: |-
-        kick:  X...x...X...x...
-        snare: ....x.......x...
-        hat:   x.o.x.o.x.o.x.o.
-        clap:  ....X.......X...
-        bass:  C2...C2...G1...A1...
+      pattern:
+        steps: 16
+        tracks:
+          - instrument_id: kick
+            cells: [accent, rest, rest, rest, hit, rest, rest, rest, accent, rest, rest, rest, hit, rest, rest, rest]
+          - instrument_id: snare
+            cells: [rest, rest, rest, rest, hit, rest, rest, rest, rest, rest, rest, rest, hit, rest, rest, rest]
+          - instrument_id: hat
+            cells: [hit, rest, ghost, rest, hit, rest, ghost, rest, hit, rest, ghost, rest, hit, rest, ghost, rest]
+          - instrument_id: clap
+            cells: [rest, rest, rest, rest, accent, rest, rest, rest, rest, rest, rest, rest, accent, rest, rest, rest]
+          - instrument_id: bass
+            cells: [C2, rest, rest, rest, C2, rest, rest, rest, G1, rest, rest, rest, A1, rest, rest, rest]
       bpm: $chords.bpm
       bars: $chords.bars
       swing: 0.12
