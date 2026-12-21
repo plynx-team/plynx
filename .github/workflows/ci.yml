@@ -38,9 +38,13 @@ jobs:
           cache: "npm"
           cache-dependency-path: ui/package-lock.json
 
-      - name: Install FFmpeg (Linux)
+      - name: Setup FFmpeg (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        uses: FedericoCarboni/setup-ffmpeg@v3
+        with:
+          ffmpeg-version: release
+          linking-type: static
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Sync workspace dependencies
         run: uv sync
@@ -108,9 +112,13 @@ jobs:
           cache: "npm"
           cache-dependency-path: ui/package-lock.json
 
-      - name: Install FFmpeg (Linux)
+      - name: Setup FFmpeg (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        uses: FedericoCarboni/setup-ffmpeg@v3
+        with:
+          ffmpeg-version: release
+          linking-type: static
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Sync workspace dependencies
         run: uv sync
