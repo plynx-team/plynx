@@ -1,0 +1,140 @@
+<div id="clip-root" data-testid="clip-widget-root" data-view="full" class="clip-full">
+  <header class="clip-header">
+    <div class="clip-source-meta">
+      <span id="clip-source-name" data-testid="clip-source-name" class="clip-mono">Video source</span>
+      <span id="clip-source-duration" data-testid="clip-source-duration" class="clip-muted"></span>
+      <span id="clip-source-offset" data-testid="clip-source-offset" class="clip-muted" hidden></span>
+    </div>
+    <span id="clip-suggestion-badge" data-testid="suggestion-badge" class="clip-badge" hidden>
+      Suggested interval (Submit to accept)
+    </span>
+  </header>
+
+  <div class="clip-stage" data-testid="clip-preview-stage">
+    <video
+      id="clip-preview-video"
+      data-testid="clip-preview-video"
+      class="clip-video"
+      crossorigin="anonymous"
+      playsinline
+      muted
+      preload="auto"
+    ></video>
+    <div id="clip-video-placeholder" data-testid="clip-video-placeholder" class="clip-placeholder">
+      No preview media attached
+    </div>
+  </div>
+
+  <div class="clip-readout">
+    <div class="clip-readout-group">
+      <span id="preview-target-label" data-testid="preview-target-label" class="clip-target-pill">
+        Start boundary
+      </span>
+      <span id="displayed-time-ms" data-testid="displayed-time-ms" class="clip-mono">
+        00:00.000 (0 ms)
+      </span>
+    </div>
+    <div id="clip-selection-summary" data-testid="clip-selection-summary" class="clip-mono clip-muted"></div>
+  </div>
+
+  <div
+    id="clip-timeline-track"
+    data-testid="clip-timeline-track"
+    class="clip-timeline"
+    aria-label="Clip timeline"
+  >
+    <div class="clip-timeline-rail">
+      <div
+        id="timeline-suggested-band"
+        data-testid="timeline-suggested-band"
+        class="clip-suggested-band"
+        hidden
+      ></div>
+      <div
+        id="timeline-selected-band"
+        data-testid="timeline-selected-band"
+        class="clip-selected-band"
+      ></div>
+    </div>
+
+    <button
+      id="handle-start"
+      data-testid="handle-start"
+      type="button"
+      role="slider"
+      class="clip-handle clip-handle-start"
+      aria-label="Start handle"
+      aria-valuemin="0"
+      aria-valuemax="1000"
+      aria-valuenow="0"
+      title="Drag clip start (inclusive)"
+    >
+      <span class="clip-handle-grip">[</span>
+    </button>
+
+    <button
+      id="handle-end"
+      data-testid="handle-end"
+      type="button"
+      role="slider"
+      class="clip-handle clip-handle-end"
+      aria-label="End handle"
+      aria-valuemin="0"
+      aria-valuemax="1000"
+      aria-valuenow="1000"
+      title="Drag clip end (exclusive)"
+    >
+      <span class="clip-handle-grip">]</span>
+    </button>
+
+    <button
+      id="handle-playhead"
+      data-testid="handle-playhead"
+      type="button"
+      role="slider"
+      class="clip-playhead"
+      aria-label="Playhead"
+      aria-valuemin="0"
+      aria-valuemax="1000"
+      aria-valuenow="0"
+      title="Independent playhead"
+    ></button>
+  </div>
+
+  <div class="clip-controls">
+    <button
+      id="btn-play-selection"
+      data-testid="btn-play-selection"
+      type="button"
+      class="clip-play-btn"
+    >
+      Play selection
+    </button>
+
+    <label class="clip-ms-field">
+      <span>Start (ms)</span>
+      <input
+        id="input-start-ms"
+        data-testid="input-start-ms"
+        type="number"
+        step="1"
+        min="0"
+        aria-label="Start (ms)"
+      />
+    </label>
+
+    <label class="clip-ms-field">
+      <span>End (ms)</span>
+      <input
+        id="input-end-ms"
+        data-testid="input-end-ms"
+        type="number"
+        step="1"
+        min="1"
+        aria-label="End (ms)"
+      />
+    </label>
+
+    <div id="clip-proposals" data-testid="clip-proposals" class="clip-proposals"></div>
+  </div>
+</div>

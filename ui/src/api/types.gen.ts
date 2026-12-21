@@ -645,6 +645,43 @@ export interface AnswerCheckpointRequest {
   answers?: Record<string, string | Array<string>> | null;
 }
 
+/** Optional request body for ``POST /runs/{id}/reviews/{occurrence_id}/grants``. */
+export interface CreateArtifactGrantsRequest {
+  ports?: Array<string> | null;
+}
+
+/** A directory entry resolved inside a scoped review artifact grant. */
+export interface GrantedDirectoryEntry {
+  path: string;
+  sha256: string;
+  size_bytes: number;
+  media: string;
+  url: string;
+}
+
+/** Renewable, read-only media access handle for one declared review artifact. */
+export interface ArtifactGrantHandle {
+  port: string;
+  kind: "file" | "directory";
+  filename?: string | null;
+  sha256?: string | null;
+  tree_sha256?: string | null;
+  size_bytes?: number | null;
+  media?: string | null;
+  url?: string | null;
+  entry_url_prefix?: string | null;
+  expires_at: number;
+  entries?: Array<GrantedDirectoryEntry> | null;
+}
+
+/** Response body for ``POST /runs/{id}/reviews/{occurrence_id}/grants``. */
+export interface ArtifactGrantsResponse {
+  run_id: string;
+  occurrence_id: string;
+  expires_at: number;
+  grants: Record<string, ArtifactGrantHandle>;
+}
+
 /** Request body for ``POST /clean``. */
 export interface CleanRequest {
   days?: number;

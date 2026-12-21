@@ -8,8 +8,13 @@ import { StageActivity } from "../components/StageActivity";
 import type { RunStage } from "../components/runStages";
 import {
   TypedValueHost,
+  WIDGET_FRAME_CSP,
   WIDGET_PROTOCOL,
+  buildWidgetFrameCsp,
+  extractAllowedArtifacts,
+  mergeArtifactGrants,
   parseWidgetToHostMessage,
+  resolveArtifactGrantCspScope,
   resolvePresentValue,
   summarizeTypedValue,
 } from "./index";
@@ -525,5 +530,187 @@ describe("TypedValueHost lifecycle, permissions, and fallbacks", () => {
     render(<StageActivity run={run} stage={stage} />);
     await screen.findByTestId("history-typed-1-mini-iframe");
     expect(screen.getByTestId("history-typed-1-open-full")).toBeVisible();
+  });
+
+  it("resolves declared review artifact grants on open, scopes CSP, and renews grants in place", async () => {
+    expect(buildWidgetFrameCsp(null)).toBe(WIDGET_FRAME_CSP);
+    const cspScope = resolveArtifactGrantCspScope("http://127.0.0.1:8080");
+    expect(cspScope).toBe("http://127.0.0.1:8080/api/v1/artifact-grants/");
+    const scopedCsp = buildWidgetFrameCsp(cspScope);
+    expect(scopedCsp).toContain("media-src data: blob: http://127.0.0.1:8080/api/v1/artifact-grants/");
+    expect(scopedCsp).toContain("connect-src 'none'");
+
+    const declared = extractAllowedArtifacts({
+      preview: {
+        kind: "file",
+        path: "inputs/preview/proxy.webm",
+        sha256: "a".repeat(64),
+        size_bytes: 2048,
+      },
+    });
+    expect(declared.preview.filename).toBe("proxy.webm");
+    expect(
+      mergeArtifactGrants(
+        declared,
+        {
+          run_id: "run-1",
+          occurrence_id: "occ-1",
+          expires_at: 500,
+          grants: {
+            preview: {
+              port: "preview",
+              kind: "file",
+              filename: "proxy.webm",
+              sha256: "a".repeat(64),
+              size_bytes: 2048,
+              media: "video/webm",
+              url: "/api/v1/artifact-grants/tok-1",
+              expires_at: 500,
+            },
+            undeclared: {
+              port: "undeclared",
+              kind: "file",
+              filename: "secret.mp4",
+              sha256: "b".repeat(64),
+              size_bytes: 100,
+              media: "video/mp4",
+              url: "/api/v1/artifact-grants/tok-bad",
+              expires_at: 500,
+            },
+          },
+        },
+        "http://127.0.0.1:8080",
+      ),
+    ).toEqual({
+      preview: {
+        port: "preview",
+        kind: "file",
+        filename: "proxy.webm",
+        sha256: "a".repeat(64),
+        size_bytes: 2048,
+        media: "video/webm",
+        url: "http://127.0.0.1:8080/api/v1/artifact-grants/tok-1",
+        expires_at: 500,
+      },
+    });
+
+    const grantSpy = vi
+      .spyOn(client, "createReviewArtifactGrants")
+      .mockResolvedValueOnce({
+        run_id: "run-1",
+        occurrence_id: "occ-1",
+        expires_at: 1000,
+        grants: {
+          preview: {
+            port: "preview",
+            kind: "file",
+            filename: "proxy.webm",
+            sha256: "a".repeat(64),
+            size_bytes: 2048,
+            media: "video/webm",
+            url: "/api/v1/artifact-grants/tok-initial",
+            expires_at: 1000,
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        run_id: "run-1",
+        occurrence_id: "occ-1",
+        expires_at: 2000,
+        grants: {
+          preview: {
+            port: "preview",
+            kind: "file",
+            filename: "proxy.webm",
+            sha256: "a".repeat(64),
+            size_bytes: 2048,
+            media: "video/webm",
+            url: "/api/v1/artifact-grants/tok-renewed",
+            expires_at: 2000,
+          },
+        },
+      });
+
+    render(
+      <TypedValueHost
+        label="Clip"
+        bindingId="checkpoint:occ-1"
+        valueType={RGB_VALUE_TYPE}
+        widget={BOTH_WIDGET}
+        resolvedValue={{
+          value: { r: 10, g: 20, b: 30 },
+          hasValue: true,
+          defaultValue: null,
+          hasDefault: false,
+        }}
+        artifacts={declared}
+        artifactGrantSource={{ runId: "run-1", occurrenceId: "occ-1" }}
+        hostEditable={true}
+        testId="grant-host"
+      />,
+    );
+
+    const iframe = (await screen.findByTestId("grant-host-mini-iframe")) as HTMLIFrameElement;
+    const instanceId = iframe.getAttribute("data-instance-id")!;
+    expect(grantSpy).toHaveBeenCalledTimes(1);
+    expect(grantSpy).toHaveBeenCalledWith("run-1", "occ-1", ["preview"], expect.any(AbortSignal));
+
+    const postSpy = vi.spyOn(iframe.contentWindow!, "postMessage");
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: iframe.contentWindow,
+        data: {
+          protocol: WIDGET_PROTOCOL,
+          instance_id: instanceId,
+          binding_id: "checkpoint:occ-1",
+          type: "ready",
+        },
+      }),
+    );
+
+    expect(postSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "init",
+        payload: expect.objectContaining({
+          artifacts: {
+            preview: expect.objectContaining({
+              url: expect.stringContaining("/api/v1/artifact-grants/tok-initial"),
+              expires_at: 1000,
+            }),
+          },
+        }),
+      }),
+      "*",
+    );
+
+    window.dispatchEvent(
+      new MessageEvent("message", {
+        source: iframe.contentWindow,
+        data: {
+          protocol: WIDGET_PROTOCOL,
+          instance_id: instanceId,
+          binding_id: "checkpoint:occ-1",
+          type: "renew_artifacts",
+        },
+      }),
+    );
+
+    await waitFor(() => {
+      expect(grantSpy).toHaveBeenCalledTimes(2);
+      expect(postSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: "update",
+          payload: expect.objectContaining({
+            artifacts: {
+              preview: expect.objectContaining({
+                url: expect.stringContaining("/api/v1/artifact-grants/tok-renewed"),
+                expires_at: 2000,
+              }),
+            },
+          }),
+        }),
+        "*",
+      );
+    });
   });
 });

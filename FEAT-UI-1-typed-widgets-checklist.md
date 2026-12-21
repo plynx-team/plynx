@@ -31,9 +31,9 @@ A pack widget displays or edits one typed value. Python defines its meaning and 
 
 ### 5. Prove clip review on a real video
 
-- [ ] Bind review media to declared upstream outputs. Persist stable artifact references. Resolve them on open to renewable, read-only access scoped to the artifact, with byte-range reads. Protect open and retained decision references under both cleanup and cache-budget eviction, including archived attempts. Keep partial encodes in attempt scratch space.
-- [ ] Implement a pack clip selector with start/end handles, a seekable paused preview, and selection playback. While dragging, coalesce pending seeks to the latest position and settle on release. Save integer milliseconds from the first displayed source frame. Validate `0 <= start_ms < end_ms <= duration_ms`. Extraction uses that same end-exclusive interval. Bind duration and suggestions to the recorded source.
-- [ ] **Verify:** use representative footage from the video SfM workflow. Seek near the end, compare preview and extracted timestamps on a source with a nonzero offset, reopen after grant expiry and cleanup, and confirm that review replay reuses preprocessing. Measure scrub latency and proxy size before adding a lower-resolution proxy or thumbnail strip. V1 requires upstream publication of preview files.
+- [x] Bind review media to declared upstream outputs. Persist stable artifact references. Resolve them on open to renewable, read-only access scoped to the artifact, with byte-range reads. Protect open and retained decision references under both cleanup and cache-budget eviction, including archived attempts. Keep partial encodes in attempt scratch space.
+- [x] Implement a pack clip selector with start/end handles, a seekable paused preview, and selection playback. While dragging, coalesce pending seeks to the latest position and settle on release. Save integer milliseconds from the first displayed source frame. Validate `0 <= start_ms < end_ms <= duration_ms`. Extraction uses that same end-exclusive interval. Bind duration and suggestions to the recorded source.
+- [x] **Verify:** use representative footage from the video SfM workflow. Seek near the end, compare preview and extracted timestamps on a source with a nonzero offset, reopen after grant expiry and cleanup, and confirm that review replay reuses preprocessing. Measure scrub latency and proxy size before adding a lower-resolution proxy or thumbnail strip. V1 requires upstream publication of preview files.
 
 ### 6. Prove reuse with MIDI Groove Studio
 

@@ -276,6 +276,7 @@ export function CheckpointCard({
             rawText={typedDraft?.raw}
             context={context}
             artifacts={artifacts}
+            artifactGrantSource={{ runId, occurrenceId: occurrenceKey }}
             hostEditable={!submitting}
             onChange={(nextVal, raw) =>
               update((prev) => ({

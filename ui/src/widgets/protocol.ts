@@ -1,4 +1,5 @@
 import type {
+  ArtifactGrantsResponse,
   ValueTypeSpec,
   WidgetAssetBundle,
   WidgetSpec,
@@ -16,17 +17,54 @@ export const WIDGET_FRAME_CSP =
   "img-src data: blob:; media-src data: blob:; connect-src 'none'; " +
   "form-action 'none'; base-uri 'none'; frame-src 'none'";
 
+const CSP_AUTHORITY_RE = /^[a-zA-Z0-9.-]+(?::[0-9]+)?$/;
+
+export function resolveArtifactGrantCspScope(origin?: string | null): string | null {
+  if (!origin) return null;
+  try {
+    const parsed = new URL(origin);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (CSP_AUTHORITY_RE.test(parsed.host)) {
+      return `${parsed.origin}/api/v1/artifact-grants/`;
+    }
+    return parsed.origin;
+  } catch {
+    return null;
+  }
+}
+
+export function buildWidgetFrameCsp(artifactGrantCspScope?: string | null): string {
+  if (!artifactGrantCspScope) return WIDGET_FRAME_CSP;
+  return (
+    "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
+    `img-src data: blob: ${artifactGrantCspScope}; ` +
+    `media-src data: blob: ${artifactGrantCspScope}; ` +
+    "connect-src 'none'; form-action 'none'; base-uri 'none'; frame-src 'none'"
+  );
+}
+
+export interface WidgetArtifactGrantSource {
+  runId: string;
+  occurrenceId: string;
+}
+
 export interface WidgetArtifactHandle {
   port: string;
   kind: "file" | "directory";
+  filename?: string;
   sha256?: string;
   tree_sha256?: string;
   size_bytes?: number;
   media?: string | null;
+  url?: string;
+  entry_url_prefix?: string;
+  expires_at?: number;
   entries?: ReadonlyArray<{
     path: string;
     sha256: string;
     size_bytes: number;
+    media?: string | null;
+    url?: string;
   }>;
 }
 
@@ -64,6 +102,12 @@ export type WidgetToHostMessage =
       instance_id: string;
       binding_id: string;
       type: "ready";
+    }
+  | {
+      protocol: typeof WIDGET_PROTOCOL;
+      instance_id: string;
+      binding_id: string;
+      type: "renew_artifacts";
     }
   | {
       protocol: typeof WIDGET_PROTOCOL;
@@ -171,6 +215,14 @@ export function parseWidgetToHostMessage(
       type: "ready",
     };
   }
+  if (msgType === "renew_artifacts") {
+    return {
+      protocol: WIDGET_PROTOCOL,
+      instance_id: expectedInstanceId,
+      binding_id: expectedBindingId,
+      type: "renew_artifacts",
+    };
+  }
   if (msgType === "error") {
     if (typeof record.message !== "string" || !record.message.trim()) return null;
     return {
@@ -224,6 +276,10 @@ export function extractAllowedArtifacts(
       port,
       kind: item.kind,
     };
+    if (typeof item.path === "string" && item.kind === "file") {
+      const base = item.path.split("/").pop();
+      if (base) handle.filename = base;
+    }
     if (typeof item.sha256 === "string") handle.sha256 = item.sha256;
     if (typeof item.tree_sha256 === "string") handle.tree_sha256 = item.tree_sha256;
     if (typeof item.size_bytes === "number") handle.size_bytes = item.size_bytes;
@@ -249,6 +305,56 @@ export function extractAllowedArtifacts(
     handles[port] = handle;
   }
   return handles;
+}
+
+function resolveGrantUrl(rawUrl: string, origin?: string | null): string {
+  if (!origin) return rawUrl;
+  try {
+    const base = new URL(origin);
+    if (base.protocol !== "http:" && base.protocol !== "https:") return rawUrl;
+    return new URL(rawUrl, base).toString();
+  } catch {
+    return rawUrl;
+  }
+}
+
+export function mergeArtifactGrants(
+  declared: Record<string, WidgetArtifactHandle>,
+  grantsResponse: ArtifactGrantsResponse | null | undefined,
+  origin?: string | null,
+): Record<string, WidgetArtifactHandle> {
+  if (!grantsResponse) return declared;
+  const merged: Record<string, WidgetArtifactHandle> = {};
+  for (const [port, baseHandle] of Object.entries(declared)) {
+    const grant = grantsResponse.grants?.[port];
+    if (!grant || grant.kind !== baseHandle.kind) {
+      merged[port] = baseHandle;
+      continue;
+    }
+    const nextHandle: WidgetArtifactHandle = {
+      ...baseHandle,
+      expires_at: grant.expires_at,
+    };
+    if (grant.filename) nextHandle.filename = grant.filename;
+    if (grant.media !== undefined) nextHandle.media = grant.media;
+    if (typeof grant.url === "string") {
+      nextHandle.url = resolveGrantUrl(grant.url, origin);
+    }
+    if (typeof grant.entry_url_prefix === "string") {
+      nextHandle.entry_url_prefix = resolveGrantUrl(grant.entry_url_prefix, origin);
+    }
+    if (Array.isArray(grant.entries)) {
+      nextHandle.entries = grant.entries.map((entry) => ({
+        path: entry.path,
+        sha256: entry.sha256,
+        size_bytes: entry.size_bytes,
+        media: entry.media,
+        url: resolveGrantUrl(entry.url, origin),
+      }));
+    }
+    merged[port] = nextHandle;
+  }
+  return merged;
 }
 
 function summarizeFieldValue(value: unknown): string {
@@ -300,7 +406,9 @@ export function buildWidgetSrcDoc(
   bindingId: string,
   theme: "day" | "night",
   styling: WidgetStyling,
+  options?: { artifactGrantCspScope?: string | null },
 ): string {
+  const frameCsp = buildWidgetFrameCsp(options?.artifactGrantCspScope);
   const configJson = escapeInlineTagClose(
     JSON.stringify({
       protocol: WIDGET_PROTOCOL,
@@ -474,6 +582,10 @@ export function buildWidgetSrcDoc(
       if (failed || tornDown) return;
       post("draft", { value: value });
     },
+    renewArtifacts: function () {
+      if (failed || tornDown) return;
+      post("renew_artifacts");
+    },
     error: function (message) {
       failed = true;
       post("error", { message: String(message || "Widget error") });
@@ -499,7 +611,7 @@ export function buildWidgetSrcDoc(
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="${WIDGET_FRAME_CSP}">
+<meta http-equiv="Content-Security-Policy" content="${frameCsp}">
 <style id="plynx-widget-base-v${WIDGET_STYLE_VERSION}">${widgetBaseCss}</style>
 <script id="plynx-widget-bootstrap">${escapeInlineTagClose(bootstrapScript, "script")}</script>
 ${styleBlock}

@@ -1446,6 +1446,29 @@ class RunStore:
             return None
         return _row_to_checkpoint(row, node_dir=self.node_dir(run_id, node_id))
 
+    def get_typed_review(self, run_id: str, occurrence_id: str) -> dict[str, Any] | None:
+        """Return the frozen ``typed`` request for an active or archived checkpoint occurrence."""
+        self.recover_reset(run_id)
+        with self._connect() as conn:
+            row = conn.execute(
+                """SELECT request_json FROM decisions
+                   WHERE run_id = ? AND kind = 'checkpoint' AND occurrence_id = ?""",
+                (run_id, occurrence_id),
+            ).fetchone()
+            if row is not None:
+                typed = json.loads(str(row["request_json"])).get("typed")
+                if isinstance(typed, dict):
+                    return typed
+            cp_row = conn.execute(
+                "SELECT typed_json FROM checkpoints WHERE run_id = ? AND occurrence_id = ?",
+                (run_id, occurrence_id),
+            ).fetchone()
+            if cp_row is not None and cp_row["typed_json"]:
+                typed = json.loads(str(cp_row["typed_json"]))
+                if isinstance(typed, dict):
+                    return typed
+        return None
+
     def create_stage_gate(
         self,
         run_id: str,

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 
+- Resolve declared typed-review artifact handles to renewable, read-only media grants with byte-range streaming across open and archived occurrences, and add a video clip review workflow and selector widget in `media_studio`.
 - Theme pack widgets with a versioned base stylesheet and public CSS tokens. Day/Night changes update the mounted frame in place.
 - Mount sandboxed `mini` and `full` pack widgets across workflow inputs, stage forms, typed checkpoints, output previews, and decision history, sharing one host draft with schema fallbacks.
 - Review named JSON records in headless checkpoints. CLI and HTTP submissions validate against the frozen request, and a pack revision change starts a fresh review with the earlier attempt retained in history.

@@ -19,6 +19,7 @@ import {
   isCompatibleWidget,
   summarizeTypedValue,
   type ResolvedTypedValue,
+  type WidgetArtifactGrantSource,
   type WidgetArtifactHandle,
 } from "./protocol";
 
@@ -31,6 +32,7 @@ interface WidgetFullDialogProps {
   resolvedValue: ResolvedTypedValue;
   context?: Record<string, unknown>;
   artifacts?: Record<string, WidgetArtifactHandle>;
+  artifactGrantSource?: WidgetArtifactGrantSource | null;
   hostEditable: boolean;
   onDraftChange?: (nextValue: unknown) => void;
   onRendererFailure: (reason: string) => void;
@@ -46,6 +48,7 @@ function WidgetFullDialog({
   resolvedValue,
   context,
   artifacts,
+  artifactGrantSource,
   hostEditable,
   onDraftChange,
   onRendererFailure,
@@ -90,8 +93,8 @@ function WidgetFullDialog({
     resetBounds,
   } = useResizableModal({
     storageKey: PREVIEW_MODAL_BOUNDS_STORAGE_KEY,
-    fallbackWidth: 720,
-    fallbackHeight: 480,
+    fallbackWidth: 780,
+    fallbackHeight: 560,
   });
 
   useLayoutEffect(() => {
@@ -198,6 +201,7 @@ function WidgetFullDialog({
             resolvedValue={resolvedValue}
             context={context}
             artifacts={artifacts}
+            artifactGrantSource={artifactGrantSource}
             hostEditable={hostEditable}
             declaredEditable={fullSpec.editable}
             testId="widget-frame-full"
@@ -251,6 +255,7 @@ export interface TypedValueHostProps {
   rawText?: string;
   context?: Record<string, unknown>;
   artifacts?: Record<string, WidgetArtifactHandle>;
+  artifactGrantSource?: WidgetArtifactGrantSource | null;
   hostEditable: boolean;
   compact?: boolean;
   /** Render full view directly inline (used inside ArtifactPreviewDialog). */
@@ -269,6 +274,7 @@ export function TypedValueHost({
   rawText,
   context,
   artifacts,
+  artifactGrantSource,
   hostEditable,
   compact = false,
   preferFullInline = false,
@@ -346,6 +352,7 @@ export function TypedValueHost({
           resolvedValue={resolvedValue}
           context={context}
           artifacts={artifacts}
+          artifactGrantSource={artifactGrantSource}
           hostEditable={hostEditable}
           declaredEditable={fullSpec.editable}
           testId={`${effectiveTestId}-full`}
@@ -388,6 +395,7 @@ export function TypedValueHost({
             resolvedValue={resolvedValue}
             context={context}
             artifacts={artifacts}
+            artifactGrantSource={artifactGrantSource}
             hostEditable={hostEditable}
             declaredEditable={miniSpec.editable}
             compact={compact}
@@ -444,6 +452,7 @@ export function TypedValueHost({
           resolvedValue={resolvedValue}
           context={context}
           artifacts={artifacts}
+          artifactGrantSource={artifactGrantSource}
           hostEditable={hostEditable}
           onDraftChange={handleDraftChange}
           onRendererFailure={handleFailure}

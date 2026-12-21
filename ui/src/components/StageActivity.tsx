@@ -95,6 +95,7 @@ function DecisionAnswer({ runId, decision }: { runId: string; decision: Decision
             }}
             context={context}
             artifacts={extractAllowedArtifacts(typed.sources)}
+            artifactGrantSource={{ runId, occurrenceId: decision.occurrence_id }}
             hostEditable={false}
             testId={`history-typed-${decision.sequence}`}
           />

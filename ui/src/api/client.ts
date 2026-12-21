@@ -2,6 +2,7 @@ import type {
   AgentTurnsResponse,
   AnswerCheckpointRequest,
   ApiErrorDetail,
+  ArtifactGrantsResponse,
   CombinedLogsResponse,
   CreateRunRequest,
   CreateRunResponse,
@@ -73,6 +74,27 @@ export async function fetchWidgetBundle(
   );
   if (!response.ok) throw await stageError(response);
   return (await response.json()) as WidgetAssetBundle;
+}
+
+export async function createReviewArtifactGrants(
+  runId: string,
+  occurrenceId: string,
+  ports?: Array<string>,
+  signal?: AbortSignal,
+): Promise<ArtifactGrantsResponse> {
+  const response = await fetch(
+    `/api/v1/runs/${encodeURIComponent(runId)}/reviews/${encodeURIComponent(
+      occurrenceId,
+    )}/grants`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(ports ? { ports } : {}),
+      signal,
+    },
+  );
+  if (!response.ok) throw await stageError(response);
+  return (await response.json()) as ArtifactGrantsResponse;
 }
 
 export interface FetchRunsOptions {

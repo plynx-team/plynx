@@ -1,13 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { fetchWidgetBundle } from "../api/client";
-import type { WidgetAssetBundle, WidgetViewName } from "../api/types.gen";
+import { createReviewArtifactGrants, fetchWidgetBundle } from "../api/client";
+import type {
+  ArtifactGrantsResponse,
+  WidgetAssetBundle,
+  WidgetViewName,
+} from "../api/types.gen";
 import { useResolvedTheme } from "../theme";
 import {
   WIDGET_PROTOCOL,
   buildWidgetSrcDoc,
+  mergeArtifactGrants,
   parseWidgetToHostMessage,
+  resolveArtifactGrantCspScope,
   type HostToWidgetMessage,
   type ResolvedTypedValue,
+  type WidgetArtifactGrantSource,
   type WidgetArtifactHandle,
   type WidgetHostStatePayload,
 } from "./protocol";
@@ -16,10 +23,19 @@ import { readWidgetStyling, type WidgetStyling } from "./widgetTheme";
 export const WIDGET_READY_TIMEOUT_MS = 5000;
 
 type WidgetState = Omit<WidgetHostStatePayload, "styling">;
-type WidgetSnapshot = Pick<WidgetState, "value" | "has_value" | "editable" | "theme">;
+type WidgetSnapshot = Pick<
+  WidgetState,
+  "value" | "has_value" | "editable" | "theme" | "artifacts"
+>;
 
-function snapshot({ value, has_value, editable, theme }: WidgetState): WidgetSnapshot {
-  return { value, has_value, editable, theme };
+function snapshot({
+  value,
+  has_value,
+  editable,
+  theme,
+  artifacts,
+}: WidgetState): WidgetSnapshot {
+  return { value, has_value, editable, theme, artifacts };
 }
 
 export interface WidgetFrameProps {
@@ -32,6 +48,7 @@ export interface WidgetFrameProps {
   resolvedValue: ResolvedTypedValue;
   context?: Record<string, unknown>;
   artifacts?: Record<string, WidgetArtifactHandle>;
+  artifactGrantSource?: WidgetArtifactGrantSource | null;
   hostEditable: boolean;
   declaredEditable: boolean;
   compact?: boolean;
@@ -57,6 +74,7 @@ export function WidgetFrame({
   resolvedValue,
   context = {},
   artifacts = {},
+  artifactGrantSource = null,
   hostEditable,
   declaredEditable,
   compact = false,
@@ -69,15 +87,34 @@ export function WidgetFrame({
     bundle: WidgetAssetBundle;
     theme: WidgetState["theme"];
     styling: WidgetStyling;
+    artifactGrantCspScope: string | null;
   } | null>(null);
+  const [grantResponse, setGrantResponse] = useState<ArtifactGrantsResponse | null>(
+    null,
+  );
   const [ready, setReady] = useState(false);
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const isReadyRef = useRef(false);
+  const renewInFlightRef = useRef(false);
   const onDraftChangeRef = useRef(onDraftChange);
   onDraftChangeRef.current = onDraftChange;
   const onFailureRef = useRef(onRendererFailure);
   onFailureRef.current = onRendererFailure;
+
+  const declaredPortsKey = useMemo(
+    () => Object.keys(artifacts).sort().join(","),
+    [artifacts],
+  );
+  const grantRunId = artifactGrantSource?.runId ?? null;
+  const grantOccurrenceId = artifactGrantSource?.occurrenceId ?? null;
+  const currentOrigin =
+    typeof window !== "undefined" ? window.location.origin : null;
+
+  const effectiveArtifacts = useMemo(
+    () => mergeArtifactGrants(artifacts, grantResponse, currentOrigin),
+    [artifacts, grantResponse, currentOrigin],
+  );
 
   const effectiveEditable = Boolean(
     hostEditable && declaredEditable && (loaded?.bundle.editable ?? true),
@@ -95,9 +132,9 @@ export function WidgetFrame({
       view,
       editable: effectiveEditable,
       theme,
-      artifacts,
+      artifacts: effectiveArtifacts,
     }),
-    [resolvedValue, context, view, effectiveEditable, theme, artifacts],
+    [resolvedValue, context, view, effectiveEditable, theme, effectiveArtifacts],
   );
 
   const latestPayloadRef = useRef(currentPayload);
@@ -109,14 +146,43 @@ export function WidgetFrame({
     let active = true;
     const controller = new AbortController();
     setLoaded(null);
+    setGrantResponse(null);
     setReady(false);
     isReadyRef.current = false;
+    renewInFlightRef.current = false;
 
-    fetchWidgetBundle(widgetId, view, valueId, version, controller.signal)
-      .then((bundle) => {
+    const ports = declaredPortsKey ? declaredPortsKey.split(",") : [];
+    const needsGrants = Boolean(grantRunId && grantOccurrenceId && ports.length > 0);
+    const grantPromise =
+      needsGrants && grantRunId && grantOccurrenceId
+        ? createReviewArtifactGrants(
+            grantRunId,
+            grantOccurrenceId,
+            ports,
+            controller.signal,
+          ).catch(() => null)
+        : Promise.resolve(null);
+
+    Promise.all([
+      fetchWidgetBundle(widgetId, view, valueId, version, controller.signal),
+      grantPromise,
+    ])
+      .then(([bundle, grants]) => {
         if (!active || controller.signal.aborted) return;
-        const theme = latestPayloadRef.current.theme;
-        setLoaded({ bundle, theme, styling: readWidgetStyling(theme) });
+        const activeTheme = latestPayloadRef.current.theme;
+        if (grants) {
+          setGrantResponse(grants);
+        }
+        setLoaded({
+          bundle,
+          theme: activeTheme,
+          styling: readWidgetStyling(activeTheme),
+          artifactGrantCspScope: needsGrants
+            ? resolveArtifactGrantCspScope(
+                typeof window !== "undefined" ? window.location.origin : null,
+              )
+            : null,
+        });
       })
       .catch((err: unknown) => {
         if (!active || controller.signal.aborted) return;
@@ -128,7 +194,15 @@ export function WidgetFrame({
       active = false;
       controller.abort();
     };
-  }, [widgetId, view, valueId, version]);
+  }, [
+    widgetId,
+    view,
+    valueId,
+    version,
+    grantRunId,
+    grantOccurrenceId,
+    declaredPortsKey,
+  ]);
 
   const mountSession = useMemo(() => {
     if (!loaded) return null;
@@ -139,6 +213,7 @@ export function WidgetFrame({
       bindingId,
       loaded.theme,
       loaded.styling,
+      { artifactGrantCspScope: loaded.artifactGrantCspScope },
     );
     return { instanceId, srcDoc };
   }, [loaded, bindingId]);
@@ -166,6 +241,8 @@ export function WidgetFrame({
         onFailureRef.current("Widget timed out before ready");
       }
     }, WIDGET_READY_TIMEOUT_MS);
+
+    const renewController = new AbortController();
 
     const handleMessage = (event: MessageEvent) => {
       if (
@@ -202,6 +279,37 @@ export function WidgetFrame({
         return;
       }
 
+      if (parsed.type === "renew_artifacts") {
+        const ports = declaredPortsKey ? declaredPortsKey.split(",") : [];
+        if (
+          !grantRunId ||
+          !grantOccurrenceId ||
+          ports.length === 0 ||
+          renewInFlightRef.current
+        ) {
+          return;
+        }
+        renewInFlightRef.current = true;
+        createReviewArtifactGrants(
+          grantRunId,
+          grantOccurrenceId,
+          ports,
+          renewController.signal,
+        )
+          .then((nextGrants) => {
+            if (!renewController.signal.aborted) {
+              setGrantResponse(nextGrants);
+            }
+          })
+          .catch(() => {
+            // Leave existing handles in place if renewal cannot reach server
+          })
+          .finally(() => {
+            renewInFlightRef.current = false;
+          });
+        return;
+      }
+
       if (parsed.type === "draft") {
         if (!effectiveEditableRef.current) {
           return;
@@ -218,6 +326,8 @@ export function WidgetFrame({
     window.addEventListener("message", handleMessage);
 
     return () => {
+      renewController.abort();
+      renewInFlightRef.current = false;
       window.clearTimeout(readyTimer);
       window.removeEventListener("message", handleMessage);
       isReadyRef.current = false;
@@ -245,7 +355,7 @@ export function WidgetFrame({
         }
       }
     };
-  }, [mountSession, bindingId]);
+  }, [mountSession, bindingId, grantRunId, grantOccurrenceId, declaredPortsKey]);
 
   useEffect(() => {
     if (!mountSession || !isReadyRef.current) return;
@@ -272,7 +382,7 @@ export function WidgetFrame({
 
   const heightClass =
     view === "full"
-      ? "h-[360px] min-h-[260px]"
+      ? "h-[440px] min-h-[320px]"
       : compact
         ? "h-[52px]"
         : "h-[46px]";

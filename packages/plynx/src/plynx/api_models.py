@@ -925,6 +925,55 @@ class AnswerCheckpointRequest(BaseModel):
     answers: dict[str, str | list[str]] | None = None
 
 
+class CreateArtifactGrantsRequest(BaseModel):
+    """Optional request body for ``POST /runs/{id}/reviews/{occurrence_id}/grants``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ports: list[str] | None = None
+
+
+class GrantedDirectoryEntry(BaseModel):
+    """A directory entry resolved inside a scoped review artifact grant."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    path: str
+    sha256: str
+    size_bytes: int
+    media: str
+    url: str
+
+
+class ArtifactGrantHandle(BaseModel):
+    """Renewable, read-only media access handle for one declared review artifact."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    port: str
+    kind: Literal["file", "directory"]
+    filename: str | None = None
+    sha256: str | None = None
+    tree_sha256: str | None = None
+    size_bytes: int | None = None
+    media: str | None = None
+    url: str | None = None
+    entry_url_prefix: str | None = None
+    expires_at: float
+    entries: list[GrantedDirectoryEntry] | None = None
+
+
+class ArtifactGrantsResponse(BaseModel):
+    """Response body for ``POST /runs/{id}/reviews/{occurrence_id}/grants``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    occurrence_id: str
+    expires_at: float
+    grants: dict[str, ArtifactGrantHandle] = Field(default_factory=dict)
+
+
 class StageApproveRequest(BaseModel):
     """Request body for ``POST /runs/{id}/stages/{stage_id}/approve``."""
 

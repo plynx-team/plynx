@@ -1,0 +1,53 @@
+version: 1
+name: video_clip_review
+description: "Encode a seekable preview proxy, interactively select a clip interval, and extract timestamped frames."
+stages:
+  prepare:
+    title: "1. Prepare Source & Preview"
+    inputs:
+      - ref: $prepare.video
+        label: Source Video
+    outputs:
+      - ref: $prepare.poster
+        label: Preview Poster
+  review:
+    title: "2. Review Clip Interval"
+    outputs:
+      - ref: $review.clip
+        label: Selected Clip
+  extract:
+    title: "3. Extract Timestamped Frames"
+    outputs:
+      - ref: $extract.images
+        label: Extracted Frames
+      - ref: $extract.manifest
+        label: Frame Timestamp Manifest
+nodes:
+  prepare:
+    op: media_studio/video:PrepareVideoReview
+    title: "Prepare Video Review"
+    stage: prepare
+    inputs:
+      video: examples/samples/color_segments_offset.webm
+      proxy_max_edge: 640
+      keyframe_interval: 15
+      trim_margin_pct: 0.1
+  review:
+    op: media_studio/video:ReviewVideoClip
+    title: "Select Clip Interval"
+    stage: review
+    inputs:
+      video: $prepare.video
+      preview: $prepare.preview
+      poster: $prepare.poster
+      proposals: $prepare.proposals
+      prompt: "Drag the start and end handles to select the video interval to extract."
+  extract:
+    op: media_studio/video:ExtractVideoFrames
+    title: "Extract Timestamped Frames"
+    stage: extract
+    inputs:
+      video: $prepare.video
+      clip: $review.clip
+      sample_hz: 0.0
+      long_edge: 1280

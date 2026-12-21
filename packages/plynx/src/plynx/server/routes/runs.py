@@ -16,10 +16,10 @@ import zipfile
 from collections.abc import AsyncIterator
 from html import escape
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Body, Query, Request
 from fastapi.responses import (
     FileResponse,
     HTMLResponse,
@@ -32,6 +32,8 @@ from plynx_sdk.protocol import (
     AgentTurnsManifest,
     CheckpointQuestion,
     DirectoryEntry,
+    InputDirectoryValue,
+    InputFileValue,
     ProtocolError,
     ResultDirectoryValue,
     ResultFileValue,
@@ -47,10 +49,12 @@ from plynx.api_models import (
     SINGLE_QUESTION_ID,
     AgentTurnsResponse,
     AnswerCheckpointRequest,
+    ArtifactGrantsResponse,
     CheckpointState,
     CombinedLogEntry,
     CombinedLogSource,
     CombinedLogsResponse,
+    CreateArtifactGrantsRequest,
     CreateRunRequest,
     CreateRunResponse,
     DuplicateRunResponse,
@@ -78,6 +82,14 @@ from plynx.cas import BlobStore
 from plynx.engine import Scheduler, SchedulerOptions
 from plynx.engine.reset import ResetPlanError, apply_reset, plan_reset
 from plynx.engine.typed_reviews import ReviewChanged, ValidatorTimeout
+from plynx.server.artifact_grants import (
+    GRANT_CORS_HEADERS,
+    ExpiredArtifactGrantError,
+    InvalidArtifactGrantError,
+    UndeclaredArtifactPortError,
+    mint_review_artifact_grants,
+    verify_artifact_grant,
+)
 from plynx.server.artifacts import (
     BROWSER_MEDIA_KINDS,
     REPORT_CONTENT_POLICY,
@@ -1571,4 +1583,173 @@ async def stream_run_events(
             "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
         },
+    )
+
+
+@router.post(
+    "/runs/{run_id}/reviews/{occurrence_id}/grants",
+    response_model=ArtifactGrantsResponse,
+)
+async def create_review_artifact_grants(
+    run_id: str,
+    occurrence_id: str,
+    state: ServerStateDep,
+    body: Annotated[CreateArtifactGrantsRequest | None, Body()] = None,
+) -> Any:
+    """Resolve a typed review occurrence's declared artifact handles to renewable read-only grants."""
+    resolved_id, err = await state.resolve_run_id_or_error(run_id)
+    if err is not None:
+        return err
+    assert resolved_id is not None
+
+    typed = await asyncio.to_thread(state.store.get_typed_review, resolved_id, occurrence_id)
+    if typed is None:
+        return error_response(
+            404,
+            "review_not_found",
+            f"Typed review occurrence {occurrence_id!r} not found in run {resolved_id!r}",
+        )
+
+    try:
+        return mint_review_artifact_grants(
+            run_id=resolved_id,
+            occurrence_id=occurrence_id,
+            raw_sources=typed.get("sources"),
+            secret=state.grant_secret,
+            ttl_seconds=state.artifact_grant_ttl_seconds,
+            requested_ports=body.ports if body is not None else None,
+        )
+    except UndeclaredArtifactPortError as exc:
+        return error_response(403, "artifact_not_declared", str(exc))
+
+
+def _grant_error(status_code: int, code: str, message: str) -> JSONResponse:
+    return error_response(status_code, code, message, headers=dict(GRANT_CORS_HEADERS))
+
+
+def _apply_grant_headers(response: FileResponse) -> FileResponse:
+    for header_name, header_val in GRANT_CORS_HEADERS.items():
+        response.headers[header_name] = header_val
+    return response
+
+
+@router.get("/artifact-grants/{token}")
+@router.head("/artifact-grants/{token}", include_in_schema=False)
+async def get_granted_artifact_file(token: str, state: ServerStateDep) -> Response:
+    """Serve a granted review file artifact read-only with HEAD and byte-range support."""
+    try:
+        payload = verify_artifact_grant(token, state.grant_secret)
+    except ExpiredArtifactGrantError as exc:
+        return _grant_error(403, "grant_expired", str(exc))
+    except InvalidArtifactGrantError as exc:
+        return _grant_error(403, "invalid_grant", str(exc))
+
+    if payload.get("k") != "file":
+        return _grant_error(400, "not_a_file", "Artifact grant does not refer to a file")
+
+    run_id = payload.get("run")
+    occurrence_id = payload.get("occ")
+    port = payload.get("port")
+    sha256 = payload.get("sha")
+    filename = payload.get("fn")
+    media = payload.get("mt")
+    if (
+        not isinstance(run_id, str)
+        or not isinstance(occurrence_id, str)
+        or not isinstance(port, str)
+        or not isinstance(sha256, str)
+        or not isinstance(filename, str)
+    ):
+        return _grant_error(403, "invalid_grant", "Artifact grant metadata is incomplete")
+
+    typed = await asyncio.to_thread(state.store.get_typed_review, run_id, occurrence_id)
+    raw_sources = typed.get("sources") if isinstance(typed, dict) else None
+    raw_desc = raw_sources.get(port) if isinstance(raw_sources, dict) else None
+    if not isinstance(raw_desc, dict):
+        return _grant_error(404, "artifact_not_found", "Review artifact is no longer available")
+    try:
+        file_ref = InputFileValue.from_dict(raw_desc)
+    except ProtocolError:
+        return _grant_error(404, "artifact_not_found", "Review artifact descriptor is invalid")
+    if file_ref.sha256 != sha256:
+        return _grant_error(403, "invalid_grant", "Artifact grant digest does not match review")
+
+    blob = _resolve_blob(BlobStore.from_workspace(state.workspace_root), sha256)
+    if isinstance(blob, JSONResponse):
+        for k, v in GRANT_CORS_HEADERS.items():
+            blob.headers[k] = v
+        return blob
+
+    resolved_media = media if isinstance(media, str) else None
+    return _apply_grant_headers(
+        _file_response(blob, filename, resolved_media, download=False, render_html=False)
+    )
+
+
+@router.get("/artifact-grants/{token}/entries/{entry_path:path}")
+@router.head("/artifact-grants/{token}/entries/{entry_path:path}", include_in_schema=False)
+async def get_granted_artifact_directory_entry(
+    token: str,
+    entry_path: str,
+    state: ServerStateDep,
+) -> Response:
+    """Serve a granted review directory entry read-only with HEAD and byte-range support."""
+    try:
+        payload = verify_artifact_grant(token, state.grant_secret)
+    except ExpiredArtifactGrantError as exc:
+        return _grant_error(403, "grant_expired", str(exc))
+    except InvalidArtifactGrantError as exc:
+        return _grant_error(403, "invalid_grant", str(exc))
+
+    if payload.get("k") != "dir":
+        return _grant_error(400, "not_a_directory", "Artifact grant does not refer to a directory")
+
+    try:
+        validate_relative_path(entry_path, field_name="path", context="Directory entry")
+        if "\x00" in entry_path:
+            raise ProtocolError("Directory entry path contains a null byte")
+    except ProtocolError as exc:
+        return _grant_error(400, "invalid_directory_entry", str(exc))
+
+    run_id = payload.get("run")
+    occurrence_id = payload.get("occ")
+    port = payload.get("port")
+    tree_sha256 = payload.get("tree")
+    if (
+        not isinstance(run_id, str)
+        or not isinstance(occurrence_id, str)
+        or not isinstance(port, str)
+        or not isinstance(tree_sha256, str)
+    ):
+        return _grant_error(403, "invalid_grant", "Artifact grant metadata is incomplete")
+
+    typed = await asyncio.to_thread(state.store.get_typed_review, run_id, occurrence_id)
+    raw_sources = typed.get("sources") if isinstance(typed, dict) else None
+    raw_desc = raw_sources.get(port) if isinstance(raw_sources, dict) else None
+    if not isinstance(raw_desc, dict):
+        return _grant_error(404, "artifact_not_found", "Review artifact is no longer available")
+    try:
+        dir_ref = InputDirectoryValue.from_dict(raw_desc)
+    except ProtocolError:
+        return _grant_error(404, "artifact_not_found", "Review artifact descriptor is invalid")
+    if dir_ref.tree_sha256 != tree_sha256:
+        return _grant_error(403, "invalid_grant", "Artifact grant digest does not match review")
+
+    matched = next((item for item in (dir_ref.entries or []) if item.path == entry_path), None)
+    if matched is None:
+        return _grant_error(
+            404,
+            "entry_not_found",
+            f"Directory entry {entry_path!r} not found in declared artifact",
+        )
+
+    blob = _resolve_blob(BlobStore.from_workspace(state.workspace_root), matched.sha256)
+    if isinstance(blob, JSONResponse):
+        for k, v in GRANT_CORS_HEADERS.items():
+            blob.headers[k] = v
+        return blob
+
+    filename = matched.path.rsplit("/", 1)[-1]
+    return _apply_grant_headers(
+        _file_response(blob, filename, None, download=False, render_html=False)
     )
