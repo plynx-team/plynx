@@ -9,18 +9,24 @@ import hmac
 import json
 import math
 import os
+import re
 import time
+from collections.abc import AsyncIterator
 from pathlib import PurePosixPath
-from typing import Any, Final
+from typing import Any, BinaryIO, Final
 from urllib.parse import quote
 
 from plynx_sdk.protocol import InputDirectoryValue, InputFileValue, ProtocolError
+from starlette.concurrency import run_in_threadpool
+from starlette.responses import FileResponse, Response, StreamingResponse
+from starlette.types import Receive, Scope, Send
 
 from plynx.api_models import (
     ArtifactGrantHandle,
     ArtifactGrantsResponse,
     GrantedDirectoryEntry,
 )
+from plynx.local_uri import ReviewFileUri
 from plynx.server.artifacts import artifact_media_type
 
 DEFAULT_ARTIFACT_GRANT_TTL_SECONDS: Final[float] = 300.0
@@ -52,6 +58,82 @@ class ExpiredArtifactGrantError(ArtifactGrantError):
 
 class UndeclaredArtifactPortError(ArtifactGrantError):
     """Raised when a caller requests a port outside the review's declared sources."""
+
+
+class _OpenedFileResponse(StreamingResponse):
+    """Stream from the same descriptor whose identity was checked."""
+
+    def __init__(self, file: BinaryIO, start: int, length: int, headers: dict[str, str]) -> None:
+        self.file = file
+        super().__init__(
+            self._chunks(start, length), 206 if "content-range" in headers else 200, headers
+        )
+
+    async def _chunks(self, start: int, length: int) -> AsyncIterator[bytes]:
+        await run_in_threadpool(self.file.seek, start)
+        while length:
+            chunk = await run_in_threadpool(self.file.read, min(length, 64 * 1024))
+            if not chunk:
+                raise OSError("The review source was truncated during playback")
+            length -= len(chunk)
+            yield chunk
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.file.close()
+
+
+def serve_review_file_uri(
+    source: ReviewFileUri,
+    response: FileResponse,
+    method: str,
+    byte_range: str | None,
+    if_range: str | None,
+) -> Response:
+    """Apply range headers and serve a verified local file without reopening its path."""
+    # Nonblocking open avoids waiting if the file has been replaced with a pipe.
+    fd = os.open(
+        source.path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    )
+    file: BinaryIO | None = None
+    try:
+        info = os.fstat(fd)
+        source.check(info)
+        file = os.fdopen(fd, "rb")
+        response.set_stat_headers(info)
+        headers = dict(response.headers)
+        start, end = 0, info.st_size
+        if byte_range and (
+            if_range is None or if_range in (headers["etag"], headers["last-modified"])
+        ):
+            matched = re.fullmatch(r"bytes=(\d{0,20})-(\d{0,20})", byte_range.strip())
+            if matched is not None and any(matched.groups()):
+                first, last = matched.groups()
+                if first:
+                    start = int(first)
+                    if last:
+                        end = min(end, int(last) + 1)
+                else:
+                    start = max(0, end - int(last))
+            if matched is None or not any(matched.groups()) or start >= end:
+                return Response(
+                    status_code=416, headers={"Content-Range": f"bytes */{info.st_size}"}
+                )
+            headers["content-range"] = f"bytes {start}-{end - 1}/{info.st_size}"
+        headers["content-length"] = str(end - start)
+        if method == "HEAD":
+            return Response(status_code=206 if "content-range" in headers else 200, headers=headers)
+        streamed = _OpenedFileResponse(file, start, end - start, headers)
+        file = None
+        fd = -1
+        return streamed
+    finally:
+        if file is not None:
+            file.close()
+        elif fd != -1:
+            os.close(fd)
 
 
 def default_artifact_grant_ttl_seconds() -> float:
@@ -160,7 +242,31 @@ def mint_review_artifact_grants(
         if not isinstance(raw_desc, dict):
             continue
         kind = raw_desc.get("kind")
-        if kind == "file":
+        if kind == "file_uri":
+            file_uri = ReviewFileUri.model_validate(raw_desc)
+            file_uri.check(file_uri.path.stat())
+            media = artifact_media_type(file_uri.filename, file_uri.media)
+            token = sign_artifact_grant(
+                {
+                    "v": 1,
+                    "k": kind,
+                    "run": run_id,
+                    "occ": occurrence_id,
+                    "port": port,
+                    "exp": expires_at,
+                },
+                secret,
+            )
+            grants[port] = ArtifactGrantHandle(
+                port=port,
+                kind="file",
+                filename=file_uri.filename,
+                size_bytes=file_uri.identity[2],
+                media=media,
+                url=f"/api/v1/artifact-grants/{token}",
+                expires_at=expires_at,
+            )
+        elif kind == "file":
             try:
                 file_ref = InputFileValue.from_dict(raw_desc)
             except ProtocolError:

@@ -323,7 +323,7 @@ export function WidgetFrame({
             }
           })
           .catch(() => {
-            // Leave existing handles in place if renewal cannot reach server
+            if (!renewController.signal.aborted) setGrantResponse(null);
           })
           .finally(() => {
             renewInFlight = false;

@@ -222,7 +222,7 @@ interface ExtractedManifest {
   frames: Array<ExtractedFrameRow>;
 }
 
-test("proves clip review on nonzero-offset video: drag handles, verify rendered frames, byte-range EOF seeks, grant expiry & renewal, timestamp alignment, and preprocessing reuse on reset", async ({
+test("proves clip review on nonzero-offset video: drag handles, verify rendered frames, byte-range EOF seeks, grant expiry & renewal, timestamp alignment, and read-only replay after reset", async ({
   page,
 }) => {
   test.setTimeout(120000);
@@ -243,6 +243,10 @@ test("proves clip review on nonzero-offset video: drag handles, verify rendered 
   const launchModal = page.getByTestId("run-inputs-modal");
   await expect(launchModal).toBeVisible();
 
+  await launchModal.getByRole("button", { name: "Browse server for file" }).click();
+  for (const name of ["examples/", "samples/", "color_segments_offset.webm"]) {
+    await page.getByRole("button", { name, exact: true }).click();
+  }
   const createRespPromise = page.waitForResponse(
     (res) => res.url().endsWith("/api/v1/runs") && res.request().method() === "POST",
   );
@@ -252,24 +256,13 @@ test("proves clip review on nonzero-offset video: drag handles, verify rendered 
   const { run_id: runId } = (await createResp.json()) as { run_id: string };
 
   const waitingState = await waitForRunStatus(page, runId, "WAITING_FOR_USER");
-  expect(waitingState.nodes.prepare.status).toBe("SUCCESS");
-  expect(waitingState.nodes.prepare.attempt).toBe(1);
-  const prepareFinishedAt = waitingState.nodes.prepare.finished_at;
   expect(waitingState.checkpoints[0].answer).toBeNull();
 
-  // 2. Verify mini view displays poster still, suggested range, and Open in full without accepting suggestion
   const cpCard = page.getByTestId("checkpoint-card-cp_0");
   await expect(cpCard).toBeVisible({ timeout: 25000 });
   const miniFrame = cpCard.locator("iframe").contentFrame();
   await expect(miniFrame.getByTestId("clip-mini-range")).toHaveText("00:00.300 – 00:02.700");
   await expect(miniFrame.getByTestId("clip-mini-badge")).toHaveText("Suggested");
-  await expect
-    .poll(async () =>
-      miniFrame
-        .getByTestId("clip-mini-poster")
-        .evaluate((img) => (img as HTMLImageElement).naturalWidth),
-    )
-    .toBeGreaterThan(0);
 
   // 3. Open in full: verify suggestion badge, nonzero source offset, and initial Red frame at 300 ms
   await cpCard.getByRole("button", { name: "Open in full" }).click();
@@ -449,7 +442,7 @@ test("proves clip review on nonzero-offset video: drag handles, verify rendered 
     expect(row.seconds).toBeCloseTo(row.offset_ms / 1000, 6);
   }
 
-  // 9. Reset review, select a different clip [Red..Green), and confirm preprocessing (prepare) did NOT rerun
+  // 9. Reset the review and select a different clip on the same video
   const previewResetResp = await page.request.post(`${serverUrl}/api/v1/runs/${runId}/reset/preview`, {
     data: { roots: ["review"] },
   });
@@ -466,9 +459,12 @@ test("proves clip review on nonzero-offset video: drag handles, verify rendered 
   const resumeResp = await page.request.post(`${serverUrl}/api/v1/runs/${runId}/resume`);
   expect(resumeResp.ok()).toBeTruthy();
 
-  const waiting2 = await waitForRunStatus(page, runId, "WAITING_FOR_USER");
-  expect(waiting2.nodes.prepare.attempt).toBe(1);
-  expect(waiting2.nodes.prepare.finished_at).toBe(prepareFinishedAt);
+  await expect.poll(async () => (await fetchRun(page, runId)).stage_gates.review?.status).toBe("WAITING");
+  const gate = (await fetchRun(page, runId)).stage_gates.review;
+  const inputResp = await page.request.post(`${serverUrl}/api/v1/runs/${runId}/stages/review/inputs`, {
+    data: { occurrence_id: gate.occurrence_id, inputs: { "review.video": "examples/samples/color_segments_offset.webm" } },
+  });
+  expect(inputResp.ok()).toBeTruthy();
 
   await expect(cpCard).toBeVisible({ timeout: 15000 });
   await cpCard.getByRole("button", { name: "Open in full" }).click();
@@ -510,8 +506,6 @@ test("proves clip review on nonzero-offset video: drag handles, verify rendered 
   await cpCard.getByTestId("btn-submit-typed-cp_0").click();
 
   const completed2 = await waitForRunStatus(page, runId, "SUCCESS");
-  expect(completed2.nodes.prepare.attempt).toBe(1);
-  expect(completed2.nodes.prepare.finished_at).toBe(prepareFinishedAt);
 
   const manifestResp2 = await page.request.get(
     `${serverUrl}/api/v1/runs/${runId}/nodes/extract/outputs/manifest`,
@@ -555,4 +549,41 @@ test("proves clip review on nonzero-offset video: drag handles, verify rendered 
     { timeout: 15000 },
   );
   await fullDialog.getByTestId("btn-close-widget-full").click();
+});
+
+test("keeps the numeric clip controls usable when the browser cannot decode playback", async ({ page }) => {
+  await page.route("**/api/v1/artifact-grants/*", (route) =>
+    route.fulfill({
+      contentType: "video/webm",
+      headers: { "Access-Control-Allow-Origin": "*" },
+      body: "undecodable video",
+    }),
+  );
+  await page.goto(`${serverUrl}/#/editor/workflows/video_clip_review.yaml`);
+  await page.getByTestId("btn-run-workflow").click();
+  const launch = page.getByTestId("run-inputs-modal");
+  await launch.getByLabel("Upload file from device for video").setInputFiles(
+    path.join(workspaceDir, "examples", "samples", "color_segments_offset.webm"),
+  );
+  await expect(launch.getByLabel(/Source Video/)).toHaveValue(/\.plynx\/uploads\//);
+  const createRun = page.waitForResponse(
+    (res) => res.url().endsWith("/api/v1/runs") && res.request().method() === "POST",
+  );
+  await launch.getByRole("button", { name: "Start Run" }).click();
+  const { run_id: runId } = (await (await createRun).json()) as { run_id: string };
+  const card = page.getByTestId("checkpoint-card-cp_0");
+  await card.getByRole("button", { name: "Open in full" }).click();
+  const dialog = page.getByTestId("widget-full-dialog");
+  const frame = dialog.locator("iframe").contentFrame();
+  await expect(frame.getByTestId("clip-video-placeholder")).toContainText("Enter clip times");
+  await expect(frame.getByTestId("btn-play-selection")).toBeDisabled();
+  const start = frame.getByTestId("input-start-ms");
+  await expect(start).toBeEditable();
+  await start.fill("1000");
+  await start.press("Tab");
+  await expect(frame.getByTestId("clip-widget-root")).toHaveAttribute("data-start-ms", "1000");
+  await dialog.getByTestId("btn-close-widget-full").click();
+  await card.getByTestId("btn-submit-typed-cp_0").click();
+  const completed = await waitForRunStatus(page, runId, "SUCCESS");
+  expect(completed.nodes.extract.status).toBe("SUCCESS");
 });

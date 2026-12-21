@@ -177,6 +177,35 @@ For a CLI override, use `--input 'inspect.video=media/Clip #1.mp4'` or
 choose it with **Browse server**, or transfer it with **Upload from device**.
 See the [protocol](../PROTOCOL.md#10-rest-api) for upload limits and executor visibility.
 
+### Preview a FileUri in a typed checkpoint
+
+This example uses the records and widget from `media_studio.types`. Pass a bound input port name in `sources` so the widget can access `state.artifacts.video.url`.
+
+```python
+from typing import Annotated
+
+from plynx_sdk import FileUri, Media, Op
+
+from media_studio.types import ClipRange, clip_selector
+
+
+class ConfirmClip(Op):
+    TITLE = "Confirm Clip"
+    CACHEABLE = False
+
+    def run(self, video: Annotated[FileUri, Media("video/*")], duration_ms: int) -> dict[str, int]:
+        selection: ClipRange = self.checkpoint_typed(
+            "Choose a clip",
+            Annotated[ClipRange, clip_selector],
+            context={"duration_ms": duration_ms},
+            sources=("video",),
+            suggestion={"start_ms": 0, "end_ms": duration_ms},
+        )
+        return {"start_ms": selection["start_ms"], "end_ms": selection["end_ms"]}
+```
+
+The bundled video workflow needs usable duration metadata for the first video stream. It reads timing metadata with `ffprobe` and checks the selected interval against decoded frame timestamps during `ffmpeg` extraction. Playback depends on the browser's container and codec support. If playback fails, enter the clip boundaries numerically or supply a typed checkpoint answer from the CLI. The engine and executor must both be able to read the original path.
+
 ### Named JSON records
 
 Run `plynx agent-guide --section widgets` for a complete RGB review using the

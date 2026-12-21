@@ -10,10 +10,12 @@ from pathlib import Path
 from typing import Any
 
 from plynx_sdk.protocol import InputsManifest, ScalarValue, is_typed_answer
+from plynx_sdk.types import path_from_file_uri
 from plynx_sdk.values import check_shape
 
 from plynx.cas.cache_key import SourceHashCache
 from plynx.engine.runner import LocalExecutor, _compute_env_hash
+from plynx.local_uri import ReviewFileUri, file_identity
 from plynx.registry.pack_registry import PackRegistry, is_direct_builtin_pack
 
 VALIDATOR_TIMEOUT_SECONDS = 10.0
@@ -45,12 +47,32 @@ def freeze_review(
     source_cache: SourceHashCache,
 ) -> dict[str, Any]:
     registry = PackRegistry(root)
+    entry = registry.get(op)
     sources = {}
     for port in request["sources"]:
         artifact = inputs.inputs.get(port)
-        if artifact is None or isinstance(artifact, ScalarValue):
-            raise ValueError(f"{port}: expected an artifact input")
-        sources[port] = artifact.to_dict()
+        if artifact is not None and not isinstance(artifact, ScalarValue):
+            sources[port] = artifact.to_dict()
+            continue
+        spec = None
+        if entry is not None:
+            extra_port = entry.extra_inputs_type if entry.allow_extra_inputs else None
+            spec = next((item for item in entry.inputs if item.name == port), extra_port)
+        if (
+            spec is None
+            or spec.uri_kind != "file"
+            or not isinstance(artifact, ScalarValue)
+            or not isinstance(artifact.value, str)
+        ):
+            raise ValueError(f"{port}: expected a bound artifact or FileUri input")
+        path = path_from_file_uri(artifact.value)
+        try:
+            identity = file_identity(path.stat())
+        except OSError as exc:
+            raise ValueError(f"{port}: the review source file is unavailable") from exc
+        sources[port] = ReviewFileUri(
+            uri=artifact.value, filename=path.name, media=spec.media, identity=identity
+        ).model_dump(mode="json")
     widget_id = request.get("widget_id")
     extra: dict[str, Any] = {}
     if isinstance(widget_id, str):
@@ -72,6 +94,13 @@ def validate_review(root: Path, request: dict[str, Any], encoded: str) -> PackRe
     value = proposal["$typed"]
     ScalarValue(value)
     check_shape(value, request["json_schema"], "value")
+    for port, descriptor in request.get("sources", {}).items():
+        if descriptor["kind"] == "file_uri":
+            source = ReviewFileUri.model_validate(descriptor)
+            try:
+                source.check(source.path.stat())
+            except OSError as exc:
+                raise ValueError(f"{port}: the review source file is unavailable") from exc
     registry = PackRegistry(root)
     op = request["op"]
     if revision(registry, op) != request["revision"]:

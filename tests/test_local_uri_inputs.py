@@ -12,9 +12,11 @@ import httpx
 import pytest
 from click.testing import CliRunner
 from plynx.api_models import NodeStatus
+from plynx.cas.cache_key import SourceHashCache
 from plynx.cli import main
 from plynx.engine import runner
 from plynx.engine.executor import ExecutionRequest
+from plynx.engine.typed_reviews import freeze_review
 from plynx.registry import PackRegistry, is_direct_builtin_pack
 from plynx.server import app as server_app
 from plynx.server.routes import ops as upload_routes
@@ -392,6 +394,23 @@ def test_executor_reports_inaccessible_uri(workspace: Path) -> None:
     assert "Input port 'dataset' is inaccessible to the executor" in stderr.read_text(
         encoding="utf-8"
     )
+
+
+@pytest.mark.parametrize(
+    ("op", "port"),
+    [("standard_io/demo:Echo", "text"), ("uri_test/sources:echo", "dataset")],
+)
+def test_scalar_strings_and_directory_uris_are_ineligible_as_review_sources(
+    workspace: Path, op: str, port: str
+) -> None:
+    with pytest.raises(ValueError, match="expected a bound artifact or FileUri input"):
+        freeze_review(
+            workspace,
+            op,
+            {"sources": [port]},
+            InputsManifest(inputs={port: ScalarValue(value=workspace.as_uri())}),
+            SourceHashCache(),
+        )
 
 
 def test_server_recovers_unchanged_uri_op_from_old_registry_cache(workspace: Path) -> None:

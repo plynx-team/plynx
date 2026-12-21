@@ -135,6 +135,10 @@
 
   var currentVideoUrl = "";
   var currentExpiresAt = 0;
+  var previewOffsetMs = 0;
+  var previewLeadInMs = 0;
+  var previewOriginMs = 0;
+  var previewDurationMs = 0;
   var videoReady = false;
   var playingSelection = false;
   var rafId = 0;
@@ -168,6 +172,7 @@
     root.setAttribute("data-video-ready", videoReady ? "true" : "false");
     root.setAttribute("data-grant-renewals", String(grantRenewals));
     root.setAttribute("data-playing-selection", playingSelection ? "true" : "false");
+    if (playBtnEl) playBtnEl.disabled = !videoReady;
     if (settledMs !== null) {
       root.setAttribute("data-settled-ms", String(settledMs));
     }
@@ -178,10 +183,11 @@
     var effectiveMs = role === "end"
       ? Math.max(Math.max(0, startMs), targetMs - 1)
       : Math.min(Math.max(0, targetMs), Math.max(0, durationMs - 1));
+    var targetSec = (effectiveMs + previewOffsetMs) / 1000;
     var maxSec = videoEl && Number.isFinite(videoEl.duration) && videoEl.duration > 0
       ? Math.max(0, videoEl.duration - 0.001)
-      : effectiveMs / 1000;
-    return Math.max(0, Math.min(maxSec, effectiveMs / 1000));
+      : targetSec;
+    return Math.max(0, Math.min(maxSec, targetSec));
   }
 
   function isGrantExpired() {
@@ -195,7 +201,7 @@
     if (consecutiveRenewalFailures >= MAX_RENEWAL_RETRIES) {
       if (placeholderEl) {
         placeholderEl.hidden = false;
-        placeholderEl.textContent = "Preview video could not be loaded.";
+        placeholderEl.textContent = "Preview unavailable. Enter clip times below.";
       }
       if (videoEl) videoEl.hidden = true;
       return;
@@ -286,7 +292,7 @@
 
   function tickPlayback() {
     if (!playingSelection || !videoEl) return;
-    var curMs = Math.round(videoEl.currentTime * 1000);
+    var curMs = Math.round(videoEl.currentTime * 1000 - previewOffsetMs);
     if (curMs >= endMs || videoEl.ended) {
       videoEl.pause();
       playingSelection = false;
@@ -577,7 +583,7 @@
 
   if (playBtnEl) {
     playBtnEl.addEventListener("click", function () {
-      if (!videoEl || !currentVideoUrl) return;
+      if (!videoEl || !currentVideoUrl || !videoReady) return;
       if (playingSelection) {
         stopSelectionPlayback();
         return;
@@ -596,7 +602,7 @@
       playBtnEl.textContent = "Pause";
       updateReadoutDom();
       updateTimelineDom();
-      videoEl.currentTime = Math.max(0, startMs / 1000);
+      videoEl.currentTime = mediaSecondsForTarget(startMs, "start");
       var playPromise = videoEl.play();
       if (playPromise && typeof playPromise.catch === "function") {
         playPromise.catch(function () {
@@ -612,6 +618,14 @@
 
   if (videoEl) {
     videoEl.addEventListener("loadedmetadata", function () {
+      // Some browsers keep container timestamps while others rebase playback to zero.
+      var mediaDurationMs = videoEl.duration * 1000;
+      var distanceFromZero = Math.abs(mediaDurationMs - previewDurationMs);
+      var distanceFromOrigin = Math.abs(mediaDurationMs - previewDurationMs - previewOriginMs);
+      previewOffsetMs = previewLeadInMs;
+      if (previewOriginMs > 0 && distanceFromOrigin < distanceFromZero) {
+        previewOffsetMs += previewOriginMs;
+      }
       videoReady = true;
       renewalPending = false;
       consecutiveRenewalFailures = 0;
@@ -638,8 +652,14 @@
     });
 
     videoEl.addEventListener("error", function () {
+      stopSelectionPlayback();
       seekInFlight = false;
       videoReady = false;
+      videoEl.hidden = true;
+      if (placeholderEl) {
+        placeholderEl.hidden = false;
+        placeholderEl.textContent = "This browser could not play the source video. Enter clip times below.";
+      }
       syncAttributes();
       var resumeMs = queuedSeekMs !== null ? queuedSeekMs : displayedMs;
       var resumeRole = previewTarget === "end" ? "end" : "start";
@@ -672,6 +692,9 @@
     }
 
     var ctx = state.context || {};
+    previewLeadInMs = Number(ctx.preview_offset_ms) || 0;
+    previewOriginMs = Number(ctx.preview_origin_ms) || 0;
+    previewDurationMs = Number(ctx.preview_duration_ms) || 0;
     var previewArtifact = state.artifacts && (state.artifacts.preview || state.artifacts.video);
     var filename =
       (typeof ctx.source_filename === "string" && ctx.source_filename) ||
@@ -719,10 +742,15 @@
         videoEl.src = nextUrl;
         videoEl.load();
       } else if (!nextUrl) {
+        stopSelectionPlayback();
         currentVideoUrl = "";
         videoReady = false;
+        renewalPending = false;
         videoEl.hidden = true;
-        if (placeholderEl) placeholderEl.hidden = false;
+        if (placeholderEl) {
+          placeholderEl.hidden = false;
+          placeholderEl.textContent = "Preview unavailable. Enter clip times below.";
+        }
       }
     }
     syncAttributes();

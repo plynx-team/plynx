@@ -289,11 +289,12 @@ export function extractAllowedArtifacts(
       continue;
     }
     const item = descriptor as Record<string, unknown>;
-    if (item.kind !== "file" && item.kind !== "directory") continue;
+    if (item.kind !== "file" && item.kind !== "directory" && item.kind !== "file_uri") continue;
     const handle: WidgetArtifactHandle = {
       port,
-      kind: item.kind,
+      kind: item.kind === "file_uri" ? "file" : item.kind,
     };
+    if (item.kind === "file_uri" && typeof item.filename === "string") handle.filename = item.filename;
     if (typeof item.path === "string" && item.kind === "file") {
       const base = item.path.split("/").pop();
       if (base) handle.filename = base;
