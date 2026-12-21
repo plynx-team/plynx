@@ -1,10 +1,10 @@
-<div id="pattern-editor">
+<div id="pattern-editor" data-grid="drums">
   <div id="pattern-controls" hidden>
     <label>Steps per bar <input id="steps" type="number" step="1" /></label>
     <label>Instrument <select id="instrument"></select></label>
     <button id="add-track" type="button">Add track</button>
   </div>
-  <div class="grid-scroll" role="region" aria-label="Drum grid" tabindex="0">
+  <div role="region" aria-label="Drum grid" tabindex="0">
     <table aria-label="Drum pattern" id="pattern"></table>
     <p id="empty" hidden>No tracks</p>
   </div>

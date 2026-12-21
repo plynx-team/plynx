@@ -10,7 +10,7 @@ import {
 import type { WidgetSpec } from "../api/types.gen";
 import { FeatherIcon } from "../components/FeatherIcon";
 import {
-  PREVIEW_MODAL_BOUNDS_STORAGE_KEY,
+  WIDGET_MODAL_BOUNDS_STORAGE_KEY,
   useModalDismiss,
   useResizableModal,
 } from "../utils/resizable";
@@ -93,7 +93,7 @@ function WidgetFullDialog({
     startResize,
     resetBounds,
   } = useResizableModal({
-    storageKey: PREVIEW_MODAL_BOUNDS_STORAGE_KEY,
+    storageKey: WIDGET_MODAL_BOUNDS_STORAGE_KEY,
     fallbackWidth: 780,
     fallbackHeight: 560,
   });
@@ -136,7 +136,7 @@ function WidgetFullDialog({
       <div
         ref={windowRef}
         data-testid="widget-full-dialog-window"
-        className="PreviewDialogWindow w-full max-w-3xl max-h-[90vh]"
+        className="PreviewDialogWindow w-full max-w-3xl max-h-[min(90dvh,calc(100dvh-2rem))]"
         style={windowStyle}
         onClick={(e) => e.stopPropagation()}
       >
@@ -191,7 +191,7 @@ function WidgetFullDialog({
           </div>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-auto p-3">
+        <div className="flex min-h-0 flex-auto flex-col p-3">
           <WidgetFrame
             widgetId={widget.id}
             valueId={valueId}
@@ -403,7 +403,6 @@ export function TypedValueHost({
             artifactGrantSource={artifactGrantSource}
             hostEditable={hostEditable}
             declaredEditable={miniSpec.editable}
-            compact={compact}
             testId={`${effectiveTestId}-mini`}
             onDraftChange={handleDraftChange}
             onRendererFailure={handleFailure}
@@ -431,6 +430,9 @@ export function TypedValueHost({
             {summarizeTypedValue(resolvedValue.value, isPresent)}
           </span>
           {openFullButton}
+          <p className="w-full text-[var(--text-secondary)]">
+            Inline preview is unavailable. Select Open in full to view this widget.
+          </p>
         </div>
       )}
 

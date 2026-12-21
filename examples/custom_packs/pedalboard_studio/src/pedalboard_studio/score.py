@@ -394,7 +394,7 @@ class ChordProgressionScore(Op):
 
 
 class StepSequencer(Op):
-    """Render repeating on/off grids for General MIDI percussion and pitched notes."""
+    """Render repeating General MIDI percussion hits and pitched notes."""
 
     TITLE = "Step Sequencer"
     CATEGORY = "Audio / Score"
@@ -513,43 +513,47 @@ class StepSequencer(Op):
             bpm: Tempo in beats per minute.
             bars: Number of bars to repeat the pattern.
             swing: Fraction of one step by which to delay odd-indexed steps.
-            bass_pattern: MIDI pitch rows with one on/off cell per step.
+            bass_pattern: MIDI pitch rows with note start and duration encoded by step.
         """
         validate_drum_pattern(pattern, {})
         validate_piano_roll(bass_pattern, {})
-        drum_rows = [
-            (INSTRUMENTS[track["instrument_id"]]["drum_pitch"], track["cells"])
+        hits = [
+            (INSTRUMENTS[track["instrument_id"]]["drum_pitch"], step, 1)
             for track in pattern["tracks"]
+            for step, active in enumerate(track["cells"])
+            if active
         ]
-        bass_rows = [(row["pitch"], row["cells"]) for row in bass_pattern["rows"]]
+        bass_notes = [
+            (row["pitch"], step, int(cell))
+            for row in bass_pattern["rows"]
+            for step, cell in enumerate(row["cells"])
+            if cell
+        ]
         bar_sec = (60.0 / bpm) * 4
         notes: list[MidiNote] = []
-        for steps, rows, channel, velocity in (
-            (pattern["steps"], drum_rows, DRUM_CHANNEL, 96),
-            (bass_pattern["steps"], bass_rows, 0, 92),
+        for steps, events, channel, velocity in (
+            (pattern["steps"], hits, DRUM_CHANNEL, 96),
+            (bass_pattern["steps"], bass_notes, 0, 92),
         ):
             step_sec = bar_sec / steps
-            for pitch, cells in rows:
-                for step, active in enumerate(cells):
-                    if not active:
-                        continue
-                    swing_offset = step_sec * swing if step % 2 == 1 else 0.0
-                    remaining = step_sec - swing_offset
-                    duration = (
-                        min(step_sec * 0.85, remaining)
-                        if channel == DRUM_CHANNEL
-                        else remaining * 0.92
-                    )
-                    for bar in range(bars):
-                        notes.append(
-                            MidiNote(
-                                pitch=pitch,
-                                start_sec=(bar * steps + step) * step_sec + swing_offset,
-                                duration_sec=duration,
-                                velocity=velocity,
-                                channel=channel,
-                            )
+            for pitch, step, length in events:
+                swing_offset = step_sec * swing if step % 2 == 1 else 0.0
+                remaining = length * step_sec - swing_offset
+                duration = (
+                    min(step_sec * 0.85, remaining)
+                    if channel == DRUM_CHANNEL
+                    else remaining - min(step_sec, remaining) * 0.08
+                )
+                for bar in range(bars):
+                    notes.append(
+                        MidiNote(
+                            pitch=pitch,
+                            start_sec=(bar * steps + step) * step_sec + swing_offset,
+                            duration_sec=duration,
+                            velocity=velocity,
+                            channel=channel,
                         )
+                    )
 
         total_duration = round(bars * bar_sec, 3)
         score = MidiScore(notes=notes, tempo_bpm=float(bpm), title="Step Sequencer Pattern")

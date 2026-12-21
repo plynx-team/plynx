@@ -34,6 +34,9 @@ def _schema(
 ) -> dict[str, Any]:
     if isinstance(node, ast.Subscript) and ast.unparse(node.value) == "list":
         return {"type": "array", "items": _schema(node.slice, records, path, seen)}
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        types = _primitive_union(node, path)
+        return {"type": types[0] if len(types) == 1 else types}
     name = ast.unparse(node)
     if name in PRIMITIVES:
         return {"type": PRIMITIVES[name]}
@@ -61,6 +64,17 @@ def _schema(
             raise ValueError(f"{path}.{key}: duplicate field")
         properties[key] = _schema(field.annotation, records, f"{path}.{key}", seen | {name})
     return record_schema(properties)
+
+
+def _primitive_union(node: ast.expr, path: str) -> list[str]:
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return list(
+            dict.fromkeys(_primitive_union(node.left, path) + _primitive_union(node.right, path))
+        )
+    name = ast.unparse(node)
+    if name not in PRIMITIVES:
+        raise ValueError(f"{path}: expected a primitive in union, got {name}")
+    return [PRIMITIVES[name]]
 
 
 def _widget(

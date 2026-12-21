@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from copy import deepcopy
 from dataclasses import dataclass, field
-from typing import Any, TypeVar, get_args, get_origin, get_type_hints, is_typeddict
+from types import UnionType
+from typing import Any, TypeVar, Union, get_args, get_origin, get_type_hints, is_typeddict
 
 _Record = TypeVar("_Record", bound=type)
 PRIMITIVES = {"str": "string", "int": "integer", "float": "number", "bool": "boolean"}
@@ -25,6 +26,8 @@ def _runtime_schema(annotation: Any) -> dict[str, Any]:
         return record_schema({k: _runtime_schema(v) for k, v in get_type_hints(annotation).items()})
     if get_origin(annotation) is list:
         return {"type": "array", "items": _runtime_schema(get_args(annotation)[0])}
+    if get_origin(annotation) in (UnionType, Union):
+        return {"type": [PRIMITIVES[item.__name__] for item in get_args(annotation)]}
     return {"type": PRIMITIVES[annotation.__name__]}
 
 
@@ -44,8 +47,9 @@ def check_shape(value: Any, schema: dict[str, Any], path: str) -> None:
             check_shape(item, schema["items"], f"{path}[{index}]")
         return
     allowed = {"integer": (int,), "number": (int, float), "string": (str,), "boolean": (bool,)}
-    if type(value) not in allowed.get(kind, ()):
-        raise ValueError(f"{path}: expected {kind}, got {type(value).__name__}")
+    kinds = [kind] if isinstance(kind, str) else kind
+    if not any(type(value) in allowed.get(option, ()) for option in kinds):
+        raise ValueError(f"{path}: expected {' or '.join(kinds)}, got {type(value).__name__}")
 
 
 @dataclass(frozen=True)

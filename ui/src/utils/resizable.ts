@@ -18,6 +18,7 @@ export const DEFAULT_LOGS_HEIGHT = 192;
 export const MIN_LOGS_HEIGHT = 96;
 
 export const PREVIEW_MODAL_BOUNDS_STORAGE_KEY = "plynx:ui:previewModalBounds";
+export const WIDGET_MODAL_BOUNDS_STORAGE_KEY = "plynx:ui:widgetModalBounds";
 export const RUN_MODAL_BOUNDS_STORAGE_KEY = "plynx:ui:runModalBounds";
 export const MIN_MODAL_WIDTH = 420;
 export const MIN_MODAL_HEIGHT = 280;

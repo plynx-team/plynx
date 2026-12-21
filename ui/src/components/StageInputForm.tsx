@@ -1,6 +1,7 @@
-import { useEffect, useId, useState, type ReactNode, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 import type { StageInputField } from "../api/types.gen";
 import { StageFormError } from "../api/client";
+import { FeatherIcon } from "./FeatherIcon";
 import { PortInput } from "./PortInput";
 import { displayValue } from "../utils/displayValue";
 
@@ -12,17 +13,18 @@ interface StageInputFormProps {
   fields: StageInputField[];
   existing?: Record<string, unknown>;
   action?: string;
+  formId?: string;
   occurrenceId?: string;
   onSubmit?: (inputs: Record<string, unknown>) => Promise<void>;
   onDirtyChange?: (dirty: boolean) => void;
   onBusyChange?: (busy: boolean) => void;
-  children?: ReactNode;
 }
 
 export function StageInputForm({
-  fields, existing = {}, action, occurrenceId, onSubmit, onDirtyChange, onBusyChange, children,
+  fields, existing = {}, action, formId, occurrenceId, onSubmit, onDirtyChange, onBusyChange,
 }: StageInputFormProps) {
-  const formId = useId();
+  const generatedId = useId();
+  const id = formId ?? generatedId;
   const [{ fields: draft, errors, error, busy, uploadCount }, updateDraft] =
     useRunActionDraft("gate", occurrenceId, initialDraft);
   const labels = fields.map(field => field.label || field.name);
@@ -105,7 +107,7 @@ export function StageInputForm({
     let value = hasDefault ? effectiveDefault : undefined;
     if (hasExisting) value = existing[key];
     if (hasDraft) value = draft[key].value;
-    const inputId = `${formId}-${key}`;
+    const inputId = `${id}-${key}`;
     const freeText = field.type === "str" && !field.options;
     const label = labels[index];
     const duplicate = labels.indexOf(label) !== labels.lastIndexOf(label);
@@ -139,7 +141,8 @@ export function StageInputForm({
           {valueHint && <p className="text-xs text-[var(--text-secondary)]">{valueHint}</p>}
           {!readOnly && field.nullable && value !== null && (
             <button type="button" disabled={disabled} className="control-button" onClick={() => change(key, null)}>
-              Use null
+              <FeatherIcon name="x-circle" size={12} />
+              Clear parameter
             </button>
           )}
           {!readOnly && freeText && value == null && (
@@ -199,15 +202,14 @@ export function StageInputForm({
   }
 
   return (
-    <form className="stage-input-form space-y-3" onSubmit={event => void submit(event)}>
+    <form id={id} className="stage-input-form space-y-3" onSubmit={event => void submit(event)}>
       {primaryControls.length > 0 && (
         <div className="stage-fields divide-y divide-[var(--border-subtle)]">{primaryControls}</div>
       )}
       {optionalSection}
       {uploadCount > 0 && <p role="status">Uploading stage files…</p>}
       {error && <p role="alert">{error}</p>}
-      {children}
-      <button type="submit" className="control-button primary" disabled={disabled}>{action}</button>
+      {action && <button type="submit" className="control-button primary" disabled={disabled}>{action}</button>}
     </form>
   );
 }

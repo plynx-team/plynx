@@ -23,7 +23,7 @@ from plynx.registry.extractor import extract_ops_from_file
 from plynx.registry.value_types import discover_declarations
 from plynx.store.run_store import atomic_write_text
 
-CACHE_SCHEMA_VERSION = 8
+CACHE_SCHEMA_VERSION = 9
 
 _PLACEHOLDER_PACK_DESCRIPTIONS = frozenset(
     {

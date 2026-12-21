@@ -51,7 +51,6 @@ export interface WidgetFrameProps {
   artifactGrantSource?: WidgetArtifactGrantSource | null;
   hostEditable: boolean;
   declaredEditable: boolean;
-  compact?: boolean;
   testId?: string;
   onDraftChange?: (nextValue: unknown) => void;
   onRendererFailure: (reason: string) => void;
@@ -77,7 +76,6 @@ export function WidgetFrame({
   artifactGrantSource = null,
   hostEditable,
   declaredEditable,
-  compact = false,
   testId,
   onDraftChange,
   onRendererFailure,
@@ -93,6 +91,7 @@ export function WidgetFrame({
     null,
   );
   const [ready, setReady] = useState(false);
+  const [contentHeight, setContentHeight] = useState<number>();
 
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const isReadyRef = useRef(false);
@@ -224,6 +223,7 @@ export function WidgetFrame({
     const mountedFrame = iframeRef.current;
     isReadyRef.current = false;
     setReady(false);
+    setContentHeight(undefined);
     lastSentSnapshotRef.current = null;
 
     const postToFrame = (message: HostToWidgetMessage) => {
@@ -276,6 +276,11 @@ export function WidgetFrame({
           type: "init",
           payload: { ...initPayload, styling: readWidgetStyling(initPayload.theme) },
         });
+        return;
+      }
+
+      if (parsed.type === "resize") {
+        if (isReadyRef.current) setContentHeight(parsed.height);
         return;
       }
 
@@ -380,12 +385,9 @@ export function WidgetFrame({
     }
   }, [mountSession, bindingId, currentPayload]);
 
-  const heightClass =
-    view === "full"
-      ? "h-[440px] min-h-[320px]"
-      : compact
-        ? "h-[52px]"
-        : "h-[46px]";
+  const height = view === "mini"
+    ? `clamp(56px, ${contentHeight ?? 56}px, 128px)`
+    : `min(90dvh, max(120px, ${contentHeight ?? 440}px))`;
 
   return (
     <div
@@ -394,8 +396,9 @@ export function WidgetFrame({
       data-widget-view={view}
       data-widget-ready={ready ? "true" : "false"}
       data-widget-editable={effectiveEditable ? "true" : "false"}
-      className="w-full overflow-hidden rounded border"
+      className="flex w-full min-h-0 flex-col overflow-hidden rounded border"
       style={{
+        height: `calc(${height} + 2px)`,
         borderColor: "var(--border-default)",
         backgroundColor: "var(--bg-panel-secondary)",
       }}
@@ -418,7 +421,7 @@ export function WidgetFrame({
           sandbox="allow-scripts"
           referrerPolicy="no-referrer"
           srcDoc={mountSession.srcDoc}
-          className={`block w-full border-0 ${heightClass}`}
+          className="block min-h-0 w-full flex-1 border-0"
         />
       )}
     </div>

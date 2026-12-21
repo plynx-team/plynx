@@ -306,6 +306,14 @@ def test_invalid_drum_pattern(instrument_id: str, cells: list[bool], error: str)
             {"steps": 4, "octaves": 2, "rows": [{"pitch": 36, "cells": [True] * 4}] * 2},
             "duplicate MIDI pitch 36",
         ),
+        (
+            {"steps": 4, "octaves": 2, "rows": [{"pitch": 36, "cells": [False, False, 3, False]}]},
+            "duration that fits in the bar",
+        ),
+        (
+            {"steps": 4, "octaves": 2, "rows": [{"pitch": 36, "cells": [3, False, True, False]}]},
+            "overlaps an earlier note",
+        ),
     ],
 )
 def test_invalid_piano_roll(pattern: PianoRollPattern, error: str) -> None:
@@ -322,7 +330,20 @@ def test_empty_tracks_stay_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     assert read_midi(out["midi"]).notes == []
 
 
-def test_drum_pattern_headless(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("bass_cells", "bass_starts", "bass_durations"),
+    [
+        ([True, False, False, False], [0.0, 2.0], [0.46, 0.46]),
+        ([False, 2, False, True], [0.5, 1.5, 2.5, 3.5], [0.96, 0.46, 0.96, 0.46]),
+    ],
+)
+def test_patterns_headless(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bass_cells: list[bool | int],
+    bass_starts: list[float],
+    bass_durations: list[float],
+) -> None:
     root = Path(__file__).resolve().parents[1]
     (tmp_path / "plynx.yaml").write_text(
         f"packs: [{json.dumps((root / 'examples/custom_packs').as_posix())}]\n"
@@ -334,7 +355,7 @@ def test_drum_pattern_headless(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     bass_pattern: PianoRollPattern = {
         "steps": 4,
         "octaves": 1,
-        "rows": [{"pitch": 31, "cells": [True, False, False, False]}],
+        "rows": [{"pitch": 31, "cells": bass_cells}],
     }
     (tmp_path / "groove.yaml").write_text(
         "version: 1\nname: groove\nnodes:\n"
@@ -367,8 +388,9 @@ def test_drum_pattern_headless(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     bass = [n for n in notes if n.channel == 0]
     assert [(n.pitch, n.velocity) for n in drums] == [(37, 96)] * 4
     assert [n.start_sec for n in drums] == pytest.approx([0.5, 1.5, 2.5, 3.5])
-    assert [(n.pitch, n.velocity) for n in bass] == [(31, 92)] * 2
-    assert [n.start_sec for n in bass] == pytest.approx([0.0, 2.0])
+    assert [(n.pitch, n.velocity) for n in bass] == [(31, 92)] * len(bass_starts)
+    assert [n.start_sec for n in bass] == pytest.approx(bass_starts)
+    assert [n.duration_sec for n in bass] == pytest.approx(bass_durations, abs=0.001)
 
 
 def test_polysynth_drumsynth_multitrack_mixer_and_piano_roll(

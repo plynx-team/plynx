@@ -113,6 +113,13 @@ export type WidgetToHostMessage =
       protocol: typeof WIDGET_PROTOCOL;
       instance_id: string;
       binding_id: string;
+      type: "resize";
+      height: number;
+    }
+  | {
+      protocol: typeof WIDGET_PROTOCOL;
+      instance_id: string;
+      binding_id: string;
       type: "draft";
       value: unknown;
     }
@@ -221,6 +228,17 @@ export function parseWidgetToHostMessage(
       instance_id: expectedInstanceId,
       binding_id: expectedBindingId,
       type: "renew_artifacts",
+    };
+  }
+  if (msgType === "resize") {
+    const { height } = record;
+    if (typeof height !== "number" || !Number.isSafeInteger(height) || height < 0) return null;
+    return {
+      protocol: WIDGET_PROTOCOL,
+      instance_id: expectedInstanceId,
+      binding_id: expectedBindingId,
+      type: "resize",
+      height,
     };
   }
   if (msgType === "error") {
@@ -438,6 +456,8 @@ export function buildWidgetSrcDoc(
   var deferred = false;
   var failed = false;
   var tornDown = false;
+  var sizeObserver;
+  var lastHeight;
 
   function deepFreeze(obj) {
     if (!obj || typeof obj !== "object" || Object.isFrozen(obj)) return obj;
@@ -483,6 +503,7 @@ export function buildWidgetSrcDoc(
   function runTeardown() {
     if (tornDown) return;
     tornDown = true;
+    if (sizeObserver) sizeObserver.disconnect();
     for (var i = 0; i < teardownListeners.length; i += 1) {
       try {
         teardownListeners[i]();
@@ -581,6 +602,18 @@ export function buildWidgetSrcDoc(
     setDraft: function (value) {
       if (failed || tornDown) return;
       post("draft", { value: value });
+    },
+    fitContent: function (element) {
+      if (failed || tornDown) return;
+      if (sizeObserver) sizeObserver.disconnect();
+      sizeObserver = new ResizeObserver(function () {
+        if (failed || tornDown) return;
+        var height = Math.ceil(element.getBoundingClientRect().height);
+        if (height === lastHeight) return;
+        lastHeight = height;
+        post("resize", { height: height });
+      });
+      sizeObserver.observe(element, { box: "border-box" });
     },
     renewArtifacts: function () {
       if (failed || tornDown) return;

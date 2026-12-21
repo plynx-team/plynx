@@ -152,13 +152,13 @@ sequencer = Widget(
         "mini": {
             "html": "assets/sequencer.html",
             "css": "assets/pattern-grid.css",
-            "js": "assets/sequencer.js",
+            "js": "assets/pattern-grid.js",
             "editable": True,
         },
         "full": {
             "html": "assets/sequencer.html",
             "css": "assets/pattern-grid.css",
-            "js": "assets/sequencer.js",
+            "js": "assets/pattern-grid.js",
             "editable": True,
         },
     },
@@ -184,7 +184,7 @@ sequencer = Widget(
 
 class PianoRollRow(TypedDict):
     pitch: int
-    cells: list[bool]
+    cells: list[bool | int]
 
 
 def validate_piano_roll(value: PianoRollPattern, context: dict[str, Any]) -> None:
@@ -204,20 +204,32 @@ def validate_piano_roll(value: PianoRollPattern, context: dict[str, Any]) -> Non
         if pitch in seen:
             raise ValueError(f"{prefix}.pitch: duplicate MIDI pitch {pitch}")
         seen.add(pitch)
-        _validate_cells(row["cells"], steps, f"{prefix}.cells")
+        cells = row["cells"]
+        if len(cells) != steps:
+            raise ValueError(f"{prefix}.cells: expected {steps} cells, got {len(cells)}")
+        end = 0
+        for step, cell in enumerate(cells):
+            path = f"{prefix}.cells[{step}]"
+            if cell is False:
+                continue
+            if cell is not True and (type(cell) is not int or not 2 <= cell <= steps - step):
+                raise ValueError(f"{path}: expected a boolean or a duration that fits in the bar")
+            if step < end:
+                raise ValueError(f"{path}: overlaps an earlier note on pitch {pitch}")
+            end = step + int(cell)
 
 
 @value_type(
-    version=1,
+    version=2,
     validator=validate_piano_roll,
     example={
         "steps": 4,
         "octaves": 2,
-        "rows": [{"pitch": 36, "cells": [True, False, True, False]}],
+        "rows": [{"pitch": 36, "cells": [2, False, True, False]}],
     },
 )
 class PianoRollPattern(TypedDict):
-    """One bar of pitched notes with one on/off cell per step."""
+    """One bar of pitched notes with a duration at each occupied start step."""
 
     steps: int
     octaves: int
@@ -226,18 +238,12 @@ class PianoRollPattern(TypedDict):
 
 piano_roll = Widget(
     value=PianoRollPattern,
-    versions=[1],
+    versions=[1, 2],
     views={
-        "mini": {
-            "html": "assets/piano-roll.html",
-            "css": "assets/pattern-grid.css",
-            "js": "assets/piano-roll.js",
-            "editable": True,
-        },
         "full": {
             "html": "assets/piano-roll.html",
             "css": "assets/pattern-grid.css",
-            "js": "assets/piano-roll.js",
+            "js": "assets/pattern-grid.js",
             "editable": True,
         },
     },

@@ -9,7 +9,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ### Added
 
 - Pick chords by bar in MIDI Groove Studio, or paste Roman numerals and chord symbols in the full editor. The widget stores an ordered chord list and key in YAML.
-- Edit MIDI Groove Studio's on/off drum grid and separate bass piano roll in mini and full views. The piano roll defaults to two octaves and supports one through four. Pack widgets can declare static renderer context for catalogs and other metadata.
+- Edit MIDI Groove Studio's on/off drum grid inline or in full view. Open the bass piano roll in full view to edit one through four octaves, with two by default. Pack widgets can declare static renderer context for catalogs and other metadata.
+- Draw held notes in the bass piano roll, move them between pitches and replace overlapping notes. Existing boolean patterns still play separate one-step notes. Drum and bass editors share their grid renderer and use aligned one-pixel borders.
+- Size widget frames to their content within shared height limits. Keep the Run Workflow header and launch controls visible while its inputs scroll.
 - Resolve declared typed-review artifact handles to renewable, read-only media grants with byte-range streaming across open and archived occurrences, and add a video clip review workflow and selector widget in `media_studio`.
 - Theme pack widgets with a versioned base stylesheet and public CSS tokens. Day/Night changes update the mounted frame in place.
 - Mount sandboxed `mini` and `full` pack widgets across workflow inputs, stage forms, typed checkpoints, output previews, and decision history, sharing one host draft with schema fallbacks.
@@ -24,7 +26,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ### Changed
 
 - Bare `plynx agent-guide` prints a short task index. Use `--all` for the complete reference, or choose `--section workflow|pack|run|cache|widgets`. The widget section includes a runnable RGB checkpoint review with a reference image.
-- `StepSequencer.pattern` stores boolean drum cells in YAML and headless runs, preserving step count, track order, and deletions. `StepSequencer.bass_pattern` stores boolean cells in MIDI pitch rows. For workflows saved with the development schema, convert drum rests to `false` and hits, accents, and ghost hits to `true`. Move bass notes into the piano roll record.
+- `StepSequencer.pattern` stores boolean drum cells in YAML and headless runs, preserving step count, track order, and deletions. `StepSequencer.bass_pattern` stores MIDI pitch rows with boolean cells for rests and one-step notes. Held notes store their length at the starting cell. For workflows saved with the earlier mixed grid, convert drum rests to `false` and hits, accents, and ghost hits to `true`. Move bass notes into the piano roll record.
 - The artifact output endpoint serves HTML as plain text and applies a sandbox policy to SVG. Downloads preserve the original file bytes.
 
 ## [2.3.0] - 2026-12-13

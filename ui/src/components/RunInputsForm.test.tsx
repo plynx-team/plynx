@@ -127,6 +127,29 @@ describe("RunInputsForm component", () => {
     ));
   });
 
+  it("submits an explicit null when a nullable parameter is cleared", async () => {
+    vi.mocked(client.fetchStageFields).mockResolvedValue(describeFields([{
+      node_id: "step1",
+      name: "config",
+      type: "json",
+      nullable: true,
+      required: false,
+      default: { count: 1 },
+      stage_id: "s1",
+    }]));
+    render(
+      <RouterProvider>
+        <RunInputsForm workflowPath="workflows/process.yaml" />
+      </RouterProvider>,
+    );
+
+    fireEvent.click(await screen.findByRole("button", { name: "Clear parameter" }));
+    fireEvent.click(screen.getByRole("button", { name: "Start Run" }));
+    await waitFor(() => expect(client.createRun).toHaveBeenCalledWith(
+      expect.objectContaining({ inputs: { "step1.config": null } }),
+    ));
+  });
+
   it("supports drag-and-drop file upload on compact single-row picker and collapses Optional inputs (N) when > 3 fields (P2.4)", async () => {
     vi.spyOn(client, "uploadFile").mockResolvedValue({
       path: ".plynx/uploads/dropped.csv",
@@ -211,7 +234,9 @@ describe("RunInputsForm component", () => {
     expect(screen.getByDisplayValue(".plynx/uploads/dropped.csv")).toBeDefined();
 
     // Submitting when server returns a field error on an optional field auto-opens Optional inputs (3)
-    fireEvent.click(screen.getByRole("button", { name: "Start Run" }));
+    const startRun = screen.getByRole("button", { name: "Start Run" });
+    await waitFor(() => expect(startRun).toBeEnabled());
+    fireEvent.click(startRun);
     await screen.findByText("Must be positive");
     expect(optionalDetails).toHaveAttribute("open");
   });

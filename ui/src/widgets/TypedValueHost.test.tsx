@@ -91,6 +91,21 @@ function makeBundle(
 }
 
 describe("widget protocol helpers", () => {
+  it("accepts nonnegative integer heights for the current frame", () => {
+    const resize = {
+      protocol: WIDGET_PROTOCOL,
+      instance_id: "inst-1",
+      binding_id: "cp:1",
+      type: "resize",
+      height: 84,
+    };
+    expect(parseWidgetToHostMessage(resize, "inst-1", "cp:1")).toEqual(resize);
+    expect(parseWidgetToHostMessage(resize, "inst-2", "cp:1")).toBeNull();
+    for (const height of [-1, 2.5, Infinity, "84"]) {
+      expect(parseWidgetToHostMessage({ ...resize, height }, "inst-1", "cp:1")).toBeNull();
+    }
+  });
+
   it("resolves saved value before default using strict presence (false, 0, empty collections)", () => {
     expect(
       resolvePresentValue({
@@ -424,6 +439,7 @@ describe("TypedValueHost lifecycle, permissions, and fallbacks", () => {
     expect(screen.getByTestId("full-only-summary")).toHaveTextContent(
       "r: 100 · g: 110 · b: 120",
     );
+    expect(screen.getByTestId("full-only")).toHaveTextContent("Inline preview is unavailable");
     expect(screen.getByTestId("full-only-open-full")).toBeVisible();
 
     vi.spyOn(client, "fetchWidgetBundle").mockImplementation(

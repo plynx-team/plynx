@@ -182,5 +182,8 @@ function receive(state) {
   syncText();
 }
 
-plynxWidget.onInit(receive);
+plynxWidget.onInit((state) => {
+  receive(state);
+  plynxWidget.fitContent(root);
+});
 plynxWidget.onUpdate(receive);

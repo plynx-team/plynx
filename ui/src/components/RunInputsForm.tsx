@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import {
   createRun,
   fetchWorkflow,
@@ -40,6 +40,7 @@ export function RunInputsForm({
   inMemoryLayout,
 }: RunInputsFormProps) {
   const { navigate } = useRouter();
+  const formId = useId();
   const [workflowDoc, setWorkflowDoc] = useState<WorkflowDocument | null>(null);
   const [stage, setStage] = useState<StageFields>();
   const [occurrenceId, setOccurrenceId] = useState("");
@@ -111,7 +112,7 @@ export function RunInputsForm({
   }
 
   const formBody = (
-    <div className="p-4 space-y-4">
+    <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4" data-testid="run-inputs-body">
       <div
         className="PropertiesBoxContent flex items-start justify-between gap-4 p-3"
       >
@@ -180,53 +181,56 @@ export function RunInputsForm({
           <h2>{stage && (workflowDoc?.workflow.stages?.[stage.stage_id]?.title || stage.stage_id)}</h2>
           {!stage?.inputs.length && <p>No unbound input parameters required</p>}
           <StageInputForm
+            formId={formId}
             fields={stage?.inputs ?? []}
             occurrenceId={occurrenceId || undefined}
-            action="Start Run"
             onSubmit={startRun}
             onDirtyChange={setFormDirty}
             onBusyChange={setFormBusy}
-          >
-            <label className="flex items-center gap-2 text-xs">
-              <span>Run title</span>
-              <input
-                type="text"
-                className="h-7 min-w-0 flex-1 px-2 text-xs"
-                placeholder="Optional (defaults to run ID)"
-                maxLength={MAX_RUN_TITLE_LENGTH}
-                value={title}
-                onChange={(event) => setTitle(event.target.value)}
-              />
-            </label>
-            <label className="flex items-center gap-2 text-xs cursor-pointer">
-              <input
-                type="checkbox"
-                checked={noCache}
-                onChange={(e) => setNoCache(e.target.checked)}
-                className="h-3.5 w-3.5"
-              />
-              <span>
-                Force re-run (disable cache lookup: <code>--no-cache</code>)
-              </span>
-            </label>
-
-            <div className="flex items-center gap-2">
-              <ControlButton
-                icon="x"
-                text="Cancel"
-                onClick={() => {
-                  if (onClose) {
-                    onClose();
-                  } else {
-                    navigate("/workflows");
-                  }
-                }}
-              />
-            </div>
-          </StageInputForm>
+          />
         </div>
       )}
     </div>
+  );
+
+  const formFooter = !loading && !error && (
+    <footer className="shrink-0 space-y-2 border-t border-[var(--border-subtle)] bg-[var(--bg-panel)] px-4 py-3">
+      <label className="flex items-center gap-2 text-xs">
+        <span>Run title</span>
+        <input
+          form={formId}
+          type="text"
+          className="h-7 min-w-0 flex-1 px-2 text-xs"
+          placeholder="Optional (defaults to run ID)"
+          maxLength={MAX_RUN_TITLE_LENGTH}
+          value={title}
+          onChange={(event) => setTitle(event.target.value)}
+        />
+      </label>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label className="flex cursor-pointer items-center gap-2 text-xs">
+          <input
+            type="checkbox"
+            checked={noCache}
+            onChange={(event) => setNoCache(event.target.checked)}
+            className="h-3.5 w-3.5 shrink-0"
+          />
+          <span>
+            Force re-run (disable cache lookup: <code>--no-cache</code>)
+          </span>
+        </label>
+        <div className="ml-auto flex items-center gap-2">
+          <ControlButton
+            icon="x"
+            text="Cancel"
+            onClick={onClose ?? (() => navigate("/workflows"))}
+          />
+          <button type="submit" form={formId} className="control-button primary" disabled={isBusy}>
+            Start Run
+          </button>
+        </div>
+      </div>
+    </footer>
   );
 
   if (asModal) {
@@ -235,7 +239,7 @@ export function RunInputsForm({
         role="dialog"
         aria-modal="true"
         data-testid="run-inputs-modal"
-        className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-overlay)] p-4"
+        className="fixed inset-0 z-[1001] flex items-center justify-center bg-[var(--bg-overlay)] p-4"
         onPointerDownCapture={onBackdropPointerDownCapture}
         onClick={onBackdropClick}
       >
@@ -287,7 +291,8 @@ export function RunInputsForm({
               )}
             </div>
           </div>
-          <div className="flex-1 min-h-0 overflow-auto">{formBody}</div>
+          {formBody}
+          {formFooter}
           {!maximized && (
             <>
               <div
@@ -330,7 +335,8 @@ export function RunInputsForm({
           onClick={() => navigate(`/editor/${workflowPath}`)}
         />
       </ControlPanel>
-      <div className="flex-1 overflow-y-auto">{formBody}</div>
+      {formBody}
+      {formFooter}
     </div>
   );
 }

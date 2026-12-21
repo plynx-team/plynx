@@ -67,9 +67,13 @@
   gap: var(--plynx-widget-space-1);
 }
 
-#palette button {
+#full-picker button {
   display: grid;
-  justify-items: center;
+  grid-auto-rows: 1lh;
+  place-items: center;
+}
+
+#palette button {
   min-width: 3.25rem;
 }
 
