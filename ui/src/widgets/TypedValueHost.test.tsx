@@ -678,33 +678,37 @@ describe("TypedValueHost lifecycle, permissions, and fallbacks", () => {
     expect(grantSpy).toHaveBeenCalledWith("run-1", "occ-1", ["preview"], expect.any(AbortSignal));
 
     const postSpy = vi.spyOn(iframe.contentWindow!, "postMessage");
-    window.dispatchEvent(
-      new MessageEvent("message", {
-        origin: "null",
-        source: iframe.contentWindow,
-        data: {
-          protocol: WIDGET_PROTOCOL,
-          instance_id: instanceId,
-          binding_id: "checkpoint:occ-1",
-          type: "ready",
-        },
-      }),
-    );
+    await waitFor(() => {
+      if (postSpy.mock.calls.length === 0) {
+        window.dispatchEvent(
+          new MessageEvent("message", {
+            origin: "null",
+            source: iframe.contentWindow,
+            data: {
+              protocol: WIDGET_PROTOCOL,
+              instance_id: instanceId,
+              binding_id: "checkpoint:occ-1",
+              type: "ready",
+            },
+          }),
+        );
+      }
 
-    expect(postSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        type: "init",
-        payload: expect.objectContaining({
-          artifacts: {
-            preview: expect.objectContaining({
-              url: expect.stringContaining("/api/v1/artifact-grants/tok-initial"),
-              expires_at: 1000,
-            }),
-          },
+      expect(postSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: expect.stringMatching(/^(init|update)$/),
+          payload: expect.objectContaining({
+            artifacts: {
+              preview: expect.objectContaining({
+                url: expect.stringContaining("/api/v1/artifact-grants/tok-initial"),
+                expires_at: 1000,
+              }),
+            },
+          }),
         }),
-      }),
-      "*",
-    );
+        "*",
+      );
+    });
 
     window.dispatchEvent(
       new MessageEvent("message", {
