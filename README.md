@@ -2,6 +2,12 @@
 
 **PLynx** is a local-first workflow engine for building and running reproducible DAGs. Workflows are plain YAML; operations are plain Python (`Op` or `@op`) running in isolated `uv` environments. Outputs are content-addressed and cached locally in `.plynx/`.
 
+From the browser, launch a workflow, answer checkpoints in **Stepper**, and inspect the run in **Graph**.
+
+![The PLynx Stepper paused at a video checkpoint, with a source preview and trim handles](docs/images/plynx-clip-review.webp)
+
+*A Structure from Motion workflow pauses for clip selection before reconstructing the scene.*
+
 ## Highlights
 
 - **Local-First**: Runs against local files, SQLite (WAL), and a content-addressed blob store in `.plynx/`. No database server or daemon required.
@@ -85,6 +91,12 @@ The unattended run supplies all three editable fields and produces `Hello, world
 
 For large videos or datasets, declare a `FileUri` or `DirectoryUri` input to reference data in place. In the browser, paste a path, browse the PLynx server, or upload from your device. [SDK examples](docs/guides/author_pack.md#local-file-and-directory-uris)
 
+### Inspect a run in Graph
+
+Switch to **Graph** to follow dependencies and select a stage or operation to inspect its results. The Structure from Motion demo shown here moves from clip selection through 3D reconstruction to Gaussian splatting. Try the clip-selection checkpoint with the bundled example. [Video Clip Review](examples/workflows/video_clip_review.yaml)
+
+![Completed workflow graph with connected operations grouped into clip selection, 3D reconstruction, and Gaussian splatting](docs/images/plynx-reconstruction-graph.webp)
+
 ## Built-in Operations (`standard_io`)
 
 The `plynx` wheel ships with **23 stdlib-only operations** in `standard_io`:
@@ -117,6 +129,14 @@ Run the demos from the root of a full repository checkout with `uv run plynx run
 | [`bach_prelude_c_major.yaml`](examples/workflows/bach_prelude_c_major.yaml) | Source MIDI and tempo, preset to the bundled prelude at 84 BPM | Piano roll and mastered piano WAV | `pedalboard_studio` and `media_studio` |
 | [`podcast_producer_macos.yaml`](examples/workflows/podcast_producer_macos.yaml) | Script text and voice. Narration and the transcript preserve the script’s surrounding whitespace. | Mixed WAV and Markdown show notes | macOS with `say`, plus `podcast_studio`, `pedalboard_studio` and `media_studio` |
 
+Stage validators can ask for a missing repair value, reuse a completed artifact and redirect a featured result to a fallback. In Stepper, open **Technical details → Activity** to read the validator report, the operator’s decision and any applied change. [Validator repairs](docs/guides/agentic_workflows.md#collecting-repair-inputs)
+
+### MIDI Groove Studio
+
+Open **MIDI Groove Studio** in the browser and select **Run Workflow**. Set up the groove, then start the run to render a piano roll and a mastered WAV. [MIDI Groove Studio workflow](examples/workflows/midi_groove_studio.yaml)
+
+![MIDI Groove Studio launch form showing chord slots, a drum grid, and settings for 116 BPM and 16 bars](docs/images/midi-groove-setup.webp)
+
 In MIDI Groove Studio, select a **Chord progression** slot and choose a replacement chord, or select **Add chord** and choose a chord to append. In **Open in full**, change the key, use the trash icon labeled **Remove chord**, or paste a progression such as `vi - IV - I - V` and choose **Apply text**. The score plays one chord per bar and repeats the sequence to fill **Bars**.
 
 Click a square in **Drum pattern** to toggle a hit. In **Bass piano roll**, click an empty square to add a one-step note or drag left or right from an empty square to create a held note. Click an existing note to remove it. Drag a note to move it in time or change its pitch. The moved note keeps its length and replaces any notes it overlaps at the destination.
@@ -124,8 +144,6 @@ Click a square in **Drum pattern** to toggle a hit. In **Bass piano roll**, clic
 In full view, change either grid’s steps per bar, add or remove drums, or set the bass range to one through four octaves starting at C1. The bass preset uses two octaves. Reducing the grid trims held notes at the new bar boundary and removes notes outside the new range. Save from the Graph editor to keep the patterns and chords in YAML. **Start Run** stays visible below the scrollable inputs and uses the values in the launch form. The demo also runs headlessly with its YAML presets.
 
 Both full grids use the same label width and scroll when their content exceeds the available space. A higher-contrast grid line marks the start of each beat in evenly divided bars. When inspecting submitted patterns, the labels and cells are dimmed and the cells are disabled.
-
-Stage validators can ask for a missing repair value, reuse a completed artifact and redirect a featured result to a fallback. In Stepper, open **Technical details → Activity** to read the validator report, the operator’s decision and any applied change. [Validator repairs](docs/guides/agentic_workflows.md#collecting-repair-inputs)
 
 ## AI Coding Agents
 
