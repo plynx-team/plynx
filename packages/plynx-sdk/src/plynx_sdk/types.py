@@ -6,9 +6,13 @@ Standard library only.
 from __future__ import annotations
 
 import math
+import os
+import stat
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Final
+from typing import Annotated, Final, Literal
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 
 @dataclass(frozen=True)
@@ -63,6 +67,53 @@ CsvFile = Annotated[Path, Media("text/csv")]
 TextFile = Annotated[Path, Media("text/plain")]
 Url = Annotated[str, Media("text/uri-list")]
 
+
+@dataclass(frozen=True)
+class _LocalUri:
+    kind: Literal["file", "directory"]
+
+
+FileUri = Annotated[str, _LocalUri("file")]
+DirectoryUri = Annotated[str, _LocalUri("directory")]
+
+
+def path_from_file_uri(uri: str) -> Path:
+    """Decode a local file URI, without opening a file or contacting a host."""
+    parts = urlsplit(uri)
+    if (
+        parts.scheme != "file"
+        or parts.netloc.lower() not in ("", "localhost")
+        or not parts.path.startswith("/")
+        or parts.path.startswith("//")
+        or "?" in uri
+        or "#" in uri
+    ):
+        raise ValueError("Expected an absolute local file:// URI with special characters encoded")
+    path = Path(url2pathname(parts.path))
+    if not path.is_absolute() or path.drive.startswith("\\\\"):
+        raise ValueError("The file:// URI must name an absolute path on this machine")
+    return path
+
+
+def validate_local_path(path: Path, kind: Literal["file", "directory"]) -> Path:
+    """Check a local path's kind and accessibility using filesystem metadata."""
+    try:
+        path = path.resolve(strict=True)
+        mode = path.stat().st_mode
+    except (FileNotFoundError, NotADirectoryError) as exc:
+        raise ValueError(f"Path does not exist on this machine: {path}") from exc
+    except (OSError, ValueError, RuntimeError) as exc:
+        raise ValueError(f"Cannot access path on this machine: {path}") from exc
+    is_dir = stat.S_ISDIR(mode)
+    if (kind == "directory" and not is_dir) or (kind == "file" and not stat.S_ISREG(mode)):
+        actual = "a directory" if is_dir else "a file" if stat.S_ISREG(mode) else "another kind"
+        raise ValueError(f"Expected a {kind}, found {actual}: {path}")
+    access = os.R_OK | os.X_OK if is_dir else os.R_OK
+    if not os.access(path, access):
+        raise ValueError(f"Cannot read {kind} on this machine: {path}")
+    return path
+
+
 SEMANTIC_MEDIA_ALIASES: Final[dict[str, str]] = {
     "PdfFile": "application/pdf",
     "AudioWav": "audio/wav",
@@ -80,6 +131,8 @@ __all__ = [
     "CsvFile",
     "Directory",
     "DirectoryMarker",
+    "DirectoryUri",
+    "FileUri",
     "ImageFile",
     "JsonFile",
     "MarkdownFile",
@@ -89,4 +142,5 @@ __all__ = [
     "Range",
     "TextFile",
     "Url",
+    "path_from_file_uri",
 ]

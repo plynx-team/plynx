@@ -558,7 +558,7 @@ def test_scoped_renewable_grants_byte_ranges_expiry_and_retention(
 
 
 @pytest.mark.skipif(not HAS_FFMPEG, reason="FFmpeg and ffprobe are required for transcode tests")
-def test_video_ops_two_input_shapes_nonzero_offset_and_replay_reuse(
+def test_video_ops_two_input_shapes_nonzero_offset_and_replay(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -624,8 +624,9 @@ def test_video_ops_two_input_shapes_nonzero_offset_and_replay_reuse(
     store = RunStore(ws)
     (run_item,) = store.list_runs()
     run_id = run_item.id
-    prep_result_path = store.node_dir(run_id, "prepare") / "result.json"
-    prep_mtime_before = prep_result_path.stat().st_mtime_ns
+    review_dir = store.node_dir(run_id, "review")
+    assert not any((review_dir / "workdir").iterdir())
+    assert not any(path.is_file() for path in (ws / ".plynx/cache/blobs").rglob("*"))
 
     # Select exact Green segment [1000, 2000) ms (inclusive 1000, exclusive 2000)
     (ws / "answers.json").write_text(
@@ -664,26 +665,47 @@ def test_video_ops_two_input_shapes_nonzero_offset_and_replay_reuse(
         r, g, b = px_1
         assert g > 130 and g > r + 60 and g > b + 40, (r, g, b)
 
-    # Reset ONLY review, choose Blue segment [2000, 3000) ms, and verify prepare did NOT rerun
+    # Reset the review and select the Blue segment [2000, 3000) ms on the same source.
     registry = PackRegistry(ws)
     plan = plan_reset(store, registry, run_id, ["review"])
-    assert plan.roots == ["review"] and "prepare" not in plan.downstream_nodes
+    assert plan.roots == ["review"] and plan.downstream_nodes == ["extract"]
     apply_reset(store, registry, run_id, ["review"], plan.plan_id)
 
     (ws / "answers_2.json").write_text(
         json.dumps({"review.cp_0": {"$typed": {"start_ms": 2000, "end_ms": 3000}}}),
         encoding="utf-8",
     )
+    pending = runner.invoke(cli_main, ["resume", run_id, "--non-interactive"])
+    assert pending.exit_code == 2, pending.output
     res_2 = runner.invoke(
         cli_main,
-        ["resume", run_id, "--non-interactive", "--answers", "answers_2.json"],
+        [
+            "resume",
+            run_id,
+            "--non-interactive",
+            "--input",
+            "review.video=examples/samples/color_segments_offset.webm",
+        ],
+    )
+    assert res_2.exit_code == 2, res_2.output
+    assert store.get_checkpoint(run_id, "review", "cp_0") is not None
+    res_2 = runner.invoke(
+        cli_main,
+        [
+            "resume",
+            run_id,
+            "--non-interactive",
+            "--answers",
+            "answers_2.json",
+            "--set",
+            "extract.sample_hz=5.0",
+        ],
     )
     assert res_2.exit_code == 0, res_2.output
 
     final_state = store.get_run_state(run_id)
     assert final_state is not None
-    assert final_state.nodes["prepare"].attempt == 1
-    assert prep_result_path.stat().st_mtime_ns == prep_mtime_before
+    assert final_state.nodes["review"].status == "SUCCESS"
 
     extract_res_2 = ResultManifest.from_json((extract_dir / "result.json").read_bytes())
     manifest_out_2 = extract_res_2.outputs["manifest"]
@@ -691,11 +713,17 @@ def test_video_ops_two_input_shapes_nonzero_offset_and_replay_reuse(
     manifest_data_2 = json.loads(
         blob_store.blob_path(manifest_out_2.sha256).read_text(encoding="utf-8")
     )
-    assert len(manifest_data_2["frames"]) == 10
+    assert manifest_data_2["sample_hz"] == 5.0
+    assert [frame["offset_ms"] for frame in manifest_data_2["frames"]] == [
+        2000.0,
+        2200.0,
+        2400.0,
+        2600.0,
+        2800.0,
+    ]
     assert manifest_data_2["frames"][0]["offset_ms"] == 2000.0
     assert manifest_data_2["frames"][0]["source_pts"] == 9500
-    assert manifest_data_2["frames"][-1]["offset_ms"] == 2900.0
-    assert manifest_data_2["frames"][-1]["source_pts"] == 10400
+    assert manifest_data_2["frames"][-1]["source_pts"] == 10300
 
     images_out_2 = extract_res_2.outputs["images"]
     assert isinstance(images_out_2, ResultDirectoryValue)
@@ -705,3 +733,127 @@ def test_video_ops_two_input_shapes_nonzero_offset_and_replay_reuse(
         assert isinstance(px_2, tuple) and len(px_2) == 3
         r, g, b = px_2
         assert b > 170 and b > r + 80 and b > g + 50, (r, g, b)
+
+
+@pytest.mark.skipif(not HAS_FFMPEG, reason="FFmpeg is required")
+@pytest.mark.parametrize("selection", ["paste", "browse", "upload"])
+def test_source_video_grants_stream_the_original_file(tmp_path: Path, selection: str) -> None:
+    ws = tmp_path / "workspace"
+    (ws / "workflows").mkdir(parents=True)
+    (ws / "plynx.yaml").write_text(
+        f'packs: ["{(ROOT / "examples/custom_packs").as_posix()}"]\n', encoding="utf-8"
+    )
+    shutil.copyfile(WORKFLOW_YAML, ws / "workflows/review.yaml")
+    original = ws / "source #1.webm"
+    original.write_bytes(SAMPLE_WEBM.read_bytes())
+    selected = ws / "selected.webm"
+    linked = False
+    if selection == "paste":
+        try:
+            selected.symlink_to(original)
+            linked = True
+        except OSError:
+            selected = original
+
+    app = create_app(ws)
+    store = RunStore(ws)
+    server = app.state.server
+
+    async def check() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://localhost"
+        ) as client:
+            source = original
+            if selection == "upload":
+                up = await client.post(
+                    "/api/v1/uploads", files={"file": (original.name, original.read_bytes())}
+                )
+                assert up.status_code == 201, up.text
+                value = up.json()["path"]
+                source = ws / value
+            elif selection == "browse":
+                listing = await client.get(
+                    "/api/v1/filesystem", params={"kind": "file", "media": "video/*"}
+                )
+                assert {"name": original.name, "directory": False} in listing.json()["entries"]
+                value = (Path(listing.json()["value"]) / original.name).as_posix()
+            else:
+                value = selected.absolute().as_uri()
+
+            start = await client.post(
+                "/api/v1/runs",
+                json={
+                    "workflow_path": "workflows/review.yaml",
+                    "reviewed_stage": "review",
+                    "occurrence_id": selection,
+                    "input_review_mode": "review",
+                    "inputs": {"review.video": value},
+                },
+            )
+            assert start.status_code == 201, start.text
+            run_id = start.json()["run_id"]
+            async with asyncio.timeout(20):
+                while (checkpoint := store.get_checkpoint(run_id, "review", "cp_0")) is None:
+                    state = store.get_run_state(run_id)
+                    assert state is not None and state.status != "FAILED", state
+                    await asyncio.sleep(0.02)
+            assert checkpoint.typed is not None
+            assert checkpoint.typed["widget"]["views"]["full"]["confirm_edits"] is True
+            assert checkpoint.typed["sources"]["video"]["uri"] == source.resolve().as_uri()
+            assert checkpoint.typed["context"]["duration_ms"] == 3000
+            assert checkpoint.typed["context"]["source_offset_ms"] == 7500
+            assert checkpoint.typed["context"]["preview_offset_ms"] == 0
+            assert not any(p.is_file() for p in (ws / ".plynx/cache/blobs").rglob("*"))
+            review_dir = store.node_dir(run_id, "review")
+            assert not any(p.is_file() for p in (review_dir / "inputs").rglob("*"))
+            assert not list((review_dir / "workdir").iterdir())
+            uploads = list((ws / ".plynx/uploads").glob("*"))
+            assert uploads == ([source] if selection == "upload" else [])
+
+            route = f"/api/v1/runs/{run_id}/reviews/{checkpoint.occurrence_id}/grants"
+            assert (await client.post(route, json={"ports": ["undeclared"]})).status_code == 403
+            assert (await client.post(route, json={"path": str(original)})).status_code == 422
+            server.artifact_grant_ttl_seconds = 0.01
+            short_grant = (await client.post(route)).json()["grants"]["video"]
+            await asyncio.sleep(0.02)
+            assert (await client.get(short_grant["url"])).json()["error"]["code"] == "grant_expired"
+            server.artifact_grant_ttl_seconds = 60.0
+            if linked:
+                selected.unlink()
+                other = ws / "other.webm"
+                other.write_bytes(b"Retargeted symlink")
+                selected.symlink_to(other)
+            grant = (await client.post(route)).json()["grants"]["video"]
+            assert grant["kind"] == "file"
+            assert grant["sha256"] is None
+            url = grant["url"]
+            data = SAMPLE_WEBM.read_bytes()
+            head = await client.head(url)
+            assert head.status_code == 200
+            assert head.headers["content-type"] == "video/webm"
+            assert head.headers["content-length"] == str(len(data))
+            assert head.headers["accept-ranges"] == "bytes"
+            assert head.content == b""
+            assert (await client.get(url)).content == data
+            seek = await client.get(url, headers={"Range": "bytes=-48"})
+            assert seek.status_code == 206
+            assert seek.content == data[-48:]
+            assert (
+                seek.headers["content-range"]
+                == f"bytes {len(data) - 48}-{len(data) - 1}/{len(data)}"
+            )
+            assert (
+                await client.get(url, headers={"Range": f"bytes={len(data)}-"})
+            ).status_code == 416
+
+            replacement = ws / "replacement.webm"
+            replacement.write_bytes(data)
+            replacement.replace(source)
+            assert (await client.get(url)).json()["error"]["code"] == "artifact_changed"
+            assert (await client.post(route)).status_code == 409
+            source.unlink()
+            assert (await client.get(url)).json()["error"]["code"] == "artifact_not_found"
+            assert (await client.post(route)).status_code == 404
+            await client.post(f"/api/v1/runs/{run_id}/cancel")
+
+    asyncio.run(check())

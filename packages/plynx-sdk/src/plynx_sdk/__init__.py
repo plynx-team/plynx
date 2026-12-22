@@ -40,6 +40,8 @@ from plynx_sdk.types import (
     CsvFile,
     Directory,
     DirectoryMarker,
+    DirectoryUri,
+    FileUri,
     ImageFile,
     JsonFile,
     MarkdownFile,
@@ -49,6 +51,7 @@ from plynx_sdk.types import (
     Range,
     TextFile,
     Url,
+    path_from_file_uri,
 )
 from plynx_sdk.values import Widget, value_type
 
@@ -69,6 +72,8 @@ __all__ = [
     "CsvFile",
     "Directory",
     "DirectoryMarker",
+    "DirectoryUri",
+    "FileUri",
     "GraphEditPolicy",
     "GraphPatchPayload",
     "ImageFile",
@@ -97,6 +102,7 @@ __all__ = [
     "load_agent_turns",
     "materialize_turn_outputs",
     "op",
+    "path_from_file_uri",
     "save_agent_turns",
     "set_run_title",
     "value_type",

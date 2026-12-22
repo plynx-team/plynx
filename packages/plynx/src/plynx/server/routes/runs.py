@@ -82,12 +82,14 @@ from plynx.cas import BlobStore
 from plynx.engine import Scheduler, SchedulerOptions
 from plynx.engine.reset import ResetPlanError, apply_reset, plan_reset
 from plynx.engine.typed_reviews import ReviewChanged, ValidatorTimeout
+from plynx.local_uri import ReviewFileChanged, ReviewFileUri
 from plynx.server.artifact_grants import (
     GRANT_CORS_HEADERS,
     ExpiredArtifactGrantError,
     InvalidArtifactGrantError,
     UndeclaredArtifactPortError,
     mint_review_artifact_grants,
+    serve_review_file_uri,
     verify_artifact_grant,
 )
 from plynx.server.artifacts import (
@@ -1611,7 +1613,8 @@ async def create_review_artifact_grants(
         )
 
     try:
-        return mint_review_artifact_grants(
+        return await asyncio.to_thread(
+            mint_review_artifact_grants,
             run_id=resolved_id,
             occurrence_id=occurrence_id,
             raw_sources=typed.get("sources"),
@@ -1621,6 +1624,10 @@ async def create_review_artifact_grants(
         )
     except UndeclaredArtifactPortError as exc:
         return error_response(403, "artifact_not_declared", str(exc))
+    except ReviewFileChanged as exc:
+        return error_response(409, "artifact_changed", str(exc))
+    except OSError:
+        return error_response(404, "artifact_not_found", "The review source file is unavailable")
 
 
 def _grant_error(status_code: int, code: str, message: str) -> JSONResponse:
@@ -1635,7 +1642,7 @@ def _apply_grant_headers(response: Response) -> Response:
 
 async def _load_granted_source(
     token: str,
-    expected_kind: str,
+    expected_kinds: tuple[str, ...],
     wrong_kind_code: str,
     wrong_kind_message: str,
     state: ServerState,
@@ -1648,7 +1655,7 @@ async def _load_granted_source(
     except InvalidArtifactGrantError as exc:
         return _grant_error(403, "invalid_grant", str(exc))
 
-    if payload.get("k") != expected_kind:
+    if payload.get("k") not in expected_kinds:
         return _grant_error(400, wrong_kind_code, wrong_kind_message)
 
     run_id = payload.get("run")
@@ -1685,14 +1692,34 @@ def _serve_granted_blob(
 
 @router.get("/artifact-grants/{token}")
 @router.head("/artifact-grants/{token}", include_in_schema=False)
-async def get_granted_artifact_file(token: str, state: ServerStateDep) -> Response:
+async def get_granted_artifact_file(
+    token: str, state: ServerStateDep, request: Request
+) -> Response:
     """Serve a granted review file artifact read-only with HEAD and byte-range support."""
     loaded = await _load_granted_source(
-        token, "file", "not_a_file", "Artifact grant does not refer to a file", state
+        token, ("file", "file_uri"), "not_a_file", "Artifact grant does not refer to a file", state
     )
     if isinstance(loaded, JSONResponse):
         return loaded
     payload, raw_desc = loaded
+    if payload["k"] == "file_uri":
+        if raw_desc.get("kind") != "file_uri":
+            return _grant_error(403, "invalid_grant", "Artifact grant does not match review")
+        try:
+            source = ReviewFileUri.model_validate(raw_desc)
+            response = await asyncio.to_thread(
+                serve_review_file_uri,
+                source,
+                _file_response(source.path, source.filename, source.media, download=False),
+                request.method,
+                request.headers.get("range"),
+                request.headers.get("if-range"),
+            )
+            return _apply_grant_headers(response)
+        except ReviewFileChanged as exc:
+            return _grant_error(409, "artifact_changed", str(exc))
+        except OSError:
+            return _grant_error(404, "artifact_not_found", "The review source file is unavailable")
     sha256 = payload.get("sha")
     filename = payload.get("fn")
     media = payload.get("mt")
@@ -1716,7 +1743,7 @@ async def get_granted_artifact_directory_entry(
 ) -> Response:
     """Serve a granted review directory entry read-only with HEAD and byte-range support."""
     loaded = await _load_granted_source(
-        token, "dir", "not_a_directory", "Artifact grant does not refer to a directory", state
+        token, ("dir",), "not_a_directory", "Artifact grant does not refer to a directory", state
     )
     if isinstance(loaded, JSONResponse):
         return loaded

@@ -108,6 +108,7 @@ clip_selector = Widget(
             "css": "assets/clip_selector.css",
             "js": "assets/clip_selector.js",
             "editable": True,
+            "confirm_edits": True,
         },
     },
 )

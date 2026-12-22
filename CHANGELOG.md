@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 
+- Grant typed checkpoint widgets read-only access to declared `FileUri` sources. The video clip review example previews and trims the original video, with a still of the clip start in the mini selector.
+
 - Pick chords by bar in MIDI Groove Studio, or paste Roman numerals and chord symbols in the full editor. The widget stores an ordered chord list and key in YAML.
 - Edit MIDI Groove Studio's on/off drum grid inline or in full view. Open the bass piano roll in full view to edit one through four octaves, with two by default. Pack widgets can declare static renderer context for catalogs and other metadata.
 - Draw held notes in the bass piano roll, move them between pitches and replace overlapping notes. Existing boolean patterns still play separate one-step notes. Drum and bass editors share their grid renderer and use aligned one-pixel borders.
@@ -18,12 +20,15 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - Review named JSON records in headless checkpoints. CLI and HTTP submissions validate against the frozen request, and a pack revision change starts a fresh review with the earlier attempt retained in history.
 - Add built-in Import File and Import Directory operations for sharing one selected input across downstream nodes.
 - Browse for a local file or directory when filling workflow inputs, without uploading its contents.
+- Use `FileUri` and `DirectoryUri` ports to reference a file or directory in place. Browse server paths or explicitly upload a file or a nested folder from the browser device.
 
 - Browse and search nested directory outputs from Graph and Stepper. Preview matching files in a keyboard-navigable gallery and download individual files independently of the ZIP size limit.
 - Preview self-contained HTML reports in an isolated frame with source and download actions.
 - Open supported artifacts in a new tab, including interactive HTML reports, CSV tables, and browser-playable video. The new tab can open HTML and media files above the dialog's size limits.
 
 ### Changed
+
+- The full clip selector keeps edits local until you choose **Accept**. **Cancel** discards edits, and closing with unsaved changes asks for confirmation.
 
 - Bare `plynx agent-guide` prints a short task index. Use `--all` for the complete reference, or choose `--section workflow|pack|run|cache|widgets`. The widget section includes a runnable RGB checkpoint review with a reference image.
 - `StepSequencer.pattern` stores boolean drum cells in YAML and headless runs, preserving step count, track order, and deletions. `StepSequencer.bass_pattern` stores MIDI pitch rows with boolean cells for rests and one-step notes. Held notes store their length at the starting cell. For workflows saved with the earlier mixed grid, convert drum rests to `false` and hits, accents, and ghost hits to `true`. Move bass notes into the piano roll record.

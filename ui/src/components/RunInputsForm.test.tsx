@@ -512,6 +512,7 @@ describe("RunInputsForm component", () => {
     fireEvent.change(upload, {target: {files: [new File(["abc"], "data.txt")]}});
     await screen.findByText("Uploaded: data.txt");
     const submit = screen.getByRole("button", {name: "Start Run"});
+    await waitFor(() => expect(submit).toBeEnabled());
     fireEvent.click(submit);
     await screen.findByText("Outside the allowed range");
     expect(screen.getByDisplayValue(".plynx/uploads/data.txt")).toBeDefined();

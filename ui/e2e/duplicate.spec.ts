@@ -73,6 +73,7 @@ for (const host of ["runs", "editor"]) {
     await page.goto(path(parent));
     await answer("large");
     await expect.poll(async () => (await state(parent)).status).toBe("SUCCESS");
+    await expect.poll(async () => (await state(parent)).owner_pid).toBeNull();
     const finalParent = await state(parent);
     const finalChild = await state(child.run_id);
     expect(finalParent.checkpoints.map(cp => cp.answer)).toEqual(["red", "large"]);

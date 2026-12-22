@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
-import { uploadFile } from "../api/client";
-import type { PortType, ValueTypeSpec, WidgetSpec } from "../api/types.gen";
+import { useEffect, useRef, useState } from "react";
+import { uploadDirectory, uploadFile } from "../api/client";
+import type { InputPortSpec, PortType, ValueTypeSpec, WidgetSpec } from "../api/types.gen";
 import { TypedValueHost, resolvePresentValue } from "../widgets";
 import { LocalPathPicker } from "./LocalPathPicker";
 import { FeatherIcon } from "./FeatherIcon";
@@ -11,6 +11,7 @@ export interface PortInputSpec {
   value_type?: ValueTypeSpec | null;
   widget?: WidgetSpec | null;
   media?: string | null;
+  uri_kind?: InputPortSpec["uri_kind"];
   options?: ReadonlyArray<string | number> | null;
   suggestions?: ReadonlyArray<string> | null;
   min?: number | null;
@@ -50,7 +51,7 @@ export interface PortInputProps {
   onUploadError?: (message: string) => void;
 }
 
-function getFileAccept(media?: string | null): string | undefined {
+function getFileAccept(media?: string | null, uri?: boolean): string | undefined {
   if (!media) return undefined;
   switch (media) {
     case "audio":
@@ -62,7 +63,7 @@ function getFileAccept(media?: string | null): string | undefined {
     case "text":
       return "text/*,.txt,.md,.json,.yaml,.yml,.csv";
     default:
-      return undefined;
+      return uri && media.includes("/") ? media : undefined;
   }
 }
 
@@ -107,6 +108,7 @@ export function PortInput({
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
   const [isDragOver, setIsDragOver] = useState<boolean>(false);
+  const uploadRequest = useRef<AbortController | null>(null);
 
   const [jsonMode, setJsonMode] = useState<"raw" | "list">(() =>
     allowListEditor &&
@@ -132,20 +134,41 @@ export function PortInput({
     }
   }, [port.type, port.name, value, isValuePresent, rawText]);
 
-  const handleUpload = async (file: File) => {
+  const isUri = Boolean(port.uri_kind);
+  useEffect(() => () => {
+    if (isUri) uploadRequest.current?.abort();
+  }, [isUri, bindingId]);
+
+  const reportUploadError = (message: string) => {
+    if (onUploadError) onUploadError(message);
+    else setUploadError(message || null);
+  };
+
+  const handleUpload = async (files: File[]) => {
+    if (uploadRequest.current) return;
+    const folder = port.uri_kind === "directory";
+    if (!files.length) {
+      if (folder) reportUploadError("Select a folder containing at least one file.");
+      return;
+    }
+    const controller = new AbortController();
+    const file = files[0];
+    uploadRequest.current = controller;
     try {
       setUploading(true);
       onUploadChange?.(1);
-      setUploadError(null);
-      onUploadError?.("");
-      setUploadedFileName(file.name);
-      const res = await uploadFile(file);
-      onChange(res.path, res.path);
+      reportUploadError("");
+      setUploadedFileName(folder ? file.webkitRelativePath.split("/")[0] : file.name);
+      const path = folder
+        ? (await uploadDirectory(files, controller.signal)).uri
+        : (await (isUri ? uploadFile(file, controller.signal) : uploadFile(file))).path;
+      if (!controller.signal.aborted) onChange(path, path);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
-      if (onUploadError) onUploadError(message);
-      else setUploadError(message);
+      if (!controller.signal.aborted) {
+        reportUploadError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
+      uploadRequest.current = null;
       setUploading(false);
       onUploadChange?.(-1);
     }
@@ -590,181 +613,121 @@ export function PortInput({
     );
   }
 
-  // 5. File / Directory -> workspace-relative path + optional upload / dropzone
-  if (port.type === "file" || port.type === "directory") {
-    const strVal =
-      typeof value === "string"
-        ? value
-        : rawText !== undefined
-          ? rawText
-          : "";
-
-    const browse = !readOnly && !compact && (
-      <LocalPathPicker kind={port.type} disabled={uploading} onSelect={(path) => onChange(path, path)} />
-    );
-
-    if (fileDropZone && port.type === "file") {
-      const placeholder =
-        port.default !== null && port.default !== undefined
-          ? `Default: ${String(port.default)}`
-          : port.media
-            ? `Drop ${port.media} file or enter path...`
-            : "Drop file or enter path...";
-      return (
-        <div className="space-y-1">
-          <div
-            data-testid={`${effectiveTestId}-dropzone`}
-            data-drag-over={isDragOver ? "true" : undefined}
-            className="stage-file-picker flex items-center gap-1.5 rounded border p-1 transition-colors"
-            style={{
-              borderColor: isDragOver
-                ? "var(--color-primary)"
-                : "var(--border-default)",
-              backgroundColor: isDragOver
-                ? "var(--color-primary-subtle)"
-                : "var(--bg-app)",
-            }}
-            onDragEnter={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              if (!readOnly) setIsDragOver(true);
-            }}
-            onDragOver={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              if (!readOnly) setIsDragOver(true);
-            }}
-            onDragLeave={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-                setIsDragOver(false);
-              }
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              setIsDragOver(false);
-              if (readOnly) return;
-              const file = e.dataTransfer.files?.[0];
-              if (file) {
-                void handleUpload(file);
-              }
-            }}
-          >
-            <input
-              id={id}
-              data-testid={effectiveTestId}
-              type="text"
-              disabled={readOnly}
-              placeholder={placeholder}
-              value={strVal}
-              onChange={(e) =>
-                onChange(
-                  e.target.value === "" ? undefined : e.target.value,
-                  e.target.value,
-                )
-              }
-              className="min-w-0 flex-1 px-2 py-1 font-mono text-xs"
-            />
-            {browse}
-            <label
-              className={`control-button path-picker-action${
-                readOnly ? " disabled pointer-events-none" : ""
-              }`}
-              title={port.media ? `Accepts ${port.media} files` : "Upload file"}
-            >
-              <FeatherIcon name="upload" size={11} />
-              <span>{uploading ? "Uploading…" : "Upload"}</span>
-              <input
-                type="file"
-                disabled={readOnly}
-                accept={getFileAccept(port.media)}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) {
-                    void handleUpload(file);
-                  }
-                }}
-                className="sr-only"
-                aria-label={`Upload file for ${port.name}`}
-              />
-            </label>
-          </div>
-          {uploading ? (
-            <p className="text-[11px]" style={{ color: "var(--color-primary)" }}>
-              Uploading {uploadedFileName}...
-            </p>
-          ) : strVal.startsWith(".plynx/uploads/") ? (
-            <div
-              className="flex max-w-full items-center gap-1 text-[11px]"
-              style={{ color: "var(--color-status-success)" }}
-            >
-              <FeatherIcon name="check-circle" size={11} className="shrink-0" />
-              <span className="[overflow-wrap:anywhere]">
-                Uploaded: {strVal.split(/[\\/]/).pop()}
-              </span>
-            </div>
-          ) : null}
-          {uploadError && (
-            <p className="text-[10px]" style={{ color: "var(--color-error)" }}>
-              {uploadError}
-            </p>
-          )}
-        </div>
-      );
-    }
+  // 5. Filesystem paths and URI references
+  if (port.type === "file" || port.type === "directory" || port.uri_kind) {
+    const kind = port.uri_kind ?? (port.type === "directory" ? "directory" : "file");
+    const folderUpload = port.uri_kind === "directory";
+    const strVal = typeof value === "string" ? value : rawText ?? "";
+    const dropEnabled = fileDropZone && kind === "file";
+    const media = port.uri_kind === "file" && port.media ? port.media : undefined;
+    const changePath = (path: string) => {
+      setUploadError(null);
+      onChange(path || undefined, path);
+    };
+    const defaultPath = port.default == null ? undefined : String(port.default);
+    let placeholder = `${kind} path...`;
+    if (dropEnabled && defaultPath !== undefined) placeholder = `Default: ${defaultPath}`;
+    else if (defaultPath !== undefined) placeholder = defaultPath;
+    else if (port.uri_kind) placeholder = "Enter a path or file URI…";
+    else if (dropEnabled) placeholder = `Drop ${port.media ? port.media + " " : ""}file or enter path...`;
 
     return (
       <div className={compact ? "w-full" : "space-y-1"}>
-        <div className="flex items-center gap-1">
+        <div
+          data-testid={dropEnabled ? `${effectiveTestId}-dropzone` : undefined}
+          data-drag-over={isDragOver ? "true" : undefined}
+          className={`${dropEnabled
+            ? "stage-file-picker flex items-center gap-1.5 rounded border p-1 transition-colors"
+            : "flex items-center gap-1"}${isUri && !compact ? " flex-wrap" : ""}`}
+          style={dropEnabled ? {
+            borderColor: isDragOver ? "var(--color-primary)" : "var(--border-default)",
+            backgroundColor: isDragOver ? "var(--color-primary-subtle)" : "var(--bg-app)",
+          } : undefined}
+          onDragOver={dropEnabled ? (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!readOnly && !uploading) setIsDragOver(true);
+          } : undefined}
+          onDragLeave={dropEnabled ? (e) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setIsDragOver(false);
+          } : undefined}
+          onDrop={dropEnabled ? (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setIsDragOver(false);
+            if (!readOnly && !uploading) {
+              void handleUpload(Array.from(e.dataTransfer.files ?? []).slice(0, 1));
+            }
+          } : undefined}
+        >
           <input
             id={id}
             data-testid={effectiveTestId}
             type="text"
-            disabled={readOnly}
-            placeholder={
-              port.default !== null && port.default !== undefined
-                ? String(port.default)
-                : `${port.type} path...`
-            }
+            disabled={readOnly || uploading}
+            placeholder={placeholder}
             value={strVal}
-            onChange={(e) =>
-              onChange(
-                e.target.value === "" ? undefined : e.target.value,
-                e.target.value,
-              )
-            }
-            className={
-              compact
-                ? "comfy-widget-input font-mono"
-                : "min-w-0 flex-1 px-1.5 py-1 font-mono text-xs"
-            }
+            onChange={(e) => changePath(e.target.value)}
+            className={compact ? "comfy-widget-input font-mono"
+              : `${isUri ? "min-w-28" : "min-w-0"} flex-1 px-2 py-1 font-mono text-xs`}
           />
-          {browse}
-          {!readOnly && !compact && port.type === "file" && (
-            <label
-              className="control-button path-picker-action"
-              title="Upload file"
-            >
+          {!compact && !readOnly && (
+            <LocalPathPicker
+              kind={kind}
+              server={Boolean(port.uri_kind)}
+              media={media}
+              disabled={uploading}
+              onSelect={changePath}
+            />
+          )}
+          {!compact && !readOnly && (kind === "file" || folderUpload) && (
+            <label className="control-button path-picker-action">
               <FeatherIcon name="upload" size={11} />
-              <span>{uploading ? "..." : "Upload"}</span>
+              <span>{port.uri_kind ? "Upload from device" : "Upload"}</span>
               <input
                 type="file"
-                accept={getFileAccept(port.media)}
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) {
-                    void handleUpload(file);
+                disabled={uploading}
+                accept={kind === "file" ? getFileAccept(port.media, Boolean(port.uri_kind)) : undefined}
+                {...(folderUpload ? { webkitdirectory: "", multiple: true } : {})}
+                className="sr-only"
+                aria-label={port.uri_kind
+                  ? `Upload ${folderUpload ? "folder" : "file"} from device for ${port.name}`
+                  : `Upload file for ${port.name}`}
+                onClick={(e) => {
+                  if (folderUpload && !("webkitdirectory" in e.currentTarget)) {
+                    e.preventDefault();
+                    reportUploadError("This browser does not support folder selection.");
                   }
+                }}
+                onChange={(e) => {
+                  const files = Array.from(e.target.files ?? []);
+                  e.target.value = "";
+                  void handleUpload(folderUpload ? files : files.slice(0, 1));
                 }}
               />
             </label>
           )}
         </div>
+        {uploading ? (
+          <div className="flex items-center gap-2 text-[11px]" style={{ color: "var(--color-primary)" }}>
+            <span role="status">Uploading {uploadedFileName}…</span>
+            {port.uri_kind && (
+              <button type="button" className="control-button" onClick={() => uploadRequest.current?.abort()}>
+                Cancel upload
+              </button>
+            )}
+          </div>
+        ) : dropEnabled && strVal.startsWith(".plynx/uploads/") ? (
+          <div className="flex max-w-full items-center gap-1 text-[11px]" style={{ color: "var(--color-status-success)" }}>
+            <FeatherIcon name="check-circle" size={11} className="shrink-0" />
+            <span className="[overflow-wrap:anywhere]">Uploaded: {strVal.split(/[\\/]/).pop()}</span>
+          </div>
+        ) : null}
+        {!compact && !readOnly && folderUpload && (
+          <p className="text-xs">Select a folder with files. Empty subfolders are skipped.</p>
+        )}
         {uploadError && (
-          <p className="text-[10px]" style={{ color: "var(--color-error)" }}>
+          <p role="alert" className="text-[10px]" style={{ color: "var(--color-error)" }}>
             {uploadError}
           </p>
         )}

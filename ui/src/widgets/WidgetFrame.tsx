@@ -66,6 +66,7 @@ export interface WidgetFrameProps {
   declaredEditable: boolean;
   testId?: string;
   onDraftChange?: (nextValue: unknown) => void;
+  onEscape?: () => void;
   onRendererFailure: (reason: string) => void;
 }
 
@@ -91,6 +92,7 @@ export function WidgetFrame({
   declaredEditable,
   testId,
   onDraftChange,
+  onEscape,
   onRendererFailure,
 }: WidgetFrameProps) {
   const theme = useResolvedTheme();
@@ -110,6 +112,8 @@ export function WidgetFrame({
   const isReadyRef = useRef(false);
   const onDraftChangeRef = useRef(onDraftChange);
   onDraftChangeRef.current = onDraftChange;
+  const onEscapeRef = useRef(onEscape);
+  onEscapeRef.current = onEscape;
   const onFailureRef = useRef(onRendererFailure);
   onFailureRef.current = onRendererFailure;
 
@@ -217,6 +221,7 @@ export function WidgetFrame({
     };
   }, [grantRunId, grantOccurrenceId, declaredPortsKey]);
 
+  const forwardEscape = Boolean(onEscape);
   const mountSession = useMemo(() => {
     if (!loaded) return null;
     const instanceId = makeInstanceId();
@@ -226,10 +231,10 @@ export function WidgetFrame({
       bindingId,
       loaded.theme,
       loaded.styling,
-      { artifactGrantCspScope: loaded.artifactGrantCspScope },
+      { artifactGrantCspScope: loaded.artifactGrantCspScope, forwardEscape },
     );
     return { instanceId, srcDoc };
-  }, [loaded, bindingId]);
+  }, [loaded, bindingId, forwardEscape]);
 
   useEffect(() => {
     if (!mountSession) return;
@@ -270,6 +275,11 @@ export function WidgetFrame({
       }
       const parsed = parseWidgetToHostMessage(event.data, instanceId, bindingId);
       if (!parsed) return;
+
+      if (parsed.type === "escape") {
+        onEscapeRef.current?.();
+        return;
+      }
 
       if (parsed.type === "error") {
         window.clearTimeout(readyTimer);
@@ -323,7 +333,7 @@ export function WidgetFrame({
             }
           })
           .catch(() => {
-            // Leave existing handles in place if renewal cannot reach server
+            if (!renewController.signal.aborted) setGrantResponse(null);
           })
           .finally(() => {
             renewInFlight = false;

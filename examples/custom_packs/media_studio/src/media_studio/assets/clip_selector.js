@@ -43,8 +43,54 @@
     return Math.max(1000, clip.end_ms, clip.start_ms + 1);
   }
 
+  function previewOffset(durationSeconds, leadInMs, originMs, durationMs) {
+    // Browsers can preserve container timestamps or rebase them to zero.
+    var delta = durationSeconds * 1000 - durationMs;
+    return leadInMs + (originMs > 0 && Math.abs(delta - originMs) < Math.abs(delta) ? originMs : 0);
+  }
+
   if (viewMode === "mini") {
     var miniPoster = document.getElementById("clip-mini-poster");
+    var miniVideo = document.getElementById("clip-mini-video");
+    var miniVideoUrl = "";
+    var miniStartMs = 0;
+    var miniContext = {};
+    var miniVideoRenewed = false;
+
+    function seekMiniFrame() {
+      if (!miniVideoUrl || miniVideo.readyState < 1) return;
+      var offset = previewOffset(
+        miniVideo.duration,
+        Number(miniContext.preview_offset_ms) || 0,
+        Number(miniContext.preview_origin_ms) || 0,
+        Number(miniContext.preview_duration_ms) || 0
+      );
+      var target = Math.max(0, Math.min(
+        Math.max(0, miniVideo.duration - 0.001), (miniStartMs + offset) / 1000
+      ));
+      if (Number.isFinite(target) && Math.abs(miniVideo.currentTime - target) >= 0.0005) {
+        miniVideo.hidden = true;
+        miniVideo.currentTime = target;
+      }
+    }
+
+    function showMiniFrame() {
+      if (!miniVideoUrl || miniVideo.seeking || miniVideo.readyState < 2) return;
+      miniVideoRenewed = false;
+      miniVideo.hidden = false;
+    }
+
+    miniVideo.addEventListener("loadedmetadata", seekMiniFrame);
+    miniVideo.addEventListener("loadeddata", showMiniFrame);
+    miniVideo.addEventListener("seeked", showMiniFrame);
+    miniVideo.addEventListener("error", function () {
+      miniVideo.hidden = true;
+      if (miniVideoUrl && !miniVideoRenewed && typeof bridge.renewArtifacts === "function") {
+        miniVideoRenewed = true;
+        bridge.renewArtifacts();
+      }
+    });
+
     var miniRange = document.getElementById("clip-mini-range");
     var miniDuration = document.getElementById("clip-mini-duration");
     var miniBadge = document.getElementById("clip-mini-badge");
@@ -83,6 +129,19 @@
       }
       var posterHandle = state.artifacts && state.artifacts.poster;
       var nextPosterUrl = posterHandle && typeof posterHandle.url === "string" ? posterHandle.url : "";
+      miniStartMs = clip.start_ms;
+      miniContext = state.context || {};
+      var preview = state.artifacts && (state.artifacts.preview || state.artifacts.video);
+      var nextVideoUrl = !nextPosterUrl && preview && typeof preview.url === "string" ? preview.url : "";
+      if (nextVideoUrl !== miniVideoUrl) {
+        miniVideoUrl = nextVideoUrl;
+        miniVideo.hidden = true;
+        if (miniVideoUrl) miniVideo.src = miniVideoUrl;
+        else miniVideo.removeAttribute("src");
+        miniVideo.load();
+      } else if (miniVideoUrl) {
+        seekMiniFrame();
+      }
       if (miniPoster) {
         if (nextPosterUrl) {
           miniPoster.hidden = false;
@@ -99,6 +158,11 @@
 
     bridge.onInit(renderMini);
     bridge.onUpdate(renderMini);
+    bridge.onTeardown(function () {
+      miniVideoUrl = "";
+      miniVideo.removeAttribute("src");
+      miniVideo.load();
+    });
     return;
   }
 
@@ -135,6 +199,10 @@
 
   var currentVideoUrl = "";
   var currentExpiresAt = 0;
+  var previewOffsetMs = 0;
+  var previewLeadInMs = 0;
+  var previewOriginMs = 0;
+  var previewDurationMs = 0;
   var videoReady = false;
   var playingSelection = false;
   var rafId = 0;
@@ -168,6 +236,7 @@
     root.setAttribute("data-video-ready", videoReady ? "true" : "false");
     root.setAttribute("data-grant-renewals", String(grantRenewals));
     root.setAttribute("data-playing-selection", playingSelection ? "true" : "false");
+    if (playBtnEl) playBtnEl.disabled = !videoReady;
     if (settledMs !== null) {
       root.setAttribute("data-settled-ms", String(settledMs));
     }
@@ -178,10 +247,11 @@
     var effectiveMs = role === "end"
       ? Math.max(Math.max(0, startMs), targetMs - 1)
       : Math.min(Math.max(0, targetMs), Math.max(0, durationMs - 1));
+    var targetSec = (effectiveMs + previewOffsetMs) / 1000;
     var maxSec = videoEl && Number.isFinite(videoEl.duration) && videoEl.duration > 0
       ? Math.max(0, videoEl.duration - 0.001)
-      : effectiveMs / 1000;
-    return Math.max(0, Math.min(maxSec, effectiveMs / 1000));
+      : targetSec;
+    return Math.max(0, Math.min(maxSec, targetSec));
   }
 
   function isGrantExpired() {
@@ -195,7 +265,7 @@
     if (consecutiveRenewalFailures >= MAX_RENEWAL_RETRIES) {
       if (placeholderEl) {
         placeholderEl.hidden = false;
-        placeholderEl.textContent = "Preview video could not be loaded.";
+        placeholderEl.textContent = "Preview unavailable. Enter clip times below.";
       }
       if (videoEl) videoEl.hidden = true;
       return;
@@ -286,7 +356,7 @@
 
   function tickPlayback() {
     if (!playingSelection || !videoEl) return;
-    var curMs = Math.round(videoEl.currentTime * 1000);
+    var curMs = Math.round(videoEl.currentTime * 1000 - previewOffsetMs);
     if (curMs >= endMs || videoEl.ended) {
       videoEl.pause();
       playingSelection = false;
@@ -544,10 +614,10 @@
   }
 
   if (startInputEl) {
-    startInputEl.addEventListener("change", function () {
+    startInputEl.addEventListener("input", function () {
       if (!editable) return;
       stopSelectionPlayback();
-      var parsed = Math.trunc(Number(startInputEl.value));
+      var parsed = Math.trunc(startInputEl.valueAsNumber);
       if (!Number.isFinite(parsed)) return;
       startMs = parsed;
       previewTarget = "start";
@@ -557,13 +627,16 @@
         requestCoalescedSeek(startMs, "start", true);
       }
     });
+    startInputEl.addEventListener("blur", function () {
+      startInputEl.value = String(startMs);
+    });
   }
 
   if (endInputEl) {
-    endInputEl.addEventListener("change", function () {
+    endInputEl.addEventListener("input", function () {
       if (!editable) return;
       stopSelectionPlayback();
-      var parsed = Math.trunc(Number(endInputEl.value));
+      var parsed = Math.trunc(endInputEl.valueAsNumber);
       if (!Number.isFinite(parsed)) return;
       endMs = parsed;
       previewTarget = "end";
@@ -573,11 +646,14 @@
         requestCoalescedSeek(endMs, "end", true);
       }
     });
+    endInputEl.addEventListener("blur", function () {
+      endInputEl.value = String(endMs);
+    });
   }
 
   if (playBtnEl) {
     playBtnEl.addEventListener("click", function () {
-      if (!videoEl || !currentVideoUrl) return;
+      if (!videoEl || !currentVideoUrl || !videoReady) return;
       if (playingSelection) {
         stopSelectionPlayback();
         return;
@@ -596,7 +672,7 @@
       playBtnEl.textContent = "Pause";
       updateReadoutDom();
       updateTimelineDom();
-      videoEl.currentTime = Math.max(0, startMs / 1000);
+      videoEl.currentTime = mediaSecondsForTarget(startMs, "start");
       var playPromise = videoEl.play();
       if (playPromise && typeof playPromise.catch === "function") {
         playPromise.catch(function () {
@@ -612,6 +688,9 @@
 
   if (videoEl) {
     videoEl.addEventListener("loadedmetadata", function () {
+      previewOffsetMs = previewOffset(
+        videoEl.duration, previewLeadInMs, previewOriginMs, previewDurationMs
+      );
       videoReady = true;
       renewalPending = false;
       consecutiveRenewalFailures = 0;
@@ -638,8 +717,14 @@
     });
 
     videoEl.addEventListener("error", function () {
+      stopSelectionPlayback();
       seekInFlight = false;
       videoReady = false;
+      videoEl.hidden = true;
+      if (placeholderEl) {
+        placeholderEl.hidden = false;
+        placeholderEl.textContent = "This browser could not play the source video. Enter clip times below.";
+      }
       syncAttributes();
       var resumeMs = queuedSeekMs !== null ? queuedSeekMs : displayedMs;
       var resumeRole = previewTarget === "end" ? "end" : "start";
@@ -672,6 +757,9 @@
     }
 
     var ctx = state.context || {};
+    previewLeadInMs = Number(ctx.preview_offset_ms) || 0;
+    previewOriginMs = Number(ctx.preview_origin_ms) || 0;
+    previewDurationMs = Number(ctx.preview_duration_ms) || 0;
     var previewArtifact = state.artifacts && (state.artifacts.preview || state.artifacts.video);
     var filename =
       (typeof ctx.source_filename === "string" && ctx.source_filename) ||
@@ -719,10 +807,15 @@
         videoEl.src = nextUrl;
         videoEl.load();
       } else if (!nextUrl) {
+        stopSelectionPlayback();
         currentVideoUrl = "";
         videoReady = false;
+        renewalPending = false;
         videoEl.hidden = true;
-        if (placeholderEl) placeholderEl.hidden = false;
+        if (placeholderEl) {
+          placeholderEl.hidden = false;
+          placeholderEl.textContent = "Preview unavailable. Enter clip times below.";
+        }
       }
     }
     syncAttributes();

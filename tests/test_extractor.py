@@ -39,9 +39,36 @@ def echo(value: {annotation}) -> {annotation}:
     assert op.valid, op.error
     assert op.inputs[0].type == "str"
     assert op.inputs[0].media == "text/uri-list"
+    assert op.inputs[0].uri_kind is None
     assert op.inputs[0].nullable == (annotation == "Url | None")
     assert op.outputs[0].type == "str"
     assert op.outputs[0].media == "text/uri-list"
+
+
+def test_extract_local_uri_inputs_as_selectable_scalars() -> None:
+    (op,) = extract_ops_from_source(
+        """
+from typing import Annotated
+import plynx_sdk as sdk
+from plynx_sdk import DirectoryUri, FileUri, Media, Url, op
+
+@op(title="Echo file URI", allow_extra_inputs=True)
+def echo(video: Annotated[FileUri, Media("video/*")], folder: sdk.DirectoryUri,
+         file: sdk.FileUri, other: Annotated[DirectoryUri, Media("text/csv")] | None,
+         **extras: sdk.FileUri) -> Url:
+    return video
+""",
+        pack="test_pack",
+        module="urls",
+    )
+    assert op.valid, op.error
+    assert [port.type for port in op.inputs] == ["str"] * 4
+    assert op.outputs[0].type == "str"
+    assert [port.uri_kind for port in op.inputs] == ["file", "directory", "file", "directory"]
+    assert op.inputs[0].media == "video/*"
+    assert op.inputs[3].nullable
+    assert op.extra_inputs_type is not None
+    assert op.extra_inputs_type.uri_kind == "file"
 
 
 def test_uninstalled_fixture_fails_to_import_in_runtime() -> None:

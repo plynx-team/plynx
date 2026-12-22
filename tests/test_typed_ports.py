@@ -60,12 +60,19 @@ def test_typed_workflow(workspace: Path, monkeypatch: pytest.MonkeyPatch) -> Non
         "versions": [1],
         "context": {},
         "views": {
-            "mini": {"html": "assets/mini.html", "editable": False, "css": None, "js": None},
+            "mini": {
+                "html": "assets/mini.html",
+                "editable": False,
+                "confirm_edits": False,
+                "css": None,
+                "js": None,
+            },
             "full": {
                 "html": "assets/full.html",
                 "css": "assets/view.css",
                 "js": "assets/view.js",
                 "editable": True,
+                "confirm_edits": False,
             },
         },
     }

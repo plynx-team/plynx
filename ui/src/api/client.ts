@@ -6,6 +6,7 @@ import type {
   CombinedLogsResponse,
   CreateRunRequest,
   CreateRunResponse,
+  DirectoryUploadResponse,
   DuplicateRunResponse,
   EventType,
   FilesystemListing,
@@ -428,17 +429,36 @@ export async function fetchNodeAgentTurns(
   return (await response.json()) as AgentTurnsResponse;
 }
 
-export async function uploadFile(file: File): Promise<UploadResponse> {
+export async function uploadFile(file: File, signal?: AbortSignal): Promise<UploadResponse> {
   const formData = new FormData();
   formData.append("file", file);
   const response = await fetch("/api/v1/uploads", {
     method: "POST",
     body: formData,
+    signal,
   });
-  if (!response.ok) {
-    throw new Error(`Upload failed (${response.status})`);
-  }
+  if (!response.ok) throw await stageError(response);
   return (await response.json()) as UploadResponse;
+}
+
+export async function uploadDirectory(
+  files: File[],
+  signal: AbortSignal,
+): Promise<DirectoryUploadResponse> {
+  const paths = files.map((file) => file.webkitRelativePath);
+  if (paths.some((path) => !path)) {
+    throw new Error("This browser did not provide folder paths. Use a browser with folder selection support.");
+  }
+  const form = new FormData();
+  form.set("paths", JSON.stringify(paths));
+  for (const file of files) form.append("files", file, "entry");
+  const response = await fetch("/api/v1/uploads/directory", {
+    method: "POST",
+    body: form,
+    signal,
+  });
+  if (!response.ok) throw await stageError(response);
+  return (await response.json()) as DirectoryUploadResponse;
 }
 
 export interface SubscribeRunEventsOptions {
@@ -530,8 +550,10 @@ export async function browseFilesystem(
   kind: "file" | "directory",
   path: string,
   signal: AbortSignal,
+  media?: string,
 ): Promise<FilesystemListing> {
   const query = new URLSearchParams({ kind, path });
+  if (media) query.set("media", media);
   const response = await fetch(`/api/v1/filesystem?${query}`, { signal });
   if (!response.ok) throw new Error("Cannot open this directory.");
   return response.json();

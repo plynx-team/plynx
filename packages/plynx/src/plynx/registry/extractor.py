@@ -50,6 +50,7 @@ class _ParsedAnnotation:
     widget: WidgetSpec | None = None
     nullable: bool = False
     media: str | None = None
+    uri_kind: Literal["file", "directory"] | None = None
     options: list[str | int] | None = None
     min: int | float | None = None
     max: int | float | None = None
@@ -218,21 +219,6 @@ def _parse_annotation(
             visited.add(unwrapped.id)
             return _parse_annotation(alias_target, module_aliases, visited)
 
-        if unwrapped.id == "Url":
-            return _ParsedAnnotation(port_type="str", media="text/uri-list")
-
-        if unwrapped.id in SEMANTIC_MEDIA_ALIASES:
-            return _ParsedAnnotation(
-                port_type="file",
-                media=SEMANTIC_MEDIA_ALIASES[unwrapped.id],
-            )
-
-        if unwrapped.id in ("AgentProvider", "AgentProviderLiteral"):
-            return _ParsedAnnotation(
-                port_type="str",
-                options=list(AGENT_PROVIDER_VALUES),
-            )
-
         primitive_map: dict[str, PortType] = {
             "str": "str",
             "int": "int",
@@ -240,34 +226,35 @@ def _parse_annotation(
             "bool": "bool",
             "dict": "json",
             "list": "json",
-            "Path": "file",
-            "Directory": "directory",
         }
         if unwrapped.id in primitive_map:
             return _ParsedAnnotation(port_type=primitive_map[unwrapped.id])
 
-        raise ValueError(f"Unknown or unsupported port annotation: '{unwrapped.id}'")
-
-    if isinstance(unwrapped, ast.Attribute):
-        if unwrapped.attr == "Url":
+    if isinstance(unwrapped, (ast.Name, ast.Attribute)):
+        name = _get_name_or_attr(unwrapped)
+        if name == "Url":
             return _ParsedAnnotation(port_type="str", media="text/uri-list")
+        if name == "FileUri":
+            return _ParsedAnnotation(port_type="str", uri_kind="file")
+        if name == "DirectoryUri":
+            return _ParsedAnnotation(port_type="str", uri_kind="directory")
 
-        if unwrapped.attr in SEMANTIC_MEDIA_ALIASES:
+        if name in SEMANTIC_MEDIA_ALIASES:
             return _ParsedAnnotation(
                 port_type="file",
-                media=SEMANTIC_MEDIA_ALIASES[unwrapped.attr],
+                media=SEMANTIC_MEDIA_ALIASES[name],
             )
-        if unwrapped.attr in ("AgentProvider", "AgentProviderLiteral"):
+        if name in ("AgentProvider", "AgentProviderLiteral"):
             return _ParsedAnnotation(
                 port_type="str",
                 options=list(AGENT_PROVIDER_VALUES),
             )
-        if unwrapped.attr == "Path":
+        if name == "Path":
             return _ParsedAnnotation(port_type="file")
-        if unwrapped.attr == "Directory":
+        if name == "Directory":
             return _ParsedAnnotation(port_type="directory")
 
-        raise ValueError(f"Unknown or unsupported port annotation: '{unwrapped.attr}'")
+        raise ValueError(f"Unknown or unsupported port annotation: '{name}'")
 
     if isinstance(unwrapped, ast.Subscript):
         name = _get_name_or_attr(unwrapped.value)
@@ -361,6 +348,7 @@ def _parse_annotation(
                 value_type=base.value_type,
                 widget=widget,
                 media=media,
+                uri_kind=base.uri_kind,
                 nullable=base.nullable,
                 options=base_options,
                 min=min_val,
@@ -564,6 +552,7 @@ def _extract_inputs(
                     value_type=parsed.value_type,
                     widget=parsed.widget,
                     media=parsed.media,
+                    uri_kind=parsed.uri_kind,
                     options=parsed.options,
                     min=parsed.min,
                     max=parsed.max,
@@ -606,6 +595,7 @@ def _extract_inputs(
                 value_type=parsed.value_type,
                 widget=parsed.widget,
                 media=parsed.media,
+                uri_kind=parsed.uri_kind,
                 options=parsed.options,
                 min=parsed.min,
                 max=parsed.max,
@@ -644,6 +634,7 @@ def _extract_inputs(
                 value_type=parsed.value_type,
                 widget=parsed.widget,
                 media=parsed.media,
+                uri_kind=parsed.uri_kind,
                 options=parsed.options,
                 min=parsed.min,
                 max=parsed.max,

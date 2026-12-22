@@ -12,7 +12,18 @@ from fractions import Fraction
 from pathlib import Path
 from typing import Annotated, Any, TypedDict
 
-from plynx_sdk import Directory, ImageFile, JsonFile, Media, Op, Range, SideEffect
+from plynx_sdk import (
+    Directory,
+    FileUri,
+    ImageFile,
+    JsonFile,
+    Media,
+    Op,
+    Range,
+    SideEffect,
+    op,
+    path_from_file_uri,
+)
 
 from media_studio.types import ClipProposal, ClipRange, VideoClipProposals, clip_selector
 
@@ -61,7 +72,7 @@ def _file_sha256(path: Path) -> str:
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
-def _probe_video_stream(ffprobe: str, video: Path) -> tuple[int, Fraction]:
+def _probe_video_metadata(ffprobe: str, video: Path) -> tuple[dict[str, Any], dict[str, Any]]:
     if not video.is_file():
         raise FileNotFoundError(f"Video file does not exist: {video}")
     probe = _run_media_command(
@@ -71,7 +82,7 @@ def _probe_video_stream(ffprobe: str, video: Path) -> tuple[int, Fraction]:
         "-select_streams",
         "V:0",
         "-show_entries",
-        "stream=index,time_base",
+        "stream=index,time_base,start_time,duration:format=format_name,start_time,duration",
         "-of",
         "json",
         str(video),
@@ -80,7 +91,11 @@ def _probe_video_stream(ffprobe: str, video: Path) -> tuple[int, Fraction]:
     streams = payload.get("streams", [])
     if not isinstance(streams, list) or not streams:
         raise ValueError(f"No decodable video stream found in {video.name!r}.")
-    stream = streams[0]
+    return streams[0], payload.get("format", {})
+
+
+def _probe_video_stream(ffprobe: str, video: Path) -> tuple[int, Fraction]:
+    stream, _ = _probe_video_metadata(ffprobe, video)
     return int(stream["index"]), Fraction(str(stream["time_base"]))
 
 
@@ -377,6 +392,70 @@ class ReviewVideoClip(Op):
         return {"clip": selected}
 
 
+class ReviewSourceVideo(Op):
+    """Choose a clip on the original video using container timing metadata."""
+
+    TITLE = "Review Source Video"
+    CATEGORY = "Video"
+    CACHEABLE = False
+    SIDE_EFFECTS = SideEffect.READ
+
+    class Outputs(TypedDict):
+        video: str
+        clip: Annotated[ClipRange, clip_selector]
+
+    def run(
+        self,
+        video: Annotated[FileUri, Media("video/*")],
+        prompt: str = "Select the clip interval to extract.",
+    ) -> Outputs:
+        path = path_from_file_uri(video)
+        stream, container = _probe_video_metadata(_require_executable("ffprobe"), path)
+        try:
+            container_start = Fraction(container.get("start_time", "0"))
+            video_start = Fraction(stream.get("start_time", str(container_start)))
+            lead_in = max(Fraction(0), video_start - container_start)
+            container_duration = (
+                Fraction(container["duration"])
+                if container.get("duration") not in (None, "N/A")
+                else None
+            )
+            if container_duration is not None and "matroska" in container.get(
+                "format_name", ""
+            ).split(","):
+                # Matroska reports the end on its timestamp scale.
+                container_duration -= container_start
+            if stream.get("duration") not in (None, "N/A"):
+                duration = Fraction(stream["duration"])
+            elif container_duration is not None:
+                duration = container_duration - lead_in
+            else:
+                raise ValueError("Duration is missing")
+            duration_ms = round(duration * 1000)
+            if duration_ms <= 0:
+                raise ValueError("Duration must be positive")
+        except (KeyError, ValueError, ZeroDivisionError) as exc:
+            raise ValueError(f"Video timing metadata is unavailable for {path.name!r}.") from exc
+        default_clip, proposals = _build_proposals(duration_ms, 0.1)
+        self.set_run_title(path.stem)
+        selected: ClipRange = self.checkpoint_typed(
+            prompt,
+            Annotated[ClipRange, clip_selector],
+            context={
+                "duration_ms": duration_ms,
+                "source_filename": path.name,
+                "source_offset_ms": round(video_start * 1000),
+                "preview_offset_ms": round(lead_in * 1000),
+                "preview_duration_ms": round((container_duration or duration + lead_in) * 1000),
+                "preview_origin_ms": round(container_start * 1000),
+                "proposals": proposals,
+            },
+            sources=("video",),
+            suggestion=default_clip,
+        )
+        return {"video": video, "clip": selected}
+
+
 class ExtractVideoFrames(Op):
     """Extract JPEG frames and source timestamps within an end-exclusive millisecond clip."""
 
@@ -530,3 +609,19 @@ class ExtractVideoFrames(Op):
                 scratch_dir.rmdir()
 
         return {"images": images_dir, "manifest": final_manifest}
+
+
+class SourceFrames(TypedDict):
+    images: Directory
+    manifest: JsonFile
+
+
+@op(title="Extract Source Video Frames", category="Video", cacheable=False, side_effects="read")
+def extract_source_frames(
+    video: Annotated[FileUri, Media("video/*")],
+    clip: ClipRange,
+    sample_hz: Annotated[float, Range(0.0, 120.0)] = 0.0,
+    long_edge: Annotated[int, Range(64, 4096, step=1)] = 1280,
+) -> SourceFrames:
+    """Extract timestamped frames in the accepted clip from the original video."""
+    return ExtractVideoFrames().run(path_from_file_uri(video), clip, sample_hz, long_edge)

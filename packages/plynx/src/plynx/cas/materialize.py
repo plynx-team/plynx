@@ -32,6 +32,7 @@ from plynx.api_models import CheckpointState
 from plynx.cas.blob_store import BlobStore, make_writable
 from plynx.cas.ingest import ingest_directory, materialize_directory
 from plynx.config import load_workspace_config, resolve_effective_agent_config
+from plynx.local_uri import resolve_local_uri
 from plynx.registry import OpRegistry
 from plynx.workflow.models import NodeRef, NodeSpec
 
@@ -318,6 +319,26 @@ def materialize_inputs(
                     blob_store=blob_store,
                     workspace_root=workspace_root,
                 )
+
+    # URI ports retain a scalar reference, including when wired to a string output.
+    if op_entry is not None:
+        declared_ports = {port.name: port for port in op_entry.inputs}
+        for port_name, value in resolved_inputs.items():
+            uri_port = declared_ports.get(port_name, op_entry.extra_inputs_type)
+            if uri_port is None or uri_port.uri_kind is None:
+                continue
+            if isinstance(value, ScalarValue) and value.value is None and uri_port.nullable:
+                continue
+            try:
+                resolved_inputs[port_name] = ScalarValue(
+                    value=resolve_local_uri(
+                        value.value if isinstance(value, ScalarValue) else None,
+                        workspace_root,
+                        uri_port.uri_kind,
+                    )
+                )
+            except ValueError as exc:
+                raise ValueError(f"Input '{node_id}.{port_name}': {exc}") from exc
 
     # 2b. 4-level provider & model resolution for AgentOp / StageValidatorOp (before cache key)
     effective_graph_edit_policy: GraphEditPolicy | None = spec.allow_graph_edits

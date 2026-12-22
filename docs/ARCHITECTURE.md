@@ -42,6 +42,7 @@ packages/
       engine/             scheduler, executor, runner, procgroup
       store/              SQLite access, run directories, event log, baseline drift & stats telemetry (telemetry.py)
       cas/                blob store, hashing, cache key, GC
+      local_uri.py        workspace-relative resolution for filesystem references
       server/             FastAPI app, routes (ops, runs, workflows), state, REST, SSE
       _files.py           stdlib-only atomic file writes shared by the store and notifier
       config.py           plynx.yaml workspace config loader
@@ -81,7 +82,8 @@ custom_packs/                   user packs (searched after the packs shipped ins
   runs/<run_id>/          run directories
   cache/blobs/ab/ab12...  content-addressed blobs
   envs/<pack>-<hash>/     uv virtual environments
-  registry_cache.json       AST cache scoped to the installed PLynx version
+  registry_cache.json       AST cache scoped to the extraction schema and PLynx version
+  uploads/                 explicitly uploaded files and isolated folder trees
   update_check.json       24h-cached PyPI release check
 ```
 
@@ -113,7 +115,7 @@ custom_packs/                   user packs (searched after the packs shipped ins
 9. Files shared between processes are written atomically (write temp, then `os.replace`).
 10. Secrets live in `.env` or the host environment. They are never written to snapshots, manifests, logs by the engine, or the database.
 11. Workflows are strict DAGs. Inter-stage edges go forward only.
-12. Node outputs enter the blob store read-only. Nodes receive inputs read-only.
+12. Node outputs enter the blob store read-only. Materialized artifact inputs are read-only. URI inputs use the referenced filesystem object's permissions.
 13. Engine code is split so that only `engine/procgroup.py` contains OS-specific process-tree code.
 14. Every seam has a typed definition (dataclass, pydantic model, or generated TypeScript type) before its implementation.
 15. The server binds to `127.0.0.1` and has no authentication, because it can run arbitrary code. Binding elsewhere is a non-goal.
@@ -175,7 +177,7 @@ One operation owns a run at a time. A SQLite write transaction checks eligibilit
 - **Warnings:** `self.warn(message)` records a non-fatal anomaly. The harness writes `warnings` to `outputs.json`, the engine copies them to `result.json`, and they are kept on cache hits. A warning never changes the exit code.
 - **Stage declarations.** Workflow YAML owns ordered input and output declarations and their labels. Registry metadata supplies port types and defaults. Declarations are presentation metadata outside the graph and cache key. The run snapshot preserves the declarations used for inspection.
 - **Stage input review:** The registry-backed stage descriptor drives the launch form, terminal prompt and waiting gate. SQLite stores the run review mode, effective input sources and gate occurrence ID. A conditional transaction accepts the values and resolves the matching open gate before dispatch.
-- **Typed reviews.** A proposal reaches the child replay manifest only after the store commits it. Pack validation runs outside the SQLite write transaction. Resume checks source and dependency revisions and archives stale work through the node-reset journal. Declared review `sources` persist only durable CAS digests; on open or expiry, `/api/v1/runs/{id}/reviews/{occurrence_id}/grants` issues short-lived, read-only media grants supporting byte-range streaming across open and archived decisions.
+- **Typed reviews.** A proposal reaches the child replay manifest only after the store commits it. Pack validation runs outside the SQLite write transaction. Resume checks source and dependency revisions and archives stale work through the node-reset journal. Declared review `sources` persist CAS descriptors or the canonical URI and filesystem identity of a bound `FileUri`; on open or expiry, `/api/v1/runs/{id}/reviews/{occurrence_id}/grants` issues short-lived, read-only media grants supporting byte-range streaming across open and archived decisions.
 - **Typed widgets.** Built-in and custom packs serve packaged `mini` and `full` views through `/api/v1/widgets/...` into sandboxed `allow-scripts` iframes scoped per mount and field/occurrence. `PortInput`, `CheckpointCard`, output previews, and decision history share one host draft and fall back to the saved value and JSON schema when a renderer is absent, incompatible, or fails. Standalone HTML file artifacts keep their separate report viewer.
 - **Widget context.** The registry reads static JSON context from widget declarations. The host combines it with any binding-specific context and sends it separately from the draft and default. Packs own domain rules for both ordinary inputs and typed checkpoints.
 - **Widget styling.** `ui/src/widgets/widgetTheme.ts` resolves host CSS values into the public widget tokens. The frame bootstrap installs the v1 base stylesheet and tokens before rendering pack markup. Theme messages update CSS and native color scheme on the mounted document, retaining local interaction and media state.
@@ -206,7 +208,7 @@ One operation owns a run at a time. A SQLite write transaction checks eligibilit
 | 1 | SDK is stdlib-only with dataclass wire models. Pydantic is engine-only. TypeScript types are generated from pydantic. |
 | 2 | Op reference in YAML: `op: <pack>/<module>:<Name>`, for example `standard_io/text:Concat`. |
 | 3 | Environments live in `.plynx/envs/`, not in pack directories. |
-| 4 | Node inputs are materialized as read-only hard links (or copies) under `inputs/<port>/<original_filename>` so file extensions survive. |
+| 4 | Artifact inputs are materialized as read-only hard links (or copies) under `inputs/<port>/<original_filename>` so file extensions survive. URI inputs travel as strings. |
 | 5 | Directories are stored as a tree of file blobs and rebuilt on demand. |
 | 6 | `events.jsonl` per run is the SSE source. SQLite polling is the cross-process bus. |
 | 7 | CLI is `click`. UI uses Tailwind and native React state with no component library. |

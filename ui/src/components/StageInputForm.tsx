@@ -62,7 +62,10 @@ export function StageInputForm({
         if (field.type === "json" && typeof draft[key].value === "string") {
           issues[key] = `Invalid JSON for ${field.label}`;
         }
-      } else if (field.required && !field.has_preset && !Object.hasOwn(existing, key)) {
+      } else if (
+        field.required && !field.has_preset &&
+        (!Object.hasOwn(existing, key) || (field.uri_kind && draft[key]?.raw === ""))
+      ) {
         if (field.type === "bool") inputs[key] = false;
         else issues[key] = `${field.label} is required`;
       }
@@ -100,7 +103,8 @@ export function StageInputForm({
     const effectivePort = field.has_preset
       ? { ...field, default: effectiveDefault, required: effectiveRequired }
       : field;
-    const hasDraft = Object.hasOwn(draft, key) && draft[key].value !== undefined;
+    const hasDraft = Object.hasOwn(draft, key) &&
+      (draft[key].value !== undefined || Boolean(field.uri_kind && draft[key].raw === ""));
     const hasExisting = Object.hasOwn(existing, key);
     const hasSaved = hasDraft || hasExisting;
     const hasDefault = Boolean(field.has_preset) || (!field.required && field.default !== undefined);
@@ -108,7 +112,7 @@ export function StageInputForm({
     if (hasExisting) value = existing[key];
     if (hasDraft) value = draft[key].value;
     const inputId = `${id}-${key}`;
-    const freeText = field.type === "str" && !field.options;
+    const freeText = field.type === "str" && !field.uri_kind && !field.options;
     const label = labels[index];
     const duplicate = labels.indexOf(label) !== labels.lastIndexOf(label);
     const valueHint = typeof value === "string" && (!value || (readOnly && !value.trim())) ? displayValue(value)
@@ -136,7 +140,11 @@ export function StageInputForm({
             showPresets={false}
             onUploadChange={delta => updateDraft(prev => ({ ...prev, uploadCount: prev.uploadCount + delta }))}
             onUploadError={message => updateDraft(prev => ({ ...prev, errors: { ...prev.errors, [key]: message } }))}
-            onChange={(next, raw) => change(key, freeText && raw === "" ? "" : next, raw)}
+            onChange={(next, raw) => {
+              if (raw === "" && freeText) change(key, "", raw);
+              else if (raw === "" && field.uri_kind && field.nullable) change(key, null, raw);
+              else change(key, next, raw);
+            }}
           />
           {valueHint && <p className="text-xs text-[var(--text-secondary)]">{valueHint}</p>}
           {!readOnly && field.nullable && value !== null && (

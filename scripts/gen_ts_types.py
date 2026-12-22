@@ -37,6 +37,7 @@ from plynx.api_models import (
     CreateArtifactGrantsRequest,
     CreateRunRequest,
     CreateRunResponse,
+    DirectoryUploadResponse,
     DuplicateRunResponse,
     EventType,
     FilesystemEntry,
@@ -174,6 +175,7 @@ SCHEMA_MODELS: tuple[type[BaseModel], ...] = (
     FilesystemEntry,
     FilesystemListing,
     UploadResponse,
+    DirectoryUploadResponse,
     CreateRunRequest,
     UpdateRunRequest,
     CreateRunResponse,
@@ -300,6 +302,7 @@ def _render_interface(name: str, def_schema: Mapping[str, Any]) -> str:
         "NodeMeta",
         "Stage",
         "StageValidatorSpec",
+        "WidgetViewSpec",
     )
 
     lines: list[str] = []

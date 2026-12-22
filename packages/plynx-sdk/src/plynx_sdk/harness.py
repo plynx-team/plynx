@@ -49,7 +49,14 @@ from plynx_sdk.protocol import (
     ScalarValue,
 )
 from plynx_sdk.run_title import title_context
-from plynx_sdk.types import DirectoryMarker, Media, Range
+from plynx_sdk.types import (
+    DirectoryMarker,
+    Media,
+    Range,
+    _LocalUri,
+    path_from_file_uri,
+    validate_local_path,
+)
 from plynx_sdk.values import check_shape, validate_value
 
 EXIT_SUCCESS = 0
@@ -70,6 +77,7 @@ class _PortTypeInfo:
     scalar_type: type[Any] | None = None
     literal_options: tuple[Any, ...] | None = None
     media: str | None = None
+    uri_kind: Literal["file", "directory"] | None = None
     optional: bool = False
     validator: Callable[..., None] | None = None
     value_schema: dict[str, Any] | None = None
@@ -95,28 +103,28 @@ def _atomic_write_text(path: Path, content: str) -> None:
 def _parse_type_annotation(annotation: Any) -> _PortTypeInfo:
     optional = False
     origin = get_origin(annotation)
-    if origin is Union or isinstance(annotation, types.UnionType):
-        args = [arg for arg in get_args(annotation) if arg is not type(None)]
-        if len(args) != len(get_args(annotation)):
-            optional = True
-        if len(args) == 1:
-            annotation = args[0]
-            origin = get_origin(annotation)
-        else:
-            raise HarnessProtocolError(f"Unsupported union annotation: {annotation!r}")
-
     metadata: tuple[Any, ...] = ()
-    if origin is Annotated:
-        ann_args = get_args(annotation)
-        annotation = ann_args[0]
-        metadata = ann_args[1:]
+    while origin in (Annotated, Union, types.UnionType):
+        args = get_args(annotation)
+        if origin is Annotated:
+            annotation = args[0]
+            metadata = args[1:] + metadata
+        else:
+            non_null = [arg for arg in args if arg is not type(None)]
+            if len(non_null) != 1:
+                raise HarnessProtocolError(f"Unsupported union annotation: {annotation!r}")
+            optional = True
+            annotation = non_null[0]
         origin = get_origin(annotation)
 
+    uri_kind = None
     for meta in metadata:
         if isinstance(meta, DirectoryMarker):
             if annotation is not Path:
                 raise HarnessProtocolError("DirectoryMarker is only valid on pathlib.Path")
             return _PortTypeInfo(kind="directory", optional=optional)
+        if isinstance(meta, _LocalUri):
+            uri_kind = meta.kind
 
     media: str | None = None
     for meta in metadata:
@@ -161,7 +169,9 @@ def _parse_type_annotation(annotation: Any) -> _PortTypeInfo:
         annotation = origin
 
     if annotation in (str, int, float, bool, dict, list):
-        return _PortTypeInfo(kind="scalar", scalar_type=annotation, optional=optional)
+        return _PortTypeInfo(
+            kind="scalar", scalar_type=annotation, optional=optional, uri_kind=uri_kind
+        )
 
     raise HarnessProtocolError(f"Unsupported port type annotation: {annotation!r}")
 
@@ -288,6 +298,15 @@ def _prepare_call_kwargs(
                         )
                     except ValueError as exc:
                         raise HarnessProtocolError(str(exc)) from exc
+                if info is not None and info.uri_kind is not None:
+                    try:
+                        if not isinstance(input_val.value, str):
+                            raise ValueError("Expected a file:// URI string")
+                        validate_local_path(path_from_file_uri(input_val.value), info.uri_kind)
+                    except ValueError as exc:
+                        raise HarnessProtocolError(
+                            f"Input port {port_name!r} is inaccessible to the executor: {exc}"
+                        ) from exc
                 if info is not None and info.kind in ("file", "directory"):
                     if not isinstance(input_val.value, str):
                         val_type = type(input_val.value).__name__

@@ -105,7 +105,7 @@ def value_type(
 
 @dataclass(frozen=True)
 class Widget:
-    """Declare package-relative view assets for a named value and supported versions."""
+    """Declare view assets for a named value. Full views can opt into `confirm_edits`."""
 
     value: type
     versions: list[int]

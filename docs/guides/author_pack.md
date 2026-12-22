@@ -148,7 +148,65 @@ class CountLines(Op):
 | Typed media file | `Annotated[Path, Media("image/png")]` | Enforces MIME compatibility and selects UI previewer. |
 | Built-in media aliases | `PdfFile`, `AudioWav`, `MidiFile`, `MarkdownFile`, `JsonFile`, `ImageFile`, `CsvFile`, `TextFile` | Imported from `plynx_sdk` (or `plynx_sdk.types`). |
 | Directory tree | `Directory` | Imported from `plynx_sdk`. Materialized read-only; hashed via `tree_sha256`. |
+| Local references | `FileUri`, `DirectoryUri` | Absolute URI strings that refer to an existing file or directory. |
 | Optional | `X \| None` or `Optional[X]` | Marks the port optional. |
+
+### Local file and directory URIs
+
+```python
+from typing import Annotated
+
+from plynx_sdk import DirectoryUri, FileUri, Media, op, path_from_file_uri
+
+
+@op(title="Video File Size", cacheable=False, side_effects="read")
+def video_size(video: Annotated[FileUri, Media("video/*")]) -> int:
+    """Return the size of the selected video file in bytes."""
+    return path_from_file_uri(video).stat().st_size
+
+
+@op(title="Count Directory Entries", cacheable=False, side_effects="read")
+def count_entries(dataset: DirectoryUri) -> int:
+    """Count the immediate children of the selected directory."""
+    return sum(1 for _ in path_from_file_uri(dataset).iterdir())
+```
+
+In YAML, bind `video: "media/Clip #1.mp4"` or `dataset: "data/samples"`.
+For a CLI override, use `--input 'inspect.video=media/Clip #1.mp4'` or
+`--input 'inspect.dataset=data/samples'`. In the browser, paste the path,
+choose it with **Browse server**, or transfer it with **Upload from device**.
+See the [protocol](../PROTOCOL.md#10-rest-api) for upload limits and executor visibility.
+
+### Preview a FileUri in a typed checkpoint
+
+This example uses the records and widget from `media_studio.types`. Pass a bound input port name in `sources` so the widget can access `state.artifacts.video.url`.
+
+```python
+from typing import Annotated
+
+from plynx_sdk import FileUri, Media, Op
+
+from media_studio.types import ClipRange, clip_selector
+
+
+class ConfirmClip(Op):
+    TITLE = "Confirm Clip"
+    CACHEABLE = False
+
+    def run(self, video: Annotated[FileUri, Media("video/*")], duration_ms: int) -> dict[str, int]:
+        selection: ClipRange = self.checkpoint_typed(
+            "Choose a clip",
+            Annotated[ClipRange, clip_selector],
+            context={"duration_ms": duration_ms},
+            sources=("video",),
+            suggestion={"start_ms": 0, "end_ms": duration_ms},
+        )
+        return {"start_ms": selection["start_ms"], "end_ms": selection["end_ms"]}
+```
+
+The bundled video workflow needs usable duration metadata for the first video stream. It reads timing metadata with `ffprobe` and checks the selected interval against decoded frame timestamps during `ffmpeg` extraction. The mini selector displays a paused frame at the clip start. The full selector supports scrubbing and playback. Both views depend on the browser's container and codec support. If playback fails, enter the clip boundaries numerically or supply a typed checkpoint answer from the CLI. The engine and executor must both be able to read the original path.
+
+The clip selector declares `confirm_edits: true` on its full view. **Accept** copies the edited range to the checkpoint form, and **Submit** continues the run. **Cancel** discards edits. Closing the full view with changes opens a discard confirmation.
 
 ### Named JSON records
 

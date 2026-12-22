@@ -598,6 +598,7 @@ class WidgetViewSpec(BaseModel):
     css: str | None = None
     js: str | None = None
     editable: bool
+    confirm_edits: bool = False
 
 
 class WidgetSpec(BaseModel):
@@ -635,6 +636,7 @@ class InputPortSpec(BaseModel):
     value_type: ValueTypeSpec | None = None
     widget: WidgetSpec | None = None
     media: str | None = None
+    uri_kind: Literal["file", "directory"] | None = None
     options: list[str | int] | None = None
     suggestions: list[str] | None = None
     min: int | float | None = None
@@ -796,6 +798,12 @@ class UploadResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     path: str
+
+
+class DirectoryUploadResponse(BaseModel):
+    """Published URI of a complete managed directory upload."""
+
+    uri: str
 
 
 class CreateRunRequest(BaseModel):
