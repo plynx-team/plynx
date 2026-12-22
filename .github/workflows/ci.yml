@@ -40,11 +40,7 @@ jobs:
 
       - name: Setup FFmpeg (Linux)
         if: runner.os == 'Linux'
-        uses: FedericoCarboni/setup-ffmpeg@v3
-        with:
-          ffmpeg-version: release
-          linking-type: static
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
       - name: Sync workspace dependencies
         run: uv sync
@@ -114,11 +110,7 @@ jobs:
 
       - name: Setup FFmpeg (Linux)
         if: runner.os == 'Linux'
-        uses: FedericoCarboni/setup-ffmpeg@v3
-        with:
-          ffmpeg-version: release
-          linking-type: static
-          github-token: ${{ secrets.GITHUB_TOKEN }}
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg
 
       - name: Sync workspace dependencies
         run: uv sync
