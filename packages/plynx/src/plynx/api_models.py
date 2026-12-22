@@ -598,6 +598,7 @@ class WidgetViewSpec(BaseModel):
     css: str | None = None
     js: str | None = None
     editable: bool
+    confirm_edits: bool = False
 
 
 class WidgetSpec(BaseModel):

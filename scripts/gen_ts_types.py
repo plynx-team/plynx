@@ -302,6 +302,7 @@ def _render_interface(name: str, def_schema: Mapping[str, Any]) -> str:
         "NodeMeta",
         "Stage",
         "StageValidatorSpec",
+        "WidgetViewSpec",
     )
 
     lines: list[str] = []

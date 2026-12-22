@@ -206,6 +206,8 @@ class ConfirmClip(Op):
 
 The bundled video workflow needs usable duration metadata for the first video stream. It reads timing metadata with `ffprobe` and checks the selected interval against decoded frame timestamps during `ffmpeg` extraction. The mini selector displays a paused frame at the clip start. The full selector supports scrubbing and playback. Both views depend on the browser's container and codec support. If playback fails, enter the clip boundaries numerically or supply a typed checkpoint answer from the CLI. The engine and executor must both be able to read the original path.
 
+The clip selector declares `confirm_edits: true` on its full view. **Accept** copies the edited range to the checkpoint form, and **Submit** continues the run. **Cancel** discards edits. Closing the full view with changes opens a discard confirmation.
+
 ### Named JSON records
 
 Run `plynx agent-guide --section widgets` for a complete RGB review using the

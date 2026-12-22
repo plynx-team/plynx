@@ -614,10 +614,10 @@
   }
 
   if (startInputEl) {
-    startInputEl.addEventListener("change", function () {
+    startInputEl.addEventListener("input", function () {
       if (!editable) return;
       stopSelectionPlayback();
-      var parsed = Math.trunc(Number(startInputEl.value));
+      var parsed = Math.trunc(startInputEl.valueAsNumber);
       if (!Number.isFinite(parsed)) return;
       startMs = parsed;
       previewTarget = "start";
@@ -627,13 +627,16 @@
         requestCoalescedSeek(startMs, "start", true);
       }
     });
+    startInputEl.addEventListener("blur", function () {
+      startInputEl.value = String(startMs);
+    });
   }
 
   if (endInputEl) {
-    endInputEl.addEventListener("change", function () {
+    endInputEl.addEventListener("input", function () {
       if (!editable) return;
       stopSelectionPlayback();
-      var parsed = Math.trunc(Number(endInputEl.value));
+      var parsed = Math.trunc(endInputEl.valueAsNumber);
       if (!Number.isFinite(parsed)) return;
       endMs = parsed;
       previewTarget = "end";
@@ -642,6 +645,9 @@
       if (endMs > 0 && endMs <= durationMs) {
         requestCoalescedSeek(endMs, "end", true);
       }
+    });
+    endInputEl.addEventListener("blur", function () {
+      endInputEl.value = String(endMs);
     });
   }
 

@@ -261,7 +261,7 @@ test("proves clip review on nonzero-offset video: drag handles, verify rendered 
 
   const cpCard = page.getByTestId("checkpoint-card-cp_0");
   await expect(cpCard).toBeVisible({ timeout: 25000 });
-  const miniFrame = cpCard.locator("iframe").contentFrame();
+  const miniFrame = cpCard.getByTestId("checkpoint-typed-cp_0-mini-iframe").contentFrame();
   await expect(miniFrame.getByTestId("clip-mini-range")).toHaveText("00:00.300 – 00:02.700");
   await expect(miniFrame.getByTestId("clip-mini-badge")).toHaveText("Suggested");
 
@@ -371,10 +371,18 @@ test("proves clip review on nonzero-offset video: drag handles, verify rendered 
   const stillWaiting = await fetchRun(page, runId);
   expect(stillWaiting.checkpoints[0].answer).toBeNull();
 
-  // 7. Close full view, let the 3s grant expire, run cleanup, verify 403 on expired grant, reopen & seek near EOF
+  // Keep the changed range inside the modal until Accept.
+  await expect(miniFrame.getByTestId("clip-mini-range")).toHaveText("00:00.300 – 00:02.700");
   await fullDialog.getByTestId("btn-close-widget-full").click();
+  const discard = page.getByRole("alertdialog", { name: "Discard changes?" });
+  await expect(discard).toBeVisible();
+  await discard.getByRole("button", { name: "Keep editing" }).click();
+  await expect(fullFrame.getByTestId("clip-widget-root")).toHaveAttribute("data-start-ms", String(startMs1));
+  await expect(fullFrame.getByTestId("clip-widget-root")).toHaveAttribute("data-end-ms", String(endMs1));
+  await fullDialog.getByRole("button", { name: "Accept", exact: true }).click();
   await expect(fullDialog).toHaveCount(0);
 
+  // Let the grant expire, then reopen to check the accepted range and renew playback.
   await page.waitForTimeout(3300);
   const cleanResp = await page.request.post(`${serverUrl}/api/v1/clean`, {
     data: { days: 0, dry_run: false },
@@ -397,6 +405,8 @@ test("proves clip review on nonzero-offset video: drag handles, verify rendered 
     "true",
     { timeout: 15000 },
   );
+  await expect(fullFrame.getByTestId("clip-widget-root")).toHaveAttribute("data-start-ms", String(startMs1));
+  await expect(fullFrame.getByTestId("clip-widget-root")).toHaveAttribute("data-end-ms", String(endMs1));
   const reopenedGrantUrl = await fullFrame
     .getByTestId("clip-preview-video")
     .evaluate((v) => (v as HTMLVideoElement).currentSrc);
@@ -513,7 +523,7 @@ test("proves clip review on nonzero-offset video: drag handles, verify rendered 
   expect(endMs2).toBeGreaterThan(1200);
   expect(endMs2).toBeLessThan(2000);
 
-  await fullDialog.getByTestId("btn-close-widget-full").click();
+  await fullDialog.getByRole("button", { name: "Accept", exact: true }).click();
   await cpCard.getByTestId("btn-submit-typed-cp_0").click();
 
   const completed2 = await waitForRunStatus(page, runId, "SUCCESS");
@@ -593,7 +603,30 @@ test("keeps the numeric clip controls usable when the browser cannot decode play
   await start.fill("1000");
   await start.press("Tab");
   await expect(frame.getByTestId("clip-widget-root")).toHaveAttribute("data-start-ms", "1000");
-  await dialog.getByTestId("btn-close-widget-full").click();
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click();
+  await expect(card.getByTestId("checkpoint-typed-cp_0-mini-iframe").contentFrame().getByTestId("clip-mini-range"))
+    .toHaveText("00:00.300 – 00:02.700");
+
+  await card.getByRole("button", { name: "Open in full" }).click();
+  await expect(start).toHaveValue("300");
+  await start.fill("1100");
+  await start.press("Tab");
+  await start.press("Escape");
+  const discard = page.getByRole("alertdialog", { name: "Discard changes?" });
+  await expect(discard).toBeVisible();
+  await discard.getByRole("button", { name: "Keep editing" }).click();
+  await expect(start).toHaveValue("1100");
+  await page.mouse.click(4, 4);
+  await expect(discard).toBeVisible();
+  await discard.getByRole("button", { name: "Discard changes" }).click();
+  await expect(dialog).toHaveCount(0);
+
+  await card.getByRole("button", { name: "Open in full" }).click();
+  await expect(start).toHaveValue("300");
+  await start.fill("1000");
+  await dialog.getByRole("button", { name: "Accept", exact: true }).click();
+  await expect(card.getByTestId("checkpoint-typed-cp_0-mini-iframe").contentFrame().getByTestId("clip-mini-range"))
+    .toHaveText("00:01.000 – 00:02.700");
   await card.getByTestId("btn-submit-typed-cp_0").click();
   const completed = await waitForRunStatus(page, runId, "SUCCESS");
   expect(completed.nodes.extract.status).toBe("SUCCESS");

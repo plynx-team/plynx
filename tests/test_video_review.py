@@ -798,6 +798,7 @@ def test_source_video_grants_stream_the_original_file(tmp_path: Path, selection:
                     assert state is not None and state.status != "FAILED", state
                     await asyncio.sleep(0.02)
             assert checkpoint.typed is not None
+            assert checkpoint.typed["widget"]["views"]["full"]["confirm_edits"] is True
             assert checkpoint.typed["sources"]["video"]["uri"] == source.resolve().as_uri()
             assert checkpoint.typed["context"]["duration_ms"] == 3000
             assert checkpoint.typed["context"]["source_offset_ms"] == 7500

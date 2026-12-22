@@ -28,6 +28,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Changed
 
+- The full clip selector keeps edits local until you choose **Accept**. **Cancel** discards edits, and closing with unsaved changes asks for confirmation.
+
 - Bare `plynx agent-guide` prints a short task index. Use `--all` for the complete reference, or choose `--section workflow|pack|run|cache|widgets`. The widget section includes a runnable RGB checkpoint review with a reference image.
 - `StepSequencer.pattern` stores boolean drum cells in YAML and headless runs, preserving step count, track order, and deletions. `StepSequencer.bass_pattern` stores MIDI pitch rows with boolean cells for rests and one-step notes. Held notes store their length at the starting cell. For workflows saved with the earlier mixed grid, convert drum rests to `false` and hits, accents, and ghost hits to `true`. Move bass notes into the piano roll record.
 - The artifact output endpoint serves HTML as plain text and applies a sandbox policy to SVG. Downloads preserve the original file bytes.

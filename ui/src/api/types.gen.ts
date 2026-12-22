@@ -835,6 +835,7 @@ export interface WidgetViewSpec {
   css?: string | null;
   js?: string | null;
   editable: boolean;
+  confirm_edits?: boolean;
 }
 
 export const ACTIVE_ARTIFACT_MEDIA_TYPES = [

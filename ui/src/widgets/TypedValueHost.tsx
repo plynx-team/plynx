@@ -40,6 +40,14 @@ interface WidgetFullDialogProps {
   onClose: () => void;
 }
 
+function serializeDraft(value: unknown): string | undefined {
+  return JSON.stringify(value, (_key, entry: unknown) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) return entry;
+    const record = entry as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(record).sort().map((key) => [key, record[key]]));
+  });
+}
+
 function WidgetFullDialog({
   title,
   widget,
@@ -58,18 +66,36 @@ function WidgetFullDialog({
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const discardDialogRef = useRef<HTMLDialogElement>(null);
   const closedRef = useRef(false);
+  const [draft, setDraft] = useState<{ value: unknown } | null>(null);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const fullSpec = widget.views.full!;
+  const confirmEdits = Boolean(fullSpec.confirm_edits && fullSpec.editable && hostEditable);
+  const stagedValue = confirmEdits && draft
+    ? { ...resolvedValue, value: draft.value, hasValue: true }
+    : resolvedValue;
+  const hasChanges = confirmEdits && draft !== null && (
+    (!resolvedValue.hasValue && !resolvedValue.hasDefault) ||
+    serializeDraft(draft.value) !== serializeDraft(resolvedValue.value)
+  );
 
-  const triggerClose = useCallback(() => {
+  const close = useCallback(() => {
     if (closedRef.current) return;
     closedRef.current = true;
     onClose();
   }, [onClose]);
 
+  const requestClose = useCallback(() => {
+    if (confirmDiscard) setConfirmDiscard(false);
+    else if (hasChanges) setConfirmDiscard(true);
+    else close();
+  }, [close, confirmDiscard, hasChanges]);
+
   const { onBackdropPointerDownCapture, onBackdropClick } = useModalDismiss({
     isOpen: true,
     canDismiss: true,
-    onClose: triggerClose,
+    onClose: requestClose,
     listenEscape: false,
   });
 
@@ -79,11 +105,11 @@ function WidgetFullDialog({
       event.preventDefault();
       event.stopPropagation();
       event.stopImmediatePropagation?.();
-      triggerClose();
+      requestClose();
     };
     window.addEventListener("keydown", handleCaptureEscape, true);
     return () => window.removeEventListener("keydown", handleCaptureEscape, true);
-  }, [triggerClose]);
+  }, [requestClose]);
 
   const {
     maximized,
@@ -117,7 +143,17 @@ function WidgetFullDialog({
     };
   }, []);
 
-  const fullSpec = widget.views.full!;
+  useLayoutEffect(() => {
+    if (!confirmDiscard) return;
+    const dialog = discardDialogRef.current;
+    if (!dialog) return;
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else dialog.setAttribute("open", "");
+    return () => {
+      if (typeof dialog.close === "function") dialog.close();
+      else dialog.removeAttribute("open");
+    };
+  }, [confirmDiscard]);
 
   return (
     <dialog
@@ -126,7 +162,7 @@ function WidgetFullDialog({
       onCancel={(event) => {
         event.preventDefault();
         event.stopPropagation();
-        triggerClose();
+        requestClose();
       }}
       onPointerDownCapture={onBackdropPointerDownCapture}
       onClick={onBackdropClick}
@@ -180,7 +216,7 @@ function WidgetFullDialog({
             <button
               ref={closeButtonRef}
               type="button"
-              onClick={triggerClose}
+              onClick={requestClose}
               aria-label="Close full view"
               data-testid="btn-close-widget-full"
               className="shrink-0 p-1"
@@ -199,20 +235,38 @@ function WidgetFullDialog({
             view="full"
             bindingId={bindingId}
             title={title}
-            resolvedValue={resolvedValue}
+            resolvedValue={stagedValue}
             context={context}
             artifacts={artifacts}
             artifactGrantSource={artifactGrantSource}
             hostEditable={hostEditable}
             declaredEditable={fullSpec.editable}
             testId="widget-frame-full"
-            onDraftChange={onDraftChange}
+            onDraftChange={confirmEdits ? (value) => setDraft({ value }) : onDraftChange}
+            onEscape={requestClose}
             onRendererFailure={(reason) => {
               onRendererFailure(reason);
-              triggerClose();
+              close();
             }}
           />
         </div>
+
+        {confirmEdits && (
+          <footer className="flex shrink-0 justify-end gap-2 border-t border-[var(--border-subtle)] px-4 py-2">
+            <button type="button" className="control-button" onClick={close}>Cancel</button>
+            <button
+              type="button"
+              className="control-button primary"
+              disabled={!stagedValue.hasValue && !stagedValue.hasDefault}
+              onClick={() => {
+                if (hasChanges || !resolvedValue.hasValue) onDraftChange?.(stagedValue.value);
+                close();
+              }}
+            >
+              Accept
+            </button>
+          </footer>
+        )}
 
         {!maximized && (
           <>
@@ -234,6 +288,29 @@ function WidgetFullDialog({
           </>
         )}
       </div>
+      {confirmDiscard && (
+        <dialog
+          ref={discardDialogRef}
+          role="alertdialog"
+          aria-label="Discard changes?"
+          onCancel={(event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            setConfirmDiscard(false);
+          }}
+          className="m-auto w-96 max-w-[90vw] space-y-3 rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 text-[var(--text-primary)] shadow-[var(--shadow-modal)] backdrop:bg-[var(--bg-overlay)]"
+        >
+          <h2 className="text-sm font-semibold">Discard changes?</h2>
+          <div className="flex flex-wrap justify-end gap-2">
+            <button type="button" className="control-button" onClick={() => setConfirmDiscard(false)}>
+              Keep editing
+            </button>
+            <button type="button" className="control-button danger" onClick={close}>
+              Discard changes
+            </button>
+          </div>
+        </dialog>
+      )}
     </dialog>
   );
 }
@@ -462,6 +539,7 @@ export function TypedValueHost({
 
       {fullOpen && fullSpec && (
         <WidgetFullDialog
+          key={bindingId}
           title={label}
           widget={widget}
           valueId={valueType.id}

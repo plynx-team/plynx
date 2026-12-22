@@ -99,13 +99,7 @@ export type WidgetToHostMessage =
       protocol: typeof WIDGET_PROTOCOL;
       instance_id: string;
       binding_id: string;
-      type: "ready";
-    }
-  | {
-      protocol: typeof WIDGET_PROTOCOL;
-      instance_id: string;
-      binding_id: string;
-      type: "renew_artifacts";
+      type: "ready" | "renew_artifacts" | "escape";
     }
   | {
       protocol: typeof WIDGET_PROTOCOL;
@@ -214,20 +208,12 @@ export function parseWidgetToHostMessage(
   if (record.instance_id !== expectedInstanceId) return null;
   if (record.binding_id !== expectedBindingId) return null;
   const msgType = record.type;
-  if (msgType === "ready") {
+  if (msgType === "ready" || msgType === "renew_artifacts" || msgType === "escape") {
     return {
       protocol: WIDGET_PROTOCOL,
       instance_id: expectedInstanceId,
       binding_id: expectedBindingId,
-      type: "ready",
-    };
-  }
-  if (msgType === "renew_artifacts") {
-    return {
-      protocol: WIDGET_PROTOCOL,
-      instance_id: expectedInstanceId,
-      binding_id: expectedBindingId,
-      type: "renew_artifacts",
+      type: msgType,
     };
   }
   if (msgType === "resize") {
@@ -425,7 +411,7 @@ export function buildWidgetSrcDoc(
   bindingId: string,
   theme: "day" | "night",
   styling: WidgetStyling,
-  options?: { artifactGrantCspScope?: string | null },
+  options?: { artifactGrantCspScope?: string | null; forwardEscape?: boolean },
 ): string {
   const frameCsp = buildWidgetFrameCsp(options?.artifactGrantCspScope);
   const configJson = escapeInlineTagClose(
@@ -433,6 +419,7 @@ export function buildWidgetSrcDoc(
       protocol: WIDGET_PROTOCOL,
       instance_id: instanceId,
       binding_id: bindingId,
+      forward_escape: options?.forwardEscape ?? false,
     }),
     "script",
   );
@@ -460,6 +447,14 @@ export function buildWidgetSrcDoc(
   var sizeObserver;
   var sizeElement;
   var lastHeight;
+
+  if (cfg.forward_escape) {
+    window.addEventListener("keydown", function (event) {
+      if (event.key !== "Escape" || event.defaultPrevented || tornDown) return;
+      event.preventDefault();
+      post("escape");
+    });
+  }
 
   function deepFreeze(obj) {
     if (!obj || typeof obj !== "object" || Object.isFrozen(obj)) return obj;
