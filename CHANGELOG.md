@@ -6,10 +6,23 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Edit unconnected inputs when resetting operations in an idle run, or edit pending operations without selecting reset roots. Graph and Stepper share a draft that you can save before resuming. The CLI accepts `--set` and `--input` on `plynx reset`, and the reset API accepts typed overrides.
+- Use pack-local native commands from `.plynx/tools/<pack>/bin/`. CLI runs, UI runs, and `plynx run-node` search that directory before the inherited `PATH`.
+- Open action menus by right-clicking, using the action button, or pressing a keyboard shortcut. Draft Graph menus support editing operations, connections, outputs, and stages. Run operation menus offer reset previews and artifact actions, and run history menus offer rename, duplicate, cancel, and copy actions.
+- Explore an illustrated [example gallery](examples/README.md) and a release notes workflow that pauses for approval before export.
+
 ### Changed
 
+- Browser tabs show the inspected run’s display name or ID.
 - Graph input and output pins are 50% larger.
 - Subtle dividers group the **Move to** actions in the Draft Graph operation menu.
+- Action menus open without an item focused so keyboard users can choose where to start with the arrow keys.
+
+### Fixed
+
+- Allow a reset to clear a saved stage file input after the file has been removed.
 
 ## [2.4.0] - 2026-12-21
 
