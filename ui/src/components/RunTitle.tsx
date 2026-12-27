@@ -29,44 +29,37 @@ export function RunTitle({
 export function EditableRunTitle({
   run,
   onSaved,
-  fullWidth = false,
-  iconSize = 14,
 }: {
   run: Pick<RunSummary, "id" | "title" | "status" | "cancel_requested"> & Partial<Pick<RunState, "nodes">>;
   onSaved: (run: RunState) => void;
-  fullWidth?: boolean;
-  iconSize?: number;
 }) {
   const [editing, setEditing] = useState(false);
   const idle = isRunIdle(run);
+  if (editing) {
+    return <RunTitleForm run={run} disabled={!idle}
+      onCancel={() => setEditing(false)}
+      onSaved={updated => { setEditing(false); onSaved(updated); }} />;
+  }
+
   return (
-    <div className={fullWidth ? "flex flex-1 min-w-0 flex-col gap-1" : "inline-flex min-w-0 items-center gap-1.5 flex-wrap"}>
-      {editing ? (
-        <RunTitleForm run={run} fullWidth={fullWidth} iconSize={iconSize} disabled={!idle}
-          onCancel={() => setEditing(false)}
-          onSaved={updated => { setEditing(false); onSaved(updated); }} />
-      ) : (
-        <div className={fullWidth ? "flex w-full min-w-0 items-center justify-between gap-1.5" : "inline-flex min-w-0 items-center gap-1.5"}>
-          <RunTitle run={run} />
-          {idle && (
-            <button type="button" aria-label="Rename run" title="Rename run"
-              className="shrink-0 rounded p-0.5 hover:bg-[var(--bg-button-hover)]"
-              onClick={event => { event.stopPropagation(); setEditing(true); }}>
-              <FeatherIcon name="edit-3" size={iconSize} />
-            </button>
-          )}
-        </div>
+    <div className="inline-flex min-w-0 items-center gap-1.5">
+      <RunTitle run={run} />
+      {idle && (
+        <button type="button" aria-label="Rename run" title="Rename run"
+          className="shrink-0 rounded p-0.5 hover:bg-[var(--bg-button-hover)]"
+          onClick={event => { event.stopPropagation(); setEditing(true); }}>
+          <FeatherIcon name="edit-3" size={14} />
+        </button>
       )}
     </div>
   );
 }
 
-export function RunTitleForm({ run, onSaved, onCancel, fullWidth, iconSize = 14, disabled, saveTitle = updateRunTitle }: {
+export function RunTitleForm({ run, onSaved, onCancel, fullWidth, disabled, saveTitle = updateRunTitle }: {
   run: Pick<RunSummary, "id" | "title">;
   onSaved: (run: RunState) => void;
   onCancel: () => void;
   fullWidth?: boolean;
-  iconSize?: number;
   disabled?: boolean;
   saveTitle?: typeof updateRunTitle;
 }) {
@@ -125,7 +118,7 @@ export function RunTitleForm({ run, onSaved, onCancel, fullWidth, iconSize = 14,
           className="shrink-0 rounded p-0.5 hover:bg-[var(--bg-button-hover)]"
           disabled={saving || disabled}
         >
-          <FeatherIcon name="check" size={iconSize} />
+          <FeatherIcon name="check" size={14} />
         </button>
         <button
           type="button"
@@ -138,7 +131,7 @@ export function RunTitleForm({ run, onSaved, onCancel, fullWidth, iconSize = 14,
             onCancel();
           }}
         >
-          <FeatherIcon name="x" size={iconSize} />
+          <FeatherIcon name="x" size={14} />
         </button>
       </form>
       {error && (

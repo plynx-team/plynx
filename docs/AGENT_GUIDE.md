@@ -229,7 +229,7 @@ Use the action button or right-click a run operation in Graph or in the Stepper�
 
 **Open reset preview** adds the operation to the shared run draft. **Save** applies the preview and asks for any required external write acknowledgement. The operation menu also copies the node ID, operation name, or reset preview command and offers preview and download actions for available outputs within the viewer and download limits.
 
-The **Runs** list and the editor’s **Runs & Mode** dock have the same actions for each row. Rename or duplicate an idle run, request cancellation of a running or waiting run, or copy its ID, URL or resume command. A duplicate appears in history while the current inspection stays open. The **Runs** list clears only filters that would hide the new copy. Copying a command only writes it to the clipboard.
+The **Runs** list and the editor’s **Runs & Mode** dock have the same actions for each row. In the dock, use the **…** button in the upper-right corner of the run card. Rename or duplicate an idle run, request cancellation of a running or waiting run, or copy its ID, URL or resume command. You can also rename the current run in the **Inspecting Run** bar. A duplicate appears in history while the current inspection stays open. The **Runs** list clears only filters that would hide the new copy. Copying a command only writes it to the clipboard.
 
 ## Cache
 

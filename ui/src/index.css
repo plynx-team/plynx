@@ -1196,6 +1196,20 @@ textarea:read-only {
   flex: 1 1 auto;
 }
 
+.run-history-row {
+  position: relative;
+}
+
+.run-history-row > .row-menu-button {
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-end: 6px;
+}
+
+.run-history-row .run-history-item-title {
+  padding-inline-end: 26px;
+}
+
 .run-history-item {
   min-width: 0;
   width: 100%;

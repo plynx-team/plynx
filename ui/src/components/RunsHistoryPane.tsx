@@ -3,7 +3,7 @@ import type { RunState, RunStatus, RunSummary } from "../api/types.gen";
 import { FeatherIcon, type FeatherIconName } from "./FeatherIcon";
 import { formatTimestamp } from "./RunList";
 import { RunHistoryRow } from "./RunHistoryRow";
-import { EditableRunTitle, RunTitle } from "./RunTitle";
+import { RunTitle } from "./RunTitle";
 
 export interface RunsHistoryPaneProps {
   runs: ReadonlyArray<RunSummary>;
@@ -11,7 +11,6 @@ export interface RunsHistoryPaneProps {
   onSelectRun: (runId: string | null) => void;
   onRunUpdated?: (run: RunState) => void;
   onRunDuplicated?: (runId: string) => Promise<void>;
-  onRunRenamed?: (run: RunState) => void;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   compactLimit?: number;
@@ -48,7 +47,6 @@ export function RunsHistoryPane({
   runs,
   selectedRunId,
   onSelectRun,
-  onRunRenamed,
   onRunUpdated,
   onRunDuplicated,
   collapsed = false,
@@ -229,26 +227,14 @@ export function RunsHistoryPane({
                     } ${run.status === "RUNNING" ? "is-running" : ""}`}
                     title={itemTooltip}
                   >
-                    <div className="flex items-center gap-1.5 w-full min-w-0 text-xs">
+                    <div className="run-history-item-title flex items-center gap-1.5 w-full min-w-0 text-xs">
                       <FeatherIcon
                         name={statusMeta.icon}
                         size={12}
                         className={statusMeta.spin ? "shrink-0 animate-spin" : "shrink-0"}
                         style={{ color: statusMeta.color }}
                       />
-                      {isSelected && onRunRenamed ? (
-                        <EditableRunTitle
-                          key={run.id}
-                          run={run}
-                          onSaved={onRunRenamed}
-                          fullWidth
-                          iconSize={12}
-                        />
-                      ) : (
-                        <div className="flex min-w-0 flex-1 items-center">
-                          <RunTitle run={run} />
-                        </div>
-                      )}
+                      <RunTitle run={run} />
                     </div>
                     <div
                       className="flex items-center text-[11px] w-full"
@@ -260,7 +246,7 @@ export function RunsHistoryPane({
                 );
                 return onRunUpdated && onRunDuplicated ? (
                   <RunHistoryRow key={run.id} run={run} onUpdated={onRunUpdated}
-                    className="flex min-w-0 items-center gap-1"
+                    className="run-history-row"
                     onDuplicated={async childId => {
                       await onRunDuplicated(childId);
                       setPage(0);

@@ -2,8 +2,7 @@ import { renderWithTheme as render } from "../test/renderWithTheme";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { OpEntry, WorkflowDocument } from "../api/types.gen";
-import { createInitialRunState } from "../api/reducer";
+import type { OpEntry, RunState, WorkflowDocument } from "../api/types.gen";
 import { RouterProvider } from "../router/Router";
 import { WorkflowEditor } from "./WorkflowEditor";
 
@@ -23,6 +22,8 @@ vi.mock("../api/client", () => ({
 import * as client from "../api/client";
 
 beforeAll(() => {
+  HTMLDialogElement.prototype.showModal ??= function () { this.setAttribute("open", ""); };
+  HTMLDialogElement.prototype.close ??= function () { this.removeAttribute("open"); };
   if (typeof window.ResizeObserver === "undefined") {
     class MockResizeObserver {
       observe() {}
@@ -210,7 +211,7 @@ describe("WorkflowEditor palette & node operations (Task 6.9)", () => {
         },
       ],
     });
-    vi.mocked(client.fetchRunState).mockResolvedValue({
+    const savedRun: RunState = {
       id: "20261120-120000-run1",
       workflow_path: "examples/workflows/sample.yaml",
       workflow_sha256: "sha1",
@@ -231,7 +232,7 @@ describe("WorkflowEditor palette & node operations (Task 6.9)", () => {
           status: "SUCCESS",
           cache_hit: true,
           attempt: 1,
-        warnings: [],
+          warnings: [],
         },
       },
       checkpoints: [],
@@ -248,7 +249,8 @@ describe("WorkflowEditor palette & node operations (Task 6.9)", () => {
           },
         },
       },
-    });
+    };
+    vi.mocked(client.fetchRunState).mockResolvedValue(savedRun);
 
     await act(async () => {
       render(
@@ -289,10 +291,10 @@ describe("WorkflowEditor palette & node operations (Task 6.9)", () => {
     // Operations palette is hidden while inspecting a run (Option A)
     expect(screen.queryByTestId("op-palette")).not.toBeInTheDocument();
 
-    const runId = "20261120-120000-run1";
+    const { id: runId } = savedRun;
     const hud = within(screen.getByTestId("run-mode-hud"));
     vi.mocked(client.updateRunTitle).mockResolvedValue({
-      ...createInitialRunState(runId), status: "SUCCESS", title: "Previous report",
+      ...savedRun, title: "Previous report",
     });
     fireEvent.click(hud.getByRole("button", { name: "Rename run" }));
     fireEvent.keyDown(hud.getByRole("textbox", { name: "Run title" }), { key: "Escape" });
@@ -307,18 +309,22 @@ describe("WorkflowEditor palette & node operations (Task 6.9)", () => {
     expect(client.updateRunTitle).toHaveBeenCalledWith(runId, "Previous report");
     expect(runItem).toHaveTextContent("Previous report");
 
-    // In-place rename from the left RunsHistoryPane updates both the list item and HUD
+    vi.mocked(client.fetchRunState).mockResolvedValue({ ...savedRun, title: "Previous report" });
     vi.mocked(client.updateRunTitle).mockResolvedValue({
-      ...createInitialRunState(runId), status: "SUCCESS", title: "Sidebar renamed",
+      ...savedRun, title: "Sidebar renamed",
     });
-    const historyItem = within(runItem);
-    fireEvent.click(historyItem.getByRole("button", { name: "Rename run" }));
-    fireEvent.change(historyItem.getByRole("textbox", { name: "Run title" }), {
+    fireEvent.click(screen.getByRole("button", { name: "Actions for run Previous report" }));
+    const rename = screen.getByRole("menuitem", { name: "Rename run" });
+    await waitFor(() => expect(rename).toBeEnabled());
+    fireEvent.click(rename);
+    const renameDialog = within(await screen.findByRole("dialog", { name: "Rename run Previous report" }));
+    fireEvent.change(renameDialog.getByRole("textbox", { name: "Run title" }), {
       target: { value: "Sidebar renamed" },
     });
-    fireEvent.click(historyItem.getByRole("button", { name: "Save title" }));
+    fireEvent.click(renameDialog.getByRole("button", { name: "Save title" }));
     expect(await hud.findByText("Sidebar renamed")).toBeVisible();
     expect(runItem).toHaveTextContent("Sidebar renamed");
+    expect(client.updateRunTitle).toHaveBeenLastCalledWith(runId, "Sidebar renamed");
 
     // Clicking Return to Editor restores Clean Blueprint mode and re-displays Operations palette
     fireEvent.click(screen.getByTestId("btn-return-to-editor"));

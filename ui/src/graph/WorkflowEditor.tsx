@@ -1821,7 +1821,6 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
               runs={workflowRuns}
               selectedRunId={selectedRunId}
               onSelectRun={handleSelectRun}
-              onRunRenamed={handleRunRenamed}
               onRunUpdated={handleHistoryUpdate}
               onRunDuplicated={addHistoryChild}
               collapsed={runsCollapsed}

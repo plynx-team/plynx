@@ -128,6 +128,14 @@ test("both history views manage B while preserving the current location", async 
   await bCard.click({ button: "right" });
   const bRow = bCard.locator("..");
   const bTrigger = bRow.getByRole("button", { name: "Actions for run History B" });
+  const [card, trigger] = await Promise.all([bCard.boundingBox(), bTrigger.boundingBox()]);
+  if (!card || !trigger) throw new Error("Expected a visible run card and actions button");
+  expect(trigger.x + trigger.width).toBeLessThanOrEqual(card.x + card.width);
+  expect(trigger.x).toBeGreaterThan(card.x + card.width / 2);
+  expect(trigger.y).toBeGreaterThanOrEqual(card.y);
+  expect(trigger.y + trigger.height / 2).toBeLessThan(card.y + card.height / 2);
+  await expect(page.getByTestId(`run-history-item-${a}`).getByRole("button", { name: "Rename run" })).toHaveCount(0);
+  await expect(page.getByTestId("run-mode-hud").getByRole("button", { name: "Rename run" })).toBeVisible();
   await expect(page.getByRole("menu", { name: "Run History B" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(bTrigger).toBeFocused();

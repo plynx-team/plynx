@@ -36,36 +36,31 @@ describe("RunsHistoryPane component (Task 6.19)", () => {
     expect(screen.getByText(run.id)).toBeVisible();
   });
 
-  it("renames only the selected idle run in place via the pencil button", async () => {
+  it("opens the selected run's actions without changing the selection", async () => {
     const idleRun = SAMPLE_RUNS[2];
     const otherRun = SAMPLE_RUNS[1];
     const onSelectRun = vi.fn();
-    const onRunRenamed = vi.fn();
-    const updated = { ...createInitialRunState(idleRun.id), status: "SUCCESS" as const, title: "Groove 128 BPM" };
-    vi.spyOn(client, "updateRunTitle").mockResolvedValue(updated);
+    const fetchRunState = vi.spyOn(client, "fetchRunState").mockResolvedValue({
+      ...createInitialRunState(idleRun.id), status: "SUCCESS",
+    });
 
     render(
       <RunsHistoryPane
         runs={[otherRun, idleRun]}
         selectedRunId={idleRun.id}
         onSelectRun={onSelectRun}
-        onRunRenamed={onRunRenamed}
+        onRunUpdated={vi.fn()}
+        onRunDuplicated={vi.fn()}
       />,
     );
 
-    const otherItem = screen.getByTestId(`run-history-item-${otherRun.id}`);
     const selectedItem = screen.getByTestId(`run-history-item-${idleRun.id}`);
-    expect(within(otherItem).queryByRole("button", { name: "Rename run" })).not.toBeInTheDocument();
+    expect(within(selectedItem).queryByRole("button", { name: "Rename run" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: `Actions for run ${otherRun.id}` })).toBeVisible();
 
-    fireEvent.click(within(selectedItem).getByRole("button", { name: "Rename run" }));
-    expect(onSelectRun).not.toHaveBeenCalled();
-
-    const input = within(selectedItem).getByRole("textbox", { name: "Run title" });
-    fireEvent.change(input, { target: { value: "Groove 128 BPM" } });
-    fireEvent.click(within(selectedItem).getByRole("button", { name: "Save title" }));
-
-    await waitFor(() => expect(client.updateRunTitle).toHaveBeenCalledWith(idleRun.id, "Groove 128 BPM"));
-    expect(onRunRenamed).toHaveBeenCalledWith(updated);
+    fireEvent.click(screen.getByRole("button", { name: `Actions for run ${idleRun.id}` }));
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: "Rename run" })).toBeEnabled());
+    expect(fetchRunState).toHaveBeenCalledWith(idleRun.id);
     expect(onSelectRun).not.toHaveBeenCalled();
   });
 
