@@ -361,7 +361,9 @@ async def save_workflow_endpoint(
     if body.layout is not None:
         sidecar_json = (
             json.dumps(
-                body.layout.model_dump(mode="json", by_alias=True, exclude={"viewport"}),
+                body.layout.model_dump(
+                    mode="json", by_alias=True, exclude={"viewport"}, exclude_none=True
+                ),
                 indent=2,
             )
             + "\n"

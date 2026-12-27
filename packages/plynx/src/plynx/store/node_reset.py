@@ -123,6 +123,9 @@ class ResetApplication(BaseModel):
                     self._retire_gate(conn, run_id, sid, "input")
             for ref in refs:
                 key = ref[1:]
+                # A reset without edits retains the original clear-and-review behavior.
+                if self.detail.overrides and key not in self.detail.overrides:
+                    continue
                 if key in values:
                     self.detail.cleared_inputs[key] = values.pop(key)
                 if key in sources:
@@ -131,6 +134,8 @@ class ResetApplication(BaseModel):
                 "INSERT OR IGNORE INTO reset_input_fields VALUES (?, ?, ?)",
                 [(run_id, sid, ref) for ref in sorted(requested)],
             )
+        values.update(self.detail.overrides)
+        sources.update(self.detail.override_sources)
         for sid in self.approvals:
             self._retire_gate(conn, run_id, sid, "approval")
         conn.execute(

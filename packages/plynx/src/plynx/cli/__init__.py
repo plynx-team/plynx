@@ -434,7 +434,9 @@ def duplicate_cmd(run_id: str) -> None:
 
 @main.command("reset")
 @click.argument("run_id")
-@click.argument("nodes", nargs=-1, required=True)
+@click.argument("nodes", nargs=-1)
+@click.option("set_pairs", "--set", multiple=True, help="Set scalar input (node.port=value).")
+@click.option("input_pairs", "--input", multiple=True, help="Set file/dir input (node.port=path).")
 @click.option("--preview", is_flag=True, help="Show the reset plan and exit.")
 @click.option(
     "--plan-id",
@@ -464,13 +466,17 @@ def duplicate_cmd(run_id: str) -> None:
 def reset_cmd(
     run_id: str,
     nodes: tuple[str, ...],
+    set_pairs: tuple[str, ...],
+    input_pairs: tuple[str, ...],
     preview: bool,
     plan_id: str | None,
     acknowledge_writes: tuple[str, ...],
     non_interactive: bool,
     as_json: bool,
 ) -> None:
-    """Reset selected nodes and their consumers in an existing run."""
+    """Reset nodes and edit unconnected inputs on pending or reset nodes."""
+    if not nodes and not set_pairs and not input_pairs:
+        raise click.UsageError("Select at least one node or supply --set or --input")
     if preview and plan_id is not None:
         raise click.UsageError("--preview cannot be combined with --plan-id")
     if acknowledge_writes and plan_id is None:
@@ -481,13 +487,22 @@ def reset_cmd(
     registry = PackRegistry(root)
     resolved_id = _resolve_run_id_or_exit(store, run_id)
     try:
+        overrides = {}
+        if set_pairs or input_pairs:
+            state = store.get_run_state(resolved_id, accepted_snapshot=True)
+            assert state and state.workflow_snapshot
+            overrides = _parse_run_inputs(
+                state.workflow_snapshot, registry, root, set_pairs, input_pairs
+            )
         if plan_id is not None:
             store.recover_reset(resolved_id)
             prior = store.reset_receipt(resolved_id, plan_id)
             if prior is not None and prior.reset is not None:
                 expected_writes = prior.reset.external_writes
             else:
-                expected_writes = plan_reset(store, registry, resolved_id, nodes).external_writes
+                expected_writes = plan_reset(
+                    store, registry, resolved_id, nodes, overrides=overrides
+                ).external_writes
             writes_by_node = {w.node_id: w for w in expected_writes}
             acked = [
                 writes_by_node.get(nid, ResetWrite(node_id=nid, op=""))
@@ -500,31 +515,15 @@ def reset_cmd(
                 nodes,
                 plan_id,
                 acknowledged_writes=acked,
+                overrides=overrides,
+                source="cli",
             )
         else:
-            plan = plan_reset(store, registry, resolved_id, nodes)
-            if preview:
-                if as_json:
-                    click.echo(json.dumps(plan.model_dump(mode="json"), indent=2))
-                else:
-                    click.echo(f"Reset preview {plan.plan_id} for run {resolved_id}")
-                    for label, ids in (
-                        ("Selected roots", plan.roots),
-                        ("Affected consumers", plan.downstream_nodes),
-                        ("Validators", plan.validators),
-                        (
-                            "Stage inputs",
-                            [f.ref for fields in plan.stage_input_fields.values() for f in fields],
-                        ),
-                        ("Stage approvals", plan.stage_approvals),
-                        (
-                            "External writes",
-                            [f"{w.node_id} ({w.op})" for w in plan.external_writes],
-                        ),
-                    ):
-                        click.echo(f"{label}: {', '.join(ids) or 'none'}")
+            plan = plan_reset(store, registry, resolved_id, nodes, overrides=overrides)
+            if preview and as_json:
+                click.echo(json.dumps(plan.model_dump(mode="json"), indent=2))
                 return
-            if is_non_interactive(non_interactive):
+            if not preview and is_non_interactive(non_interactive):
                 raise click.ClickException(
                     "Non-interactive reset requires --preview or --plan-id <id> "
                     "(and --acknowledge-write <node> for external writes)"
@@ -532,6 +531,8 @@ def reset_cmd(
             click.echo(f"Reset preview {plan.plan_id} for run {resolved_id}")
             for label, ids in (
                 ("Selected roots", plan.roots),
+                ("Pending edits", plan.pending_edits),
+                ("Overrides", [f"{k}={json.dumps(v)}" for k, v in plan.overrides.items()]),
                 ("Affected consumers", plan.downstream_nodes),
                 ("Validators", plan.validators),
                 (
@@ -542,6 +543,8 @@ def reset_cmd(
                 ("External writes", [f"{w.node_id} ({w.op})" for w in plan.external_writes]),
             ):
                 click.echo(f"{label}: {', '.join(ids) or 'none'}")
+            if preview:
+                return
             if not click.confirm("Apply this reset plan?"):
                 click.echo("Reset declined.")
                 return
@@ -559,6 +562,8 @@ def reset_cmd(
                 plan.roots,
                 plan.plan_id,
                 acknowledged_writes=plan.external_writes,
+                overrides=overrides,
+                source="cli",
             )
 
         if as_json:

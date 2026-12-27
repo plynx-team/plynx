@@ -86,13 +86,13 @@ describe("RunList component", () => {
 
     const row = screen.getByTestId("run-card-run-abc-123");
     expect(row).toBeInTheDocument();
-    expect(row).toHaveClass("list-row");
-    expect(row).toHaveClass("run-list-grid");
-    expect(row.children.length).toBe(6);
+    expect(row.parentElement).toHaveClass("list-row", "run-list-grid");
+    expect(row.children.length).toBe(5);
     expect(row.children[0].textContent).toContain("examples/workflows/foo_or_woo.yaml");
     expect(row.children[1].textContent).toContain("SUCCESS");
     expect(row.children[2].textContent).toContain("run-abc-123");
     expect(screen.getByTestId("view-run-run-abc-123")).toBeInTheDocument();
+    expect(row).not.toContainElement(screen.getByRole("button", { name: "Actions for run run-abc-123" }));
   });
 
   it("displays live titles without a visible run ID badge and filters by title", async () => {

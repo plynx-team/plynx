@@ -1,5 +1,5 @@
 import { needsRunSnapshot, snapshotRefresh } from "../api/runSnapshot";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Connection } from "@xyflow/react";
 import {
   cancelRun,
@@ -30,12 +30,17 @@ import { DuplicateRunButton } from "../components/RunToolbarControls";
 import { ToolbarButton } from "../components/ControlPanel";
 import { FeatherIcon } from "../components/FeatherIcon";
 import { OperationReset } from "../components/OperationReset";
+import { useRunResetDraft } from "../components/runResetDraft";
 import { RunInspector } from "../components/RunInspector";
 import { runStatusBadgeClasses } from "../components/RunList";
+import { canCancelRun } from "../components/runEligibility";
+import { useLiveRunSummaries } from "../components/useLiveRunSummaries";
 import { RunsHistoryPane } from "../components/RunsHistoryPane";
-import { EditableRunTitle } from "../components/RunTitle";
+import { EditableRunTitle, runDisplayName } from "../components/RunTitle";
 import { useRouter } from "../router/Router";
 import { StepperView } from "../stepper/StepperView";
+import type { MenuAction } from "../components/ActionMenu";
+import type { GraphMenuPlacement, GraphMenuTarget } from "./GraphMenuTarget";
 import { GraphView, type WireDropOnPaneEvent } from "./GraphView";
 import {
   computeDagrePositions,
@@ -44,6 +49,7 @@ import {
   resolveNodePorts,
 } from "./layout";
 import {
+  extractNodeRef,
   inputHandleId,
   outputHandleId,
   parseHandleId,
@@ -80,7 +86,7 @@ import {
 import { OpPalette } from "./OpPalette";
 import type { RunLayoutMode } from "./layout";
 import { computeWorkflowRunDiff } from "./runDiff";
-import { validateConnection } from "./validation";
+import { validateConnection, validateStageChange, validateStageOrder } from "./validation";
 import { WorkflowEditorModals } from "./WorkflowEditorModals";
 import { WorkflowEditorToolbar } from "./WorkflowEditorToolbar";
 
@@ -91,7 +97,7 @@ function serializeSnapshot(
   layout: WorkflowLayout | null,
 ): string {
   const nodes = layout?.nodes ?? {};
-  return JSON.stringify({ workflow, nodes });
+  return JSON.stringify({ workflow, nodes, stagePositions: layout?.stage_positions ?? {} });
 }
 
 function readLocalViewport(workflowPath: string): Viewport | null {
@@ -132,6 +138,7 @@ function isEditableElement(target: EventTarget | null): boolean {
 
 export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
   const { navigate, queryParams } = useRouter();
+  const destinationTitle = useRef(document.title);
   const getInitialViewMode = (): EditorViewMode => {
     const v = queryParams?.view;
     if (v === "graph" || v === "stepper") {
@@ -166,7 +173,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
   const [hasSavedViewport, setHasSavedViewport] = useState<boolean>(false);
   const [fitViewTrigger, setFitViewTrigger] = useState<number>(0);
   const [ops, setOps] = useState<Array<OpEntry>>([]);
-  const [workflowRuns, setWorkflowRuns] = useState<Array<RunSummary>>([]);
+  const [workflowRuns, setWorkflowRuns] = useState<ReadonlyArray<RunSummary>>([]);
   const [driftAlerts, setDriftAlerts] = useState<Array<BaselineDriftAlert>>([]);
   const [runsNextCursor, setRunsNextCursor] = useState<string | null>(null);
   const [runsLoadingMore, setRunsLoadingMore] = useState<boolean>(false);
@@ -176,6 +183,17 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
   const [runSubSeq, setRunSubSeq] = useState<number>(0);
   const isInspectingRun = selectedRunId !== null;
   const [selectedRun, setSelectedRun] = useState<RunState | null>(null);
+
+  useEffect(() => {
+    if (selectedRunId === null) {
+      document.title = destinationTitle.current;
+      return;
+    }
+    const run = selectedRun?.id === selectedRunId
+      ? selectedRun
+      : workflowRuns.find((item) => item.id === selectedRunId);
+    if (run) document.title = `${runDisplayName(run)} · PLynx`;
+  }, [selectedRunId, selectedRun, workflowRuns]);
   const [runLayoutMode, setRunLayoutMode] = useState<RunLayoutMode>("relayout");
   const [runsCollapsed, setRunsCollapsed] = useState<boolean>(false);
   const [opsCollapsed, setOpsCollapsed] = useState<boolean>(false);
@@ -202,9 +220,12 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
   const [newStageModalTitle, setNewStageModalTitle] = useState<string>("");
   const [newStageModalRequireApproval, setNewStageModalRequireApproval] =
     useState<boolean>(false);
+  const [newStageContext, setNewStageContext] = useState<{ position?: NodePosition; nodeId?: string }>({});
+  const [stageActionError, setStageActionError] = useState<string | null>(null);
+  const [graphActionError, setGraphActionError] = useState<string | null>(null);
   const [wireError, setWireError] = useState<string | null>(null);
   const [quickConnectData, setQuickConnectData] =
-    useState<QuickConnectDropData | null>(null);
+    useState<QuickConnectDropData | GraphMenuPlacement | null>(null);
   const [targetStage, setTargetStage] = useState<string>(DEFAULT_STAGE_ID);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -240,6 +261,8 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     setRunsCollapsed(false);
     setOpsCollapsed(Boolean(initialRunId));
     setWireError(null);
+    setGraphActionError(null);
+    setQuickConnectData(null);
 
     Promise.all([fetchWorkflow(workflowPath), fetchOps()])
       .then(([doc, opEntries]) => {
@@ -255,6 +278,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
             ? {
                 schema: 1,
                 nodes: doc.layout?.nodes ?? {},
+                stage_positions: doc.layout?.stage_positions,
                 viewport: localViewport,
               }
             : doc.layout,
@@ -448,18 +472,50 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     (
       rawStageId: string,
       title?: string,
-      options?: { requireApproval?: boolean },
+      options?: { requireApproval?: boolean; position?: NodePosition; nodeId?: string },
     ) => {
-      if (!workflow) return;
-      const res = addStageToWorkflow(workflow, rawStageId, title, options);
-      commitStateChange(res.workflow);
-      setSelectedStageId(res.stageId);
-      setSelectedNodeId(undefined);
+      const current = workflowRef.current;
+      if (!current || isInspectingRun) return false;
+      const result = addStageToWorkflow(current, rawStageId, title, options);
+      if (options?.nodeId) {
+        const check = validateStageChange(current, options.nodeId, result.stageId);
+        if (!check.valid) {
+          setStageActionError(check.reason);
+          return false;
+        }
+        const node = current.nodes![options.nodeId];
+        result.workflow = updateNodeInWorkflow(result.workflow, options.nodeId, { ...node, stage: result.stageId });
+      }
+      const position = options?.position;
+      commitStateChange(result.workflow, position ? (base) => ({
+        ...base,
+        stage_positions: {
+          ...base.stage_positions,
+          [result.stageId]: { x: Math.round(position.x), y: Math.round(position.y) },
+        },
+      }) : undefined);
+      setSelectedStageId(options?.nodeId ? undefined : result.stageId);
+      setSelectedNodeId(options?.nodeId);
       setSelectedEdgeId(undefined);
-      setTargetStage(res.stageId);
+      setTargetStage(result.stageId);
+      return true;
     },
-    [workflow, commitStateChange],
+    [isInspectingRun, commitStateChange],
   );
+
+  const closeAddStage = () => {
+    setShowAddStageModal(false);
+    setNewStageModalTitle("");
+    setNewStageModalRequireApproval(false);
+    setNewStageContext({});
+    setStageActionError(null);
+  };
+
+  const openAddStage = (context: typeof newStageContext = {}) => {
+    setNewStageContext(context);
+    setStageActionError(null);
+    setShowAddStageModal(true);
+  };
 
   const handleUpdateStage = useCallback(
     (
@@ -474,6 +530,9 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
   const handleDeleteStageRequest = useCallback(
     (stageId: string) => {
       if (!workflow || isInspectingRun) return;
+      const ordered = getOrderedStageIds(workflow);
+      if (ordered.length <= 1 || !ordered.includes(stageId)) return;
+      setStageActionError(null);
       const memberNodeIds = Object.keys(workflow.nodes ?? {}).filter(
         (nid) => (workflow.nodes?.[nid]?.stage || DEFAULT_STAGE_ID) === stageId,
       );
@@ -498,7 +557,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
   );
 
   const handleConfirmDeleteStage = useCallback(() => {
-    if (!workflow || !stageToDelete) return;
+    if (!workflow || !stageToDelete || isInspectingRun) return;
     const remainingStages = getOrderedStageIds(workflow).filter(
       (sid) => sid !== stageToDelete,
     );
@@ -512,6 +571,11 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
       reassignToStageId,
       opsMap,
     });
+    const check = validateStageOrder(res.workflow, remainingStages);
+    if (!check.valid) {
+      setStageActionError(check.reason);
+      return;
+    }
     commitStateChange(res.workflow, res.layout);
     if (selectedStageId === stageToDelete) {
       setSelectedStageId(undefined);
@@ -524,6 +588,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
   }, [
     workflow,
     layout,
+    isInspectingRun,
     stageToDelete,
     deleteStageChoice,
     opsMap,
@@ -558,6 +623,9 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
       });
       commitStateChange(result.workflow, result.layout);
       setSelectedNodeId(result.nodeId);
+      setTargetStage(effectiveStage);
+      setSelectedStageId(undefined);
+      setSelectedEdgeId(undefined);
     },
     [selectedStageId, targetStage, opsMap, commitStateChange],
   );
@@ -571,38 +639,37 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     [opsMap, handleAddOp],
   );
 
-  const handleDuplicateSelected = useCallback(() => {
-    if (isInspectingRun) return;
+  const handleDuplicateNode = useCallback((nodeId: string | undefined) => {
+    if (isInspectingRun || !nodeId) return;
     const currentWf = workflowRef.current;
-    const currentLayout = layoutRef.current;
-    if (!currentWf || !selectedNodeId) return;
-    const result = duplicateNodeInWorkflow(
-      currentWf,
-      currentLayout,
-      selectedNodeId,
-      opsMap,
-    );
+    if (!currentWf) return;
+    const result = duplicateNodeInWorkflow(currentWf, layoutRef.current, nodeId, opsMap);
     if (!result) return;
     commitStateChange(result.workflow, result.layout);
+    setSelectedStageId(undefined);
+    setSelectedEdgeId(undefined);
     setSelectedNodeId(result.nodeId);
-  }, [isInspectingRun, selectedNodeId, opsMap, commitStateChange]);
+    setTargetStage(result.workflow.nodes?.[result.nodeId]?.stage || DEFAULT_STAGE_ID);
+  }, [isInspectingRun, opsMap, commitStateChange]);
 
-  const handleDeleteSelected = useCallback(() => {
-    if (isInspectingRun) return;
+  const handleDuplicateSelected = useCallback(
+    () => handleDuplicateNode(selectedNodeId), [handleDuplicateNode, selectedNodeId],
+  );
+
+  const handleDeleteNode = useCallback((nodeId: string | undefined) => {
+    if (isInspectingRun || !nodeId) return;
     const currentWf = workflowRef.current;
-    const currentLayout = layoutRef.current;
-    if (!currentWf || !selectedNodeId) return;
-    const result = deleteNodeFromWorkflow(
-      currentWf,
-      currentLayout,
-      selectedNodeId,
-      opsMap,
-    );
+    if (!currentWf?.nodes?.[nodeId]) return;
+    const result = deleteNodeFromWorkflow(currentWf, layoutRef.current, nodeId, opsMap);
     commitStateChange(result.workflow, result.layout);
-    setSelectedNodeId(undefined);
+    setSelectedNodeId((selected) => selected === nodeId ? undefined : selected);
     setSelectedEdgeId(undefined);
     setWireError(null);
-  }, [isInspectingRun, selectedNodeId, opsMap, commitStateChange]);
+  }, [isInspectingRun, opsMap, commitStateChange]);
+
+  const handleDeleteSelected = useCallback(
+    () => handleDeleteNode(selectedNodeId), [handleDeleteNode, selectedNodeId],
+  );
 
   const handleConnect = useCallback(
     (connection: Connection) => {
@@ -668,10 +735,10 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
   );
 
   const handleQuickConnectSelect = useCallback(
-    (opId: string, portName: string) => {
+    (opId: string, portName?: string) => {
       const data = quickConnectData;
       setQuickConnectData(null);
-      if (!data) return;
+      if (!data || isInspectingRun) return;
 
       const currentWf = workflowRef.current;
       const currentLayout = layoutRef.current;
@@ -679,6 +746,13 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
 
       const op = opsMap[opId];
       if (!op || !op.valid) return;
+
+      if (!("originNodeId" in data)) {
+        const stageId = getOrderedStageIds(currentWf).includes(data.stageId) ? data.stageId : undefined;
+        if (stageId) handleAddOp(op, data.flowPos, stageId);
+        return;
+      }
+      if (!portName) return;
 
       // Stage order preservation: inter-stage edges must only go forward
       let effectiveStage = data.stageId;
@@ -744,30 +818,31 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
 
       commitStateChange(nextWf, added.layout);
       setSelectedNodeId(added.nodeId);
+      setSelectedStageId(undefined);
+      setSelectedEdgeId(undefined);
+      setTargetStage(effectiveStage);
     },
-    [quickConnectData, opsMap, commitStateChange],
+    [quickConnectData, isInspectingRun, opsMap, handleAddOp, commitStateChange],
   );
 
-  const handleDeleteSelectedEdge = useCallback(() => {
-    if (isInspectingRun) return;
+  const handleDisconnect = useCallback((
+    edgeId: string, targetNodeId: string, targetPort: string,
+  ) => {
     const currentWf = workflowRef.current;
-    if (!currentWf || !selectedEdgeId) return;
-    const arrowIdx = selectedEdgeId.indexOf("->");
-    if (arrowIdx === -1) return;
-    const targetPart = selectedEdgeId.slice(arrowIdx + 2);
-    const dotIdx = targetPart.indexOf(".");
-    if (dotIdx === -1) return;
-    const targetNodeId = targetPart.slice(0, dotIdx);
-    const targetPort = targetPart.slice(dotIdx + 1);
-    const nextWf = disconnectEdgeInWorkflow(
-      currentWf,
-      targetNodeId,
-      targetPort,
-    );
-    commitStateChange(nextWf);
-    setSelectedEdgeId(undefined);
+    if (!currentWf || isInspectingRun) return;
+    const ref = extractNodeRef(currentWf.nodes?.[targetNodeId]?.inputs?.[targetPort]);
+    if (!ref || `${ref.from_node}.${ref.output}->${targetNodeId}.${targetPort}` !== edgeId) return;
+    commitStateChange(disconnectEdgeInWorkflow(currentWf, targetNodeId, targetPort));
+    setSelectedEdgeId((selected) => selected === edgeId ? undefined : selected);
     setWireError(null);
-  }, [isInspectingRun, selectedEdgeId, commitStateChange]);
+  }, [isInspectingRun, commitStateChange]);
+
+  const handleDeleteSelectedEdge = useCallback(() => {
+    if (!selectedEdgeId) return;
+    const target = selectedEdgeId.split("->")[1];
+    const dot = target?.indexOf(".") ?? -1;
+    if (dot >= 0) handleDisconnect(selectedEdgeId, target.slice(0, dot), target.slice(dot + 1));
+  }, [selectedEdgeId, handleDisconnect]);
 
   const handleUpdateNodeSpec = useCallback(
     (
@@ -1069,6 +1144,128 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     setFitViewTrigger((c) => c + 1);
   }, [isInspectingRun, opsMap, commitStateChange]);
 
+  function getGraphMenuActions(
+    target: GraphMenuTarget, placement: GraphMenuPlacement, focusNode: (nodeId: string) => void,
+  ): MenuAction[] {
+    if (!workflow || isInspectingRun) return [];
+
+    const copy = (text: string) => async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+      } catch {
+        setGraphActionError("Could not copy to the clipboard.");
+      }
+    };
+    const focusProperty = (selector: string) => {
+      requestAnimationFrame(() => {
+        const control = document.querySelector<HTMLElement>(selector);
+        control?.focus();
+        if (control instanceof HTMLInputElement) control.select();
+      });
+    };
+
+    switch (target.kind) {
+      case "canvas":
+        return [
+          { label: "Search and add operation here", select: () => setQuickConnectData(placement) },
+          { label: "Add stage here", select: () => openAddStage({ position: placement.flowPos }) },
+          { label: "Fit view", select: () => setFitViewTrigger((value) => value + 1) },
+          { label: "Auto layout", select: handleAutoLayout },
+        ];
+      case "node": {
+        const { nodeId } = target;
+        const node = workflow.nodes?.[nodeId];
+        if (!node) return [];
+        return [
+          { label: "Rename operation", select: () => {
+            setSelectedEdgeId(undefined);
+            handleSelectNode(nodeId);
+            focusProperty("#inspector-node-title");
+          } },
+          { label: "Duplicate operation", select: () => handleDuplicateNode(nodeId), separatorAfter: true },
+          ...stageIds.filter((id) => id !== (node.stage || DEFAULT_STAGE_ID)).map((id) => {
+            const title = workflow.stages?.[id]?.title;
+            return { label: `Move to ${title && title !== id ? `${title} (${id})` : id}`, select: () => {
+              const current = workflowRef.current;
+              if (!current || !getOrderedStageIds(current).includes(id)) return;
+              const check = validateStageChange(current, nodeId, id);
+              if (!check.valid) {
+                setGraphActionError(check.reason);
+                return;
+              }
+              setGraphActionError(null);
+              handleUpdateNodeSpec(nodeId, (spec) => ({ ...spec, stage: id }), { coalesce: false });
+              if (selectedNodeId === nodeId) setTargetStage(id);
+            } };
+          }),
+          { label: "Move to new stage…", select: () => openAddStage({ nodeId }), separatorAfter: true },
+          { label: "Copy node ID", select: copy(nodeId) },
+          { label: "Copy operation name", select: copy(opsMap[node.op]?.name ?? node.op) },
+          { label: "Delete operation", select: () => handleDeleteNode(nodeId) },
+        ];
+      }
+      case "edge": {
+        const { edge } = target;
+        const sourcePort = parseHandleId(edge.sourceHandle)?.name;
+        const targetPort = parseHandleId(edge.targetHandle)?.name;
+        if (!sourcePort || !targetPort) return [];
+        return [
+          { label: "Focus source", select: () => focusNode(edge.source) },
+          { label: "Focus destination", select: () => focusNode(edge.target) },
+          { label: "Copy source reference", select: copy(`$${edge.source}.${sourcePort}`) },
+          { label: "Disconnect", select: () => handleDisconnect(edge.id, edge.target, targetPort) },
+        ];
+      }
+      case "output": {
+        const { nodeId, port } = target;
+        const node = workflow.nodes?.[nodeId];
+        if (!node) return [];
+        const output = resolveNodePorts(nodeId, node, workflow, opsMap[node.op]).outputs.find((spec) => spec.name === port);
+        if (!output) return [];
+        const stageId = node.stage || DEFAULT_STAGE_ID;
+        const reference = `$${nodeId}.${port}`;
+        const pinned = workflow.stages?.[stageId]?.outputs?.some((field) => field.ref === reference);
+        return [
+          { label: "Copy reference", select: copy(reference) },
+          { label: "Copy port name", select: copy(port) },
+          { label: pinned ? "Unpin stage output" : "Pin stage output", select: () => handleToggleStagePort(nodeId, port, "output") },
+          { label: "Connect to compatible new operation", select: () => setQuickConnectData({
+            ...placement, stageId, originNodeId: nodeId, originPortName: port, originPort: output,
+            handleType: "source", compatibleOnly: true,
+          }) },
+        ];
+      }
+      case "stage": {
+        const { stageId } = target;
+        const index = stageIds.indexOf(stageId);
+        if (index < 0) return [];
+        const stage = workflow.stages?.[stageId];
+        const move = (offset: number) => () => {
+          const order = [...stageIds];
+          const to = index + offset;
+          [order[index], order[to]] = [order[to], order[index]];
+          const result = handleReorderStages(order);
+          setGraphActionError(result.success ? null : result.reason ?? "Could not move the stage.");
+        };
+        return [
+          { label: "Rename stage", select: () => {
+            handleSelectStage(stageId);
+            focusProperty("#inspector-stage-title");
+          } },
+          { label: "Require approval", checked: Boolean(stage?.require_approval), select: () =>
+            commitStateChange((current) => updateStageInWorkflow(current, stageId, { require_approval: !current.stages?.[stageId]?.require_approval })) },
+          { label: "Move earlier", disabled: index === 0, select: move(-1) },
+          { label: "Move later", disabled: index === stageIds.length - 1, select: move(1) },
+          { label: "Configure validator", select: () => {
+            handleSelectStage(stageId);
+            focusProperty('[data-testid="stage-validator-editor"] button');
+          } },
+          { label: "Delete stage", disabled: stageIds.length <= 1, select: () => handleDeleteStageRequest(stageId) },
+        ];
+      }
+    }
+  }
+
   const isDirty = useMemo(() => {
     if (savedSnapshot === null || !workflow) return false;
     return serializeSnapshot(workflow, layout) !== savedSnapshot;
@@ -1087,6 +1284,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
         layout: {
           schema: 1,
           nodes: finalLayout.nodes,
+          ...(finalLayout.stage_positions && { stage_positions: finalLayout.stage_positions }),
         },
       });
       const normalizedLayout = ensureLayout(
@@ -1179,7 +1377,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
-        void handleSave();
+        if (selectedRunId === null) void handleSave();
         return;
       }
 
@@ -1191,7 +1389,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
           previewTarget ||
           stageToDelete ||
           showAddStageModal ||
-          (typeof document !== "undefined" && document.querySelector('[role="dialog"]')),
+          (typeof document !== "undefined" && document.querySelector('[role="dialog"]:not(dialog), dialog[open]')),
       );
       if (isModalOpen) return;
 
@@ -1313,20 +1511,16 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     }
   }, [selectedRunId]);
 
-  const handleResumeActiveRun = useCallback(async () => {
-    if (!selectedRunId || typeof resumeRun !== "function") return;
-    try {
-      setRunActionBusy(true);
-      await resumeRun(selectedRunId);
-      const updated = await fetchRunState(selectedRunId);
-      setSelectedRun(updated);
-      setRunSubSeq((s) => s + 1);
-    } catch {
-      // ignore
-    } finally {
-      setRunActionBusy(false);
-    }
-  }, [selectedRunId]);
+  const activeRun = selectedRun?.id === selectedRunId ? selectedRun : null;
+  const resetDraft = useRunResetDraft(activeRun, updated =>
+    setSelectedRun(prior => prior?.id === updated.id ? updated : prior));
+
+  const handleResumeActiveRun = async () => {
+    if (!activeRun) return;
+    await resumeRun(activeRun.id);
+    if (viewMode === "graph") setSelectedNodeId(undefined);
+    setRunSubSeq(seq => seq + 1);
+  };
 
   const handleRunRenamed = useCallback((updated: RunState) => {
     setSelectedRun((prior) =>
@@ -1338,6 +1532,19 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
       ),
     );
   }, []);
+
+  useLiveRunSummaries(workflowRuns, setWorkflowRuns, selectedRunId);
+
+  function handleHistoryUpdate(updated: RunState) {
+    setWorkflowRuns(prior => prior.map(item => item.id === updated.id ? { ...item, ...updated } : item));
+    setSelectedRun(prior => prior?.id === updated.id && (prior.event_seq ?? 0) <= (updated.event_seq ?? 0)
+      ? updated : prior);
+  }
+
+  async function addHistoryChild(childId: string) {
+    const child = await fetchRunState(childId);
+    setWorkflowRuns(prior => [child, ...prior.filter(run => run.id !== childId)]);
+  }
 
   const runHeader = isInspectingRun && (
     <>
@@ -1435,37 +1642,22 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
       {/* Top Control Panel Toolbar */}
       <WorkflowEditorToolbar
         runActions={isInspectingRun && <>
-          {selectedRun?.id === selectedRunId && <>
-            <DuplicateRunButton key={selectedRun.id} run={selectedRun} onDuplicated={childId => {
+          {activeRun && <Fragment key={activeRun.id}>
+            <DuplicateRunButton run={activeRun} actionBusy={runActionBusy || resetDraft.busy} onDuplicated={childId => {
               setSelectedRun(null);
               handleSelectRun(childId);
               refreshWorkflowRuns();
             }} />
-            {selectedNodeId && <OperationReset run={selectedRun} nodeId={selectedNodeId}
-              onRunUpdated={updated => setSelectedRun(prior => prior?.id === updated.id ? updated : prior)} />}
-          </>}
-          {selectedRun &&
-            (selectedRun.status === "RUNNING" ||
-              selectedRun.status === "WAITING_FOR_USER") && (
+            <OperationReset run={activeRun} nodeId={selectedNodeId}
+              draft={resetDraft} actionBusy={runActionBusy} onResume={handleResumeActiveRun} />
+          </Fragment>}
+          {selectedRun && canCancelRun(selectedRun) && (
               <ToolbarButton
                 icon="x"
                 text="Cancel Run"
                 variant="danger"
-                available={!runActionBusy && !selectedRun.cancel_requested}
+                available={!runActionBusy && !resetDraft.busy}
                 onClick={() => void handleCancelActiveRun()}
-              />
-            )}
-          {selectedRun &&
-            (selectedRun.status === "PENDING" ||
-              selectedRun.status === "FAILED" ||
-              selectedRun.status === "CANCELED" ||
-              (selectedRun.status === "WAITING_FOR_USER" &&
-                !selectedRun.owner_pid)) && (
-              <ToolbarButton
-                icon="rotate-ccw"
-                text="Resume Run"
-                available={!runActionBusy}
-                onClick={() => void handleResumeActiveRun()}
               />
             )}
           <ToolbarButton
@@ -1503,7 +1695,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
         }}
         onAutoLayout={handleAutoLayout}
         onOpenAddStage={() => {
-          setShowAddStageModal(true);
+          openAddStage();
           setNewStageModalTitle("");
           setNewStageModalRequireApproval(false);
         }}
@@ -1552,6 +1744,13 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
           >
             &times;
           </button>
+        </div>
+      )}
+
+      {graphActionError && (
+        <div role="alert" className="flex justify-between gap-3 px-3 py-1.5 text-xs bg-[var(--bg-warning-subtle)] text-[var(--color-warning)]">
+          {graphActionError}
+          <button type="button" aria-label="Dismiss graph action error" onClick={() => setGraphActionError(null)}>×</button>
         </div>
       )}
 
@@ -1623,7 +1822,8 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
               runs={workflowRuns}
               selectedRunId={selectedRunId}
               onSelectRun={handleSelectRun}
-              onRunRenamed={handleRunRenamed}
+              onRunUpdated={handleHistoryUpdate}
+              onRunDuplicated={addHistoryChild}
               collapsed={runsCollapsed}
               onToggleCollapse={() => setRunsCollapsed((v) => !v)}
               hasUnsavedChanges={isDirty}
@@ -1656,6 +1856,8 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
               <RunInspector
                 header={runHeader}
                 runState={selectedRun}
+                resetDraft={resetDraft}
+                actionBusy={runActionBusy}
                 viewMode={viewMode}
                 ops={ops}
                 opsMap={opsMap}
@@ -1698,6 +1900,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
                     onStageDragStop={handleStageDragStop}
                     onDropOp={handleDropOp}
                     onWireDropOnPane={handleWireDropOnPane}
+                    getMenuActions={getGraphMenuActions}
                     onViewportChange={(vp) => {
                       writeLocalViewport(workflowPath, vp);
                     }}
@@ -1798,16 +2001,22 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
         newStageModalRequireApproval={newStageModalRequireApproval}
         onChangeNewStageTitle={setNewStageModalTitle}
         onChangeNewStageRequireApproval={setNewStageModalRequireApproval}
-        onCloseAddStageModal={() => {
-          setShowAddStageModal(false);
-          setNewStageModalTitle("");
-          setNewStageModalRequireApproval(false);
+        newStageNodeId={newStageContext.nodeId}
+        stageActionError={stageActionError}
+        onCloseAddStageModal={closeAddStage}
+        onCreateStage={(slug, title, options) => {
+          if (handleAddStage(slug, title, { ...options, ...newStageContext })) closeAddStage();
         }}
-        onCreateStage={handleAddStage}
         stageToDelete={stageToDelete}
         deleteStageChoice={deleteStageChoice}
-        onChangeDeleteStageChoice={setDeleteStageChoice}
-        onCloseDeleteStage={() => setStageToDelete(null)}
+        onChangeDeleteStageChoice={(choice) => {
+          setStageActionError(null);
+          setDeleteStageChoice(choice);
+        }}
+        onCloseDeleteStage={() => {
+          setStageActionError(null);
+          setStageToDelete(null);
+        }}
         onConfirmDeleteStage={handleConfirmDeleteStage}
         quickConnectData={quickConnectData}
         onQuickConnectSelect={handleQuickConnectSelect}

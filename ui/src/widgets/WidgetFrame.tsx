@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createReviewArtifactGrants, fetchWidgetBundle } from "../api/client";
 import type {
   ArtifactGrantsResponse,
@@ -236,7 +236,7 @@ export function WidgetFrame({
     return { instanceId, srcDoc };
   }, [loaded, bindingId, forwardEscape]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!mountSession) return;
     const { instanceId } = mountSession;
     const mountedFrame = iframeRef.current;

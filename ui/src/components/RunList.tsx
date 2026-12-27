@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { fetchRuns, fetchRunState, subscribeRunEvents } from "../api/client";
-import type { BaselineDriftAlert, RunStatus, RunSummary } from "../api/types.gen";
+import { fetchRuns, fetchRunState } from "../api/client";
+import type { BaselineDriftAlert, RunState, RunStatus, RunSummary } from "../api/types.gen";
 import { Link, useRouter } from "../router/Router";
 import {
   ControlButton,
@@ -9,6 +9,8 @@ import {
   SearchBar,
 } from "./ControlPanel";
 import { FeatherIcon } from "./FeatherIcon";
+import { RunHistoryRow } from "./RunHistoryRow";
+import { useLiveRunSummaries } from "./useLiveRunSummaries";
 import { RunTitle } from "./RunTitle";
 
 export function formatTimestamp(ts: number | null | undefined): string {
@@ -34,6 +36,11 @@ export function formatDuration(
 
 export function runStatusBadgeClasses(status: RunStatus): string {
   return `status-badge ${status}`;
+}
+
+function matchesSearch(run: RunSummary, query: string) {
+  const q = query.toLowerCase();
+  return !q.trim() || [run.id, run.workflow_path, run.title].some(value => value?.toLowerCase().includes(q));
 }
 
 export function RunList() {
@@ -84,58 +91,21 @@ export function RunList() {
     void loadRuns();
   }, []);
 
-  // Leave connections available for REST requests on browsers using HTTP/1.1.
-  const liveRunIds = runs
-    .filter((run) => ["PENDING", "RUNNING", "WAITING_FOR_USER"].includes(run.status))
-    .slice(0, 4)
-    .map((run) => run.id)
-    .join(",");
-  useEffect(() => {
-    if (!liveRunIds) return;
-    let active = true;
-    const subscriptions: Array<() => void> = [];
-    for (const id of liveRunIds.split(",")) {
-      void fetchRunState(id).then((snapshot) => {
-        if (!active) return;
-        setRuns((prev) => prev.map((run) => run.id === id ? {
-          ...run,
-          title: snapshot.title,
-          status: snapshot.status,
-          started_at: snapshot.started_at,
-          finished_at: snapshot.finished_at,
-        } : run));
-        if (["SUCCESS", "FAILED", "CANCELED"].includes(snapshot.status)) return;
-        subscriptions.push(subscribeRunEvents(id, (event) => {
-          if (event.type !== "run_status") return;
-          const finished = ["SUCCESS", "FAILED", "CANCELED"].includes(event.data.status);
-          setRuns((prev) => prev.map((run) => run.id === id ? {
-            ...run,
-            status: event.data.status,
-            title: event.data.title === undefined ? run.title : event.data.title,
-            finished_at: finished ? event.ts : run.finished_at,
-          } : run));
-        }, undefined, { follow: true, after: snapshot.event_seq ?? undefined }));
-      }).catch(() => {});
-    }
-    return () => {
-      active = false;
-      subscriptions.forEach((unsubscribe) => unsubscribe());
-    };
-  }, [liveRunIds]);
+  useLiveRunSummaries(runs, setRuns);
 
-  const filteredRuns = runs.filter((run) => {
-    if (statusFilter !== "ALL" && run.status !== statusFilter) {
-      return false;
-    }
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      const matchId = run.id.toLowerCase().includes(q);
-      const matchWf = run.workflow_path.toLowerCase().includes(q);
-      const matchTitle = run.title?.toLowerCase().includes(q);
-      if (!matchId && !matchWf && !matchTitle) return false;
-    }
-    return true;
-  });
+  function updateRun(updated: RunState) {
+    setRuns(previous => previous.map(run => run.id === updated.id ? { ...run, ...updated } : run));
+  }
+
+  async function addChild(childId: string) {
+    const child = await fetchRunState(childId);
+    setRuns(previous => [child, ...previous.filter(run => run.id !== childId)]);
+    setSearchQuery(query => matchesSearch(child, query) ? query : "");
+    setStatusFilter(status => status === child.status ? status : "ALL");
+  }
+
+  const filteredRuns = runs.filter(run =>
+    (statusFilter === "ALL" || run.status === statusFilter) && matchesSearch(run, searchQuery));
 
   return (
     <div className="ListPage">
@@ -219,7 +189,7 @@ export function RunList() {
           <div className="list-field">Run</div>
           <div className="list-field">Duration</div>
           <div className="list-field">Created</div>
-          <div className="list-field text-right">Actions</div>
+          <div className="list-field col-span-2 text-right">Actions</div>
         </div>
 
         {loading ? (
@@ -258,61 +228,49 @@ export function RunList() {
           </div>
         ) : (
           filteredRuns.map((run) => (
-            <Link
-              key={run.id}
-              to={`/runs/${run.id}`}
-              data-testid={`run-card-${run.id}`}
-              className="list-row run-list-grid"
-            >
-              <div className="list-field flex items-center gap-2 font-semibold">
-                <FeatherIcon
-                  name="play-circle"
-                  size={15}
-                  style={{ color: "var(--color-primary)" }}
-                />
-                <span>{run.workflow_path}</span>
-              </div>
-
-              <div className="list-field">
-                <span className={runStatusBadgeClasses(run.status)}>
-                  {run.status}
-                </span>
-              </div>
-
-              <div className="list-field flex text-xs">
-                <RunTitle run={run} />
-              </div>
-
-              <div
-                className="list-field text-xs"
-                style={{ color: "var(--text-secondary)" }}
+            <RunHistoryRow key={run.id} run={run} onUpdated={updateRun} onDuplicated={addChild}
+              className="list-row run-list-grid">
+              <Link
+                to={`/runs/${run.id}`}
+                data-testid={`run-card-${run.id}`}
+                className="run-list-link"
               >
-                {formatDuration(run.started_at, run.finished_at)}
-              </div>
+                <div className="list-field flex items-center gap-2 font-semibold">
+                  <FeatherIcon
+                    name="play-circle"
+                    size={15}
+                    style={{ color: "var(--color-primary)" }}
+                  />
+                  <span>{run.workflow_path}</span>
+                </div>
 
-              <div
-                className="list-field text-xs"
-                style={{ color: "var(--text-secondary)" }}
-              >
-                {formatTimestamp(run.created_at)}
-              </div>
+                <div className="list-field">
+                  <span className={runStatusBadgeClasses(run.status)}>
+                    {run.status}
+                  </span>
+                </div>
 
-              <div
-                className="flex items-center justify-end"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  navigate(`/runs/${run.id}`);
-                }}
-              >
-                <ControlButton
-                  icon="eye"
-                  text="View"
-                  data-testid={`view-run-${run.id}`}
-                  onClick={() => navigate(`/runs/${run.id}`)}
-                />
-              </div>
-            </Link>
+                <div className="list-field flex text-xs">
+                  <RunTitle run={run} />
+                </div>
+
+                <div
+                  className="list-field text-xs"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  {formatDuration(run.started_at, run.finished_at)}
+                </div>
+
+                <div
+                  className="list-field text-xs"
+                  style={{ color: "var(--text-secondary)" }}
+                >
+                  {formatTimestamp(run.created_at)}
+                </div>
+              </Link>
+              <ControlButton icon="eye" text="View" data-testid={`view-run-${run.id}`}
+                onClick={() => navigate(`/runs/${run.id}`)} />
+            </RunHistoryRow>
           ))
         )}
         {nextCursor && (

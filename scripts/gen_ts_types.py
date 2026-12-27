@@ -316,7 +316,9 @@ def _render_interface(name: str, def_schema: Mapping[str, Any]) -> str:
             continue
         ts_type = _schema_to_ts(prop_schema)
         nullable = _is_nullable(prop_schema)
-        is_optional = prop_name not in required_set and (nullable or is_request_or_spec)
+        is_optional = prop_name not in required_set and (
+            nullable or is_request_or_spec or prop_schema.get("x-ts-optional")
+        )
         opt_mark = "?" if is_optional else ""
         lines.append(f"  {prop_name}{opt_mark}: {ts_type};")
     lines.append("}")

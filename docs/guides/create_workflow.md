@@ -62,13 +62,15 @@ plynx run \
 
 The browser and interactive CLI review the stage's declared inputs and unbound required ports together. At launch, review the first stage. Later forms appear when their stage is ready. Unattended CLI runs use the supplied value, then the authored preset, then the Python default. They exit with code `2` if an input, approval or checkpoint still needs an answer. The API defaults to the same missing-input policy. Set `input_review_mode: "review"` on launch to review editable fields in each stage. [Run API](../PROTOCOL.md#10-rest-api)
 
+To share a snapshot across several steps, add a node named `source` with `standard_io/files:ImportFile` or `standard_io/files:ImportDirectory`. Leave its `file` or `directory` input unbound, then connect consumers to `$source.file` or `$source.directory`. In the browser, use **Browse…** to select a local path or **Upload** to supply a file. To read a large video or dataset in place, use a [local file or directory URI](author_pack.md#local-file-and-directory-uris).
+
 ## 3. Stages and Approval Gates
 
 Group nodes into ordered stages using the top-level `stages:` mapping and assign each node via `stage: <stage_id>`. Edges must stay within the same stage or point to a later stage.
 
-Use stage `inputs` and `outputs` lists to expose editable inputs and feature results. Each entry uses `ref: $node.port` for a port in the same stage and an optional `label`. The workflow's `stage-fields` API describes these ports with their Python schemas, operation defaults, and any authored presets. The [quickstart](../../README.md#quickstart) exposes **Message** and **Suffix** in the first stage and **Ending** in the second. Label inputs with what the operator should supply and feature results the operator needs to check or use. Required unbound ports appear after the declared fields. Edit stage declarations in YAML or star a declared port in the operation inspector. Pinning, unpinning, and editing a label preserve the node’s literal. For a file preset, enter its workspace-relative path. Wiring an exposed input removes its declaration. Edit field labels in the operation or stage inspector. Existing workflows can omit stage port declarations and still collect required inputs and list their outputs.
+Use stage `inputs` and `outputs` lists to expose editable inputs and feature results. Each entry uses `ref: $node.port` for a port in the same stage and an optional `label`. The workflow's `stage-fields` API describes these ports with their Python schemas, operation defaults, and any authored presets. The [stage example](../../examples/workflows/stage_example.yaml) exposes **Message** and **Suffix** in the first stage and **Ending** in the second. Label inputs with what the operator should supply and feature results the operator needs to check or use. Required unbound ports appear after the declared fields. Edit stage declarations in YAML or star a declared port in the operation inspector. Pinning, unpinning, and editing a label preserve the node’s literal. For a file preset, enter its workspace-relative path. Wiring an exposed input removes its declaration. Edit field labels in the operation or stage inspector. Existing workflows can omit stage port declarations and still collect required inputs and list their outputs.
 
-Set `require_approval: true` on a stage to pause the run after all nodes in that stage succeed, before any later stage begins. In the interactive wizard, `AskQuestions` collects a project category and role in one checkpoint. The same stage features the resulting Markdown summary for approval. The next stage uses that exact summary as the report body. [Interactive wizard workflow](../../examples/workflows/interactive_wizard_staged.yaml)
+Set `require_approval: true` on a stage to pause the run after all nodes in that stage succeed, before any later stage begins. In the [onboarding wizard](../../examples/README.md#onboarding-wizard), `AskQuestions` collects a project category and role in one checkpoint. The same stage features the resulting Markdown summary for approval. The next stage uses that exact summary as the report body. [View the workflow YAML](../../examples/workflows/interactive_wizard_staged.yaml)
 
 Resolving a stage approval gate:
 
@@ -108,6 +110,8 @@ plynx ui
 
 
 ## 5. Previewing Inputs and Inspecting a Run
+
+See how [Graph shows the steps that produce a data bundle](../../examples/README.md#data-bundle-pipeline) and how [Stepper lets you select a video interval](../../examples/README.md#video-clip-review).
 
 In the editor, open Stepper to preview each stage’s **Inputs** with authored presets and Python defaults. The preview follows the current draft, including unsaved edits, and flags validation errors on affected stages. Click **Run Workflow** to edit the first stage’s values and choose whether to force a re-run. The browser asks for later stage values when those stages are ready.
 

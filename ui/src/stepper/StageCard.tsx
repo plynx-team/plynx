@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { OpEntry, RunState } from "../api/types.gen";
 import type { RunStage } from "../components/runStages";
 import type { WorkflowRunDiff } from "../graph/runDiff";
+import type { MenuAction } from "../components/ActionMenu";
 import { StageActivity } from "../components/StageActivity";
 import { NodeRow } from "./NodeRow";
 
@@ -28,7 +29,7 @@ export function StageStatus({
 }
 
 export function StageCard({
-  stage, run, inlineInspector, isFrontier, readyOutputCount = 0, hasDraftErrors, dimmed, isWaitingFocus, runDiff, selectedNodeId, onSelectNode, onViewLogs, opsMap, children,
+  stage, run, inlineInspector, isFrontier, readyOutputCount = 0, hasDraftErrors, dimmed, isWaitingFocus, runDiff, selectedNodeId, onSelectNode, onViewLogs, opsMap, getNodeMenuActions, children,
 }: {
   stage: RunStage;
   run?: RunState | null;
@@ -43,6 +44,7 @@ export function StageCard({
   onSelectNode?: (nodeId: string) => void;
   onViewLogs?: (nodeId: string) => void;
   opsMap?: Record<string, OpEntry>;
+  getNodeMenuActions?: (nodeId: string) => MenuAction[];
   children?: ReactNode;
 }) {
   const attention = stage.actions.at(-1)?.id ??
@@ -107,7 +109,7 @@ export function StageCard({
                 <NodeRow key={node.id} nodeId={node.id} nodeState={node.state} spec={node.spec}
                   opEntry={node.spec ? opsMap?.[node.spec.op] : undefined}
                   nodeDiff={runDiff?.nodes[node.id]} isSelected={selectedNodeId === node.id}
-                  onSelect={onSelectNode}
+                  onSelect={onSelectNode} menuActions={getNodeMenuActions?.(node.id)}
                   validatorStageId={node.id === stage.validator?.id ? stage.id : undefined} />
               ))}
             </div>

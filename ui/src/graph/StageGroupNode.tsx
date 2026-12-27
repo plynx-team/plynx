@@ -1,3 +1,4 @@
+import { GraphMenuButton } from "./GraphMenuTarget";
 import type { NodeProps } from "@xyflow/react";
 import { FeatherIcon } from "../components/FeatherIcon";
 import { stageValidatorNodeId, type StageGroupGraphNode } from "./types";
@@ -33,6 +34,7 @@ function getValidatorDisplayStatus(data: StageGroupGraphNode["data"]): {
 
 export function StageGroupNode({ data }: NodeProps<StageGroupGraphNode>) {
   const gateStatus = data.gateState?.status;
+  const inputGate = data.gateState?.kind === "input";
   const isSelected = Boolean(data.isSelected);
   const isDropTarget = Boolean(data.isDropTarget);
   const isEmpty = data.nodeCount === 0;
@@ -65,13 +67,14 @@ export function StageGroupNode({ data }: NodeProps<StageGroupGraphNode>) {
       {!isEmpty && (
         <div
           data-testid={`stage-drag-area-${data.stageId}`}
+          data-graph-menu-stage={data.stageId}
           className="stage-drag-handle pointer-events-auto absolute top-0 left-0 right-0 h-9 rounded-t-lg cursor-grab active:cursor-grabbing"
           title="Drag stage to move with subnodes"
         />
       )}
 
       {/* Windowless Stage Title: compact interactive textbox pinned in top-left corner */}
-      <div className="absolute top-2.5 left-3 flex items-center gap-2 max-w-[calc(100%-24px)] select-none z-10">
+      <div data-graph-menu-stage={data.stageId} className="absolute top-2.5 left-3 flex items-center gap-2 max-w-[calc(100%-24px)] select-none z-10">
         <div
           role="button"
           tabIndex={0}
@@ -124,13 +127,21 @@ export function StageGroupNode({ data }: NodeProps<StageGroupGraphNode>) {
           </span>
         </div>
 
+        <GraphMenuButton label={`Actions for stage ${data.stageId}`} />
+
         {gateStatus === "WAITING" ? (
-          <span className="status-badge WAITING text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-panel)] border border-[var(--border-default)]">
-            WAITING APPROVAL
-          </span>
+          <button type="button"
+            aria-label={`Open ${inputGate ? "inputs" : "approval"} for ${data.title}`}
+            className="status-badge WAITING nodrag nopan pointer-events-auto shrink-0 cursor-pointer hover:underline"
+            onClick={event => {
+              event.stopPropagation();
+              data.onSelectStage?.(data.stageId);
+            }}>
+            {inputGate ? "Inputs required" : "Approval required"}
+          </button>
         ) : gateStatus === "APPROVED" ? (
           <span className="status-badge APPROVED text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-panel)] border border-[var(--border-default)]">
-            APPROVED
+            {inputGate ? "Inputs submitted" : "APPROVED"}
           </span>
         ) : data.requireApproval ? (
           <span className="status-badge CREATED text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-panel)] border border-[var(--border-default)]">
@@ -168,7 +179,8 @@ export function StageGroupNode({ data }: NodeProps<StageGroupGraphNode>) {
 
       {/* Stage Validator Pill / Footer Bar */}
       {data.validator && (
-        <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between pointer-events-none z-10">
+        <div data-graph-menu-node={data.validatorState ? stageValidatorNodeId(data.stageId) : undefined}
+          className="absolute bottom-2 left-3 right-3 flex items-center gap-1 pointer-events-none z-10">
           <div
             role="button"
             tabIndex={0}
@@ -212,6 +224,8 @@ export function StageGroupNode({ data }: NodeProps<StageGroupGraphNode>) {
               {validatorStatus.label}
             </span>
           </div>
+          {data.validatorState && <GraphMenuButton scope="run"
+            label={`Actions for operation ${stageValidatorNodeId(data.stageId)}`} />}
         </div>
       )}
     </div>

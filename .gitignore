@@ -6,6 +6,11 @@ __pycache__/
 .ruff_cache/
 .DS_Store
 
+# Local notes and editor settings
+/.kb/
+/.obsidian/
+/.vscode/
+
 # Generated build output
 dist/
 build/

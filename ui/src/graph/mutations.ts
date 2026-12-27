@@ -78,6 +78,7 @@ export function ensureLayout(
   return {
     schema: 1,
     nodes,
+    ...(layout?.stage_positions && { stage_positions: layout.stage_positions }),
     viewport: layout?.viewport
       ? { ...layout.viewport }
       : { x: 0, y: 0, zoom: 1 },
@@ -124,6 +125,7 @@ export function addNodeToWorkflow(
     };
   } else {
     // Place below the lowest node currently in targetStage, or compute via Dagre
+    const stagePosition = baseLayout.stage_positions?.[targetStage];
     const sameStagePositions = Object.entries(existingNodes)
       .filter(([, spec]) => (spec.stage || DEFAULT_STAGE_ID) === targetStage)
       .map(([id]) => baseLayout.nodes[id])
@@ -133,6 +135,8 @@ export function addNodeToWorkflow(
       const minX = Math.min(...sameStagePositions.map((p) => p.x));
       const maxY = Math.max(...sameStagePositions.map((p) => p.y));
       pos = { x: Math.round(minX), y: Math.round(maxY + 150) };
+    } else if (stagePosition) {
+      pos = { x: stagePosition.x + STAGE_PAD_X, y: stagePosition.y + STAGE_PAD_TOP };
     } else {
       const nextWfPreview: Workflow = {
         ...workflow,
@@ -164,7 +168,7 @@ export function addNodeToWorkflow(
   };
 
   const nextLayout: WorkflowLayout = {
-    schema: 1,
+    ...baseLayout,
     nodes: {
       ...baseLayout.nodes,
       [nodeId]: pos,
@@ -222,7 +226,7 @@ export function duplicateNodeInWorkflow(
   };
 
   const nextLayout: WorkflowLayout = {
-    schema: 1,
+    ...baseLayout,
     nodes: {
       ...baseLayout.nodes,
       [nodeId]: {
@@ -355,6 +359,13 @@ export function deleteNodeFromWorkflow(
   const stages = { ...workflow.stages };
   for (const [stageId, stage] of Object.entries(stages)) {
     moveStageFields(stages, stage, ref => ref.startsWith(`$${targetNodeId}.`), stageId);
+    const validator = stage.validator;
+    if (validator?.inputs && Object.values(validator.inputs).some((value) => extractNodeRef(value)?.from_node === targetNodeId)) {
+      const inputs = Object.fromEntries(Object.entries(validator.inputs).filter(
+        ([, value]) => extractNodeRef(value)?.from_node !== targetNodeId,
+      ));
+      stages[stageId] = { ...stages[stageId], validator: { ...validator, inputs } };
+    }
   }
 
   return {
@@ -364,7 +375,7 @@ export function deleteNodeFromWorkflow(
       nodes: nextNodes,
     },
     layout: {
-      schema: 1,
+      ...baseLayout,
       nodes: nextLayoutNodes,
       viewport: baseLayout.viewport ? { ...baseLayout.viewport } : undefined,
     },
@@ -485,14 +496,14 @@ export function addStageToWorkflow(
   stageId: string;
 } {
   const existingStages = workflow.stages ?? {};
-  const stageId = generateStageId(rawStageId || "stage", Object.keys(existingStages));
+  const orderedIds = getOrderedStageIds(workflow);
+  const stageId = generateStageId(rawStageId || "stage", orderedIds);
   const newStage: Stage = {
     title: title?.trim() || stageId,
     require_approval: Boolean(options.requireApproval),
   };
 
   const nextStages: Record<string, Stage> = {};
-  const orderedIds = getOrderedStageIds(workflow);
 
   if (options.afterStageId && orderedIds.includes(options.afterStageId)) {
     for (const sid of orderedIds) {
@@ -552,6 +563,10 @@ export function deleteStageFromWorkflow(
     stages: existingStages,
   };
   let nextLayout: WorkflowLayout = ensureLayout(workflow, layout, options.opsMap);
+  if (nextLayout.stage_positions?.[targetStageId]) {
+    nextLayout.stage_positions = { ...nextLayout.stage_positions };
+    delete nextLayout.stage_positions[targetStageId];
+  }
 
   const reassignTarget = options.reassignToStageId || DEFAULT_STAGE_ID;
 

@@ -736,6 +736,21 @@ nodes:
     await expect(properties.getByRole("button", { name: "View logs" })).toHaveCount(0);
     await expect(page.getByTestId("logs-panel")).toBeVisible();
 
+    await page.getByTestId("graph-node-echo").click({ button: "right" });
+    const menu = page.getByRole("menu", { name: "Operation echo" });
+    await expect(menu.getByRole("menuitem")).toHaveText([
+      "Open reset preview", "Copy node ID", "Copy operation name", "Copy reset preview command",
+      "Preview text", "Download text",
+    ]);
+    const triggers = page.getByTestId("graph-view").locator("[data-graph-menu-trigger]");
+    await expect(triggers).toHaveCount(2);
+    await expect(triggers.nth(0)).toHaveAccessibleName(/^Actions for operation /);
+    await expect(triggers.nth(1)).toHaveAccessibleName(/^Actions for operation /);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Actions for operation echo" })).toBeFocused();
+    await expect(page.getByTestId("logs-panel")).toBeVisible();
+
     // Toggle back to Stepper
     await page.getByTestId("view-toggle-stepper").click();
     await expect(page.getByText("Workflow Stages (Stepper)")).toBeVisible();

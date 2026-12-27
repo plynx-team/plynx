@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 import pytest
 from plynx.api_models import InputPortSpec, NodeStatus, OpEntry, OutputPortSpec, RunStatus
-from plynx.engine.reset import ResetPlanError, plan_reset
+from plynx.engine.reset import ResetPlanError, apply_reset, plan_reset
 from plynx.store import RunOwnershipError, RunStore, StoreError
 from plynx.workflow.models import execution_node_ids, parse_workflow_yaml
-from plynx_sdk.protocol import SideEffect
+from plynx_sdk.protocol import InputsManifest, ScalarValue, SideEffect
 
 from tests.fakes.fake_registry import FakeRegistry
 
@@ -245,3 +246,100 @@ def test_preview_accounts_for_write_metadata_on_affected_validators(
     without_writes = FakeRegistry(op for op in registry.list_ops() if op.id != "test/ops:Write")
     with pytest.raises(ResetPlanError, match="Operation metadata unavailable for 'delivery'"):
         plan_reset(store, without_writes, run_id, ["producer"])
+
+
+def test_reset_inputs_use_accepted_graph_and_effective_values(
+    accepted_run: tuple[RunStore, FakeRegistry, str],
+) -> None:
+    store, registry, rid = accepted_run
+    op = registry.get("test/ops:Transform")
+    assert op
+    op.inputs.extend(
+        [
+            InputPortSpec(name="count", type="int", required=False, default=2),
+            InputPortSpec(name="enabled", type="bool", required=False, default=True),
+            InputPortSpec(
+                name="optional", type="str", nullable=True, required=False, default="abc"
+            ),
+            InputPortSpec(name="items", type="json", required=False, default=[1]),
+        ]
+    )
+    saved = {
+        "producer.style": "",
+        "producer.count": 0,
+        "producer.enabled": False,
+        "producer.optional": None,
+        "producer.items": [],
+    }
+    store.update_run_inputs(rid, saved)
+    (store.node_dir(rid, "producer") / "inputs.json").write_text(
+        InputsManifest(
+            inputs={"text": ScalarValue(value="recorded"), "style": ScalarValue(value="older")}
+        ).to_json()
+    )
+    (store.run_dir(rid) / "workflow.snapshot.yaml").write_bytes(BASELINE)
+    edits = {"producer.style": "new", "injected.style": "new"}
+    plan = plan_reset(store, registry, rid, ["producer", "local"], overrides=edits)
+    assert plan.roots == ["producer"] and plan.overrides == edits
+    assert plan.prefill.items() >= saved.items()
+    assert plan.prefill["producer.text"] == "recorded"
+    assert plan.prefill["local.style"] == "plain"
+    assert "local.text" not in plan.editable_inputs
+    assert plan_reset(store, registry, rid, ["sibling"]).prefill["sibling.text"] == "Other"
+    assert plan.plan_id != plan_reset(store, registry, rid, ["producer"]).plan_id
+    for invalid in (
+        {"local.text": "wired"},
+        {"sibling.style": "done"},
+        {"retired.style": "old"},
+        {"producer.count": False},
+        {"producer.nope": 5},
+    ):
+        with pytest.raises(ResetPlanError):
+            plan_reset(store, registry, rid, ["producer"], overrides=invalid)
+
+
+def test_reset_rechecks_non_stage_schema_under_claim(
+    accepted_run: tuple[RunStore, FakeRegistry, str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    store, registry, rid = accepted_run
+    overrides = {"producer.text": "changed"}
+    plan = plan_reset(store, registry, rid, ["producer"], overrides=overrides)
+    before = store.get_run_state(rid)
+    claim = store.claim_run
+
+    def change_schema(run_id: str, operation: Literal["reset"]) -> str:
+        token = claim(run_id, operation)
+        op = registry.get("test/ops:Transform")
+        assert op
+        op.inputs.append(InputPortSpec(name="new", type="bool", required=False, default=False))
+        return token
+
+    monkeypatch.setattr(store, "claim_run", change_schema)
+    with pytest.raises(RunOwnershipError, match="plan changed"):
+        apply_reset(
+            store,
+            registry,
+            rid,
+            plan.roots,
+            plan.plan_id,
+            overrides=overrides,
+            acknowledged_writes=plan.external_writes,
+        )
+    assert store.get_run_state(rid) == before
+    assert not (store.run_dir(rid) / ".node-reset.json").exists()
+
+
+def test_reset_detects_incompatible_wiring_and_removed_stage_port(
+    accepted_run: tuple[RunStore, FakeRegistry, str],
+) -> None:
+    store, registry, rid = accepted_run
+    op = registry.get("test/ops:Transform")
+    assert op
+    op.outputs[0].type = "int"
+    with pytest.raises(ResetPlanError, match="Incompatible connection"):
+        plan_reset(store, registry, rid, ["local"])
+    op.outputs[0].type = "str"
+    op.inputs.pop()
+    with pytest.raises(ResetPlanError, match="Unresolved stage port"):
+        plan_reset(store, registry, rid, ["sibling"])

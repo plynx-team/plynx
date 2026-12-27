@@ -1252,7 +1252,7 @@ class RunStore:
             conn.execute("BEGIN IMMEDIATE")
             changed = conn.execute(
                 "UPDATE runs SET cancel_requested=1 WHERE id=? AND owner_kind IS NOT 'reset' AND owner_kind IS NOT 'duplicate' AND owner_kind IS NOT 'rename' "
-                "AND handoff_token IS NULL",
+                "AND handoff_token IS NULL AND status IN ('PENDING','RUNNING','WAITING_FOR_USER')",
                 (run_id,),
             )
             if not changed.rowcount:
@@ -1813,6 +1813,17 @@ class RunStore:
             run_row = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
             if run_row is None:
                 return None
+            if accepted_snapshot and owner_token is None:
+                from plynx.engine.procgroup import is_pid_alive
+
+                # A waiting scheduler can yield to reset. Other live claims cannot.
+                if (run_row["handoff_pid"] and is_pid_alive(run_row["handoff_pid"])) or (
+                    run_row["owner_token"]
+                    and run_row["owner_kind"] != "scheduler"
+                    and run_row["owner_pid"]
+                    and is_pid_alive(run_row["owner_pid"])
+                ):
+                    raise RunOwnershipError(f"Run {run_id!r} is busy")
             if owner_token is not None and run_row["owner_token"] != owner_token:
                 raise RunOwnershipError(f"Run {run_id!r} has no matching operation claim")
             node_rows = conn.execute(

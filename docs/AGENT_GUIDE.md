@@ -95,6 +95,14 @@ nodes:
 - Use `<pack>/<module>:<Name>` for `op`. Bind inputs to YAML literals or `$node.output`. Use `$$` for a literal leading dollar. Relative file and directory paths resolve from the workspace. Omitted required ports become run inputs.
 - Stage `inputs` and `outputs` are ordered lists of `{ref: "$node.port", label?: str}`. Each port belongs to that stage. Expose an unwired input with or without a YAML literal. A literal on the node is the stage preset. An explicit run value overrides it. Without either value, the stage uses the Python default or asks for a required input. Use workspace-relative paths for file presets. Keep `label` values to short noun phrases (`2–4` words, `<= 28` chars), never prose sentences.
 
+### Draft Graph menus
+
+In Draft Graph, right-click a canvas area, operation, connection, output, or stage header to open its actions. Use the visible **Actions** buttons or press **Shift+F10** or the **Menu** key on a focused target. Select a connection to reveal its action button. Menus open without a focused action. Press **Down** to start at the first enabled action or **Up** to start at the last. Use the arrow keys to move between actions, **Enter** to activate one, and **Escape** to close the menu and return focus. Operation titles are selectable. Inputs, links, code, logs, and selected text keep their browser menus.
+
+- Use the canvas menu to search and place an operation, place a stage, fit the view, or apply auto layout. Use an operation menu to rename, duplicate, move, copy its ID or name, or delete it.
+- Use a connection menu to focus either endpoint, copy the source reference, or disconnect. Use an output menu to copy its name or `$node.port` reference, feature or unfeature it in the stage, or add and wire a compatible operation in one undoable edit. The picker matches named JSON inputs by record ID and version. Generic JSON inputs also accept named records.
+- Use a stage header menu to rename the stage, change its approval requirement, reorder it, open validator settings, or delete it. Populated stages prompt for reassignment or deletion of their operations. The editor checks stage order and protects the final stage. Use **Undo** in the Graph toolbar to revert draft edits.
+
 ### Agents and repairs
 
 `standard_io/agent` includes `AgentPrompt` (Markdown file), `AgentText` (string), `AgentJson` (object and JSON file), `AgentBool` (decision and reason), and `StageSupervisor`. Provider and model settings apply in increasing precedence from workspace/environment, workflow `agent`, CLI flags, explicit node inputs, then `--set`. Use host credentials or a gitignored `.env` for keys.
@@ -157,6 +165,7 @@ def count_files(folder: Directory) -> int:
 ```
 
 - Pass variable keys, schemas and prompts through typed ports. Keep titles and docstrings accurate for arbitrary valid inputs. Run `uv lock` in the pack and test each new op with `pytest` on at least two distinct input shapes before wiring it into a workflow.
+- Keep Python dependencies in uv. For native commands, prefer compatible prebuilt releases. Record the publisher, version, platform, release lock or checksum, local setup and a sample command in the pack README. Resolve commands with `shutil.which()` inside the op and raise if a required command is missing. See the [pack guide](guides/author_pack.md#native-commands).
 - Discovery reads the Python AST. Use literal metadata, decorator arguments and port defaults, or `SideEffect` enum members for side effects. Check `valid` and `error` with `plynx ops --pack <pack_name> --json`.
 - Use `SideEffect.NONE` for local computation, `READ` for external queries and `WRITE` for external mutations. `WRITE` implies `CACHEABLE = False`. Disable caching on a `READ` op that needs fresh data.
 - Class inputs are `run` parameters; use concise `1–2` word `snake_case` port names (`repo`, `state`, `limit`) and give optional filter/tuning ports sensible Python defaults. Declare outputs with `Outputs(TypedDict)`, and never emit duplicate scalar and file output ports for the same payload unless downstream wiring requires both.
@@ -191,7 +200,7 @@ A path-only index is optional because the inspector lists the directory entries.
 
 1. Locate the target YAML in the `workflows:` directories in `plynx.yaml` (default `workflows/`). Read it and inspect only its referenced ops with `plynx ops <op_id> ... --json`. Check required inputs, port types and `side_effects`.
 2. Start with `plynx run --non-interactive workflows/<name>.yaml`. Supply known values with `--set node.port=value` or `--input node.port=path`. Run and resume exit `0` on success, `1` on failure, `2` when waiting for input or approval, and `130` on cancellation.
-3. To change a checkpoint answer, select the node that asked it. Use `plynx reset <run_id> <node>... --preview --json` or **Reset Operation** in the top toolbar in Graph or Stepper. Review the consumers, validators, fields and approvals in the plan. Apply non-interactively with `plynx reset <run_id> <node>... --plan-id <plan_id>` (adding `--acknowledge-write <node_id>` for each listed external write after user confirmation), or run without `--preview` interactively. A stale confirmation requires a fresh preview. The run becomes `PENDING` under the same ID. Use `plynx resume <run_id>` or **Resume Run** to continue.
+3. To change a checkpoint answer, select the node that asked it. Use `plynx reset <run_id> <node>... --preview --json` or select **Reset Operation** in the run toolbar in Graph or Stepper. Review the consumers, validators, fields and approvals in the plan. Apply non-interactively with `plynx reset <run_id> <node>... --plan-id <plan_id>` (adding `--acknowledge-write <node_id>` for each listed external write after user confirmation), or run without `--preview` interactively. A stale confirmation requires a fresh preview. In the UI, adjust unconnected inputs under **Reset parameters** and select **Save**. The run becomes `PENDING` under the same ID. Use `plynx resume <run_id>` or **Resume Run** to continue.
 4. On exit `2`, inspect `plynx runs <run_id> --json`. Use the open entries in `checkpoints` (`answer` is null) and `stage_gates` (status `WAITING`) to choose flags for `plynx resume <run_id> --non-interactive`.
 
 | Open request | Response |
@@ -202,13 +211,25 @@ A path-only index is optional because the inspector lists the directory entries.
 | Approval gate | Show the stage outputs and what will run next. Obtain explicit user confirmation before `--approve-stage <stage_id>`. |
 | Validator patch | Show the `graph_patch` reason, nodes and wiring. Obtain explicit user confirmation before `--approve-patch <stage_id>`. Use `--ignore-patch <stage_id>` to continue without applying it, or `--reject-patch <stage_id>` to reject it and fail the run. |
 
+To change an unconnected input, include `--set node.port=value` or `--input node.port=path` in both reset commands. For example, preview with `plynx reset <run_id> render --set render.speed=0.8 --preview --json`. Check `editable_inputs`, `prefill`, `overrides` and external writes. Repeat the same command with `--plan-id <plan_id>` in place of `--preview` and acknowledge any writes. Omit the node arguments when editing only pending nodes. Saving leaves the run idle. Resume reopens affected input reviews with saved edits and asks for missing required inputs before execution.
+
 Use `plynx run --title TEXT` to name a new run and `plynx runs <run_id> --title TEXT` to rename an idle one. Pass an empty string to clear it. Use the run ID for commands and paths. Reset preserves the title and a duplicate starts untitled.
 
 A busy resume exits 1 before applying inputs or decisions. Inspect the run again after the active operation finishes. Repeat inspection on each pause. Obtain explicit confirmation before replaying external writes with `run-node --allow-side-effects`. Report `[DRIFT]` alerts from `plynx runs` or `plynx runs --stats` and ask whether to promote the repair before editing the baseline YAML.
 
-Use `plynx duplicate <run_id>` or **Duplicate run** in the top toolbar to try another answer while preserving the source run. The child inherits completed results and pending requests. Pending, waiting, successful, failed and canceled runs can be copied when idle. The copy starts in the same status. Duplication executes no operations. Answer a pending request in the child to continue from the pause. To revise an earlier answer, use `plynx reset <child_id> <node_id>` or select that node in the child and click **Reset Operation**, then resume it. The original run can resume independently. Inspect `parent_run_id` and the first `duplicated_from` decision with `plynx runs <child_id> --json`.
+For a pack that needs native commands, follow its README to expose binaries, links or launchers under the workspace root at `.plynx/tools/<pack>/bin/`. PLynx never installs or builds them. CLI runs, UI runs and `plynx run-node` look there before the inherited `PATH`. If a binary changes, start a fresh `plynx run --no-cache` to bypass stale cache lookup.
+
+Use `plynx duplicate <run_id>` or **Duplicate run** in the top toolbar to try another answer while preserving the source run. The child inherits completed results and pending requests. Pending, waiting, successful, failed and canceled runs can be copied when idle. The copy starts in the same status. Duplication executes no operations. Answer a pending request in the child to continue from the pause. To revise an earlier answer, use `plynx reset <child_id> <node_id>` or select that node in the child and click **Reset Operation**, save and resume it. The original run can resume independently. Inspect `parent_run_id` and the first `duplicated_from` decision with `plynx runs <child_id> --json`.
 
 To inspect a prior result, find the `node_reset` decision in `plynx runs <run_id> --json` or open **Reset receipts** in the affected operation’s properties. Its occurrence ID is the directory name under `.plynx/runs/<run_id>/nodes/<node_id>/attempts/`. Read the archived `result.json` for scalar values and file hashes. A file’s bytes are in `.plynx/cache/blobs/<first-two-hex>/<sha256>`. Decision history preserves the superseded checkpoint answer alongside the new occurrence.
+
+### Run menus
+
+Use the action button or right-click a run operation in Graph or in the Stepper’s **Technical details**. With the target focused, **Shift+F10** or the **Menu** key opens its actions. Use the arrow keys and **Enter** to choose an action. **Escape** closes the menu and returns focus to the action button.
+
+**Open reset preview** selects the operation and opens its parameters. Graph and Stepper show affected operations as pending and hide their previous results. **Discard** restores the saved view. **Save** applies the preview and asks for any required external write acknowledgement. The operation menu also copies the node ID, operation name, or reset preview command and offers preview and download actions for available outputs within the viewer and download limits.
+
+The **Runs** list and the editor’s **Runs & Mode** dock have the same actions for each row. In the dock, use the **…** button in the upper-right corner of the run card. Rename or duplicate an idle run, request cancellation of a running or waiting run, or copy its ID, URL or resume command. You can also rename the current run in the **Inspecting Run** bar. A duplicate appears in history while the current inspection stays open. The **Runs** list clears only filters that would hide the new copy. Copying a command only writes it to the clipboard.
 
 ## Cache
 

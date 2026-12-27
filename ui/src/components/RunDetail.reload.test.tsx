@@ -144,6 +144,7 @@ describe("RunDetail reload behavior (Task 6.13)", () => {
     });
     render(<RouterProvider><RunDetail runId={runId} /></RouterProvider>);
     expect(await screen.findByText("Launch title")).toBeVisible();
+    await waitFor(() => expect(document.title).toBe("Launch title · PLynx"));
     expect(screen.queryByRole("button", { name: "Rename run" })).not.toBeInTheDocument();
     const live = { ...running, title: "Operation title" };
     vi.mocked(client.fetchRunState).mockResolvedValue(live);
@@ -152,6 +153,7 @@ describe("RunDetail reload behavior (Task 6.13)", () => {
       data: { run_id: runId, status: "RUNNING", title: "Operation title" },
     }));
     expect(await screen.findByText("Operation title")).toBeVisible();
+    await waitFor(() => expect(document.title).toBe("Operation title · PLynx"));
 
     const done = { ...live, status: "SUCCESS" as const };
     vi.mocked(client.fetchRunState).mockResolvedValue(done);
@@ -167,6 +169,7 @@ describe("RunDetail reload behavior (Task 6.13)", () => {
     fireEvent.submit(input.closest("form")!);
     await waitFor(() => expect(client.updateRunTitle).toHaveBeenCalledWith(runId, null));
     expect(await screen.findByText(runId)).toBeVisible();
+    await waitFor(() => expect(document.title).toBe(`${runId} · PLynx`));
     expect(screen.queryByText("Operation title")).not.toBeInTheDocument();
   });
 

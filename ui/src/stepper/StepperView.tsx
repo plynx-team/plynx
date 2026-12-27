@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import { fetchStageFields, StageFormError } from "../api/client";
 import type { OpEntry, RunState, StageFields, Workflow, WorkflowDocument } from "../api/types.gen";
+import type { MenuAction } from "../components/ActionMenu";
 import { StageInputForm } from "../components/StageInputForm";
 import { StageRunContent } from "../components/StageRunContent";
+import { RunResetDraftContext } from "../components/runResetDraft";
 import { getRunStages, stageOfNode, type RunStage } from "../components/runStages";
 import { NodeInspector, type NodeInspectorProps, type OperationTab, type ArtifactPreviewTarget } from "../graph/NodeInspector";
 import type { WorkflowRunDiff } from "../graph/runDiff";
@@ -15,6 +17,7 @@ export interface StepperViewProps {
   stages?: RunStage[];
   runDiff?: WorkflowRunDiff | null;
   selectedNodeId?: string;
+  getNodeMenuActions?: (nodeId: string) => MenuAction[];
   onSelectNode?: (nodeId: string | undefined) => void;
   editControls?: Pick<NodeInspectorProps, "onUpdateNodeSpec" | "onBindReference" | "onUnbindInput" | "onAddStage" | "onToggleStagePort" | "onUpdateStageFieldLabel">;
   opsMap?: Record<string, OpEntry>;
@@ -66,6 +69,7 @@ export function StepperView({
   runDiff,
   selectedNodeId: controlledNodeId,
   onSelectNode,
+  getNodeMenuActions,
   editControls,
   opsMap,
   onApproved,
@@ -85,6 +89,11 @@ export function StepperView({
     id: controlledNodeId, tab: "Inputs", revision: 0,
   });
   const selectedNodeId = onSelectNode ? controlledNodeId : selection.id;
+  const resetDraft = useContext(RunResetDraftContext);
+  const resetting = selectedNodeId && resetDraft?.affected.has(selectedNodeId);
+  useEffect(() => {
+    if (resetting) setSelection(previous => ({ ...previous, id: selectedNodeId, tab: "Inputs" }));
+  }, [resetting, selectedNodeId]);
   const tab = selection.id === selectedNodeId ? selection.tab : "Inputs";
   function selectOperation(id: string) {
     opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -186,7 +195,7 @@ export function StepperView({
             <StageCard key={JSON.stringify([runState?.id, stage.id])}
               isFrontier={!runState || stages.length === 1 || stage.id === frontierStageId}
               readyOutputCount={countStageReadyOutputs(stage, runState)}
-              stage={stage} run={runState}
+              stage={stage} run={runState} getNodeMenuActions={getNodeMenuActions}
               inlineInspector={inline && hasSelectedNodeInStage ? inspector : undefined}
               isWaitingFocus={hasWaitingStage && stage.status === "WAITING"}
               dimmed={hasWaitingStage && stage.status !== "WAITING" && !hasSelectedNodeInStage}

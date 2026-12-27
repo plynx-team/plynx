@@ -5,6 +5,8 @@ import {
   getCompatibleUpstreamOutputs,
   portsCompatible,
   validateConnection,
+  validateStageChange,
+  validateStageOrder,
 } from "./validation";
 
 const OPS_MAP: Record<string, OpEntry> = {
@@ -132,6 +134,17 @@ const WORKFLOW: Workflow = {
 };
 
 describe("graph wiring validation (Task 6.10)", () => {
+  it("requires the named record and version only for typed JSON inputs", () => {
+    const record = { id: "pack:Record", version: 2, json_schema: {}, validator: "check", example: {} };
+    const generic = { name: "data", type: "json" as const, required: true, nullable: false, default: null };
+    const typed = { ...generic, value_type: record };
+    expect(portsCompatible(typed, generic).valid).toBe(true);
+    expect(portsCompatible(typed, typed).valid).toBe(true);
+    expect(portsCompatible(generic, typed).valid).toBe(false);
+    expect(portsCompatible({ ...generic, value_type: { ...record, version: 1 } }, typed).valid).toBe(false);
+    expect(portsCompatible({ ...generic, value_type: { ...record, id: "pack:Other" } }, typed).valid).toBe(false);
+  });
+
   it("accepts matching types, int-to-float promotion, and generic file to typed media", () => {
     expect(
       portsCompatible(
@@ -281,4 +294,20 @@ describe("graph wiring validation (Task 6.10)", () => {
       "a.text",
     ]);
   });
+});
+
+it("protects validator dependencies when moving operations or stages", () => {
+  const workflow: Workflow = {
+    name: "Validator dependency",
+    stages: {
+      collect: { title: "Collect" },
+      review: { validator: { op: "pack/mod:Validator", inputs: { prompt: "$collect.text" } } },
+      deliver: { title: "Deliver" },
+    },
+    nodes: { collect: { stage: "collect", op: "pack/mod:StrOut", inputs: {} } },
+  };
+
+  expect(validateStageChange(workflow, "collect", "review")).toEqual({ valid: true });
+  expect(validateStageChange(workflow, "collect", "deliver")).toMatchObject({ valid: false, reason: expect.stringContaining("validator") });
+  expect(validateStageOrder(workflow, ["review", "collect", "deliver"])).toMatchObject({ valid: false, reason: expect.stringContaining("validator") });
 });

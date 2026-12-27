@@ -1,0 +1,31 @@
+version: 1
+name: Release notes
+stages:
+  review:
+    title: Review the draft
+    inputs:
+      - {ref: $source.json_file, label: Release JSON}
+    outputs:
+      - {ref: $draft.text, label: Draft notes}
+    require_approval: true
+  export:
+    title: Generate Markdown
+    outputs:
+      - {ref: $report.report, label: Release notes}
+nodes:
+  source:
+    op: standard_io/data:JsonExtract
+    stage: review
+    inputs: {key: release}
+  draft:
+    op: standard_io/data:TemplateFormat
+    stage: review
+    inputs:
+      template: "Version {version} — {change}"
+      values: $source.value_json
+  report:
+    op: standard_io/files:MarkdownReport
+    stage: export
+    inputs:
+      title: Release notes
+      body: $draft.text

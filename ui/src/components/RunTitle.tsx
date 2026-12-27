@@ -1,16 +1,21 @@
 import { useState } from "react";
 import { updateRunTitle } from "../api/client";
 import type { RunState, RunSummary } from "../api/types.gen";
+import { isRunIdle } from "./runEligibility";
 import { FeatherIcon } from "./FeatherIcon";
 
 export const MAX_RUN_TITLE_LENGTH = 120;
+
+export function runDisplayName(run: Pick<RunSummary, "id" | "title">): string {
+  return run.title?.trim() || run.id;
+}
 
 export function RunTitle({
   run,
 }: {
   run: Pick<RunSummary, "id" | "title">;
 }) {
-  const displayTitle = run.title?.trim() || run.id;
+  const displayTitle = runDisplayName(run);
   const tooltip = run.title?.trim() ? `${run.title.trim()} (${run.id})` : run.id;
   return (
     <span className="inline-flex min-w-0 items-center">
@@ -24,32 +29,50 @@ export function RunTitle({
 export function EditableRunTitle({
   run,
   onSaved,
-  fullWidth = false,
-  iconSize = 14,
 }: {
-  run: Pick<RunSummary, "id" | "title" | "status">;
+  run: Pick<RunSummary, "id" | "title" | "status" | "cancel_requested"> & Partial<Pick<RunState, "nodes">>;
   onSaved: (run: RunState) => void;
-  fullWidth?: boolean;
-  iconSize?: number;
 }) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const idle = run.status !== "RUNNING";
-
-  function cancel() {
-    setDraft(null);
-    setError("");
+  const [editing, setEditing] = useState(false);
+  const idle = isRunIdle(run);
+  if (editing) {
+    return <RunTitleForm run={run} disabled={!idle}
+      onCancel={() => setEditing(false)}
+      onSaved={updated => { setEditing(false); onSaved(updated); }} />;
   }
 
+  return (
+    <div className="inline-flex min-w-0 items-center gap-1.5">
+      <RunTitle run={run} />
+      {idle && (
+        <button type="button" aria-label="Rename run" title="Rename run"
+          className="shrink-0 rounded p-0.5 hover:bg-[var(--bg-button-hover)]"
+          onClick={event => { event.stopPropagation(); setEditing(true); }}>
+          <FeatherIcon name="edit-3" size={14} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function RunTitleForm({ run, onSaved, onCancel, fullWidth, disabled, saveTitle = updateRunTitle }: {
+  run: Pick<RunSummary, "id" | "title">;
+  onSaved: (run: RunState) => void;
+  onCancel: () => void;
+  fullWidth?: boolean;
+  disabled?: boolean;
+  saveTitle?: typeof updateRunTitle;
+}) {
+  const [draft, setDraft] = useState(run.title ?? "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
   async function save() {
-    if (draft === null || saving || !idle) return;
+    if (saving || disabled) return;
     setSaving(true);
     setError("");
     try {
-      onSaved(await updateRunTitle(run.id, draft.trim() || null));
-      setDraft(null);
-    } catch (err: unknown) {
+      onSaved(await saveTitle(run.id, draft.trim() || null));
+    } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSaving(false);
@@ -57,92 +80,60 @@ export function EditableRunTitle({
   }
 
   return (
-    <div
-      className={
-        fullWidth
-          ? "flex flex-1 min-w-0 flex-col gap-1"
-          : "inline-flex min-w-0 items-center gap-1.5 flex-wrap"
-      }
-    >
-      {draft !== null && idle ? (
-        <form
-          className={
-            fullWidth
-              ? "flex w-full min-w-0 items-center gap-1"
-              : "inline-flex min-w-0 items-center gap-1"
-          }
-          onClick={(event) => event.stopPropagation()}
-          onSubmit={(event) => {
+    <div className={fullWidth ? "w-full min-w-0" : "inline-flex min-w-0 flex-wrap items-center gap-1.5"}>
+      <form
+        className={
+          fullWidth
+            ? "flex w-full min-w-0 items-center gap-1"
+            : "inline-flex min-w-0 items-center gap-1"
+        }
+        onClick={(event) => event.stopPropagation()}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.stopPropagation();
             event.preventDefault();
-            void save();
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Escape") {
-              event.stopPropagation();
-              event.preventDefault();
-              if (!saving) cancel();
-            }
-          }}
-        >
-          <input
-            autoFocus
-            aria-label="Run title"
-            type="text"
-            placeholder={run.id}
-            className="h-6 min-w-0 flex-1 px-1.5 text-xs"
-            maxLength={MAX_RUN_TITLE_LENGTH}
-            value={draft}
-            readOnly={saving}
-            onChange={(event) => setDraft(event.target.value)}
-          />
-          <button
-            type="submit"
-            aria-label="Save title"
-            title="Save title"
-            className="shrink-0 rounded p-0.5 hover:bg-[var(--bg-button-hover)]"
-            disabled={saving}
-          >
-            <FeatherIcon name="check" size={iconSize} />
-          </button>
-          <button
-            type="button"
-            aria-label="Cancel rename"
-            title="Cancel rename"
-            className="shrink-0 rounded p-0.5 hover:bg-[var(--bg-button-hover)]"
-            disabled={saving}
-            onClick={(event) => {
-              event.stopPropagation();
-              cancel();
-            }}
-          >
-            <FeatherIcon name="x" size={iconSize} />
-          </button>
-        </form>
-      ) : (
-        <div
-          className={
-            fullWidth
-              ? "flex w-full min-w-0 items-center justify-between gap-1.5"
-              : "inline-flex min-w-0 items-center gap-1.5"
+            if (!saving) onCancel();
           }
+        }}
+      >
+        <input
+          autoFocus
+          aria-label="Run title"
+          type="text"
+          placeholder={run.id}
+          className="h-6 min-w-0 flex-1 px-1.5 text-xs"
+          maxLength={MAX_RUN_TITLE_LENGTH}
+          value={draft}
+          readOnly={saving || disabled}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        <button
+          type="submit"
+          aria-label="Save title"
+          title="Save title"
+          className="shrink-0 rounded p-0.5 hover:bg-[var(--bg-button-hover)]"
+          disabled={saving || disabled}
         >
-          <RunTitle run={run} />
-          {idle && (
-            <button
-              type="button"
-              aria-label="Rename run"
-              title="Rename run"
-              className="shrink-0 rounded p-0.5 hover:bg-[var(--bg-button-hover)]"
-              onClick={(event) => {
-                event.stopPropagation();
-                setDraft(run.title ?? "");
-              }}
-            >
-              <FeatherIcon name="edit-3" size={iconSize} />
-            </button>
-          )}
-        </div>
-      )}
+          <FeatherIcon name="check" size={14} />
+        </button>
+        <button
+          type="button"
+          aria-label="Cancel rename"
+          title="Cancel rename"
+          className="shrink-0 rounded p-0.5 hover:bg-[var(--bg-button-hover)]"
+          disabled={saving}
+          onClick={(event) => {
+            event.stopPropagation();
+            onCancel();
+          }}
+        >
+          <FeatherIcon name="x" size={14} />
+        </button>
+      </form>
       {error && (
         <span
           role="alert"

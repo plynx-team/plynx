@@ -1,14 +1,16 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { RunState, RunStatus, RunSummary } from "../api/types.gen";
 import { FeatherIcon, type FeatherIconName } from "./FeatherIcon";
 import { formatTimestamp } from "./RunList";
-import { EditableRunTitle, RunTitle } from "./RunTitle";
+import { RunHistoryRow } from "./RunHistoryRow";
+import { RunTitle } from "./RunTitle";
 
 export interface RunsHistoryPaneProps {
   runs: ReadonlyArray<RunSummary>;
   selectedRunId: string | null;
   onSelectRun: (runId: string | null) => void;
-  onRunRenamed?: (run: RunState) => void;
+  onRunUpdated?: (run: RunState) => void;
+  onRunDuplicated?: (runId: string) => Promise<void>;
   collapsed?: boolean;
   onToggleCollapse?: () => void;
   compactLimit?: number;
@@ -45,7 +47,8 @@ export function RunsHistoryPane({
   runs,
   selectedRunId,
   onSelectRun,
-  onRunRenamed,
+  onRunUpdated,
+  onRunDuplicated,
   collapsed = false,
   onToggleCollapse,
   compactLimit = 2,
@@ -56,22 +59,16 @@ export function RunsHistoryPane({
   loadingMore = false,
   onLoadMore,
 }: RunsHistoryPaneProps) {
-  const [page, setPage] = useState<number>(0);
+  const [pageSelection, setPageSelection] = useState<{ runId: string | null; page: number }>();
   const [showAllInEditMode, setShowAllInEditMode] = useState<boolean>(false);
 
   const isInspectingRun = selectedRunId !== null;
   const isExpandedList = isInspectingRun || showAllInEditMode || fullHeight;
 
-  useEffect(() => {
-    if (!selectedRunId) {
-      setPage(0);
-      return;
-    }
-    const idx = runs.findIndex((r) => r.id === selectedRunId);
-    if (idx >= 0) {
-      setPage(Math.floor(idx / pageSize));
-    }
-  }, [selectedRunId, runs, pageSize]);
+  const selectedIndex = selectedRunId ? runs.findIndex(run => run.id === selectedRunId) : -1;
+  const page = pageSelection?.runId === selectedRunId
+    ? pageSelection.page : Math.floor(Math.max(0, selectedIndex) / pageSize);
+  const setPage = (nextPage: number) => setPageSelection({ runId: selectedRunId, page: nextPage });
 
   const totalPages = Math.max(1, Math.ceil(runs.length / pageSize));
   const safePage = Math.min(page, totalPages - 1);
@@ -210,9 +207,8 @@ export function RunsHistoryPane({
                 const itemTooltip = run.title?.trim()
                   ? `${run.title.trim()} (${run.id} · ${run.status})`
                   : `${run.id} (${run.status})`;
-                return (
+                const card = (
                   <div
-                    key={run.id}
                     role="button"
                     tabIndex={0}
                     data-testid={`run-history-item-${run.id}`}
@@ -231,26 +227,14 @@ export function RunsHistoryPane({
                     } ${run.status === "RUNNING" ? "is-running" : ""}`}
                     title={itemTooltip}
                   >
-                    <div className="flex items-center gap-1.5 w-full min-w-0 text-xs">
+                    <div className="run-history-item-title flex items-center gap-1.5 w-full min-w-0 text-xs">
                       <FeatherIcon
                         name={statusMeta.icon}
                         size={12}
                         className={statusMeta.spin ? "shrink-0 animate-spin" : "shrink-0"}
                         style={{ color: statusMeta.color }}
                       />
-                      {isSelected && onRunRenamed ? (
-                        <EditableRunTitle
-                          key={run.id}
-                          run={run}
-                          onSaved={onRunRenamed}
-                          fullWidth
-                          iconSize={12}
-                        />
-                      ) : (
-                        <div className="flex min-w-0 flex-1 items-center">
-                          <RunTitle run={run} />
-                        </div>
-                      )}
+                      <RunTitle run={run} />
                     </div>
                     <div
                       className="flex items-center text-[11px] w-full"
@@ -260,6 +244,16 @@ export function RunsHistoryPane({
                     </div>
                   </div>
                 );
+                return onRunUpdated && onRunDuplicated ? (
+                  <RunHistoryRow key={run.id} run={run} onUpdated={onRunUpdated}
+                    className="run-history-row"
+                    onDuplicated={async childId => {
+                      await onRunDuplicated(childId);
+                      setPage(0);
+                    }}>
+                    {card}
+                  </RunHistoryRow>
+                ) : <div key={run.id}>{card}</div>;
               })
             )}
           </div>
@@ -290,7 +284,7 @@ export function RunsHistoryPane({
                 type="button"
                 data-testid="runs-page-prev"
                 disabled={safePage === 0}
-                onClick={() => setPage((p) => Math.max(0, p - 1))}
+                onClick={() => setPage(safePage - 1)}
                 className="px-1.5 py-0.5 rounded disabled:opacity-40 hover:bg-[var(--bg-button-hover)]"
               >
                 &lsaquo; Prev
@@ -302,7 +296,7 @@ export function RunsHistoryPane({
                 type="button"
                 data-testid="runs-page-next"
                 disabled={safePage >= totalPages - 1}
-                onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+                onClick={() => setPage(safePage + 1)}
                 className="px-1.5 py-0.5 rounded disabled:opacity-40 hover:bg-[var(--bg-button-hover)]"
               >
                 Next &rsaquo;

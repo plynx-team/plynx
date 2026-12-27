@@ -259,9 +259,7 @@ export async function cancelRun(runId: string): Promise<void> {
   const response = await fetch(`/api/v1/runs/${encodeURIComponent(runId)}/cancel`, {
     method: "POST",
   });
-  if (!response.ok) {
-    throw new Error(`Failed to cancel run ${runId} (${response.status})`);
-  }
+  if (!response.ok) throw await stageError(response);
 }
 
 export async function duplicateRun(runId: string): Promise<DuplicateRunResponse> {
