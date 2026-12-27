@@ -85,6 +85,10 @@ test("operation actions target the clicked node and undo its edits", async ({ op
   await expect(title).toHaveValue("Alpha");
 
   await page.getByTestId("graph-node-beta").getByText("Beta", { exact: true }).click({ button: "right" });
+  await expect(page.getByRole("menu")).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(item(page, "Delete operation")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
   await expect(item(page, "Rename operation")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
@@ -98,6 +102,9 @@ test("operation actions target the clicked node and undo its edits", async ({ op
   await expect(title).toHaveValue("Alpha");
 
   await operation(page, "beta").press("Shift+F10");
+  await expect(page.getByRole("menu")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(item(page, "Rename operation")).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(item(page, "Duplicate operation")).toBeFocused();
   await page.keyboard.press("Enter");
@@ -146,6 +153,8 @@ test("operation actions target the clicked node and undo its edits", async ({ op
   await expect(page.getByRole("menu")).toHaveCount(0);
   const canvas = await canvasPoint(page);
   await page.mouse.click(canvas.x, canvas.y, { button: "right" });
+  await expect(page.getByRole("menu")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
   await expect(item(page, "Search and add operation here")).toBeFocused();
   await page.keyboard.press("Escape");
   for (const input of [page.getByTestId("node-input-alpha-text"), title]) {

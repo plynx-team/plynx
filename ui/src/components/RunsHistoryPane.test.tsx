@@ -36,7 +36,7 @@ describe("RunsHistoryPane component (Task 6.19)", () => {
     expect(screen.getByText(run.id)).toBeVisible();
   });
 
-  it("opens the selected run's actions without changing the selection", async () => {
+  it("leaves actions unfocused after checking the selected run's status", async () => {
     const idleRun = SAMPLE_RUNS[2];
     const otherRun = SAMPLE_RUNS[1];
     const onSelectRun = vi.fn();
@@ -58,9 +58,19 @@ describe("RunsHistoryPane component (Task 6.19)", () => {
     expect(within(selectedItem).queryByRole("button", { name: "Rename run" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: `Actions for run ${otherRun.id}` })).toBeVisible();
 
-    fireEvent.click(screen.getByRole("button", { name: `Actions for run ${idleRun.id}` }));
-    await waitFor(() => expect(screen.getByRole("menuitem", { name: "Rename run" })).toBeEnabled());
+    const trigger = screen.getByRole("button", { name: `Actions for run ${idleRun.id}` });
+    fireEvent.contextMenu(selectedItem);
+    const menu = screen.getByRole("menu");
+    expect(menu).toHaveFocus();
+    const rename = screen.getByRole("menuitem", { name: "Rename run" });
+    await waitFor(() => expect(rename).toBeEnabled());
+    expect(menu).toHaveFocus();
     expect(fetchRunState).toHaveBeenCalledWith(idleRun.id);
+
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    expect(rename).toHaveFocus();
+    fireEvent.keyDown(rename, { key: "Escape" });
+    expect(trigger).toHaveFocus();
     expect(onSelectRun).not.toHaveBeenCalled();
   });
 

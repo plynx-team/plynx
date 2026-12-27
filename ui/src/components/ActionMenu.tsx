@@ -114,7 +114,7 @@ export function ActionMenu({
       menu.style.top = `${Math.max(8, Math.min(anchor.y, window.innerHeight - menu.offsetHeight - 8))}px`;
     }
     position();
-    (menu.querySelector<HTMLElement>("button:not(:disabled)") ?? menu).focus();
+    menu.focus();
     window.addEventListener("resize", position);
     return () => window.removeEventListener("resize", position);
   }, [anchor]);
@@ -152,7 +152,8 @@ export function ActionMenu({
         if (!items.length) return;
         const index = items.findIndex((item) => item === document.activeElement);
         const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
-          : (index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+          : event.key === "ArrowDown" ? (index + 1) % items.length
+          : index > 0 ? index - 1 : items.length - 1;
         items[next].focus();
       }}
     >

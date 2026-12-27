@@ -97,7 +97,7 @@ nodes:
 
 ### Draft Graph menus
 
-In Draft Graph, right-click a canvas area, operation, connection, output, or stage header to open its actions. Use the visible **Actions** buttons or press **Shift+F10** or the **Menu** key on a focused target. Select a connection to reveal its action button. Use the arrow keys to move between actions, **Enter** to activate one, and **Escape** to close the menu and return focus. Operation titles are selectable. Inputs, links, code, logs, and selected text keep their browser menus.
+In Draft Graph, right-click a canvas area, operation, connection, output, or stage header to open its actions. Use the visible **Actions** buttons or press **Shift+F10** or the **Menu** key on a focused target. Select a connection to reveal its action button. Menus open without a focused action. Press **Down** to start at the first enabled action or **Up** to start at the last. Use the arrow keys to move between actions, **Enter** to activate one, and **Escape** to close the menu and return focus. Operation titles are selectable. Inputs, links, code, logs, and selected text keep their browser menus.
 
 - Use the canvas menu to search and place an operation, place a stage, fit the view, or apply auto layout. Use an operation menu to rename, duplicate, move, copy its ID or name, or delete it.
 - Use a connection menu to focus either endpoint, copy the source reference, or disconnect. Use an output menu to copy its name or `$node.port` reference, feature or unfeature it in the stage, or add and wire a compatible operation in one undoable edit. The picker matches named JSON inputs by record ID and version. Generic JSON inputs also accept named records.

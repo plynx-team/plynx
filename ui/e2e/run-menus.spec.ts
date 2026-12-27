@@ -49,6 +49,8 @@ test("graph and Stepper actions use the target operation and its recorded output
   await expect(menu).toBeVisible();
   await expect(item(page, "Delete")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Canvas actions" })).toHaveCount(0);
+  await expect(menu).toBeFocused();
+  await page.keyboard.press("ArrowDown");
   await expect(item(page, "Open reset preview")).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(item(page, "Copy node ID")).toBeFocused();
@@ -136,7 +138,8 @@ test("both history views manage B while preserving the current location", async 
   expect(trigger.y + trigger.height / 2).toBeLessThan(card.y + card.height / 2);
   await expect(page.getByTestId(`run-history-item-${a}`).getByRole("button", { name: "Rename run" })).toHaveCount(0);
   await expect(page.getByTestId("run-mode-hud").getByRole("button", { name: "Rename run" })).toBeVisible();
-  await expect(page.getByRole("menu", { name: "Run History B" })).toBeVisible();
+  await expect(item(page, "Rename run")).toBeEnabled();
+  await expect(page.getByRole("menu", { name: "Run History B" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(bTrigger).toBeFocused();
   const resumeRequests: string[] = [];
@@ -232,6 +235,9 @@ test("history actions recheck the target and display mutation conflicts", async 
   const active = { ...saved, nodes: { echo: { ...saved.nodes.echo, status: "BUILDING_ENVIRONMENT" } } };
   await page.route(route, request => request.fulfill({ json: active }));
   await trigger.click();
+  await expect(page.getByRole("menu", { name: "Run Changing eligibility" })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(item(page, "Copy run ID")).toBeFocused();
   await expect(item(page, "Rename run")).toBeDisabled();
   await expect(item(page, "Duplicate run")).toBeDisabled();
   await page.keyboard.press("Escape");
