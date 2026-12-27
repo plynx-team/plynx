@@ -273,6 +273,16 @@ export function validateStageChange(
     }
   }
 
+  for (const [stageId, stage] of Object.entries(workflow.stages ?? {})) {
+    if (stageIndex[stageId] >= newIdx) continue;
+    if (Object.values(stage.validator?.inputs ?? {}).some((value) => extractNodeRef(value)?.from_node === nodeId)) {
+      return {
+        valid: false,
+        reason: `Cannot move "${nodeId}" to stage "${newStage}": the validator in earlier stage "${stageId}" uses its output`,
+      };
+    }
+  }
+
   return { valid: true };
 }
 
@@ -304,6 +314,21 @@ export function validateStageOrder(
         return {
           valid: false,
           reason: `Cannot reorder stages: node "${targetNodeId}" in stage "${targetStage}" depends on "${ref.from_node}" in later stage "${srcStage}"`,
+        };
+      }
+    }
+  }
+
+  for (const [stageId, stage] of Object.entries(workflow.stages ?? {})) {
+    for (const value of Object.values(stage.validator?.inputs ?? {})) {
+      const ref = extractNodeRef(value);
+      const source = ref && nodesDef[ref.from_node];
+      if (!source) continue;
+      const sourceStage = source.stage || DEFAULT_STAGE_ID;
+      if (stageIndex[stageId] < stageIndex[sourceStage]) {
+        return {
+          valid: false,
+          reason: `Cannot reorder stages: the validator in "${stageId}" uses an output from later stage "${sourceStage}"`,
         };
       }
     }

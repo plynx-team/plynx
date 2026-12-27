@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type KeyboardEvent } from "react";
 import {
   Background,
   BackgroundVariant,
@@ -41,6 +41,8 @@ import {
   type StageGroupGraphNode,
 } from "./types";
 import { useTheme } from "../theme";
+import { ActionMenu, type MenuAction, type MenuAnchor } from "../components/ActionMenu";
+import { GraphMenuButton, GraphMenuContext, type GraphMenuPlacement, type GraphMenuTarget } from "./GraphMenuTarget";
 import { WorkflowNode } from "./WorkflowNode";
 
 const NODE_TYPES: NodeTypes = {
@@ -84,6 +86,9 @@ export interface GraphViewProps {
     position: { x: number; y: number },
     stageId?: string,
   ) => void;
+  getMenuActions?: (
+    target: GraphMenuTarget, placement: GraphMenuPlacement, focusNode: (nodeId: string) => void,
+  ) => MenuAction[];
   onWireDropOnPane?: (event: WireDropOnPaneEvent) => void;
   onViewportChange?: (viewport: { x: number; y: number; zoom: number }) => void;
   onLiteralChange?: (nodeId: string, portName: string, value: unknown) => void;
@@ -140,6 +145,7 @@ function GraphCanvasInner({
   onStageDragStop,
   onDropOp,
   onWireDropOnPane,
+  getMenuActions,
   onViewportChange,
   onLiteralChange,
   onPreviewOutput,
@@ -150,6 +156,11 @@ function GraphCanvasInner({
   const { resolvedTheme } = useTheme();
   const reactFlow = useReactFlow<GraphNode, Edge>();
   const containerRef = useRef<HTMLDivElement>(null);
+  const [menu, setMenu] = useState<{
+    anchor: MenuAnchor; target: GraphMenuTarget; placement: GraphMenuPlacement; label: string;
+  } | null>(null);
+  const menusEnabled = !readOnly && Boolean(getMenuActions);
+  const dismissedOnPane = useRef<PointerEvent | null>(null);
   const connectingRef = useRef<OnConnectStartParams | null>(null);
   const didConnectRef = useRef<boolean>(false);
 
@@ -358,6 +369,80 @@ function GraphCanvasInner({
       }
     : undefined;
 
+  function openMenu(event: MouseEvent | KeyboardEvent, atPointer: boolean) {
+    if (!menusEnabled || !(event.target instanceof Element)) return;
+    const element = event.target;
+    if (element.closest("input, textarea, select, [contenteditable]:not([contenteditable=false]), a, pre, code")) return;
+    if (atPointer && "clientX" in event) {
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed && Array.from(selection.getRangeAt(0).getClientRects()).some(
+        ({ left, right, top, bottom }) =>
+          event.clientX >= left && event.clientX <= right && event.clientY >= top && event.clientY <= bottom,
+      )) return;
+    }
+
+    const button = element.closest<HTMLButtonElement>("[data-graph-menu-trigger]");
+    const node = element.closest<HTMLElement>("[data-graph-menu-node]") ??
+      (element.classList.contains("react-flow__node") ? element.querySelector<HTMLElement>("[data-graph-menu-node]") : null);
+    const stage = element.closest<HTMLElement>("[data-graph-menu-stage]");
+    const output = element.closest<HTMLElement>("[data-graph-menu-output]");
+    const edgeElement = element.closest<SVGElement>(".react-flow__edge");
+    const edgeId = edgeElement?.getAttribute("data-id") ??
+      element.closest<HTMLElement>("[data-graph-menu-edge]")?.dataset.graphMenuEdge;
+    const edge = renderedEdges.find((candidate) => candidate.id === edgeId);
+    let target: GraphMenuTarget;
+    let label: string;
+    let focusTarget: HTMLElement | SVGElement | null | undefined;
+    if (edge) {
+      target = { kind: "edge", edge };
+      label = `Connection from ${edge.source} to ${edge.target}`;
+      focusTarget = edgeElement;
+    } else if (node && output) {
+      target = { kind: "output", nodeId: node.dataset.graphMenuNode!, port: output.dataset.graphMenuOutput! };
+      label = `Output ${target.nodeId}.${target.port}`;
+      focusTarget = output.querySelector<HTMLButtonElement>("button[data-graph-menu-trigger]");
+    } else if (node) {
+      target = { kind: "node", nodeId: node.dataset.graphMenuNode! };
+      label = `Operation ${target.nodeId}`;
+      focusTarget = node.querySelector<HTMLButtonElement>("button[data-graph-menu-trigger]");
+    } else if (stage) {
+      target = { kind: "stage", stageId: stage.dataset.graphMenuStage! };
+      label = `Stage ${target.stageId}`;
+      focusTarget = stage.closest(".react-flow__node")?.querySelector<HTMLButtonElement>("button[data-graph-menu-trigger]");
+    } else if (button || element.classList.contains("react-flow__pane")) {
+      target = { kind: "canvas" };
+      label = "Canvas actions";
+    } else {
+      return;
+    }
+
+    const canvasButton = containerRef.current?.querySelector<HTMLButtonElement>("[data-canvas-menu] button");
+    const trigger = button ?? focusTarget ?? canvasButton;
+    if (!trigger) return;
+    const rect = trigger.getBoundingClientRect();
+    const screenPos = atPointer && "clientX" in event
+      ? { x: event.clientX, y: event.clientY }
+      : { x: rect.left, y: rect.bottom };
+    const nodeRight = target.kind === "output" ? node?.getBoundingClientRect().right : undefined;
+    const flowPos = reactFlow.screenToFlowPosition(nodeRight === undefined ? screenPos : {
+      x: nodeRight + 24 * reactFlow.getViewport().zoom,
+      y: screenPos.y,
+    });
+    const stageId = findStageAtPosition(flowPos, stageNodes) ??
+      findClosestStage(flowPos, stageNodes, DEFAULT_STAGE_ID);
+    event.preventDefault();
+    event.stopPropagation();
+    setMenu({ anchor: { ...screenPos, trigger }, target, label, placement: { screenPos, flowPos, stageId } });
+  }
+
+  const menuActions = menu && menusEnabled && getMenuActions?.(
+    menu.target, menu.placement, (nodeId) => {
+      onSelectEdge?.(undefined);
+      onSelectNode?.(nodeId);
+      void reactFlow.fitView({ nodes: [{ id: nodeId }], padding: 0.35, maxZoom: 1.2 });
+    },
+  );
+
   if (!effectiveWorkflow) {
     return (
       <div
@@ -379,6 +464,20 @@ function GraphCanvasInner({
       data-testid="graph-view"
       className={`${heightClassName} relative w-full overflow-hidden`}
       style={{ backgroundColor: "var(--bg-canvas)" }}
+      onContextMenuCapture={(event) => openMenu(event, true)}
+      onPointerDownCapture={(event) => {
+        if (dismissedOnPane.current !== event.nativeEvent) {
+          dismissedOnPane.current = null;
+        }
+      }}
+      onClickCapture={(event) => {
+        if (event.target instanceof Element && event.target.closest("[data-graph-menu-trigger]")) {
+          openMenu(event, false);
+        }
+      }}
+      onKeyDownCapture={(event) => {
+        if ((event.key === "F10" && event.shiftKey) || event.key === "ContextMenu") openMenu(event, false);
+      }}
       onDragOver={(e) => {
         if (readOnly || !onDropOp) return;
         const types = e.dataTransfer?.types;
@@ -568,6 +667,10 @@ function GraphCanvasInner({
           onSelectEdge?.(edge.id);
         }}
         onPaneClick={() => {
+          if (dismissedOnPane.current) {
+            dismissedOnPane.current = null;
+            return;
+          }
           onSelectNode?.(undefined);
           onSelectEdge?.(undefined);
           onSelectStage?.(undefined);
@@ -623,6 +726,30 @@ function GraphCanvasInner({
           maskColor="color-mix(in srgb, var(--bg-app) 60%, transparent)"
         />
       </ReactFlow>
+      {menusEnabled && (
+        <div className="graph-menu-controls">
+          <span data-canvas-menu><GraphMenuButton label="Canvas actions" /></span>
+          {selectedEdgeId && (
+            <span data-graph-menu-edge={selectedEdgeId}>
+              <GraphMenuButton label="Selected connection actions" />
+            </span>
+          )}
+        </div>
+      )}
+      {menu && menuActions && menuActions.length > 0 && (
+        <ActionMenu
+          anchor={menu.anchor}
+          label={menu.label}
+          actions={menuActions}
+          onClose={(outsidePointer) => {
+            const target = outsidePointer?.target;
+            dismissedOnPane.current = target instanceof Element && target.classList.contains("react-flow__pane")
+              ? outsidePointer ?? null : null;
+            setMenu(null);
+          }}
+          fallback={containerRef.current?.querySelector("[data-canvas-menu] button")}
+        />
+      )}
     </div>
   );
 }
@@ -630,7 +757,9 @@ function GraphCanvasInner({
 export function GraphView(props: GraphViewProps) {
   return (
     <ReactFlowProvider>
-      <GraphCanvasInner {...props} />
+      <GraphMenuContext.Provider value={Boolean(!props.readOnly && props.getMenuActions)}>
+        <GraphCanvasInner {...props} />
+      </GraphMenuContext.Provider>
     </ReactFlowProvider>
   );
 }

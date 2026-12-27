@@ -32,7 +32,8 @@ export function areSnapshotsEqual(
 ): boolean {
   return (
     JSON.stringify(a.workflow) === JSON.stringify(b.workflow) &&
-    JSON.stringify(a.layout.nodes) === JSON.stringify(b.layout.nodes)
+    JSON.stringify(a.layout.nodes) === JSON.stringify(b.layout.nodes) &&
+    JSON.stringify(a.layout.stage_positions ?? {}) === JSON.stringify(b.layout.stage_positions ?? {})
   );
 }
 

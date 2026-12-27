@@ -95,6 +95,14 @@ nodes:
 - Use `<pack>/<module>:<Name>` for `op`. Bind inputs to YAML literals or `$node.output`. Use `$$` for a literal leading dollar. Relative file and directory paths resolve from the workspace. Omitted required ports become run inputs.
 - Stage `inputs` and `outputs` are ordered lists of `{ref: "$node.port", label?: str}`. Each port belongs to that stage. Expose an unwired input with or without a YAML literal. A literal on the node is the stage preset. An explicit run value overrides it. Without either value, the stage uses the Python default or asks for a required input. Use workspace-relative paths for file presets. Keep `label` values to short noun phrases (`2–4` words, `<= 28` chars), never prose sentences.
 
+### Draft Graph menus
+
+In Draft Graph, right-click a canvas area, operation, connection, output, or stage header to open its actions. Use the visible **Actions** buttons or press **Shift+F10** or the **Menu** key on a focused target. Select a connection to reveal its action button. Use the arrow keys to move between actions, **Enter** to activate one, and **Escape** to close the menu and return focus. Operation titles are selectable. Inputs, links, code, logs, and selected text keep their browser menus.
+
+- Use the canvas menu to search and place an operation, place a stage, fit the view, or apply auto layout. Use an operation menu to rename, duplicate, move, copy its ID or name, or delete it.
+- Use a connection menu to focus either endpoint, copy the source reference, or disconnect. Use an output menu to copy its name or `$node.port` reference, feature or unfeature it in the stage, or add and wire a compatible operation in one undoable edit.
+- Use a stage header menu to rename the stage, change its approval requirement, reorder it, open validator settings, or delete it. Populated stages prompt for reassignment or deletion of their operations. The editor checks stage order and protects the final stage. Use **Undo** in the Graph toolbar to revert draft edits.
+
 ### Agents and repairs
 
 `standard_io/agent` includes `AgentPrompt` (Markdown file), `AgentText` (string), `AgentJson` (object and JSON file), `AgentBool` (decision and reason), and `StageSupervisor`. Provider and model settings apply in increasing precedence from workspace/environment, workflow `agent`, CLI flags, explicit node inputs, then `--set`. Use host credentials or a gitignored `.env` for keys.

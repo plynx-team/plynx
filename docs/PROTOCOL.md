@@ -106,6 +106,8 @@ Layout sidecar `workflows/.<name>.layout.json` (UI-owned, engine ignores it, cop
 { "schema": 1, "nodes": { "pick": { "x": 0, "y": 0 } } }
 ```
 
+The optional `stage_positions` map uses the same `{x, y}` coordinates, keyed by stage ID. It stores the top-left position of empty stages placed from the Draft Graph canvas. Frames for populated stages follow their member nodes. Auto layout recomputes both.
+
 ## 3. Op declaration subset (static AST extraction)
 
 The registry reads Python source with `ast`. It never imports pack code. Anything outside this subset marks the op `invalid` (with a reason). `plynx validate` reports it.

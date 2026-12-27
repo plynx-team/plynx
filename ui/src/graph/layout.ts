@@ -590,7 +590,7 @@ export function buildGraphElements(
     const memberIds = nodesByStage[sid] ?? [];
     const stageSpec = stagesDef[sid];
     const validatorSpec = stageSpec?.validator ?? null;
-    const showFrame = sid !== DEFAULT_STAGE_ID || Boolean(validatorSpec) ||
+    const showFrame = !readOnly || sid !== DEFAULT_STAGE_ID || Boolean(validatorSpec) ||
       (stageIds.length > 1 && (!runState || Boolean(
         stageSpec?.require_approval || stageSpec?.inputs?.length || stageSpec?.outputs?.length ||
         (stageSpec?.title && stageSpec.title !== DEFAULT_STAGE_TITLE && stageSpec.title !== DEFAULT_STAGE_ID),
@@ -629,8 +629,11 @@ export function buildGraphElements(
     let groupHeight: number;
 
     if (memberIds.length === 0) {
-      groupX = emptyStageCursorX;
-      groupY = 0;
+      const savedPosition = !forceFullDagre
+        ? layout?.stage_positions?.[sid] ?? runState?.layout_snapshot?.stage_positions?.[sid]
+        : undefined;
+      groupX = savedPosition?.x ?? emptyStageCursorX;
+      groupY = savedPosition?.y ?? 0;
       groupWidth = EMPTY_STAGE_WIDTH;
       groupHeight = EMPTY_STAGE_HEIGHT + extraValidatorPad;
       emptyStageCursorX = groupX + groupWidth + STAGE_GAP_X;

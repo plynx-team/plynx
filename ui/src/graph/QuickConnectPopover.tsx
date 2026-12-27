@@ -5,29 +5,28 @@ import type {
   OutputPortSpec,
 } from "../api/types.gen";
 import { FeatherIcon } from "../components/FeatherIcon";
+import type { GraphMenuPlacement } from "./GraphMenuTarget";
 import { portsCompatible } from "./validation";
 
-export interface QuickConnectDropData {
+export interface QuickConnectDropData extends GraphMenuPlacement {
   originNodeId: string;
   originNodeTitle?: string;
   originPortName: string;
   handleType: "source" | "target";
   originPort: OutputPortSpec | InputPortSpec;
-  screenPos: { x: number; y: number };
-  flowPos: { x: number; y: number };
-  stageId: string;
+  compatibleOnly?: boolean;
 }
 
 export interface QuickConnectPopoverProps {
-  data: QuickConnectDropData;
+  data: QuickConnectDropData | GraphMenuPlacement;
   ops: ReadonlyArray<OpEntry>;
-  onSelect: (opId: string, portName: string) => void;
+  onSelect: (opId: string, portName?: string) => void;
   onClose: () => void;
 }
 
 interface CompatiblePortOption {
   op: OpEntry;
-  port: InputPortSpec | OutputPortSpec;
+  port?: InputPortSpec | OutputPortSpec;
 }
 
 export function QuickConnectPopover({
@@ -42,12 +41,16 @@ export function QuickConnectPopover({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
 
-  const { originPort, handleType } = data;
+  const wire = "originPort" in data ? data : undefined;
+  const originPort = wire?.originPort;
+  const handleType = wire?.handleType;
 
   // Filter ops by port compatibility
   const compatibleOptions: Array<CompatiblePortOption> = useMemo(() => {
     const list: Array<CompatiblePortOption> = [];
     const validOps = ops.filter((op) => op.valid);
+
+    if (!originPort) return validOps.map((op) => ({ op }));
 
     for (const op of validOps) {
       if (handleType === "source") {
@@ -80,8 +83,8 @@ export function QuickConnectPopover({
         opt.op.title.toLowerCase().includes(q) ||
         opt.op.name.toLowerCase().includes(q) ||
         opt.op.id.toLowerCase().includes(q) ||
-        opt.port.name.toLowerCase().includes(q) ||
-        opt.port.type.toLowerCase().includes(q),
+        opt.port?.name.toLowerCase().includes(q) ||
+        opt.port?.type.toLowerCase().includes(q),
     );
   }, [compatibleOptions, query]);
 
@@ -119,7 +122,7 @@ export function QuickConnectPopover({
         e.preventDefault();
         const active = filteredOptions[selectedIndex];
         if (active) {
-          onSelect(active.op.id, active.port.name);
+          onSelect(active.op.id, active.port?.name);
         }
       }
     };
@@ -130,8 +133,8 @@ export function QuickConnectPopover({
 
   // Adjust positioning to stay within viewport
   const popoverStyle = useMemo(() => {
-    const width = 320;
-    const height = 360;
+    const width = Math.min(320, window.innerWidth - 32);
+    const height = Math.min(360, window.innerHeight - 32);
     const margin = 16;
     let x = data.screenPos.x;
     let y = data.screenPos.y;
@@ -173,7 +176,7 @@ export function QuickConnectPopover({
             size={14}
             style={{ color: "var(--color-primary)" }}
           />
-          <span>Quick Connect</span>
+          <span>{wire ? "Quick Connect" : "Add operation here"}</span>
         </div>
         <button
           type="button"
@@ -186,23 +189,24 @@ export function QuickConnectPopover({
         </button>
       </div>
 
-      {/* Wire direction summary banner */}
-      <div className="px-3 py-1.5 text-[11px] bg-[var(--color-primary-subtle)] border-b border-[var(--border-default)] text-[var(--text-secondary)] flex items-center justify-between">
-        <span>
-          {handleType === "source" ? (
-            <>
-              Output <span className="font-semibold text-[var(--color-primary)]">"{data.originPortName}"</span> ({originPort.type}) ➔
-            </>
-          ) : (
-            <>
-              ➔ Input <span className="font-semibold text-[var(--color-primary)]">"{data.originPortName}"</span> ({originPort.type})
-            </>
-          )}
-        </span>
-        <span className="text-[10px] text-[var(--text-tertiary)]">
-          Stage: {data.stageId}
-        </span>
-      </div>
+      {wire && (
+        <div className="px-3 py-1.5 text-[11px] bg-[var(--color-primary-subtle)] border-b border-[var(--border-default)] text-[var(--text-secondary)] flex items-center justify-between">
+          <span>
+            {handleType === "source" ? (
+              <>
+                Output <span className="font-semibold text-[var(--color-primary)]">"{wire.originPortName}"</span> ({wire.originPort.type}) ➔
+              </>
+            ) : (
+              <>
+                ➔ Input <span className="font-semibold text-[var(--color-primary)]">"{wire.originPortName}"</span> ({wire.originPort.type})
+              </>
+            )}
+          </span>
+          <span className="text-[10px] text-[var(--text-tertiary)]">
+            Stage: {data.stageId}
+          </span>
+        </div>
+      )}
 
       {/* Search Bar */}
       <div className="p-2 border-b border-[var(--border-default)]">
@@ -218,7 +222,7 @@ export function QuickConnectPopover({
             data-testid="input-quick-connect-search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search operations or ports..."
+            placeholder={wire ? "Search operations or ports..." : "Search operations..."}
             className="w-full bg-transparent text-xs text-[var(--text-primary)] focus:outline-none"
             autoFocus
           />
@@ -243,10 +247,11 @@ export function QuickConnectPopover({
         {filteredOptions.length === 0 ? (
           <div className="p-4 text-center space-y-2">
             <p className="text-[var(--text-tertiary)] text-xs">
-              No matching operations found for port type{" "}
-              <code className="text-[var(--color-primary)] font-mono">{originPort.type}</code>.
+              No matching operations found{wire && (
+                <> for port type <code className="text-[var(--color-primary)] font-mono">{wire.originPort.type}</code></>
+              )}.
             </p>
-            {!showAllOps && (
+            {wire && !wire.compatibleOnly && !showAllOps && (
               <button
                 type="button"
                 data-testid="btn-show-all-ops"
@@ -262,10 +267,10 @@ export function QuickConnectPopover({
             const isSelected = idx === selectedIndex;
             return (
               <button
-                key={`${opt.op.id}__${opt.port.name}`}
+                key={opt.port ? `${opt.op.id}__${opt.port.name}` : opt.op.id}
                 type="button"
-                data-testid={`quick-connect-item-${opt.op.id}-${opt.port.name}`}
-                onClick={() => onSelect(opt.op.id, opt.port.name)}
+                data-testid={opt.port ? `quick-connect-item-${opt.op.id}-${opt.port.name}` : `operation-picker-item-${opt.op.id}`}
+                onClick={() => onSelect(opt.op.id, opt.port?.name)}
                 onMouseEnter={() => setSelectedIndex(idx)}
                 className={`w-full text-left px-2.5 py-1.5 rounded flex items-center justify-between transition-colors ${
                   isSelected
@@ -277,10 +282,12 @@ export function QuickConnectPopover({
                   <div className="font-medium text-[var(--text-primary)] truncate">
                     {opt.op.title}
                   </div>
-                  <div className="text-[11px] text-[var(--text-tertiary)] flex items-center gap-1 font-mono">
-                    <span className="text-[var(--color-primary)]">↳ {opt.port.name}</span>
-                    <span>({opt.port.type})</span>
-                  </div>
+                  {opt.port && (
+                    <div className="text-[11px] text-[var(--text-tertiary)] flex items-center gap-1 font-mono">
+                      <span className="text-[var(--color-primary)]">↳ {opt.port.name}</span>
+                      <span>({opt.port.type})</span>
+                    </div>
+                  )}
                 </div>
                 <div className="text-[10px] uppercase tracking-wider px-1.5 py-0.5 rounded bg-[var(--bg-canvas)] text-[var(--text-tertiary)] flex-shrink-0">
                   {opt.op.category || "General"}

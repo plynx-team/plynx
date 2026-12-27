@@ -11,6 +11,8 @@ import {
   type QuickConnectDropData,
 } from "./QuickConnectPopover";
 
+import type { GraphMenuPlacement } from "./GraphMenuTarget";
+
 export interface WorkflowEditorModalsProps {
   workflowPath: string;
   workflow: Workflow | null;
@@ -28,6 +30,8 @@ export interface WorkflowEditorModalsProps {
   onClosePreview: () => void;
   showAddStageModal: boolean;
   newStageModalTitle: string;
+  newStageNodeId?: string;
+  stageActionError: string | null;
   newStageModalRequireApproval: boolean;
   onChangeNewStageTitle: (title: string) => void;
   onChangeNewStageRequireApproval: (req: boolean) => void;
@@ -42,8 +46,8 @@ export interface WorkflowEditorModalsProps {
   onChangeDeleteStageChoice: (choice: "reassign" | "delete") => void;
   onCloseDeleteStage: () => void;
   onConfirmDeleteStage: () => void;
-  quickConnectData: QuickConnectDropData | null;
-  onQuickConnectSelect: (opId: string, portName: string) => void;
+  quickConnectData: QuickConnectDropData | GraphMenuPlacement | null;
+  onQuickConnectSelect: (opId: string, portName?: string) => void;
   onCloseQuickConnect: () => void;
 }
 
@@ -64,6 +68,8 @@ export function WorkflowEditorModals({
   onClosePreview,
   showAddStageModal,
   newStageModalTitle,
+  newStageNodeId,
+  stageActionError,
   newStageModalRequireApproval,
   onChangeNewStageTitle,
   onChangeNewStageRequireApproval,
@@ -252,7 +258,7 @@ export function WorkflowEditorModals({
                 size={16}
                 style={{ color: "var(--color-primary)" }}
               />
-              <span>Add Stage</span>
+              <span>{newStageNodeId ? `Move ${newStageNodeId} to a new stage` : "Add Stage"}</span>
             </div>
 
             <div className="space-y-3 text-xs">
@@ -298,6 +304,8 @@ export function WorkflowEditorModals({
               </label>
             </div>
 
+            {stageActionError && <p role="alert" className="text-[var(--color-error)] text-xs">{stageActionError}</p>}
+
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
               <button
                 type="button"
@@ -316,7 +324,6 @@ export function WorkflowEditorModals({
                   onCreateStage(slug, title, {
                     requireApproval: newStageModalRequireApproval,
                   });
-                  onCloseAddStageModal();
                 }}
                 className="control-button primary"
               >
@@ -424,6 +431,8 @@ export function WorkflowEditorModals({
                 </div>
               </label>
             </div>
+
+            {stageActionError && <p role="alert" className="text-[var(--color-error)] text-xs">{stageActionError}</p>}
 
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
               <button

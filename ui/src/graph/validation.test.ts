@@ -5,6 +5,8 @@ import {
   getCompatibleUpstreamOutputs,
   portsCompatible,
   validateConnection,
+  validateStageChange,
+  validateStageOrder,
 } from "./validation";
 
 const OPS_MAP: Record<string, OpEntry> = {
@@ -281,4 +283,20 @@ describe("graph wiring validation (Task 6.10)", () => {
       "a.text",
     ]);
   });
+});
+
+it("protects validator dependencies when moving operations or stages", () => {
+  const workflow: Workflow = {
+    name: "Validator dependency",
+    stages: {
+      collect: { title: "Collect" },
+      review: { validator: { op: "pack/mod:Validator", inputs: { prompt: "$collect.text" } } },
+      deliver: { title: "Deliver" },
+    },
+    nodes: { collect: { stage: "collect", op: "pack/mod:StrOut", inputs: {} } },
+  };
+
+  expect(validateStageChange(workflow, "collect", "review")).toEqual({ valid: true });
+  expect(validateStageChange(workflow, "collect", "deliver")).toMatchObject({ valid: false, reason: expect.stringContaining("validator") });
+  expect(validateStageOrder(workflow, ["review", "collect", "deliver"])).toMatchObject({ valid: false, reason: expect.stringContaining("validator") });
 });

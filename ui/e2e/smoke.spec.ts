@@ -736,6 +736,11 @@ nodes:
     await expect(properties.getByRole("button", { name: "View logs" })).toHaveCount(0);
     await expect(page.getByTestId("logs-panel")).toBeVisible();
 
+    await page.getByTestId("graph-node-echo").click({ button: "right" });
+    await expect(page.getByRole("menu")).toHaveCount(0);
+    await expect(page.getByTestId("graph-view").locator("[data-graph-menu-trigger]")).toHaveCount(0);
+    await expect(page.getByTestId("logs-panel")).toBeVisible();
+
     // Toggle back to Stepper
     await page.getByTestId("view-toggle-stepper").click();
     await expect(page.getByText("Workflow Stages (Stepper)")).toBeVisible();

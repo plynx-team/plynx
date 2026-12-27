@@ -280,6 +280,7 @@ class WorkflowLayout(BaseModel):
 
     schema_version: Literal[1] = Field(default=1, alias="schema")
     nodes: dict[str, NodePosition] = Field(default_factory=dict)
+    stage_positions: dict[str, NodePosition] | None = None
     viewport: Viewport | None = None
 
 

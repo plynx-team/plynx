@@ -2032,3 +2032,73 @@ textarea:read-only {
 
 .stage-pin[aria-pressed="true"] { color: var(--color-warning); }
 .stage-pin:disabled { opacity: 0.45; }
+
+.graph-menu-controls {
+  position: absolute;
+  z-index: 5;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  gap: 4px;
+}
+
+.graph-menu-button {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  padding: 1px 3px;
+  pointer-events: auto;
+  border: 1px solid var(--border-default);
+  border-radius: 4px;
+  background: var(--bg-panel);
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.graph-menu-button:hover,
+.action-menu button:focus,
+.action-menu button:hover:not(:disabled) {
+  background: var(--bg-button-hover);
+  color: var(--text-primary);
+}
+
+.graph-menu-button:focus-visible,
+.action-menu button:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+.action-menu {
+  position: fixed;
+  z-index: 60;
+  width: max-content;
+  min-width: min(12rem, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid var(--border-default);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-modal);
+  font-size: 12px;
+}
+
+.action-menu button {
+  display: flex;
+  width: 100%;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 3px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.action-menu button > span {
+  flex: 0 0 1em;
+}
+
+.action-menu button:disabled {
+  color: var(--text-tertiary);
+}

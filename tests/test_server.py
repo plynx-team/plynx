@@ -960,6 +960,7 @@ nodes:
             # 2. Save unchanged workflow with new layout sidecar
             doc.layout = WorkflowLayout(
                 nodes={"pick": NodePosition(x=100.5, y=200.5)},
+                stage_positions={"main": NodePosition(x=320, y=180)},
                 viewport=Viewport(x=10.0, y=20.0, zoom=1.5),
             )
             put_resp = await client.put(
@@ -978,6 +979,9 @@ nodes:
             sidecar_data = json.loads(sidecar.read_text(encoding="utf-8"))
             assert sidecar_data["schema"] == 1
             assert sidecar_data["nodes"]["pick"]["x"] == 100.5
+            assert sidecar_data["stage_positions"] == {"main": {"x": 320, "y": 180}}
+            reloaded = await client.get("/workflows/workflows/foo_or_woo.yaml")
+            assert reloaded.json()["layout"]["stage_positions"] == sidecar_data["stage_positions"]
             assert "viewport" not in sidecar_data
 
             # 3. Reject invalid workflow without touching the file

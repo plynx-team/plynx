@@ -1,3 +1,4 @@
+import { GraphMenuButton } from "./GraphMenuTarget";
 import { describeRecordedPort, extractRecordedScalarValue } from "./recordedPorts";
 import { useState } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
@@ -119,6 +120,7 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
   return (
     <div
       data-testid={`graph-node-${nodeId}`}
+      data-graph-menu-node={nodeId}
       data-node-status={isNotInRun ? "NOT_IN_RUN" : (status ?? "IDLE")}
       className={`flow-node node-running-status-${statusLower} ${
         activeSelected ? "selected" : ""
@@ -139,12 +141,13 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
                 style={{ color: statusIcon.color }}
               />
             </span>
-            <div className="flow-title-text" title={displayTitle}>
+            <div className={`flow-title-text${readOnly ? "" : " nodrag select-text cursor-text"}`} title={displayTitle}>
               {displayTitle}
             </div>
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
+            <GraphMenuButton label={`Actions for operation ${nodeId}`} />
             {isAddedByAgent && (
               <span
                 data-testid={`badge-added-by-agent-${nodeId}`}
@@ -353,7 +356,8 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
                 const dotColor = getPortIconColor(port.type, port.media);
                 const stageLabel = stagePortLabel(stageOutputs, port.name);
                 return (
-                  <div key={port.name} className="flow-node-socket-row output">
+                  <div key={port.name} className="flow-node-socket-row output" data-graph-menu-output={port.name}>
+                    <GraphMenuButton label={`Actions for output ${nodeId}.${port.name}`} />
                     {canPreview && onPreviewOutput && (
                       <button
                         type="button"

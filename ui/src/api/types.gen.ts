@@ -419,6 +419,7 @@ export interface Viewport {
 export interface WorkflowLayout {
   schema: 1;
   nodes: Record<string, NodePosition>;
+  stage_positions?: Record<string, NodePosition> | null;
   viewport?: Viewport | null;
 }
 
