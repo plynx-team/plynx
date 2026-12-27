@@ -24,7 +24,7 @@ import { ToolbarButton, ControlPanel, ControlSeparator } from "./ControlPanel";
 import { FeatherIcon } from "./FeatherIcon";
 import { OperationReset } from "./OperationReset";
 import { RunInspector, type RunViewMode } from "./RunInspector";
-import { EditableRunTitle } from "./RunTitle";
+import { EditableRunTitle, runDisplayName } from "./RunTitle";
 import {
   formatDuration,
   formatTimestamp,
@@ -71,6 +71,15 @@ export function RunDetail({ runId }: { runId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionInProgress, setActionInProgress] = useState<boolean>(false);
+
+  useEffect(() => {
+    const previousTitle = document.title;
+    return () => { document.title = previousTitle; };
+  }, []);
+
+  useEffect(() => {
+    if (runState?.id === runId) document.title = `${runDisplayName(runState)} · PLynx`;
+  }, [runId, runState]);
 
   const setViewMode = (mode: RunViewMode) => {
     setViewModeState(mode);

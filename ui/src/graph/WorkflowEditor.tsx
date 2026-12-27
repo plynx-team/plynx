@@ -33,7 +33,7 @@ import { OperationReset } from "../components/OperationReset";
 import { RunInspector } from "../components/RunInspector";
 import { runStatusBadgeClasses } from "../components/RunList";
 import { RunsHistoryPane } from "../components/RunsHistoryPane";
-import { EditableRunTitle } from "../components/RunTitle";
+import { EditableRunTitle, runDisplayName } from "../components/RunTitle";
 import { useRouter } from "../router/Router";
 import { StepperView } from "../stepper/StepperView";
 import { GraphView, type WireDropOnPaneEvent } from "./GraphView";
@@ -132,6 +132,7 @@ function isEditableElement(target: EventTarget | null): boolean {
 
 export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
   const { navigate, queryParams } = useRouter();
+  const destinationTitle = useRef(document.title);
   const getInitialViewMode = (): EditorViewMode => {
     const v = queryParams?.view;
     if (v === "graph" || v === "stepper") {
@@ -176,6 +177,17 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
   const [runSubSeq, setRunSubSeq] = useState<number>(0);
   const isInspectingRun = selectedRunId !== null;
   const [selectedRun, setSelectedRun] = useState<RunState | null>(null);
+
+  useEffect(() => {
+    if (selectedRunId === null) {
+      document.title = destinationTitle.current;
+      return;
+    }
+    const run = selectedRun?.id === selectedRunId
+      ? selectedRun
+      : workflowRuns.find((item) => item.id === selectedRunId);
+    if (run) document.title = `${runDisplayName(run)} · PLynx`;
+  }, [selectedRunId, selectedRun, workflowRuns]);
   const [runLayoutMode, setRunLayoutMode] = useState<RunLayoutMode>("relayout");
   const [runsCollapsed, setRunsCollapsed] = useState<boolean>(false);
   const [opsCollapsed, setOpsCollapsed] = useState<boolean>(false);

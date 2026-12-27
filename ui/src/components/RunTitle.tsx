@@ -5,12 +5,16 @@ import { FeatherIcon } from "./FeatherIcon";
 
 export const MAX_RUN_TITLE_LENGTH = 120;
 
+export function runDisplayName(run: Pick<RunSummary, "id" | "title">): string {
+  return run.title?.trim() || run.id;
+}
+
 export function RunTitle({
   run,
 }: {
   run: Pick<RunSummary, "id" | "title">;
 }) {
-  const displayTitle = run.title?.trim() || run.id;
+  const displayTitle = runDisplayName(run);
   const tooltip = run.title?.trim() ? `${run.title.trim()} (${run.id})` : run.id;
   return (
     <span className="inline-flex min-w-0 items-center">
