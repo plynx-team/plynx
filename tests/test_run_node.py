@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import subprocess
 import sys
 from pathlib import Path
 
+import pytest
 from plynx.api_models import NodeStatus, RunStatus
 from plynx.store import RunStore
 
@@ -32,14 +34,14 @@ def _run_cli(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _create_debug_pack(workspace: Path) -> Path:
-    pack_dir = workspace / "custom_packs" / "debug_pack"
-    src_dir = pack_dir / "src" / "debug_pack"
+def _create_pack(workspace: Path, pack_name: str, source: str) -> Path:
+    pack_dir = workspace / "custom_packs" / pack_name
+    src_dir = pack_dir / "src" / pack_name
     src_dir.mkdir(parents=True)
     sdk_posix = SDK_PATH.resolve().as_posix()
     (pack_dir / "pyproject.toml").write_text(
         f"""[project]
-name = "debug-pack"
+name = "{pack_name.replace("_", "-")}"
 version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = ["plynx-sdk"]
@@ -52,13 +54,20 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/debug_pack"]
+packages = ["src/{pack_name}"]
 """,
         encoding="utf-8",
     )
     (src_dir / "__init__.py").write_text("", encoding="utf-8")
     ops_file = src_dir / "ops.py"
-    ops_file.write_text(
+    ops_file.write_text(source, encoding="utf-8")
+    return ops_file
+
+
+def _create_debug_pack(workspace: Path) -> Path:
+    return _create_pack(
+        workspace,
+        "debug_pack",
         """from pathlib import Path
 from typing import TypedDict
 from plynx_sdk import Op
@@ -78,9 +87,122 @@ class BuggyOp(Op):
         print(f"debug stdout: content={content}", flush=True)
         raise ValueError(f"boom on {content}")
 """,
+    )
+
+
+def _write_command(directory: Path, name: str, label: str) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    if os.name == "nt":
+        command = directory / f"{name}.cmd"
+        command.write_text(f"@echo {label}\n", encoding="utf-8")
+    else:
+        command = directory / name
+        command.write_text(f"#!/bin/sh\necho {label}\n", encoding="utf-8")
+        command.chmod(0o755)
+    return command
+
+
+def test_run_and_replay_resolve_native_commands_per_pack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = '''import shutil
+import subprocess
+import sys
+
+from plynx_sdk import op
+
+
+def lookup(command: str) -> str:
+    path = shutil.which(command)
+    child = subprocess.check_output(
+        [sys.executable, "-c", """
+import shutil
+import subprocess
+import sys
+
+path = shutil.which(sys.argv[1])
+assert path == sys.argv[2], (path, sys.argv[2])
+print(subprocess.check_output([path], text=True).strip())
+""", command, path],
+        text=True,
+    ).strip()
+    result = f"{path} => {child}"
+    print(result)
+    return result
+
+
+@op(title="Find fixture command")
+def detect() -> str:
+    return lookup("plynx-test-native")
+
+
+@op(title="Find fallback command")
+def fallback() -> str:
+    return lookup("plynx-test-fallback")
+'''
+    for pack_name in ("first_pack", "second_pack"):
+        _create_pack(tmp_path, pack_name, source)
+        subprocess.run(["uv", "lock"], cwd=tmp_path / "custom_packs" / pack_name, check=True)
+    tools_dir = tmp_path / ".plynx" / "tools"
+    first_bin = tools_dir / "first_pack" / "bin"
+    second_bin = tools_dir / "second_pack" / "bin"
+    host_bin = tmp_path / "host bin"
+    first = _write_command(first_bin, "plynx-test-native", "first")
+    second = _write_command(second_bin, "plynx-test-native", "second")
+    host = _write_command(host_bin, "plynx-test-native", "host")
+    fallback = _write_command(host_bin, "plynx-test-fallback", "host-fallback")
+    _write_command(first_bin, "uv", "pack-uv")
+    _write_command(first_bin, "python", "pack-python")
+    monkeypatch.setenv("PATH", str(host_bin), prepend=os.pathsep)
+
+    workflow = tmp_path / "native.yaml"
+    workflow.write_text(
+        """version: 1
+name: native tools
+nodes:
+  first:
+    op: first_pack/ops:detect
+  fallback:
+    op: first_pack/ops:fallback
+  second:
+    op: second_pack/ops:detect
+""",
         encoding="utf-8",
     )
-    return ops_file
+    store = RunStore(tmp_path)
+
+    def run(*flags: str) -> str:
+        result = _run_cli(tmp_path, "run", str(workflow), "--non-interactive", *flags)
+        assert result.returncode == 0, result.stdout + result.stderr
+        return store.list_runs()[0].id
+
+    def output(run_id: str, node: str) -> str:
+        result_path = store.node_dir(run_id, node) / "result.json"
+        value = json.loads(result_path.read_bytes())["outputs"]["result"]["value"]
+        assert isinstance(value, str)
+        return value
+
+    run_id = run()
+    for node, expected in (
+        ("first", f"{first} => first"),
+        ("fallback", f"{fallback} => host-fallback"),
+        ("second", f"{second} => second"),
+    ):
+        assert output(run_id, node) == expected
+        replay = _run_cli(tmp_path, "run-node", str(store.node_dir(run_id, node)))
+        assert replay.returncode == 0, replay.stdout + replay.stderr
+        assert expected in replay.stdout
+
+    _write_command(first_bin, "plynx-test-native", "updated")
+    second.unlink()
+    second_bin.rmdir()
+    assert output(run(), "first") == f"{first} => first"
+    fresh_id = run("--no-cache")
+    assert output(fresh_id, "first") == f"{first} => updated"
+    assert output(fresh_id, "second") == f"{host} => host"
+    replay = _run_cli(tmp_path, "run-node", str(store.node_dir(run_id, "second")))
+    assert replay.returncode == 0, replay.stdout + replay.stderr
+    assert f"{host} => host" in replay.stdout
 
 
 def _snapshot_db_bytes(workspace: Path) -> bytes:

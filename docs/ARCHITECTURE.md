@@ -82,6 +82,7 @@ custom_packs/                   user packs (searched after the packs shipped ins
   runs/<run_id>/          run directories
   cache/blobs/ab/ab12...  content-addressed blobs
   envs/<pack>-<hash>/     uv virtual environments
+  tools/<pack>/bin/       optional locally prepared native commands
   registry_cache.json       AST cache scoped to the extraction schema and PLynx version
   uploads/                 explicitly uploaded files and isolated folder trees
   update_check.json       24h-cached PyPI release check

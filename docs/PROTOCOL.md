@@ -273,6 +273,8 @@ Built-in and custom packs mount widget views through one contract. Standalone HT
 
 A pack is a directory containing `pyproject.toml` and (for isolated third-party packs) `uv.lock`. Its directory name equals its top-level import package (`standard_io`). Source is at `src/<pack>/` or `<pack>/`. `<pack>/<module>:<Name>` imports `<pack>.<module>` and reads `<Name>`. Dependencies: `plynx-sdk` and the pack's own libraries. Never `plynx`. Stdlib-only built-in packs (`standard_io`) have no third-party dependencies, ship without `uv.lock`, and run directly using the active Python interpreter. Custom packs should set `[project].description` in `pyproject.toml` to a concise single-line summary (`<= 120` chars); `plynx validate` and `plynx ops --packs` emit non-blocking warnings for missing, placeholder, multi-line, or `> 140`-char pack descriptions, and `plynx validate` also warns when custom ops declare raw `str` path-like output ports (`path`, `*_path`, `*_filepath`, `*_dir`).
 
+Native commands can be exposed as binaries, links, or launchers under the workspace's `.plynx/tools/<pack>/bin/`. Users or agents prepare this directory locally. PLynx never installs or builds these tools. Python dependencies stay in the pack's `uv` environment. See [the pack authoring guide](guides/author_pack.md#native-commands) for setup and documentation conventions.
+
 ## 5. IPC between engine and child
 
 Command (engine to child), cwd = `<node_dir>/workdir`:
@@ -290,6 +292,8 @@ For stdlib-only built-in packs (such as `standard_io`):
 ```
 
 Environment: host environment (restricted by `env_passthrough` when set) + `.env` + `PYTHONUNBUFFERED=1`, `PYTHONUTF8=1`. Isolated packs also receive `UV_PROJECT_ENVIRONMENT=<workspace>/.plynx/envs/<pack>-<hash>`. Direct built-in packs receive `PYTHONPATH=<pack_src>` and `PYTHONDONTWRITEBYTECODE=1` so wheel-bundled packs stay read-only. For `@op` functions the harness finds the function by name.
+
+After environment provisioning, the runner prepends the absolute `.plynx/tools/<pack>/bin/` directory to the inherited `PATH` with the platform path separator if the directory exists. This applies to CLI and UI runs and scratch `plynx run-node` replay. `uv` retains its interpreter selection. The inherited `PATH` remains available for fallback, the parent environment stays unchanged, and each pack sees only its own added directory. Operations can use `shutil.which()` to resolve commands in the child.
 
 ### `inputs.json` (engine writes)
 
@@ -500,7 +504,7 @@ cache_key = sha256("\n".join([
 - `params_hash` = same canonical JSON of `{port: value}` for every scalar port, plus `"__checkpoint_answers__": {...}` when answers exist and `"__allow_graph_edits__": "<policy>"` when `allow_graph_edits` is non-`forbidden`.
 - URI ports contribute the resolved URI string to `params_hash`. Changes to file contents or directory entries at the same URI can reuse a cached result. Use `CACHEABLE = False` for operations that require fresh reads and `plynx run --no-cache` to bypass a lookup.
 - Stage Validators (`__stage_validator__<stage_id>`) are never stored in `cache_index`, but are skipped in 0ms (`cache_hit = true`, `attempt = 0`) when every active stage node and every explicit input producer hit the cache and the stage has zero warnings, or skipped (`cache_hit = false`, `attempt = 0`) when `ValidatorMode` trigger rules (`on_anomaly` / `on_failure`) are not met.
-- Dynamic imports such as `importlib.import_module()`, host binaries, environment variables, system time, and network state are outside the hash. Use `plynx run --no-cache` to bypass cache lookup.
+- Dynamic imports such as `importlib.import_module()`, pack-local and host binaries, environment variables, system time, and network state are outside the hash. A binary change can reuse a stale result. Start a fresh `plynx run --no-cache` to bypass cache lookup.
 - A pending node can use cache lookup when its op is `CACHEABLE = True`. Selected reset roots bypass lookup across checkpoint interruptions until they succeed. A missing blob turns a lookup into a miss.
 - Early cutoff falls out of the formula: downstream keys depend on output hashes, not on upstream keys.
 

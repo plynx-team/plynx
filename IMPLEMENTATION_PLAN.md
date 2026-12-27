@@ -27,9 +27,11 @@ Paths below start at `ui/src/` for React and `packages/plynx/src/plynx/` for Pyt
 
 ## 4. FEAT-ENG-10 · Pack-local native commands
 
-- [ ] In `engine/runner.py`, share one child environment helper across normal execution and `run-node` replay. After provisioning, prepend the absolute workspace `.plynx/tools/<pack>/bin/` to inherited PATH with `os.pathsep` only when the directory exists. Preserve uv interpreter selection, host fallback, parent PATH, other packs and built-ins.
-- [ ] Document in `docs/PROTOCOL.md`, `docs/guides/author_pack.md` and `docs/AGENT_GUIDE.md` (Pack and Run). Keep Python packages in uv. Prefer compatible prebuilt tools. Document publisher, platform, locks or checksum, setup and a sample command in the pack README. Users or agents expose binaries, links or launchers locally. PLynx never installs or builds tools. No SDK helper or YAML changes.
-- [ ] Test two ops and their subprocesses, two packs with conflicting host commands, absent directory and missing command fallback. Verify CLI, UI and replay resolve the same FFmpeg/ffprobe pair from a fresh checkout. Check separately prepared Brush. Use `shutil.which` inside the node. Document that changing binaries can reuse stale cache and a fresh `plynx run --no-cache` bypasses lookup.
+- [x] In `engine/runner.py`, share one child environment helper across normal execution and `run-node` replay. After provisioning, prepend the absolute workspace `.plynx/tools/<pack>/bin/` to inherited PATH with `os.pathsep` only when the directory exists. Preserve uv interpreter selection, host fallback, parent PATH, other packs and built-ins.
+- [x] Document in `docs/PROTOCOL.md`, `docs/guides/author_pack.md` and `docs/AGENT_GUIDE.md` (Pack and Run). Keep Python packages in uv. Prefer compatible prebuilt tools. Document publisher, platform, locks or checksum, setup and a sample command in the pack README. Users or agents expose binaries, links or launchers locally. PLynx never installs or builds tools. No SDK helper or YAML changes.
+- [x] Test two ops and their subprocesses, two packs with conflicting host commands, absent directory and missing command fallback. Use `shutil.which` inside the node. Document that changing binaries can reuse stale cache and a fresh `plynx run --no-cache` bypasses lookup.
+- [x] Verify CLI, UI and replay resolve the same FFmpeg/ffprobe pair. Tested with a clean source export, a fresh workspace and links to the installed FFmpeg and ffprobe 5.1.9 binaries.
+- [ ] Check separately prepared Brush on compatible hardware. Verified command resolution with a disposable Brush fixture.
 
 ## 5. FEAT-UI-16 · Graph and run history menus
 

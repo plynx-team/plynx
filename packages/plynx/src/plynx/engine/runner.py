@@ -688,6 +688,29 @@ class LocalExecutor:
         )
         return cmd
 
+    def _add_pack_tools(
+        self, pack_name: str, workdir: Path, cmd: list[str], child_env: dict[str, str]
+    ) -> None:
+        tools_dir = self.workspace_root / ".plynx" / "tools" / pack_name / "bin"
+        if not tools_dir.is_dir():
+            return
+
+        # On POSIX the launcher is resolved using the child's PATH and working directory.
+        # Keep pack commands from shadowing uv itself. On Windows the launcher uses the parent PATH.
+        if cmd[0] == "uv" and os.name != "nt":
+            launcher_path = os.pathsep.join(
+                str(workdir / path) for path in os.get_exec_path(child_env)
+            )
+            uv = shutil.which("uv", path=launcher_path)
+            if uv is None:
+                raise FileNotFoundError("uv executable not found on PATH")
+            cmd[0] = uv
+
+        inherited_path = child_env.get("PATH", os.defpath)
+        child_env["PATH"] = (
+            f"{tools_dir}{os.pathsep}{inherited_path}" if inherited_path else str(tools_dir)
+        )
+
     def _get_env_lock(self, env_dir: Path) -> asyncio.Lock:
         lock = self._env_locks.get(env_dir)
         if lock is None:
@@ -920,6 +943,7 @@ class LocalExecutor:
             node_dir,
             direct_python=direct_python,
         )
+        self._add_pack_tools(pack_name, workdir, cmd, child_env)
 
         writer = _NodeLogWriter(
             stdout_path,
@@ -1225,6 +1249,7 @@ class LocalExecutor:
                 scratch_dir,
                 direct_python=direct_python,
             )
+            self._add_pack_tools(pack_name, scratch_workdir, cmd, child_env)
 
             proc = await spawn_async_process_group(
                 cmd,

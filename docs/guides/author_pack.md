@@ -58,6 +58,14 @@ Generate and commit `uv.lock` inside each custom pack for reproducible environme
 cd custom_packs/my_pack && uv lock
 ```
 
+### Native commands
+
+Keep Python dependencies in `pyproject.toml` and `uv.lock`. For external commands, prefer a compatible prebuilt release. Record the publisher, version, supported platform and architecture, release lock or checksum, setup steps, and a sample command such as `ffprobe -version` in the pack README. See the [Media Studio README](../../examples/custom_packs/media_studio/README.md) for an example.
+
+Expose the binaries, links, or launchers in `.plynx/tools/<pack>/bin/` under the workspace root. Use the name before `/` in the op ID for `<pack>`. Prepare the directory locally with the tools needed by the pack. PLynx never installs or builds them. CLI runs, UI runs and `plynx run-node` use that directory ahead of the inherited `PATH`, which supplies commands missing from the pack directory.
+
+Use `shutil.which("ffprobe")` inside the operation and pass the resolved path to `subprocess.run()`. Raise an actionable error if a required command is missing. Changing a binary can reuse a stale result because command binaries are outside the cache key. Start a fresh `plynx run --no-cache` to bypass lookup.
+
 ## 2. Defining Operations
 
 PLynx discovers operations via static AST parsing (pack code is never imported at discovery time). Metadata (`TITLE`, `CATEGORY`, `CACHEABLE`, `ALLOW_EXTRA_INPUTS`, `SIDE_EFFECTS`, and `@op(...)` arguments) and port defaults must be plain literals (or `SideEffect.<MEMBER>`).

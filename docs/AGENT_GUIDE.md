@@ -157,6 +157,7 @@ def count_files(folder: Directory) -> int:
 ```
 
 - Pass variable keys, schemas and prompts through typed ports. Keep titles and docstrings accurate for arbitrary valid inputs. Run `uv lock` in the pack and test each new op with `pytest` on at least two distinct input shapes before wiring it into a workflow.
+- Keep Python dependencies in uv. For native commands, prefer compatible prebuilt releases. Record the publisher, version, platform, release lock or checksum, local setup and a sample command in the pack README. Resolve commands with `shutil.which()` inside the op and raise if a required command is missing. See the [pack guide](guides/author_pack.md#native-commands).
 - Discovery reads the Python AST. Use literal metadata, decorator arguments and port defaults, or `SideEffect` enum members for side effects. Check `valid` and `error` with `plynx ops --pack <pack_name> --json`.
 - Use `SideEffect.NONE` for local computation, `READ` for external queries and `WRITE` for external mutations. `WRITE` implies `CACHEABLE = False`. Disable caching on a `READ` op that needs fresh data.
 - Class inputs are `run` parameters; use concise `1–2` word `snake_case` port names (`repo`, `state`, `limit`) and give optional filter/tuning ports sensible Python defaults. Declare outputs with `Outputs(TypedDict)`, and never emit duplicate scalar and file output ports for the same payload unless downstream wiring requires both.
@@ -207,6 +208,8 @@ To change an unconnected input, include `--set node.port=value` or `--input node
 Use `plynx run --title TEXT` to name a new run and `plynx runs <run_id> --title TEXT` to rename an idle one. Pass an empty string to clear it. Use the run ID for commands and paths. Reset preserves the title and a duplicate starts untitled.
 
 A busy resume exits 1 before applying inputs or decisions. Inspect the run again after the active operation finishes. Repeat inspection on each pause. Obtain explicit confirmation before replaying external writes with `run-node --allow-side-effects`. Report `[DRIFT]` alerts from `plynx runs` or `plynx runs --stats` and ask whether to promote the repair before editing the baseline YAML.
+
+For a pack that needs native commands, follow its README to expose binaries, links or launchers under the workspace root at `.plynx/tools/<pack>/bin/`. PLynx never installs or builds them. CLI runs, UI runs and `plynx run-node` look there before the inherited `PATH`. If a binary changes, start a fresh `plynx run --no-cache` to bypass stale cache lookup.
 
 Use `plynx duplicate <run_id>` or **Duplicate run** in the top toolbar to try another answer while preserving the source run. The child inherits completed results and pending requests. Pending, waiting, successful, failed and canceled runs can be copied when idle. The copy starts in the same status. Duplication executes no operations. Answer a pending request in the child to continue from the pause. To revise an earlier answer, use `plynx reset <child_id> <node_id>` or select that node in the child and click **Reset Operation**, save and resume it. The original run can resume independently. Inspect `parent_run_id` and the first `duplicated_from` decision with `plynx runs <child_id> --json`.
 
