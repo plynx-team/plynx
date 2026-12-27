@@ -99,13 +99,14 @@ def _write_command(directory: Path, name: str, label: str) -> Path:
         command = directory / name
         command.write_text(f"#!/bin/sh\necho {label}\n", encoding="utf-8")
         command.chmod(0o755)
-    return command
+    return command.resolve()
 
 
 def test_run_and_replay_resolve_native_commands_per_pack(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    source = '''import shutil
+    source = '''from pathlib import Path
+import shutil
 import subprocess
 import sys
 
@@ -114,6 +115,7 @@ from plynx_sdk import op
 
 def lookup(command: str) -> str:
     path = shutil.which(command)
+    assert path is not None, f"{command} not found on PATH"
     child = subprocess.check_output(
         [sys.executable, "-c", """
 import shutil
@@ -126,7 +128,7 @@ print(subprocess.check_output([path], text=True).strip())
 """, command, path],
         text=True,
     ).strip()
-    result = f"{path} => {child}"
+    result = f"{Path(path).resolve()} => {child}"
     print(result)
     return result
 
