@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { FeatherIcon } from "./FeatherIcon";
 
@@ -7,6 +7,7 @@ export interface MenuAction {
   select: () => void;
   disabled?: boolean;
   checked?: boolean;
+  separatorAfter?: boolean;
 }
 
 export interface MenuAnchor {
@@ -155,23 +156,25 @@ export function ActionMenu({
         items[next].focus();
       }}
     >
-      {actions.map(({ label, select, disabled, checked }) => (
-        <button
-          key={label}
-          type="button"
-          role={checked === undefined ? "menuitem" : "menuitemcheckbox"}
-          aria-checked={checked}
-          tabIndex={-1}
-          disabled={disabled}
-          onClick={() => {
-            restoreFocus();
-            onClose();
-            select();
-          }}
-        >
-          <span aria-hidden="true">{checked ? "✓" : ""}</span>
-          {label}
-        </button>
+      {actions.map(({ label, select, disabled, checked, separatorAfter }) => (
+        <Fragment key={label}>
+          <button
+            type="button"
+            role={checked === undefined ? "menuitem" : "menuitemcheckbox"}
+            aria-checked={checked}
+            tabIndex={-1}
+            disabled={disabled}
+            onClick={() => {
+              restoreFocus();
+              onClose();
+              select();
+            }}
+          >
+            <span aria-hidden="true">{checked ? "✓" : ""}</span>
+            {label}
+          </button>
+          {separatorAfter && <hr className="action-menu-separator" />}
+        </Fragment>
       ))}
     </div>,
     document.body,

@@ -2121,3 +2121,9 @@ textarea:read-only {
 .action-menu button:disabled {
   color: var(--text-tertiary);
 }
+
+.action-menu-separator {
+  margin: 3px 5px;
+  border: 0;
+  border-top: 1px solid var(--border-subtle);
+}

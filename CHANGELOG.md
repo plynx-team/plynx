@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 ### Changed
 
 - Graph input and output pins are 50% larger.
+- Subtle dividers group the **Move to** actions in the Draft Graph operation menu.
 
 ## [2.4.0] - 2026-12-21
 

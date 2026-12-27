@@ -1182,7 +1182,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
             handleSelectNode(nodeId);
             focusProperty("#inspector-node-title");
           } },
-          { label: "Duplicate operation", select: () => handleDuplicateNode(nodeId) },
+          { label: "Duplicate operation", select: () => handleDuplicateNode(nodeId), separatorAfter: true },
           ...stageIds.filter((id) => id !== (node.stage || DEFAULT_STAGE_ID)).map((id) => {
             const title = workflow.stages?.[id]?.title;
             return { label: `Move to ${title && title !== id ? `${title} (${id})` : id}`, select: () => {
@@ -1198,7 +1198,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
               if (selectedNodeId === nodeId) setTargetStage(id);
             } };
           }),
-          { label: "Move to new stage…", select: () => openAddStage({ nodeId }) },
+          { label: "Move to new stage…", select: () => openAddStage({ nodeId }), separatorAfter: true },
           { label: "Copy node ID", select: copy(nodeId) },
           { label: "Copy operation name", select: copy(opsMap[node.op]?.name ?? node.op) },
           { label: "Delete operation", select: () => handleDeleteNode(nodeId) },
