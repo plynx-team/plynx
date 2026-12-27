@@ -181,6 +181,7 @@ export function RunDetail({ runId }: { runId: string }) {
   const handleResume = async () => {
     if (!activeRun) return;
     const res = await resumeRun(activeRun.id);
+    if (viewMode === "graph") setSelectedNodeId(undefined);
     if (res.run_id !== activeRun.id) navigate(`/runs/${res.run_id}`);
     else setReloadSeq(seq => seq + 1);
   };

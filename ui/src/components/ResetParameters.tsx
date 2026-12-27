@@ -3,17 +3,13 @@ import { previewReset } from "../api/client";
 import type { ResetPlan, RunState } from "../api/types.gen";
 import { ControlButton } from "./ControlPanel";
 import { PortInput } from "./PortInput";
-import { resetNodeIds, RunResetDraftContext, type ResetField, type RunResetDraft } from "./runResetDraft";
+import { RunResetDraftContext, type ResetField, type RunResetDraft } from "./runResetDraft";
 
 export function ResetDraftBadges({ nodeId }: { nodeId: string }) {
   const draft = useContext(RunResetDraftContext);
   if (!draft?.dirty) return null;
-  const reset = draft.roots.includes(nodeId) || resetNodeIds(draft.displayPlan).includes(nodeId);
   const edited = Object.keys(draft.edits).some(ref => ref.startsWith(`${nodeId}.`));
-  return <>
-    {reset && <span className="node-diff-badge">Reset planned</span>}
-    {edited && <span className="node-diff-badge">Inputs edited</span>}
-  </>;
+  return edited ? <span className="node-diff-badge">Inputs edited</span> : null;
 }
 
 export function ResetParameters({ run, nodeId }: { run: RunState; nodeId: string }) {
@@ -22,7 +18,8 @@ export function ResetParameters({ run, nodeId }: { run: RunState; nodeId: string
   const [pendingPreview, setPendingPreview] = useState<{ run: RunState; plan?: ResetPlan; error?: string }>();
   const prefix = `${nodeId}.`;
   const pending = run.nodes[nodeId]?.status === "PENDING" && !run.workflow_snapshot?.nodes?.[nodeId]?.meta?.superseded_by;
-  const canProbe = Boolean(draft?.eligible && pending && requested);
+  const inDraft = draft?.affected.has(nodeId);
+  const canProbe = Boolean(draft?.eligible && pending && requested && !inDraft);
   const runId = run.id;
   useEffect(() => {
     if (!canProbe) return;
@@ -38,8 +35,6 @@ export function ResetParameters({ run, nodeId }: { run: RunState; nodeId: string
   }, [run, runId, nodeId, canProbe]);
 
   if (!draft) return null;
-  const inDraft = draft.roots.includes(nodeId) || resetNodeIds(draft.displayPlan).includes(nodeId)
-    || draft.displayPlan?.pending_edits?.includes(nodeId);
   const probe = canProbe && pendingPreview?.run === run ? pendingPreview : undefined;
   const plan = inDraft ? draft.displayPlan : probe?.plan;
   const fields: Record<string, ResetField> = {};

@@ -27,7 +27,7 @@ import { getRunStages } from "./runStages";
 import { StageActivity } from "./StageActivity";
 import { StageRunContent } from "./StageRunContent";
 import { ResetDraftPreview } from "./OperationReset";
-import { RunResetDraftContext, type RunResetDraft } from "./runResetDraft";
+import { previewRunState, RunResetDraftContext, type RunResetDraft } from "./runResetDraft";
 import { LogsPanel } from "./LogsPanel";
 
 export type RunViewMode = "stepper" | "graph";
@@ -81,7 +81,7 @@ function RunActionDraftProvider({ children }: { children: ReactNode }) {
 
 function RunInspection({
   header,
-  runState,
+  runState: savedRun,
   resetDraft,
   actionBusy,
   viewMode,
@@ -98,6 +98,11 @@ function RunInspection({
   showLogsHeader = false,
   runLayoutMode = "relayout",
 }: RunInspectorProps) {
+  const preview = resetDraft?.dirty && resetDraft.eligible ? resetDraft : undefined;
+  const affected = preview?.affected;
+  const plan = preview?.displayPlan;
+  const runState = useMemo(() => affected ? previewRunState(savedRun, affected, plan) : savedRun,
+    [savedRun, affected, plan]);
   const [fitTrigger, setFitTrigger] = useState<number>(0);
   const prevLayoutModeRef = useRef<RunLayoutMode>(runLayoutMode);
 
@@ -111,7 +116,8 @@ function RunInspection({
   const [selectedEdgeId, setSelectedEdgeId] = useState<string>();
   const [selectedStageId, setSelectedStageId] = useState<string>();
   const [logsRevision, setLogsRevision] = useState(0);
-  const logsNodeId = logsRevision ? selectedNodeId : undefined;
+  const logsNodeId = logsRevision && selectedNodeId && !affected?.has(selectedNodeId)
+    ? selectedNodeId : undefined;
   const snapshotWorkflow = runState.workflow_snapshot ?? editorWorkflow ?? { version: 1 };
   const snapshotLayout = runState.layout_snapshot ?? fallbackLayout ?? null;
 
@@ -149,6 +155,7 @@ function RunInspection({
         label: "Open reset preview",
         disabled: actionBusy || resetDraft.busy || resetDraft.uploading || !canResetRunNode(runState, nodeId),
         select: () => {
+          selectOperation(nodeId);
           if (!resetDraft.roots.includes(nodeId)) resetDraft.toggleRoot(nodeId);
           else resetDraft.refresh();
         },

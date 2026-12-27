@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- Reset previews show affected operations as pending and hide their old results in Graph and Stepper.
+- Graph distinguishes stage inputs from approvals and opens the corresponding form when you click the badge.
 - Allow a reset to clear a saved stage file input after the file has been removed.
 
 ## [2.4.0] - 2026-12-21

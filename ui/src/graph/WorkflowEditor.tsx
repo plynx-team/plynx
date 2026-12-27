@@ -1518,6 +1518,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
   const handleResumeActiveRun = async () => {
     if (!activeRun) return;
     await resumeRun(activeRun.id);
+    if (viewMode === "graph") setSelectedNodeId(undefined);
     setRunSubSeq(seq => seq + 1);
   };
 

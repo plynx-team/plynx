@@ -1,4 +1,4 @@
-import { createContext, useEffect, useState } from "react";
+import { createContext, useEffect, useMemo, useState } from "react";
 import { applyReset, fetchRunState, previewReset } from "../api/client";
 import type { InputPortSpec, ResetPlan, ResetPreviewRequest, RunState } from "../api/types.gen";
 import { isRunIdle } from "./runEligibility";
@@ -20,6 +20,27 @@ interface Draft {
 
 export function resetNodeIds(plan?: ResetPlan) {
   return [...(plan?.roots ?? []), ...(plan?.downstream_nodes ?? []), ...(plan?.validators ?? [])];
+}
+
+// Project only the active attempt. History and the saved state used by Save/Discard stay intact.
+export function previewRunState(run: RunState, affected: ReadonlySet<string>, plan?: ResetPlan): RunState {
+  if (!affected.size) return run;
+  const nodes = { ...run.nodes };
+  for (const id of affected) {
+    nodes[id] = { node_id: id, status: "PENDING", cache_hit: false, attempt: 0, warnings: [] };
+  }
+  const stage_gates = { ...run.stage_gates };
+  for (const [id, gate] of Object.entries(stage_gates)) {
+    const reopened = gate.kind === "approval" ? plan?.stage_approvals.includes(id)
+      : plan?.stage_input_fields[id] && (gate.status !== "WAITING" || !gate.fields.length ||
+        gate.fields.some(field => affected.has(field.node_id)));
+    if (reopened) delete stage_gates[id];
+  }
+  return {
+    ...run, nodes, stage_gates,
+    checkpoints: run.checkpoints.filter(cp => !affected.has(cp.node_id)),
+    recorded_ports: run.recorded_ports?.filter(port => !affected.has(port.node_id)),
+  };
 }
 
 export function useRunResetDraft(run: RunState | null, onRunUpdated: (run: RunState) => void) {
@@ -44,7 +65,12 @@ export function useRunResetDraft(run: RunState | null, onRunUpdated: (run: RunSt
   const busy = Boolean(saving?.runId === runId && saving);
   const plan = result?.plan;
   const edits = draft?.edits ?? {};
-  const roots = draft?.roots ?? [];
+  const roots = useMemo(() => draft?.roots ?? [], [draft?.roots]);
+  const displayPlan = draft && lastPlan?.run_id === draft.runId && lastPlan.roots.every(id => roots.includes(id))
+    ? lastPlan : undefined;
+  const affected = useMemo(() => new Set([
+    ...roots, ...resetNodeIds(displayPlan), ...(displayPlan?.pending_edits ?? []),
+  ]), [roots, displayPlan]);
   const error = failure?.draft === draft ? failure?.message : result?.error;
 
   useEffect(() => {
@@ -142,7 +168,7 @@ export function useRunResetDraft(run: RunState | null, onRunUpdated: (run: RunSt
     roots, edits, plan, busy, uploading: uploadCount > 0, canSave, eligible, error, toggleRoot, edit, revert, discard, save,
     dirty: Boolean(draft),
     loading: Boolean(draft && eligible && !result),
-    displayPlan: draft && lastPlan?.run_id === runId ? lastPlan : undefined,
+    displayPlan, affected,
     refresh: () => change(previous => ({ ...previous })),
     upload: (delta: number) => setUploadCount(count => count + delta),
   };

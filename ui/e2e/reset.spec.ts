@@ -323,14 +323,21 @@ for (const entry of ["runs", "editor"] as const) {
     test.setTimeout(90000);
     const created = await page.request.post(`${workspace.url}/api/v1/runs`, { data: { workflow_path: workflowPath } });
     expect(created.status(), await created.text()).toBe(201);
-    const { run_id: id } = await created.json();
-    const api = `${workspace.url}/api/v1/runs/${id}`;
-    const snapshot = async (): Promise<RunState> => (await page.request.get(api)).json();
-    const path = entry === "runs" ? `/runs/${id}` : `/editor/${workflowPath}?view=stepper&run_id=${id}`;
-    await page.goto(`${workspace.url}/#${path}`);
+    let { run_id: id } = await created.json();
+    const runUrl = () => `${workspace.url}/api/v1/runs/${id}`;
+    const snapshot = async (): Promise<RunState> => (await page.request.get(runUrl())).json();
+    const openRun = () => page.goto(`${workspace.url}/#${entry === "runs" ? `/runs/${id}` : `/editor/${workflowPath}?view=stepper&run_id=${id}`}`);
+    await openRun();
     const approval = page.getByRole("button", { name: "Approve & Continue" });
     await approval.click({ timeout: 25000 });
     await expect.poll(async () => (await snapshot()).status).toBe("SUCCESS");
+    if (entry === "editor") {
+      const duplicated = await page.request.post(`${runUrl()}/duplicate`);
+      expect(duplicated.status()).toBe(201);
+      id = (await duplicated.json()).run_id;
+      await openRun();
+    }
+    const api = runUrl();
     const before = await snapshot();
     const output = { node_id: "render", port: "report", direction: "output", status: "produced" };
     const beforeOutput = before.recorded_ports?.find(p => p.node_id === "render" && p.direction === "output");
@@ -356,6 +363,11 @@ for (const entry of ["runs", "editor"] as const) {
       await openGraphNode("render");
       await reset.click();
       await expect(speed).toHaveValue("1");
+      await expect(page.getByTestId("graph-node-status-render")).toHaveText("PENDING");
+      await expect(page.getByTestId("graph-node-status-finish")).toHaveText("PENDING");
+      await expect(page.getByTestId("node-output-preview-render-report")).toHaveCount(0);
+      await expect(page.getByText("Reset planned")).toHaveCount(0);
+      await expect(page.getByTestId("stage-group-review")).not.toContainText("APPROVED");
       await speed.fill("0.8");
       await expect(save).toBeEnabled();
     };
@@ -366,9 +378,10 @@ for (const entry of ["runs", "editor"] as const) {
     await reset.click();
     await expect(draft.getByRole("list", { name: "Operations to reset" }).getByRole("listitem")).toHaveText(["render", "finish"]);
     await expect(draft.getByText("Stage approvals to reopen: review")).toBeVisible();
-    await expect(page.getByTestId("graph-node-status-finish")).toHaveText("SUCCESS");
     await openGraphNode("render");
     await stepper.click();
+    await expect(page.getByText("0 of 2 nodes completed (0%)")).toBeVisible();
+    await expect(page.getByTestId("stage-run-content-review")).not.toContainText("1.0");
     await expect(speed).toHaveValue("0.8");
     await expect(params.getByLabel("quality", { exact: true })).toHaveValue("");
     await expect(params.getByLabel("mute", { exact: true })).not.toBeChecked();
@@ -383,6 +396,8 @@ for (const entry of ["runs", "editor"] as const) {
     await resume.click();
     await prompt.getByRole("button", { name: "Discard", exact: true }).click();
     await expect(draft).toHaveCount(0);
+    await expect(page.getByText("2 of 2 nodes completed (100%)")).toBeVisible();
+    await expect(page.getByTestId("stage-run-content-review")).toContainText("1.0");
     expect(await snapshot()).toEqual(before);
 
     await graph.click();
@@ -428,11 +443,19 @@ for (const entry of ["runs", "editor"] as const) {
       expect(resumes).toBe(0);
       await resume.click();
     }
-    await stepper.click();
     const review = page.getByTestId("stage-approval-card-review");
+    if (entry === "editor") {
+      await expect(review).toBeVisible();
+      await openGraphNode("finish");
+      await page.getByRole("button", { name: "Open inputs for review" }).click();
+    } else await stepper.click();
     await expect(review.getByLabel("Speed", { exact: true })).toHaveValue("0.8");
     await review.getByLabel("quality", { exact: false }).fill("0");
     await review.getByRole("button", { name: "Start stage" }).click();
+    if (entry === "editor") {
+      await openGraphNode("render");
+      await page.getByRole("button", { name: "Open approval for review" }).click();
+    }
     await approval.click();
     await expect.poll(async () => (await snapshot()).status).toBe("SUCCESS");
     const after = await snapshot();

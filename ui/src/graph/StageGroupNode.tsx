@@ -34,6 +34,7 @@ function getValidatorDisplayStatus(data: StageGroupGraphNode["data"]): {
 
 export function StageGroupNode({ data }: NodeProps<StageGroupGraphNode>) {
   const gateStatus = data.gateState?.status;
+  const inputGate = data.gateState?.kind === "input";
   const isSelected = Boolean(data.isSelected);
   const isDropTarget = Boolean(data.isDropTarget);
   const isEmpty = data.nodeCount === 0;
@@ -129,12 +130,18 @@ export function StageGroupNode({ data }: NodeProps<StageGroupGraphNode>) {
         <GraphMenuButton label={`Actions for stage ${data.stageId}`} />
 
         {gateStatus === "WAITING" ? (
-          <span className="status-badge WAITING text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-panel)] border border-[var(--border-default)]">
-            WAITING APPROVAL
-          </span>
+          <button type="button"
+            aria-label={`Open ${inputGate ? "inputs" : "approval"} for ${data.title}`}
+            className="status-badge WAITING nodrag nopan pointer-events-auto shrink-0 cursor-pointer hover:underline"
+            onClick={event => {
+              event.stopPropagation();
+              data.onSelectStage?.(data.stageId);
+            }}>
+            {inputGate ? "Inputs required" : "Approval required"}
+          </button>
         ) : gateStatus === "APPROVED" ? (
           <span className="status-badge APPROVED text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-panel)] border border-[var(--border-default)]">
-            APPROVED
+            {inputGate ? "Inputs submitted" : "APPROVED"}
           </span>
         ) : data.requireApproval ? (
           <span className="status-badge CREATED text-[10px] px-1.5 py-0.5 rounded bg-[var(--bg-panel)] border border-[var(--border-default)]">
