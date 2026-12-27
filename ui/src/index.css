@@ -969,8 +969,6 @@ textarea:read-only {
 }
 
 .flow-node-socket-row .react-flow__handle {
-  width: 10px;
-  height: 10px;
   border: 1.5px solid var(--bg-inset);
   border-radius: 50%;
   transition: transform 0.1s ease-in;
@@ -2037,6 +2035,12 @@ textarea:read-only {
   padding: 0;
   overflow: hidden;
 }
+}
+
+/* Override React Flow's default handle dimensions outside the component layer. */
+.flow-node-socket-row .react-flow__handle {
+  width: 9px;
+  height: 9px;
 }
 
 .stage-pin {
