@@ -38,6 +38,11 @@ export function runStatusBadgeClasses(status: RunStatus): string {
   return `status-badge ${status}`;
 }
 
+function matchesSearch(run: RunSummary, query: string) {
+  const q = query.toLowerCase();
+  return !q.trim() || [run.id, run.workflow_path, run.title].some(value => value?.toLowerCase().includes(q));
+}
+
 export function RunList() {
   const { navigate } = useRouter();
   const [runs, setRuns] = useState<ReadonlyArray<RunSummary>>([]);
@@ -95,21 +100,12 @@ export function RunList() {
   async function addChild(childId: string) {
     const child = await fetchRunState(childId);
     setRuns(previous => [child, ...previous.filter(run => run.id !== childId)]);
+    setSearchQuery(query => matchesSearch(child, query) ? query : "");
+    setStatusFilter(status => status === child.status ? status : "ALL");
   }
 
-  const filteredRuns = runs.filter((run) => {
-    if (statusFilter !== "ALL" && run.status !== statusFilter) {
-      return false;
-    }
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      const matchId = run.id.toLowerCase().includes(q);
-      const matchWf = run.workflow_path.toLowerCase().includes(q);
-      const matchTitle = run.title?.toLowerCase().includes(q);
-      if (!matchId && !matchWf && !matchTitle) return false;
-    }
-    return true;
-  });
+  const filteredRuns = runs.filter(run =>
+    (statusFilter === "ALL" || run.status === statusFilter) && matchesSearch(run, searchQuery));
 
   return (
     <div className="ListPage">

@@ -100,7 +100,7 @@ nodes:
 In Draft Graph, right-click a canvas area, operation, connection, output, or stage header to open its actions. Use the visible **Actions** buttons or press **Shift+F10** or the **Menu** key on a focused target. Select a connection to reveal its action button. Use the arrow keys to move between actions, **Enter** to activate one, and **Escape** to close the menu and return focus. Operation titles are selectable. Inputs, links, code, logs, and selected text keep their browser menus.
 
 - Use the canvas menu to search and place an operation, place a stage, fit the view, or apply auto layout. Use an operation menu to rename, duplicate, move, copy its ID or name, or delete it.
-- Use a connection menu to focus either endpoint, copy the source reference, or disconnect. Use an output menu to copy its name or `$node.port` reference, feature or unfeature it in the stage, or add and wire a compatible operation in one undoable edit.
+- Use a connection menu to focus either endpoint, copy the source reference, or disconnect. Use an output menu to copy its name or `$node.port` reference, feature or unfeature it in the stage, or add and wire a compatible operation in one undoable edit. The picker matches named JSON inputs by record ID and version. Generic JSON inputs also accept named records.
 - Use a stage header menu to rename the stage, change its approval requirement, reorder it, open validator settings, or delete it. Populated stages prompt for reassignment or deletion of their operations. The editor checks stage order and protects the final stage. Use **Undo** in the Graph toolbar to revert draft edits.
 
 ### Agents and repairs
@@ -229,7 +229,7 @@ Use the action button or right-click a run operation in Graph or in the Stepper�
 
 **Open reset preview** adds the operation to the shared run draft. **Save** applies the preview and asks for any required external write acknowledgement. The operation menu also copies the node ID, operation name, or reset preview command and offers preview and download actions for available outputs within the viewer and download limits.
 
-The **Runs** list and the editor’s **Runs & Mode** dock have the same actions for each row. Rename or duplicate an idle run, request cancellation of a running or waiting run, or copy its ID, URL or resume command. A duplicate appears in history while the current inspection stays open. Copying a command only writes it to the clipboard.
+The **Runs** list and the editor’s **Runs & Mode** dock have the same actions for each row. Rename or duplicate an idle run, request cancellation of a running or waiting run, or copy its ID, URL or resume command. A duplicate appears in history while the current inspection stays open. The **Runs** list clears only filters that would hide the new copy. Copying a command only writes it to the clipboard.
 
 ## Cache
 

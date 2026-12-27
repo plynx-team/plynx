@@ -354,3 +354,29 @@ def test_cli_pending_file_edit_uses_accepted_snapshot(
     assert json.loads(saved.output)["run"]["input_sources"] == {"read.path": "cli"}
     assert json.loads(runner.invoke(main, confirmed).output) == json.loads(saved.output)
     assert draft.read_bytes() == FLOW
+
+
+def test_reset_can_reopen_a_missing_saved_file(tmp_path: Path) -> None:
+    store = RunStore(tmp_path)
+    rid = store.create_run(
+        workflow_path="flow.yaml",
+        workflow_bytes=b"nodes: {read: {op: 'standard_io/demo:ReadText'}}",
+        node_ids=["read"],
+        status=RunStatus.SUCCESS,
+        run_inputs={"read.path": "gone.txt"},
+    )
+    store.update_node_status(rid, "read", NodeStatus.SUCCESS, attempt=1)
+    base = f"/api/v1/runs/{rid}/reset"
+    with TestClient(create_app(tmp_path)) as client:
+        body = {"roots": ["read"]}
+        preview = client.post(f"{base}/preview", json=body)
+        assert preview.status_code == 200, preview.text
+        plan = preview.json()
+        assert plan["prefill"]["read.path"] == "gone.txt"
+        invalid = {**body, "overrides": {"read.path": "gone.txt"}}
+        assert client.post(f"{base}/preview", json=invalid).status_code == 422
+        saved = client.post(f"{base}/apply", json={**body, "plan_id": plan["plan_id"]})
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["run"]["run_inputs"] == {}
+        assert saved.json()["receipt"]["reset"]["cleared_inputs"] == {"read.path": "gone.txt"}
+        assert store.reset_execution_state(rid) == ({"read"}, {"main": {"$read.path"}})

@@ -161,6 +161,7 @@ test("both history views manage B while preserving the current location", async 
   await expect(page.getByTestId(`run-history-item-${child}`)).toBeVisible();
   expect((await state(page, child)).parent_run_id).toBe(b);
   await expect(page).toHaveURL(url => `${url.pathname}${url.hash}` === inspected);
+  await expect(page).toHaveTitle("History A · PLynx");
 
   await page.goto("/#/runs");
   const link = page.getByTestId(`run-card-${b}`);
@@ -192,6 +193,24 @@ test("both history views manage B while preserving the current location", async 
   await expect(liveCard).toContainText("CANCELED");
   await expect(page).toHaveURL(/#\/runs$/);
   expect((await state(page, a)).title).toBe("History A");
+});
+
+test("a duplicate stays visible when only its parent matches the title search", async ({ page }) => {
+  const id = await launch(page, "Filtered parent", { echo: { op: echo, inputs: { text: "done" } } });
+  await expect.poll(async () => (await state(page, id)).status).toBe("SUCCESS");
+  await page.goto("/#/runs");
+  const search = page.getByPlaceholder("Filter by title, run ID or workflow...");
+  await search.fill("Filtered parent");
+  const status = page.getByRole("combobox");
+  await status.selectOption("SUCCESS");
+  await page.getByTestId(`run-card-${id}`).click({ button: "right" });
+  const response = page.waitForResponse(r => r.url().endsWith(`/runs/${id}/duplicate`));
+  await item(page, "Duplicate run").click();
+  const { run_id: child } = await (await response).json();
+  await expect(page.getByTestId(`run-card-${child}`)).toBeVisible();
+  await expect(search).toHaveValue("");
+  await expect(status).toHaveValue("SUCCESS");
+  await expect(page).toHaveURL(/#\/runs$/);
 });
 
 test("history actions recheck the target and display mutation conflicts", async ({ page }) => {

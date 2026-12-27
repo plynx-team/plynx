@@ -44,6 +44,7 @@ def _reset_inputs(
     state: RunState,
     affected: set[str],
     overrides: dict[str, Any],
+    cleared: set[str],
 ) -> tuple[dict[str, InputPortSpec], dict[str, Any], list[ResetWrite], dict[str, Any]]:
     specs = {nid: node.inputs for nid, node in workflow.nodes.items()}
     ops = {nid: node.op for nid, node in workflow.nodes.items()}
@@ -106,8 +107,9 @@ def _reset_inputs(
             elif not port.required:
                 prefill[key] = port.default
             # A changed signature must still accept bindings that will survive this save.
-            if key not in overrides and (key in state.run_inputs or name in bindings):
-                value = state.run_inputs.get(key, binding)
+            saved_value = key in state.run_inputs and key not in cleared
+            if key not in overrides and (saved_value or name in bindings):
+                value = state.run_inputs[key] if saved_value else binding
                 if error := field_error(port, value, store.workspace_root):
                     raise ResetPlanError(f"{key}: {error}")
 
@@ -197,11 +199,13 @@ def plan_reset(
         raise InvalidResetInput(f"Node {min(invalid)!r} is not pending or planned for reset")
     if isinstance(registry, PackRegistry):
         registry.refresh()
+    stages = get_stage_fields(active_workflow, registry)
+    cleared = set() if overrides else {f.ref[1:] for stage in stages for f in stage.inputs}
     editable, prefill, writes, schemas = _reset_inputs(
-        store, registry, active_workflow, state, affected_ids, overrides
+        store, registry, active_workflow, state, affected_ids, overrides, cleared
     )
     stage_input_fields = {}
-    for stage_fields in get_stage_fields(active_workflow, registry):
+    for stage_fields in stages:
         stage = workflow.stages[stage_fields.stage_id]
         for declarations, resolved in (
             (stage.inputs, {field.ref for field in stage_fields.inputs}),

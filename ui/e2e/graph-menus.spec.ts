@@ -334,4 +334,9 @@ test("copies both authored video references without launching the workflow", asy
     await item(page, "Copy reference").click();
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(`$${reference}`);
   }
+  await page.getByRole("button", { name: "Actions for output review.clip" }).click();
+  await item(page, "Connect to compatible new operation").click();
+  const picker = page.getByTestId("quick-connect-popover");
+  await expect(picker.getByTestId("quick-connect-item-media_studio/video:extract_source_frames-clip")).toBeVisible();
+  await expect(picker.getByTestId("quick-connect-item-standard_io/color:RgbToHex-color")).toHaveCount(0);
 });

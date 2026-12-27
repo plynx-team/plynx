@@ -66,5 +66,6 @@ Paths below start at `ui/src/` for React and `packages/plynx/src/plynx/` for Pyt
 
 ## Before merge
 
-- [ ] Update matching docs with each change. Regenerate API types with `uv run python scripts/gen_ts_types.py` when models change. Run the checks in [AGENTS.md](AGENTS.md) and relevant browser scenarios. Record any unverified cases.
+- [x] Update matching docs with each change. Regenerate API types with `uv run python scripts/gen_ts_types.py` when models change. Run the checks in [AGENTS.md](AGENTS.md) and relevant browser scenarios. Record any unverified cases.
+  - Reviewed sections 3–5 on Linux arm64. Native Brush and macOS `say` remain unverified. The portable fixtures passed.
 - [ ] Delete `IMPLEMENTATION_PLAN.md` and verify it is absent from the diff against main.

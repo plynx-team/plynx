@@ -16,6 +16,13 @@ export function portsCompatible(
   src: OutputPortSpec,
   dst: InputPortSpec,
 ): PortCompatibilityResult {
+  const expected = dst.value_type;
+  if (expected && (src.value_type?.id !== expected.id || src.value_type.version !== expected.version)) {
+    return {
+      valid: false,
+      reason: `Input "${dst.name}" requires ${expected.id} version ${expected.version}`,
+    };
+  }
   if (src.type !== dst.type && !(src.type === "int" && dst.type === "float")) {
     return {
       valid: false,
