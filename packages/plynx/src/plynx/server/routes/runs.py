@@ -80,7 +80,7 @@ from plynx.api_models import (
 )
 from plynx.cas import BlobStore
 from plynx.engine import Scheduler, SchedulerOptions
-from plynx.engine.reset import ResetPlanError, apply_reset, plan_reset
+from plynx.engine.reset import InvalidResetInput, ResetPlanError, apply_reset, plan_reset
 from plynx.engine.typed_reviews import ReviewChanged, ValidatorTimeout
 from plynx.local_uri import ReviewFileChanged, ReviewFileUri
 from plynx.server.artifact_grants import (
@@ -696,7 +696,12 @@ async def preview_run_reset(run_id: str, body: ResetPreviewRequest, state: Serve
     assert resolved_id is not None
     try:
         return await asyncio.to_thread(
-            plan_reset, state.store, state.registry, resolved_id, body.roots
+            plan_reset,
+            state.store,
+            state.registry,
+            resolved_id,
+            body.roots,
+            overrides=body.overrides,
         )
     except ResetPlanError as exc:
         return error_response(422, "invalid_reset_plan", str(exc))
@@ -719,7 +724,10 @@ async def apply_run_reset(run_id: str, body: ResetApplyRequest, state: ServerSta
             body.roots,
             body.plan_id,
             acknowledged_writes=body.acknowledged_writes,
+            overrides=body.overrides,
         )
+    except InvalidResetInput as exc:
+        return error_response(422, "invalid_reset_plan", str(exc))
     except ResetPlanError as exc:
         return error_response(422, "invalid_write_acknowledgement", str(exc))
     except StoreError as exc:

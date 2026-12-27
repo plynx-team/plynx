@@ -288,11 +288,19 @@ class ResetWrite(BaseModel):
     op: str
 
 
+# Older reset responses and persisted receipts omit the edit fields.
+_RESET_EDIT_FIELD: dict[str, Any] = {"x-ts-optional": True}
+
+
 class NodeResetDetail(BaseModel):
     roots: list[str]
     affected_nodes: list[str]
     external_writes: list[ResetWrite] = Field(default_factory=list)
     cleared_inputs: dict[str, Any] = Field(default_factory=dict)
+    overrides: dict[str, Any] = Field(default_factory=dict, json_schema_extra=_RESET_EDIT_FIELD)
+    override_sources: dict[str, InputSource] = Field(
+        default_factory=dict, json_schema_extra=_RESET_EDIT_FIELD
+    )
 
 
 class DecisionOccurrence(BaseModel):
@@ -905,7 +913,13 @@ class ResetPlan(BaseModel):
 
     run_id: str
     roots: list[str]
+    pending_edits: list[str] = Field(default_factory=list, json_schema_extra=_RESET_EDIT_FIELD)
     downstream_nodes: list[str]
+    editable_inputs: dict[str, InputPortSpec] = Field(
+        default_factory=dict, json_schema_extra=_RESET_EDIT_FIELD
+    )
+    prefill: dict[str, Any] = Field(default_factory=dict, json_schema_extra=_RESET_EDIT_FIELD)
+    overrides: dict[str, Any] = Field(default_factory=dict, json_schema_extra=_RESET_EDIT_FIELD)
     validators: list[str]
     stage_input_fields: dict[str, list[StageInputField]]
     stage_approvals: list[str]
@@ -916,7 +930,8 @@ class ResetPlan(BaseModel):
 class ResetPreviewRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    roots: list[str]
+    roots: list[str] = Field(default_factory=list)
+    overrides: dict[str, Any] = Field(default_factory=dict)
 
 
 class ResetApplyRequest(ResetPreviewRequest):

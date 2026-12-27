@@ -472,3 +472,44 @@ nodes:
     assert done.status == RunStatus.SUCCESS and done.nodes["n"] == cached.nodes["n"]
     expected = [validator] if root == validator else [root, validator]
     assert [record.node_id for record in executor.executions] == expected
+
+
+@pytest.mark.parametrize("after_commit", [False, True])
+def test_recover_edited_reset_once(tmp_path: Path, after_commit: bool) -> None:
+    store, registry = RunStore(tmp_path), PackRegistry(tmp_path)
+    rid = _completed(store, registry)
+    edits = {"ask.question": "", "ask.allow_freeform": False}
+    plan = plan_reset(store, registry, rid, ["ask"], overrides=edits)
+    assert plan.prefill["ask.question"] == "Pick one"
+
+    def interrupt(*_: Any) -> Never:
+        raise OSError("save interrupted")
+
+    with pytest.MonkeyPatch.context() as patch:
+        if after_commit:
+            patch.setattr(store, "_write_manifest_inputs", interrupt)
+        else:
+            patch.setattr(ResetApplication, "commit_state", interrupt)
+        with pytest.raises(OSError, match="save interrupted"):
+            apply_reset(store, registry, rid, ["ask"], plan.plan_id, overrides=edits, source="cli")
+
+    reopened = RunStore(tmp_path)
+    receipt = apply_reset(reopened, registry, rid, ["ask"], plan.plan_id, overrides=edits)
+    assert receipt.reset and receipt.reset.overrides == edits
+    assert receipt.reset.override_sources == dict.fromkeys(edits, "cli")
+    assert receipt.reset.cleared_inputs == {"ask.question": "Pick one"}
+    assert receipt.input_sources == {"ask.question": "stage"}
+    state = reopened.get_run_state(rid)
+    assert state and state.status == RunStatus.PENDING and not state.owner_pid
+    assert [d for d in state.decisions if d.kind == "node_reset"] == [receipt]
+    assert state.run_inputs == {**edits, "sibling.b": "!"}
+    assert state.input_sources == {**receipt.reset.override_sources, "sibling.b": "stage"}
+    manifest = json.loads((reopened.run_dir(rid) / "run_manifest.json").read_bytes())
+    assert manifest["run_inputs"] == state.run_inputs
+    assert manifest["input_sources"] == state.input_sources
+    assert reopened.reset_execution_state(rid) == ({"ask"}, {"prepare": {"$ask.question"}})
+    assert not (reopened.run_dir(rid) / JOURNAL).exists()
+    assert (reopened.node_dir(rid, "ask") / "attempts" / plan.plan_id / "result.json").exists()
+    assert "prepare" not in state.stage_gates
+    assert state.nodes["sibling"].status == NodeStatus.SUCCESS
+    assert plan_reset(reopened, registry, rid, ["ask"]).prefill["ask.question"] == ""

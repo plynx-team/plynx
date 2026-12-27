@@ -662,3 +662,61 @@ nodes:
             }
 
     asyncio.run(api_scenario())
+
+
+def test_reset_with_new_required_and_defaulted_ports(tmp_path: Path) -> None:
+    from plynx.api_models import InputPortSpec
+    from plynx.engine.reset import apply_reset, plan_reset
+    from plynx_sdk.protocol import ScalarValue
+
+    from tests.fakes.fake_registry import FakeRegistry
+
+    store = RunStore(tmp_path)
+    registry = FakeRegistry()
+    op = registry.get("standard_io/demo:Echo")
+    assert op
+    op.inputs.append(InputPortSpec(name="speed", type="float", required=False, default=1.0))
+    executor = FakeExecutor()
+    scheduler = Scheduler(store, executor, registry)
+    workflow = Workflow.model_validate(
+        {
+            "stages": {"main": {"inputs": [{"ref": "$render.speed"}]}},
+            "nodes": {"render": {"op": op.id, "inputs": {"text": "hello"}}},
+        }
+    )
+    opts = SchedulerOptions(non_interactive=True)
+    first = asyncio.run(scheduler.run(workflow, options=opts))
+    assert first.status == RunStatus.SUCCESS
+    assert executor.executions[0].inputs.inputs["speed"] == ScalarValue(value=1.0)
+
+    op.inputs.extend(
+        [
+            InputPortSpec(name="quality", type="int"),
+            InputPortSpec(name="mute", type="bool", required=False, default=False),
+        ]
+    )
+    edits = {"render.speed": 0.8}
+    plan = plan_reset(store, registry, first.id, ["render"], overrides=edits)
+    assert plan.prefill == {"render.text": "hello", "render.speed": 1.0, "render.mute": False}
+    assert plan.editable_inputs["render.quality"].required
+    apply_reset(store, registry, first.id, plan.roots, plan.plan_id, overrides=edits)
+    saved = store.get_run_state(first.id)
+    assert saved and saved.status == RunStatus.PENDING and saved.run_inputs == edits
+    waiting = asyncio.run(scheduler.resume(first.id, options=opts))
+    assert waiting.status == RunStatus.WAITING_FOR_USER and len(executor.executions) == 1
+    gate = waiting.stage_gates["main"]
+    assert [f.name for f in gate.fields] == ["speed", "quality"]
+    done = asyncio.run(
+        scheduler.resume(
+            first.id,
+            gates=[gate],
+            options=SchedulerOptions(non_interactive=True, run_inputs={"render.quality": 0}),
+        )
+    )
+    assert done.status == RunStatus.SUCCESS
+    assert executor.executions[-1].inputs.inputs["speed"] == ScalarValue(value=0.8)
+    assert executor.executions[-1].inputs.inputs["mute"] == ScalarValue(value=False)
+    assert done.input_sources["render.speed"] == "api"
+    again = plan_reset(store, registry, first.id, ["render"])
+    assert again.prefill["render.speed"] == 0.8
+    assert again.prefill["render.quality"] == 0

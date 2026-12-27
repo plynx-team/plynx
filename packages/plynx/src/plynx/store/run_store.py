@@ -1813,6 +1813,17 @@ class RunStore:
             run_row = conn.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
             if run_row is None:
                 return None
+            if accepted_snapshot and owner_token is None:
+                from plynx.engine.procgroup import is_pid_alive
+
+                # A waiting scheduler can yield to reset. Other live claims cannot.
+                if (run_row["handoff_pid"] and is_pid_alive(run_row["handoff_pid"])) or (
+                    run_row["owner_token"]
+                    and run_row["owner_kind"] != "scheduler"
+                    and run_row["owner_pid"]
+                    and is_pid_alive(run_row["owner_pid"])
+                ):
+                    raise RunOwnershipError(f"Run {run_id!r} is busy")
             if owner_token is not None and run_row["owner_token"] != owner_token:
                 raise RunOwnershipError(f"Run {run_id!r} has no matching operation claim")
             node_rows = conn.execute(

@@ -202,6 +202,8 @@ A path-only index is optional because the inspector lists the directory entries.
 | Approval gate | Show the stage outputs and what will run next. Obtain explicit user confirmation before `--approve-stage <stage_id>`. |
 | Validator patch | Show the `graph_patch` reason, nodes and wiring. Obtain explicit user confirmation before `--approve-patch <stage_id>`. Use `--ignore-patch <stage_id>` to continue without applying it, or `--reject-patch <stage_id>` to reject it and fail the run. |
 
+To change an unconnected input, include `--set node.port=value` or `--input node.port=path` in both reset commands. For example, preview with `plynx reset <run_id> render --set render.speed=0.8 --preview --json`. Check `editable_inputs`, `prefill`, `overrides` and external writes. Repeat the same command with `--plan-id <plan_id>` in place of `--preview` and acknowledge any writes. Omit the node arguments when editing only pending nodes. Saving leaves the run idle. Resume reopens affected input reviews with saved edits and asks for missing required inputs before execution.
+
 Use `plynx run --title TEXT` to name a new run and `plynx runs <run_id> --title TEXT` to rename an idle one. Pass an empty string to clear it. Use the run ID for commands and paths. Reset preserves the title and a duplicate starts untitled.
 
 A busy resume exits 1 before applying inputs or decisions. Inspect the run again after the active operation finishes. Repeat inspection on each pause. Obtain explicit confirmation before replaying external writes with `run-node --allow-side-effects`. Report `[DRIFT]` alerts from `plynx runs` or `plynx runs --stats` and ask whether to promote the repair before editing the baseline YAML.

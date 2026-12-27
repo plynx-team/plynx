@@ -612,7 +612,8 @@ export interface RunStatsResponse {
 }
 
 export interface ResetApplyRequest {
-  roots: Array<string>;
+  roots?: Array<string>;
+  overrides?: Record<string, unknown>;
   plan_id: string;
   acknowledged_writes?: Array<ResetWrite>;
 }
@@ -626,7 +627,11 @@ export interface ResetApplyResponse {
 export interface ResetPlan {
   run_id: string;
   roots: Array<string>;
+  pending_edits?: Array<string>;
   downstream_nodes: Array<string>;
+  editable_inputs?: Record<string, InputPortSpec>;
+  prefill?: Record<string, unknown>;
+  overrides?: Record<string, unknown>;
   validators: Array<string>;
   stage_input_fields: Record<string, Array<StageInputField>>;
   stage_approvals: Array<string>;
@@ -635,7 +640,8 @@ export interface ResetPlan {
 }
 
 export interface ResetPreviewRequest {
-  roots: Array<string>;
+  roots?: Array<string>;
+  overrides?: Record<string, unknown>;
 }
 
 /** Response body for ``GET /runs``. */
@@ -787,6 +793,8 @@ export interface NodeResetDetail {
   affected_nodes: Array<string>;
   external_writes: Array<ResetWrite>;
   cleared_inputs: Record<string, unknown>;
+  overrides?: Record<string, unknown>;
+  override_sources?: Record<string, "cli" | "api" | "stage" | "preset" | "default">;
 }
 
 /** A submitted, materialized or produced port in the selected run. */
