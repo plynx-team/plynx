@@ -180,10 +180,16 @@ def test_agent_guide_cli_and_blank_repo_workflow_loop(
         code for lang, code in _extract_code_blocks(ROOT / "README.md") if lang in ("yaml", "yml")
     ]
     assert readme_yaml_blocks, "README.md must contain a starter workflow YAML block"
-    example = ROOT / "examples" / "workflows" / "stage_example.yaml"
+    example = ROOT / "examples" / "workflows" / "release_notes.yaml"
     assert readme_yaml_blocks[0] == example.read_text(encoding="utf-8")
     wf_file = tmp_path / "workflows" / example.name
     wf_file.write_text(readme_yaml_blocks[0], encoding="utf-8")
+    (document,) = [
+        code for lang, code in _extract_code_blocks(ROOT / "README.md") if lang == "json"
+    ]
+    sample = ROOT / "examples" / "samples" / "release.json"
+    assert document == sample.read_text(encoding="utf-8")
+    (tmp_path / sample.name).write_text(document, encoding="utf-8")
 
     commands = [
         line
@@ -193,17 +199,27 @@ def test_agent_guide_cli_and_blank_repo_workflow_loop(
         if line.startswith(("plynx validate ", "plynx run ")) and example.name in line
     ]
     assert [shlex.split(line)[1] for line in commands] == ["validate", "run"]
-    for line in commands:
-        result = runner.invoke(cli_main, shlex.split(line)[1:])
-        assert result.exit_code == 0, result.output
+    validation = runner.invoke(cli_main, shlex.split(commands[0])[1:])
+    assert validation.exit_code == 0, validation.output
+    run = runner.invoke(cli_main, shlex.split(commands[1])[1:])
+    assert run.exit_code == 2, run.output
+
+    (run_dir,) = (tmp_path / ".plynx" / "runs").iterdir()
+    nodes = run_dir / "nodes"
+    draft = json.loads((nodes / "draft" / "result.json").read_text(encoding="utf-8"))
+    expected = "Version 1.2 — You can now export charts as SVG files."
+    assert draft["outputs"]["text"] == {"kind": "scalar", "value": expected}
+    report = nodes / "report" / "workdir" / "report.md"
+    assert not report.exists()
+
+    resumed = runner.invoke(cli_main, ["resume", run_dir.name, "--approve-stage", "review"])
+    assert resumed.exit_code == 0, resumed.output
 
     runs_res = runner.invoke(cli_main, ["runs"])
     assert runs_res.exit_code == 0, runs_res.output
     assert "SUCCESS" in runs_res.output
 
-    (result_path,) = (tmp_path / ".plynx" / "runs").glob("*/nodes/end/result.json")
-    result_manifest = json.loads(result_path.read_text(encoding="utf-8"))
-    assert result_manifest["outputs"]["text"] == {"kind": "scalar", "value": "Hello, world!"}
+    assert report.read_text(encoding="utf-8") == f"# Release notes\n\n{expected}\n"
 
 
 def test_documented_graph_patch_matches_sdk() -> None:

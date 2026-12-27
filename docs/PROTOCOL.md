@@ -740,7 +740,7 @@ Both stage-field endpoints return structured validation failures in `error.issue
 
 `RunSummary` and `RunState` expose the nullable display `title`. Titles can repeat. The run ID remains the identifier for all routes. Launch and rename trim the title, treat empty text as null, and return HTTP 422 for control characters below U+0020 or a trimmed title longer than 120 characters.
 
-For an unattended API launch, send `workflow_path` and any supplied `inputs` to `POST /runs`. Omit `input_review_mode` to use `"missing"`. For example, `{"workflow_path":"workflows/stage_example.yaml","inputs":{"join.a":"Hello","join.b":", world","end.b":"!"}}` runs both stages of the README example without an input gate.
+For an unattended API launch, send `workflow_path` and any supplied `inputs` to `POST /runs`. Omit `input_review_mode` to use `"missing"`. For example, `{"workflow_path":"workflows/stage_example.yaml","inputs":{"join.a":"Hello","join.b":", world","end.b":"!"}}` runs both stages of the [stage example](../examples/workflows/stage_example.yaml) without an input gate.
 
 A browser launch submits the first form with `input_review_mode: "review"`, `reviewed_stage` equal to the first stage ID, and a fresh client-generated `occurrence_id` (1–128 characters). Keep that ID when correcting errors or retrying the same form. Only first-stage editable keys are accepted in `inputs` on this request. The server validates before creating the run, records the review in the same transaction, and returns the same run ID for an identical retry or 409 for a changed request. A client can also create a review-mode run without a first-stage submission and answer the resulting gate.
 
