@@ -55,10 +55,10 @@ for (const host of ["runs", "editor"]) {
     await expect(resetButton).toHaveCount(0);
     await page.getByRole("button", { name: /^pick •/ }).click();
     await resetButton.click();
-    const affected = page.getByRole("dialog", { name: "Reset pick?" }).getByRole("list", { name: "Operations to reset" });
+    const affected = page.getByRole("region", { name: "Reset draft" }).getByRole("list", { name: "Operations to reset" });
     await expect(affected.getByRole("listitem")).toHaveText(["pick", "finish"]);
     const reset = page.waitForResponse(response => response.url().endsWith(`/runs/${child.run_id}/reset/apply`));
-    await page.getByRole("button", { name: "Confirm reset" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
     expect((await reset).status()).toBe(200);
     await expect(page.getByText(/Reset applied · decision/)).toBeVisible();
     await page.getByRole("button", { name: "Resume Run" }).click();

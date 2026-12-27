@@ -1,5 +1,5 @@
 import { needsRunSnapshot, snapshotRefresh } from "../api/runSnapshot";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Connection } from "@xyflow/react";
 import {
   cancelRun,
@@ -30,6 +30,7 @@ import { DuplicateRunButton } from "../components/RunToolbarControls";
 import { ToolbarButton } from "../components/ControlPanel";
 import { FeatherIcon } from "../components/FeatherIcon";
 import { OperationReset } from "../components/OperationReset";
+import { useRunResetDraft } from "../components/runResetDraft";
 import { RunInspector } from "../components/RunInspector";
 import { runStatusBadgeClasses } from "../components/RunList";
 import { RunsHistoryPane } from "../components/RunsHistoryPane";
@@ -1191,7 +1192,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     const handleKeyDown = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") {
         event.preventDefault();
-        void handleSave();
+        if (selectedRunId === null) void handleSave();
         return;
       }
 
@@ -1203,7 +1204,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
           previewTarget ||
           stageToDelete ||
           showAddStageModal ||
-          (typeof document !== "undefined" && document.querySelector('[role="dialog"]')),
+          (typeof document !== "undefined" && document.querySelector('[role="dialog"]:not(dialog), dialog[open]')),
       );
       if (isModalOpen) return;
 
@@ -1325,20 +1326,15 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     }
   }, [selectedRunId]);
 
-  const handleResumeActiveRun = useCallback(async () => {
-    if (!selectedRunId || typeof resumeRun !== "function") return;
-    try {
-      setRunActionBusy(true);
-      await resumeRun(selectedRunId);
-      const updated = await fetchRunState(selectedRunId);
-      setSelectedRun(updated);
-      setRunSubSeq((s) => s + 1);
-    } catch {
-      // ignore
-    } finally {
-      setRunActionBusy(false);
-    }
-  }, [selectedRunId]);
+  const activeRun = selectedRun?.id === selectedRunId ? selectedRun : null;
+  const resetDraft = useRunResetDraft(activeRun, updated =>
+    setSelectedRun(prior => prior?.id === updated.id ? updated : prior));
+
+  const handleResumeActiveRun = async () => {
+    if (!activeRun) return;
+    await resumeRun(activeRun.id);
+    setRunSubSeq(seq => seq + 1);
+  };
 
   const handleRunRenamed = useCallback((updated: RunState) => {
     setSelectedRun((prior) =>
@@ -1447,15 +1443,15 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
       {/* Top Control Panel Toolbar */}
       <WorkflowEditorToolbar
         runActions={isInspectingRun && <>
-          {selectedRun?.id === selectedRunId && <>
-            <DuplicateRunButton key={selectedRun.id} run={selectedRun} onDuplicated={childId => {
+          {activeRun && <Fragment key={activeRun.id}>
+            <DuplicateRunButton run={activeRun} onDuplicated={childId => {
               setSelectedRun(null);
               handleSelectRun(childId);
               refreshWorkflowRuns();
             }} />
-            {selectedNodeId && <OperationReset run={selectedRun} nodeId={selectedNodeId}
-              onRunUpdated={updated => setSelectedRun(prior => prior?.id === updated.id ? updated : prior)} />}
-          </>}
+            <OperationReset run={activeRun} nodeId={selectedNodeId}
+              draft={resetDraft} actionBusy={runActionBusy} onResume={handleResumeActiveRun} />
+          </Fragment>}
           {selectedRun &&
             (selectedRun.status === "RUNNING" ||
               selectedRun.status === "WAITING_FOR_USER") && (
@@ -1463,21 +1459,8 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
                 icon="x"
                 text="Cancel Run"
                 variant="danger"
-                available={!runActionBusy && !selectedRun.cancel_requested}
+                available={!runActionBusy && !resetDraft.busy && !selectedRun.cancel_requested}
                 onClick={() => void handleCancelActiveRun()}
-              />
-            )}
-          {selectedRun &&
-            (selectedRun.status === "PENDING" ||
-              selectedRun.status === "FAILED" ||
-              selectedRun.status === "CANCELED" ||
-              (selectedRun.status === "WAITING_FOR_USER" &&
-                !selectedRun.owner_pid)) && (
-              <ToolbarButton
-                icon="rotate-ccw"
-                text="Resume Run"
-                available={!runActionBusy}
-                onClick={() => void handleResumeActiveRun()}
               />
             )}
           <ToolbarButton
@@ -1668,6 +1651,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
               <RunInspector
                 header={runHeader}
                 runState={selectedRun}
+                resetDraft={resetDraft}
                 viewMode={viewMode}
                 ops={ops}
                 opsMap={opsMap}

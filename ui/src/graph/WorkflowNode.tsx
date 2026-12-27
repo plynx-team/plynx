@@ -8,6 +8,7 @@ import {
   getPortIconName,
   type FeatherIconName,
 } from "../components/FeatherIcon";
+import { ResetDraftBadges } from "../components/ResetParameters";
 import { PortInput } from "../components/PortInput";
 import { canPreviewArtifact } from "../previewers/ArtifactPreviewDialog";
 import { MarkdownPreviewer } from "../previewers/MarkdownPreviewer";
@@ -254,6 +255,7 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
           </span>
           {status && <span data-testid={`graph-node-status-${nodeId}`}>{status}</span>}
         </div>
+        {nodeState && <div className="flex flex-wrap gap-1 empty:hidden"><ResetDraftBadges nodeId={nodeId} /></div>}
       </div>
 
       {/* Expandable Multiline / Markdown Description Section */}

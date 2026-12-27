@@ -17,6 +17,7 @@ import {
   getPortIconName,
 } from "../components/FeatherIcon";
 import { ResetReceipts } from "../components/OperationReset";
+import { ResetDraftBadges, ResetParameters } from "../components/ResetParameters";
 import { PropertiesBarAside } from "../components/PropertiesBarAside";
 import { checkpointOccurrence, getOpenNodeCheckpoints } from "../components/runStages";
 import { CheckpointCard } from "../stepper/CheckpointCard";
@@ -987,9 +988,10 @@ export function NodeInspector({
         {onClose && <button type="button" aria-label="Close operation inspector" className="control-button" onClick={onClose}><FeatherIcon name="x" size={14} /></button>}
       </div>
 
-      {runState && nodeRunState && (
+      {runState && nodeRunState && <>
+        <div className="flex flex-wrap gap-1 empty:hidden"><ResetDraftBadges nodeId={nodeId} /></div>
         <ResetReceipts run={runState} nodeId={nodeId} />
-      )}
+      </>}
       {operationTab && (
         <div role="group" aria-label="Operation properties" className="flex gap-1 py-2">
           {(["Inputs", "Outputs"] as const).map(tab => (
@@ -999,6 +1001,8 @@ export function NodeInspector({
         </div>
       )}
       <div className="PropertiesBoxRoot">
+        {runState && (!operationTab || operationTab === "Inputs") &&
+          <ResetParameters key={nodeId} run={runState} nodeId={nodeId} />}
         {openCheckpoints.length > 0 && runState && (
           <section
             aria-label="Needs your attention"

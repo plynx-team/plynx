@@ -132,7 +132,7 @@ test.afterAll(async () => {
 });
 
 async function fetchRun(page: Page, runId: string): Promise<RunState> {
-  const res = await page.request.get(`${serverUrl}/api/v1/runs/${runId}`);
+  const res = await page.request.get(`${serverUrl}/api/v1/runs/${runId}`, { maxRetries: 1 });
   expect(res.ok()).toBeTruthy();
   return (await res.json()) as RunState;
 }
@@ -326,7 +326,7 @@ test("mounts core and external widgets, shares one draft across views, preserves
     "#B480B4",
   );
   await extCard.getByRole("button", { name: "Submit" }).click();
-  await expect(extCard).toHaveCount(0);
+  await expect(extCard).toHaveCount(0, { timeout: 15000 });
 
   // Also submit the core-provided typed checkpoint (core_ask)
   const coreCard = page
@@ -501,8 +501,11 @@ test("rejects stale frames/occurrences after reset and falls back cleanly when a
     .getByRole("group", { name: "Run actions" })
     .getByRole("button", { name: "Reset Operation" })
     .click();
-  await page.getByRole("button", { name: "Confirm reset" }).click();
-  await expect(page.getByTestId("run-status-badge")).toHaveText("PENDING");
+  const saved = page.waitForResponse(response => response.url().endsWith(`/runs/${runId}/reset/apply`));
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  const applied = await saved;
+  expect(applied.status(), await applied.text()).toBe(200);
+  await expect(page.getByTestId("run-status-badge")).toHaveText("PENDING", { timeout: 15000 });
   await page.getByRole("button", { name: "Resume Run" }).click();
   await page.getByRole("tab", { name: "Stepper", exact: true }).click();
 

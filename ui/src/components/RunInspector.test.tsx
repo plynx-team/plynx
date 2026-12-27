@@ -5,7 +5,9 @@ import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { CheckpointState, DecisionOccurrence, OpEntry, RunState, Workflow } from "../api/types.gen";
 import * as client from "../api/client";
 import { createInitialRunState } from "../api/reducer";
-import { OperationReset } from "./OperationReset";
+import { useState } from "react";
+import { useRunResetDraft } from "./runResetDraft";
+import { ResetDraftPreview, OperationReset } from "./OperationReset";
 import { RunInspector } from "./RunInspector";
 import { getOpenNodeCheckpoints } from "./runStages";
 
@@ -325,20 +327,19 @@ describe("Shared stage inspection", () => {
     vi.spyOn(client, "applyReset").mockRejectedValue(new Error("Reset plan changed; preview the run again"));
     vi.spyOn(client, "fetchRunState").mockResolvedValue(updatedRun);
 
-    let current = idleRun;
-    const { rerender } = render(
-      <OperationReset run={current} nodeId="first" onRunUpdated={next => {
-        current = next;
-        rerender(<OperationReset run={current} nodeId="first" onRunUpdated={() => {}} />);
-      }} />,
-    );
-    // jsdom lacks HTMLDialogElement.showModal by default
-    HTMLDialogElement.prototype.showModal ??= function showModal() { this.setAttribute("open", ""); };
-    HTMLDialogElement.prototype.close ??= function close() { this.removeAttribute("open"); };
-
+    function Inspector() {
+      const [current, setCurrent] = useState(idleRun);
+      const draft = useRunResetDraft(current, setCurrent);
+      return <>
+        <OperationReset run={current} nodeId="first" draft={draft} onResume={vi.fn()} />
+        <ResetDraftPreview draft={draft} />
+      </>;
+    }
+    render(<Inspector />);
     fireEvent.click(screen.getByRole("button", { name: "Reset Operation" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Confirm reset" })).toBeVisible());
-    fireEvent.click(screen.getByRole("button", { name: "Confirm reset" }));
+    const save = screen.getByRole("button", { name: "Save" });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
     await waitFor(() => {
       expect(screen.getByRole("alert")).toHaveTextContent("Reset plan changed; preview the run again");
     });

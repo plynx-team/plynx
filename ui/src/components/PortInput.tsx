@@ -47,6 +47,7 @@ export interface PortInputProps {
   allowListEditor?: boolean;
   /** Show drag-and-drop upload zone for file inputs (used in run/stage forms). */
   fileDropZone?: boolean;
+  abortUploadOnUnmount?: boolean;
   onUploadChange?: (delta: number) => void;
   onUploadError?: (message: string) => void;
 }
@@ -83,6 +84,7 @@ export function PortInput({
   showPresets = !compact,
   allowListEditor = !compact,
   fileDropZone = false,
+  abortUploadOnUnmount = false,
   onUploadChange,
   onUploadError,
 }: PortInputProps) {
@@ -135,9 +137,10 @@ export function PortInput({
   }, [port.type, port.name, value, isValuePresent, rawText]);
 
   const isUri = Boolean(port.uri_kind);
+  const abortUpload = isUri || abortUploadOnUnmount;
   useEffect(() => () => {
-    if (isUri) uploadRequest.current?.abort();
-  }, [isUri, bindingId]);
+    if (abortUpload) uploadRequest.current?.abort();
+  }, [abortUpload, bindingId]);
 
   const reportUploadError = (message: string) => {
     if (onUploadError) onUploadError(message);
@@ -161,7 +164,7 @@ export function PortInput({
       setUploadedFileName(folder ? file.webkitRelativePath.split("/")[0] : file.name);
       const path = folder
         ? (await uploadDirectory(files, controller.signal)).uri
-        : (await (isUri ? uploadFile(file, controller.signal) : uploadFile(file))).path;
+        : (await uploadFile(file, abortUpload ? controller.signal : undefined)).path;
       if (!controller.signal.aborted) onChange(path, path);
     } catch (err: unknown) {
       if (!controller.signal.aborted) {
@@ -711,7 +714,7 @@ export function PortInput({
         {uploading ? (
           <div className="flex items-center gap-2 text-[11px]" style={{ color: "var(--color-primary)" }}>
             <span role="status">Uploading {uploadedFileName}…</span>
-            {port.uri_kind && (
+            {abortUpload && (
               <button type="button" className="control-button" onClick={() => uploadRequest.current?.abort()}>
                 Cancel upload
               </button>

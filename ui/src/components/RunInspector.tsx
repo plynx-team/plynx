@@ -21,6 +21,8 @@ import { RunActionDraftContext, type RunActionDrafts } from "./runActionDrafts";
 import { getRunStages } from "./runStages";
 import { StageActivity } from "./StageActivity";
 import { StageRunContent } from "./StageRunContent";
+import { ResetDraftPreview } from "./OperationReset";
+import { RunResetDraftContext, type RunResetDraft } from "./runResetDraft";
 import { LogsPanel } from "./LogsPanel";
 
 export type RunViewMode = "stepper" | "graph";
@@ -28,6 +30,7 @@ export type RunViewMode = "stepper" | "graph";
 export interface RunInspectorProps {
   header?: ReactNode;
   runState: RunState;
+  resetDraft?: RunResetDraft;
   viewMode: RunViewMode;
   ops: ReadonlyArray<OpEntry>;
   opsMap: Record<string, OpEntry>;
@@ -55,7 +58,14 @@ export interface RunInspectorProps {
  * to `editorWorkflow` / `fallbackLayout` only when a legacy run lacks snapshots).
  */
 export function RunInspector(props: RunInspectorProps) {
-  return <RunActionDraftProvider key={props.runState.id}><RunInspection {...props} /></RunActionDraftProvider>;
+  return <RunActionDraftProvider key={props.runState.id}>
+    <RunResetDraftContext.Provider value={props.resetDraft}>
+      <div className="flex min-h-0 flex-1 flex-col">
+        {props.resetDraft && <ResetDraftPreview draft={props.resetDraft} />}
+        <RunInspection {...props} />
+      </div>
+    </RunResetDraftContext.Provider>
+  </RunActionDraftProvider>;
 }
 
 function RunActionDraftProvider({ children }: { children: ReactNode }) {

@@ -23,6 +23,7 @@ import { Link, useRouter } from "../router/Router";
 import { ToolbarButton, ControlPanel, ControlSeparator } from "./ControlPanel";
 import { FeatherIcon } from "./FeatherIcon";
 import { OperationReset } from "./OperationReset";
+import { useRunResetDraft } from "./runResetDraft";
 import { RunInspector, type RunViewMode } from "./RunInspector";
 import { EditableRunTitle, runDisplayName } from "./RunTitle";
 import {
@@ -71,6 +72,10 @@ export function RunDetail({ runId }: { runId: string }) {
   const [error, setError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionInProgress, setActionInProgress] = useState<boolean>(false);
+
+  const activeRun = runState?.id === runId ? runState : null;
+  const resetDraft = useRunResetDraft(activeRun, updated =>
+    setRunState(prior => prior?.id === updated.id ? updated : prior));
 
   useEffect(() => {
     const previousTitle = document.title;
@@ -173,34 +178,16 @@ export function RunDetail({ runId }: { runId: string }) {
   };
 
   const handleResume = async () => {
-    if (!runState) return;
-    try {
-      setActionInProgress(true);
-      setActionError(null);
-      const res = await resumeRun(runState.id);
-      if (res.run_id !== runState.id) {
-        navigate(`/runs/${res.run_id}`);
-      } else {
-        setReloadSeq((seq) => seq + 1);
-      }
-    } catch (err: unknown) {
-      setActionError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setActionInProgress(false);
-    }
+    if (!activeRun) return;
+    const res = await resumeRun(activeRun.id);
+    if (res.run_id !== activeRun.id) navigate(`/runs/${res.run_id}`);
+    else setReloadSeq(seq => seq + 1);
   };
 
   const canCancel =
     runState &&
     (runState.status === "RUNNING" || runState.status === "WAITING_FOR_USER") &&
     !runState.cancel_requested;
-  const canResume =
-    runState &&
-    (runState.status === "PENDING" ||
-      runState.status === "FAILED" ||
-      runState.status === "CANCELED" ||
-      (runState.status === "WAITING_FOR_USER" && !runState.owner_pid));
-
   const runDiff = useMemo(
     () =>
       activeWorkflowDoc?.workflow && runState
@@ -265,28 +252,16 @@ export function RunDetail({ runId }: { runId: string }) {
         {runState?.id === runId && <DuplicateRunButton key={runId} run={runState}
           onDuplicated={childId => navigate(`/runs/${childId}`)} />}
         {runState && viewMode === "graph" && <RunLayoutToggle mode={runLayoutMode} onChange={setRunLayoutMode} />}
-        {runState?.id === runId && selectedNodeId && (
-          <OperationReset run={runState} nodeId={selectedNodeId}
-            onRunUpdated={updated => setRunState(prior => prior?.id === updated.id ? updated : prior)} />
-        )}
+        {activeRun && <OperationReset key={`reset:${runId}`} run={activeRun} nodeId={selectedNodeId}
+          draft={resetDraft} actionBusy={actionInProgress} onResume={handleResume} />}
 
         {canCancel && (
           <ToolbarButton
             icon="x"
             text="Cancel Run"
             variant="danger"
-            available={!actionInProgress}
+            available={!actionInProgress && !resetDraft.busy}
             onClick={() => void handleCancel()}
-          />
-        )}
-
-        {canResume && (
-          <ToolbarButton
-            icon="rotate-ccw"
-            text="Resume Run"
-            variant="primary"
-            available={!actionInProgress}
-            onClick={() => void handleResume()}
           />
         )}
 
@@ -391,6 +366,7 @@ export function RunDetail({ runId }: { runId: string }) {
         <RunInspector
           runLayoutMode={runLayoutMode}
           runState={runState}
+          resetDraft={resetDraft}
           viewMode={viewMode}
           ops={ops}
           opsMap={opsMap}

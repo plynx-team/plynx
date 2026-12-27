@@ -5,6 +5,7 @@ import type {
   OpEntry,
 } from "../api/types.gen";
 import type { NodeDiff } from "../graph/runDiff";
+import { ResetDraftBadges } from "../components/ResetParameters";
 import { FeatherIcon } from "../components/FeatherIcon";
 import { getCacheHint, getStatusHint } from "../graph/types";
 
@@ -142,6 +143,7 @@ export function NodeRow({
               </span>
             </span>
           )}
+          {nodeState && <ResetDraftBadges nodeId={nodeId} />}
         </span>
 
         {(nodeState || isNotInRun) && <span className="flex items-center gap-3">
