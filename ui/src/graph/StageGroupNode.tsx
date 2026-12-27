@@ -172,7 +172,8 @@ export function StageGroupNode({ data }: NodeProps<StageGroupGraphNode>) {
 
       {/* Stage Validator Pill / Footer Bar */}
       {data.validator && (
-        <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between pointer-events-none z-10">
+        <div data-graph-menu-node={data.validatorState ? stageValidatorNodeId(data.stageId) : undefined}
+          className="absolute bottom-2 left-3 right-3 flex items-center gap-1 pointer-events-none z-10">
           <div
             role="button"
             tabIndex={0}
@@ -216,6 +217,8 @@ export function StageGroupNode({ data }: NodeProps<StageGroupGraphNode>) {
               {validatorStatus.label}
             </span>
           </div>
+          {data.validatorState && <GraphMenuButton scope="run"
+            label={`Actions for operation ${stageValidatorNodeId(data.stageId)}`} />}
         </div>
       )}
     </div>

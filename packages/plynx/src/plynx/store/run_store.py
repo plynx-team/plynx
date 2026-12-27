@@ -1252,7 +1252,7 @@ class RunStore:
             conn.execute("BEGIN IMMEDIATE")
             changed = conn.execute(
                 "UPDATE runs SET cancel_requested=1 WHERE id=? AND owner_kind IS NOT 'reset' AND owner_kind IS NOT 'duplicate' AND owner_kind IS NOT 'rename' "
-                "AND handoff_token IS NULL",
+                "AND handoff_token IS NULL AND status IN ('PENDING','RUNNING','WAITING_FOR_USER')",
                 (run_id,),
             )
             if not changed.rowcount:

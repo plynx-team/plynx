@@ -24,8 +24,8 @@ async function saveAcknowledged(page: Page, runId: string) {
 
 async function preview(page: Page, downstream: string) {
   await page.getByRole("tab", { name: "Graph" }).click();
-  await page.getByTestId("graph-node-pick").click();
-  await page.getByRole("group", { name: "Run actions" }).getByRole("button", { name: "Reset Operation" }).click();
+  await page.getByRole("button", { name: "Actions for operation pick" }).click();
+  await page.getByRole("menuitem", { name: "Open reset preview" }).click();
   const affected = page.getByRole("region", { name: "Reset draft" }).getByRole("list", { name: "Operations to reset" });
   await expect(affected.getByRole("listitem")).toHaveText(["pick", downstream]);
 }
@@ -91,6 +91,7 @@ test("reset confirms writes, refreshes two inspectors and invalidates a delayed 
       await expect(inspector.getByTestId("run-status-badge")).toHaveText("PENDING");
       await expect(inspector.getByTestId("checkpoint-card-cp_0")).toHaveCount(0);
     }
+    await page.getByTestId("graph-node-pick").locator(".flow-node-header").click();
     await expect(page.getByTestId("node-inspector").getByText(/Reset applied · decision/)).toBeVisible();
     const pending = await snapshot();
     expect(pending.decisions.filter(d => d.kind === "node_reset")).toHaveLength(1);

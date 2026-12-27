@@ -1,5 +1,6 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { FeatherIcon } from "./FeatherIcon";
 
 export interface MenuAction {
   label: string;
@@ -12,6 +13,75 @@ export interface MenuAnchor {
   x: number;
   y: number;
   trigger: HTMLElement | SVGElement;
+}
+
+export function prefersNativeContextMenu(event: MouseEvent | KeyboardEvent): boolean {
+  if (!(event.target instanceof Element) ||
+      event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable=false]), pre, code")) {
+    return true;
+  }
+  if (!("clientX" in event)) return false;
+  const selection = window.getSelection();
+  return Boolean(selection && !selection.isCollapsed && Array.from(selection.getRangeAt(0).getClientRects()).some(
+    ({ left, right, top, bottom }) =>
+      event.clientX >= left && event.clientX <= right && event.clientY >= top && event.clientY <= bottom,
+  ));
+}
+
+export function clipboardAction(label: string, value: string, onError: (message: string) => void): MenuAction {
+  return {
+    label,
+    select: async () => {
+      try {
+        await navigator.clipboard.writeText(value);
+      } catch {
+        onError("Could not copy to the clipboard.");
+      }
+    },
+  };
+}
+
+export function RowActionMenu({ label, buttonLabel, actions, children, className, onOpenChange }: {
+  label: string;
+  buttonLabel: string;
+  actions: MenuAction[];
+  children: ReactNode;
+  className: string;
+  onOpenChange?: (open: boolean) => void;
+}) {
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [anchor, setAnchor] = useState<MenuAnchor>();
+  function open(position?: { x: number; y: number }) {
+    if (!trigger.current) return;
+    const rect = trigger.current.getBoundingClientRect();
+    setAnchor({ ...(position ?? { x: rect.left, y: rect.bottom }), trigger: trigger.current });
+    onOpenChange?.(true);
+  }
+  return (
+    <div className={className}
+      onContextMenu={event => {
+        if (prefersNativeContextMenu(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        open({ x: event.clientX, y: event.clientY });
+      }}
+      onKeyDown={event => {
+        if (event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+        if (prefersNativeContextMenu(event)) return;
+        event.preventDefault();
+        event.stopPropagation();
+        open();
+      }}>
+      {children}
+      <button type="button" ref={trigger} className="graph-menu-button row-menu-button"
+        aria-label={buttonLabel} title={buttonLabel} aria-haspopup="menu" aria-expanded={Boolean(anchor)}
+        onClick={() => open()}>
+        <FeatherIcon name="more-horizontal" size={14} />
+      </button>
+      {anchor && actions.length > 0 && <ActionMenu anchor={anchor} label={label} actions={actions}
+        onClose={() => { setAnchor(undefined); onOpenChange?.(false); }} />}
+    </div>
+  );
 }
 
 export function ActionMenu({

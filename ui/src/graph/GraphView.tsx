@@ -41,7 +41,7 @@ import {
   type StageGroupGraphNode,
 } from "./types";
 import { useTheme } from "../theme";
-import { ActionMenu, type MenuAction, type MenuAnchor } from "../components/ActionMenu";
+import { ActionMenu, prefersNativeContextMenu, type MenuAction, type MenuAnchor } from "../components/ActionMenu";
 import { GraphMenuButton, GraphMenuContext, type GraphMenuPlacement, type GraphMenuTarget } from "./GraphMenuTarget";
 import { WorkflowNode } from "./WorkflowNode";
 
@@ -159,7 +159,7 @@ function GraphCanvasInner({
   const [menu, setMenu] = useState<{
     anchor: MenuAnchor; target: GraphMenuTarget; placement: GraphMenuPlacement; label: string;
   } | null>(null);
-  const menusEnabled = !readOnly && Boolean(getMenuActions);
+  const menusEnabled = Boolean(getMenuActions);
   const dismissedOnPane = useRef<PointerEvent | null>(null);
   const connectingRef = useRef<OnConnectStartParams | null>(null);
   const didConnectRef = useRef<boolean>(false);
@@ -372,14 +372,7 @@ function GraphCanvasInner({
   function openMenu(event: MouseEvent | KeyboardEvent, atPointer: boolean) {
     if (!menusEnabled || !(event.target instanceof Element)) return;
     const element = event.target;
-    if (element.closest("input, textarea, select, [contenteditable]:not([contenteditable=false]), a, pre, code")) return;
-    if (atPointer && "clientX" in event) {
-      const selection = window.getSelection();
-      if (selection && !selection.isCollapsed && Array.from(selection.getRangeAt(0).getClientRects()).some(
-        ({ left, right, top, bottom }) =>
-          event.clientX >= left && event.clientX <= right && event.clientY >= top && event.clientY <= bottom,
-      )) return;
-    }
+    if (element.closest("a") || prefersNativeContextMenu(event)) return;
 
     const button = element.closest<HTMLButtonElement>("[data-graph-menu-trigger]");
     const node = element.closest<HTMLElement>("[data-graph-menu-node]") ??
@@ -393,7 +386,12 @@ function GraphCanvasInner({
     let target: GraphMenuTarget;
     let label: string;
     let focusTarget: HTMLElement | SVGElement | null | undefined;
-    if (edge) {
+    if (readOnly) {
+      if (!node || !runState || !Object.hasOwn(runState.nodes, node.dataset.graphMenuNode!)) return;
+      target = { kind: "node", nodeId: node.dataset.graphMenuNode! };
+      label = `Operation ${target.nodeId}`;
+      focusTarget = node.querySelector<HTMLButtonElement>("button[data-graph-menu-trigger]");
+    } else if (edge) {
       target = { kind: "edge", edge };
       label = `Connection from ${edge.source} to ${edge.target}`;
       focusTarget = edgeElement;
@@ -726,7 +724,7 @@ function GraphCanvasInner({
           maskColor="color-mix(in srgb, var(--bg-app) 60%, transparent)"
         />
       </ReactFlow>
-      {menusEnabled && (
+      {menusEnabled && !readOnly && (
         <div className="graph-menu-controls">
           <span data-canvas-menu><GraphMenuButton label="Canvas actions" /></span>
           {selectedEdgeId && (
@@ -757,7 +755,7 @@ function GraphCanvasInner({
 export function GraphView(props: GraphViewProps) {
   return (
     <ReactFlowProvider>
-      <GraphMenuContext.Provider value={Boolean(!props.readOnly && props.getMenuActions)}>
+      <GraphMenuContext.Provider value={props.getMenuActions ? (props.readOnly ? "run" : "draft") : null}>
         <GraphCanvasInner {...props} />
       </GraphMenuContext.Provider>
     </ReactFlowProvider>

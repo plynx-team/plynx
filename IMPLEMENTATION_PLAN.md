@@ -47,10 +47,10 @@ Paths below start at `ui/src/` for React and `packages/plynx/src/plynx/` for Pyt
 | Run node | Open reset preview, copy ID or operation name, copy reset preview command, preview/download available supported outputs |
 | History row | Rename, duplicate, copy run ID/URL/resume command, cancel |
 
-- [ ] Cover `RunsHistoryPane` and `RunList`. Put the visible menu button outside the card link. Share toolbar eligibility, recheck the target and surface conflicts. Block busy rename/duplicate/reset. Preserve reset write acknowledgement. Copy only, never run, `plynx reset <run_id> <node_id> --preview --json` and `plynx resume <run_id>`.
+- [x] Cover `RunsHistoryPane` and `RunList`. Put the visible menu button outside the card link. Share toolbar eligibility, recheck the target and surface conflicts. Block busy rename/duplicate/reset. Preserve reset write acknowledgement. Copy only, never run, `plynx reset <run_id> <node_id> --preview --json` and `plynx resume <run_id>`.
 - [x] In Draft Graph, provide visible access and keyboard opening, menu roles, arrows, Enter, outside dismissal and focus return. Escape closes only the menu. Keep native menus on inputs, selected text, code, logs and links. Check viewport edges in Day and Night.
 - [x] Test selecting A then acting on B, undo, placement after pan/zoom, last-stage protection and populated-stage reassignment. In `video_clip_review`, copy `$review.clip` and `$extract.images`. Verify run views expose no graph edits.
-- [ ] Verify keyboard and pointer behavior for run node and history row menus. Duplicating B refreshes history and exposes the child while A stays open.
+- [x] Verify keyboard and pointer behavior for run node and history row menus. Duplicating B refreshes history and exposes the child while A stays open.
 
 ## Hold for decisions · Do not implement
 

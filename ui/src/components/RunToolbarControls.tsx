@@ -4,20 +4,19 @@ import type { RunState } from "../api/types.gen";
 import type { RunLayoutMode } from "../graph/layout";
 import { ToolbarButton } from "./ControlPanel";
 import { FeatherIcon } from "./FeatherIcon";
+import { isRunIdle } from "./runEligibility";
 
-export function DuplicateRunButton({ run, onDuplicated }: {
+export function DuplicateRunButton({ run, onDuplicated, actionBusy }: {
   run: RunState;
   onDuplicated: (childId: string) => void;
+  actionBusy?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const canceling = run.cancel_requested && (run.status === "PENDING" || run.status === "WAITING_FOR_USER");
-  const available = run.status !== "RUNNING" && !canceling && !Object.values(run.nodes).some(
-      node => node.status === "RUNNING" || node.status === "BUILDING_ENVIRONMENT",
-    );
+  const available = isRunIdle(run) && !busy && !actionBusy;
 
   async function duplicate() {
-    if (busy) return;
+    if (!available) return;
     setBusy(true);
     setError("");
     try {

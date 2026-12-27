@@ -25,6 +25,7 @@ import { FeatherIcon } from "./FeatherIcon";
 import { OperationReset } from "./OperationReset";
 import { useRunResetDraft } from "./runResetDraft";
 import { RunInspector, type RunViewMode } from "./RunInspector";
+import { canCancelRun } from "./runEligibility";
 import { EditableRunTitle, runDisplayName } from "./RunTitle";
 import {
   formatDuration,
@@ -184,10 +185,7 @@ export function RunDetail({ runId }: { runId: string }) {
     else setReloadSeq(seq => seq + 1);
   };
 
-  const canCancel =
-    runState &&
-    (runState.status === "RUNNING" || runState.status === "WAITING_FOR_USER") &&
-    !runState.cancel_requested;
+  const canCancel = activeRun && canCancelRun(activeRun);
   const runDiff = useMemo(
     () =>
       activeWorkflowDoc?.workflow && runState
@@ -249,7 +247,7 @@ export function RunDetail({ runId }: { runId: string }) {
           />
         )}
 
-        {runState?.id === runId && <DuplicateRunButton key={runId} run={runState}
+        {runState?.id === runId && <DuplicateRunButton key={runId} run={runState} actionBusy={actionInProgress || resetDraft.busy}
           onDuplicated={childId => navigate(`/runs/${childId}`)} />}
         {runState && viewMode === "graph" && <RunLayoutToggle mode={runLayoutMode} onChange={setRunLayoutMode} />}
         {activeRun && <OperationReset key={`reset:${runId}`} run={activeRun} nodeId={selectedNodeId}
@@ -367,6 +365,7 @@ export function RunDetail({ runId }: { runId: string }) {
           runLayoutMode={runLayoutMode}
           runState={runState}
           resetDraft={resetDraft}
+          actionBusy={actionInProgress}
           viewMode={viewMode}
           ops={ops}
           opsMap={opsMap}

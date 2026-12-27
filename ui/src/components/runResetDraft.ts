@@ -1,6 +1,7 @@
 import { createContext, useEffect, useState } from "react";
 import { applyReset, fetchRunState, previewReset } from "../api/client";
 import type { InputPortSpec, ResetPlan, ResetPreviewRequest, RunState } from "../api/types.gen";
+import { isRunIdle } from "./runEligibility";
 
 export interface ResetField {
   port: InputPortSpec;
@@ -38,9 +39,7 @@ export function useRunResetDraft(run: RunState | null, onRunUpdated: (run: RunSt
   }, [runId]);
 
   const draft = stored?.runId === runId ? stored : undefined;
-  const eligible = Boolean(run && run.status !== "RUNNING"
-    && !(run.cancel_requested && (run.status === "PENDING" || run.status === "WAITING_FOR_USER"))
-    && !Object.values(run.nodes).some(node => node.status === "RUNNING" || node.status === "BUILDING_ENVIRONMENT"));
+  const eligible = Boolean(run && isRunIdle(run));
   const result = preview?.draft === draft ? preview : undefined;
   const busy = Boolean(saving?.runId === runId && saving);
   const plan = result?.plan;

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { RunState } from "../api/types.gen";
 import { ControlButton } from "./ControlPanel";
 import { resetNodeIds, type RunResetDraft } from "./runResetDraft";
+import { canResetRunNode } from "./runEligibility";
 
 interface OperationResetProps {
   run: RunState;
@@ -16,8 +17,7 @@ export function OperationReset({ run, nodeId, draft, actionBusy, onResume }: Ope
   const [resuming, setResuming] = useState(false);
   const [resumeError, setResumeError] = useState("");
   const busy = Boolean(draft.busy || draft.uploading || actionBusy || resuming);
-  const canReset = draft.eligible && nodeId && run.nodes[nodeId]
-    && !run.workflow_snapshot?.nodes?.[nodeId]?.meta?.superseded_by;
+  const canReset = nodeId && canResetRunNode(run, nodeId);
   const canResumeSaved = run.status === "PENDING" || run.status === "FAILED" || run.status === "CANCELED"
     || (run.status === "WAITING_FOR_USER" && !run.owner_pid);
 

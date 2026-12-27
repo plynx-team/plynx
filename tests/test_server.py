@@ -1020,6 +1020,28 @@ nodes:
     asyncio.run(_test())
 
 
+def test_cancel_rejects_terminal_runs_and_idle_claims(tmp_path: Path) -> None:
+    store = RunStore(tmp_path)
+    run_id = store.create_run(
+        workflow_path="w.yaml", workflow_bytes=b"version: 1", node_ids=[], status=RunStatus.PENDING
+    )
+    app = create_app(tmp_path)
+
+    async def check_conflict() -> None:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.post(f"/runs/{run_id}/cancel")
+        assert response.status_code == 409
+        assert response.json()["error"]["code"] == "run_not_cancelable"
+        assert not store.is_cancel_requested(run_id)
+
+    claim = store.claim_run(run_id, "rename")
+    asyncio.run(check_conflict())
+    store.release_ownership(run_id, claim)
+    store.update_run_status(run_id, RunStatus.SUCCESS)
+    asyncio.run(check_conflict())
+
+
 def test_server_cors_dev_origin_only(tmp_path: Path) -> None:
     app = create_app(tmp_path, dev_mode=True)
 

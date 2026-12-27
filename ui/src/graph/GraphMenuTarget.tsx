@@ -16,10 +16,10 @@ export interface GraphMenuPlacement {
   stageId: string;
 }
 
-export const GraphMenuContext = createContext(false);
+export const GraphMenuContext = createContext<"draft" | "run" | null>(null);
 
-export function GraphMenuButton({ label }: { label: string }) {
-  if (!useContext(GraphMenuContext)) return null;
+export function GraphMenuButton({ label, scope = "draft" }: { label: string; scope?: "draft" | "run" }) {
+  if (useContext(GraphMenuContext) !== scope) return null;
   return (
     <button
       type="button"

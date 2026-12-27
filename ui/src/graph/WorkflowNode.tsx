@@ -147,7 +147,8 @@ export function WorkflowNode({ data, selected }: NodeProps<WorkflowGraphNode>) {
           </div>
 
           <div className="flex items-center gap-1 shrink-0">
-            <GraphMenuButton label={`Actions for operation ${nodeId}`} />
+            {(!readOnly || nodeState) && <GraphMenuButton label={`Actions for operation ${nodeId}`}
+              scope={readOnly ? "run" : "draft"} />}
             {isAddedByAgent && (
               <span
                 data-testid={`badge-added-by-agent-${nodeId}`}

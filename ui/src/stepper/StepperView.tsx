@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { fetchStageFields, StageFormError } from "../api/client";
 import type { OpEntry, RunState, StageFields, Workflow, WorkflowDocument } from "../api/types.gen";
+import type { MenuAction } from "../components/ActionMenu";
 import { StageInputForm } from "../components/StageInputForm";
 import { StageRunContent } from "../components/StageRunContent";
 import { getRunStages, stageOfNode, type RunStage } from "../components/runStages";
@@ -15,6 +16,7 @@ export interface StepperViewProps {
   stages?: RunStage[];
   runDiff?: WorkflowRunDiff | null;
   selectedNodeId?: string;
+  getNodeMenuActions?: (nodeId: string) => MenuAction[];
   onSelectNode?: (nodeId: string | undefined) => void;
   editControls?: Pick<NodeInspectorProps, "onUpdateNodeSpec" | "onBindReference" | "onUnbindInput" | "onAddStage" | "onToggleStagePort" | "onUpdateStageFieldLabel">;
   opsMap?: Record<string, OpEntry>;
@@ -66,6 +68,7 @@ export function StepperView({
   runDiff,
   selectedNodeId: controlledNodeId,
   onSelectNode,
+  getNodeMenuActions,
   editControls,
   opsMap,
   onApproved,
@@ -186,7 +189,7 @@ export function StepperView({
             <StageCard key={JSON.stringify([runState?.id, stage.id])}
               isFrontier={!runState || stages.length === 1 || stage.id === frontierStageId}
               readyOutputCount={countStageReadyOutputs(stage, runState)}
-              stage={stage} run={runState}
+              stage={stage} run={runState} getNodeMenuActions={getNodeMenuActions}
               inlineInspector={inline && hasSelectedNodeInStage ? inspector : undefined}
               isWaitingFocus={hasWaitingStage && stage.status === "WAITING"}
               dimmed={hasWaitingStage && stage.status !== "WAITING" && !hasSelectedNodeInStage}

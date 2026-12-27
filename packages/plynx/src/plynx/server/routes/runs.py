@@ -668,7 +668,10 @@ async def cancel_run_endpoint(
         return err
     assert resolved_id is not None
 
-    await asyncio.to_thread(state.store.request_cancel, resolved_id)
+    try:
+        await asyncio.to_thread(state.store.request_cancel, resolved_id)
+    except RunOwnershipError as exc:
+        return error_response(409, "run_not_cancelable", str(exc))
     return {"status": "ok", "run_id": resolved_id}
 
 

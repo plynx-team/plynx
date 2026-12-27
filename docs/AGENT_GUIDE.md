@@ -223,6 +223,14 @@ Use `plynx duplicate <run_id>` or **Duplicate run** in the top toolbar to try an
 
 To inspect a prior result, find the `node_reset` decision in `plynx runs <run_id> --json` or open **Reset receipts** in the affected operation’s properties. Its occurrence ID is the directory name under `.plynx/runs/<run_id>/nodes/<node_id>/attempts/`. Read the archived `result.json` for scalar values and file hashes. A file’s bytes are in `.plynx/cache/blobs/<first-two-hex>/<sha256>`. Decision history preserves the superseded checkpoint answer alongside the new occurrence.
 
+### Run menus
+
+Use the action button or right-click a run operation in Graph or in the Stepper’s **Technical details**. With the target focused, **Shift+F10** or the **Menu** key opens its actions. Use the arrow keys and **Enter** to choose an action. **Escape** closes the menu and returns focus to the action button.
+
+**Open reset preview** adds the operation to the shared run draft. **Save** applies the preview and asks for any required external write acknowledgement. The operation menu also copies the node ID, operation name, or reset preview command and offers preview and download actions for available outputs within the viewer and download limits.
+
+The **Runs** list and the editor’s **Runs & Mode** dock have the same actions for each row. Rename or duplicate an idle run, request cancellation of a running or waiting run, or copy its ID, URL or resume command. A duplicate appears in history while the current inspection stays open. Copying a command only writes it to the clipboard.
+
 ## Cache
 
 - Cacheable ops reuse results when the op ID, source, transitive static imports within the pack, bundled package data, `pyproject.toml`, `uv.lock` if present, file and directory content digests, scalar parameters, and accepted checkpoint answers match.

@@ -33,6 +33,8 @@ import { OperationReset } from "../components/OperationReset";
 import { useRunResetDraft } from "../components/runResetDraft";
 import { RunInspector } from "../components/RunInspector";
 import { runStatusBadgeClasses } from "../components/RunList";
+import { canCancelRun } from "../components/runEligibility";
+import { useLiveRunSummaries } from "../components/useLiveRunSummaries";
 import { RunsHistoryPane } from "../components/RunsHistoryPane";
 import { EditableRunTitle, runDisplayName } from "../components/RunTitle";
 import { useRouter } from "../router/Router";
@@ -171,7 +173,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
   const [hasSavedViewport, setHasSavedViewport] = useState<boolean>(false);
   const [fitViewTrigger, setFitViewTrigger] = useState<number>(0);
   const [ops, setOps] = useState<Array<OpEntry>>([]);
-  const [workflowRuns, setWorkflowRuns] = useState<Array<RunSummary>>([]);
+  const [workflowRuns, setWorkflowRuns] = useState<ReadonlyArray<RunSummary>>([]);
   const [driftAlerts, setDriftAlerts] = useState<Array<BaselineDriftAlert>>([]);
   const [runsNextCursor, setRunsNextCursor] = useState<string | null>(null);
   const [runsLoadingMore, setRunsLoadingMore] = useState<boolean>(false);
@@ -1530,6 +1532,19 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     );
   }, []);
 
+  useLiveRunSummaries(workflowRuns, setWorkflowRuns, selectedRunId);
+
+  function handleHistoryUpdate(updated: RunState) {
+    setWorkflowRuns(prior => prior.map(item => item.id === updated.id ? { ...item, ...updated } : item));
+    setSelectedRun(prior => prior?.id === updated.id && (prior.event_seq ?? 0) <= (updated.event_seq ?? 0)
+      ? updated : prior);
+  }
+
+  async function addHistoryChild(childId: string) {
+    const child = await fetchRunState(childId);
+    setWorkflowRuns(prior => [child, ...prior.filter(run => run.id !== childId)]);
+  }
+
   const runHeader = isInspectingRun && (
     <>
       <div
@@ -1627,7 +1642,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
       <WorkflowEditorToolbar
         runActions={isInspectingRun && <>
           {activeRun && <Fragment key={activeRun.id}>
-            <DuplicateRunButton run={activeRun} onDuplicated={childId => {
+            <DuplicateRunButton run={activeRun} actionBusy={runActionBusy || resetDraft.busy} onDuplicated={childId => {
               setSelectedRun(null);
               handleSelectRun(childId);
               refreshWorkflowRuns();
@@ -1635,14 +1650,12 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
             <OperationReset run={activeRun} nodeId={selectedNodeId}
               draft={resetDraft} actionBusy={runActionBusy} onResume={handleResumeActiveRun} />
           </Fragment>}
-          {selectedRun &&
-            (selectedRun.status === "RUNNING" ||
-              selectedRun.status === "WAITING_FOR_USER") && (
+          {selectedRun && canCancelRun(selectedRun) && (
               <ToolbarButton
                 icon="x"
                 text="Cancel Run"
                 variant="danger"
-                available={!runActionBusy && !resetDraft.busy && !selectedRun.cancel_requested}
+                available={!runActionBusy && !resetDraft.busy}
                 onClick={() => void handleCancelActiveRun()}
               />
             )}
@@ -1809,6 +1822,8 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
               selectedRunId={selectedRunId}
               onSelectRun={handleSelectRun}
               onRunRenamed={handleRunRenamed}
+              onRunUpdated={handleHistoryUpdate}
+              onRunDuplicated={addHistoryChild}
               collapsed={runsCollapsed}
               onToggleCollapse={() => setRunsCollapsed((v) => !v)}
               hasUnsavedChanges={isDirty}
@@ -1842,6 +1857,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
                 header={runHeader}
                 runState={selectedRun}
                 resetDraft={resetDraft}
+                actionBusy={runActionBusy}
                 viewMode={viewMode}
                 ops={ops}
                 opsMap={opsMap}

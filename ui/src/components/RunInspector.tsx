@@ -6,6 +6,11 @@ import type {
   Workflow,
   WorkflowLayout,
 } from "../api/types.gen";
+import { clipboardAction, type MenuAction } from "./ActionMenu";
+import { canResetRunNode } from "./runEligibility";
+import { canOpenArtifactInViewer, canPreviewArtifact } from "../previewers/artifactTypes";
+import { MAX_DIRECTORY_ZIP_BYTES } from "../previewers/DirectoryPreviewer";
+import { includeRecordedPorts } from "../graph/recordedPorts";
 import { GraphView } from "../graph/GraphView";
 import type { RunLayoutMode } from "../graph/layout";
 import {
@@ -31,6 +36,7 @@ export interface RunInspectorProps {
   header?: ReactNode;
   runState: RunState;
   resetDraft?: RunResetDraft;
+  actionBusy?: boolean;
   viewMode: RunViewMode;
   ops: ReadonlyArray<OpEntry>;
   opsMap: Record<string, OpEntry>;
@@ -76,6 +82,8 @@ function RunActionDraftProvider({ children }: { children: ReactNode }) {
 function RunInspection({
   header,
   runState,
+  resetDraft,
+  actionBusy,
   viewMode,
   ops,
   opsMap,
@@ -130,6 +138,53 @@ function RunInspection({
   };
 
   const stages = getRunStages(snapshotWorkflow, runState);
+  const [menuError, setMenuError] = useState("");
+  function nodeMenuActions(nodeId: string): MenuAction[] {
+    if (!Object.hasOwn(runState.nodes, nodeId)) return [];
+    const spec = snapshotWorkflow.nodes?.[nodeId] ?? stages.find(stage => stage.validator?.id === nodeId)?.validator?.spec;
+    const op = spec?.op;
+    const actions: MenuAction[] = [];
+    if (resetDraft) {
+      actions.push({
+        label: "Open reset preview",
+        disabled: actionBusy || resetDraft.busy || resetDraft.uploading || !canResetRunNode(runState, nodeId),
+        select: () => {
+          if (!resetDraft.roots.includes(nodeId)) resetDraft.toggleRoot(nodeId);
+          else resetDraft.refresh();
+        },
+      });
+    }
+    actions.push(clipboardAction("Copy node ID", nodeId, setMenuError));
+    if (op && op !== "unknown") actions.push(clipboardAction("Copy operation name", op, setMenuError));
+    actions.push(clipboardAction("Copy reset preview command", `plynx reset ${runState.id} ${nodeId} --preview --json`, setMenuError));
+
+    const available = (runState.recorded_ports ?? []).filter(record =>
+      record.node_id === nodeId && record.direction === "output" && record.status === "produced");
+    const ports = { inputs: [], outputs: [...(op ? opsMap[op]?.outputs ?? [] : [])] };
+    includeRecordedPorts(ports, available);
+    for (const record of available) {
+      const output = ports.outputs.find(port => port.name === record.port)!;
+      const target = buildOutputPreviewTarget(runState.id, nodeId, output, record);
+      if (canPreviewArtifact({ ...target, kind: target.outputKind }).previewable) {
+        actions.push({ label: `Preview ${record.port}`, select: () => onPreviewArtifact(target) });
+      } else if (canOpenArtifactInViewer(target.mediaType, target.filename)) {
+        actions.push({ label: `Preview ${record.port}`, select: () => window.open(`${target.url}/view`, "_blank", "noopener") });
+      }
+      if (target.outputKind !== "directory" || (target.sizeBytes ?? Infinity) <= MAX_DIRECTORY_ZIP_BYTES) {
+        actions.push({
+          label: `Download ${record.port}`,
+          select: () => {
+            const link = document.createElement("a");
+            link.href = `${target.url}?download=1`;
+            link.download = target.filename ?? record.port;
+            link.click();
+          },
+        });
+      }
+    }
+    return actions;
+  }
+
   const activeStage = stages.find(stage => stage.actions.length) ??
     stages.find(stage => stage.failedNode) ?? stages.find(stage => stage.running) ?? stages.at(-1);
   const stage = stages.find(stage => stage.id === (selectedStageId ?? activeStage?.id)) ?? activeStage;
@@ -187,6 +242,7 @@ function RunInspection({
         style={{ backgroundColor: "var(--bg-canvas)" }}
       >
         {header}
+        {menuError && <p role="alert" className="px-2 text-xs text-[var(--color-error)]">{menuError}</p>}
         {/* Visually present view mode title for accessibility and tests */}
         <h2 className="sr-only">
           {viewMode === "stepper"
@@ -207,6 +263,7 @@ function RunInspection({
               selectedNodeId={selectedNodeId}
               workflowDoc={{ workflow: snapshotWorkflow }}
               onSelectNode={selectOperation}
+              getNodeMenuActions={nodeMenuActions}
               onPreviewArtifact={onPreviewArtifact}
               opsMap={opsMap}
               onApproved={onApproved}
@@ -228,6 +285,7 @@ function RunInspection({
               onSelectStage={selectStage}
               onSelectValidator={(_sid, valNodeId) => selectOperation(valNodeId)}
               onPreviewOutput={handlePreviewNodeOutput}
+              getMenuActions={target => target.kind === "node" ? nodeMenuActions(target.nodeId) : []}
               readOnly={true}
               fitViewTrigger={fitTrigger}
               heightClassName="h-full"

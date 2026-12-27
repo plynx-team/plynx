@@ -5,6 +5,7 @@ import type {
   OpEntry,
 } from "../api/types.gen";
 import type { NodeDiff } from "../graph/runDiff";
+import { RowActionMenu, type MenuAction } from "../components/ActionMenu";
 import { ResetDraftBadges } from "../components/ResetParameters";
 import { FeatherIcon } from "../components/FeatherIcon";
 import { getCacheHint, getStatusHint } from "../graph/types";
@@ -21,6 +22,7 @@ export interface NodeRowProps {
   nodeDiff?: NodeDiff;
   isSelected?: boolean;
   validatorStageId?: string;
+  menuActions?: MenuAction[];
   onSelect?: (nodeId: string) => void;
 }
 
@@ -33,6 +35,7 @@ export function NodeRow({
   isSelected = false,
   validatorStageId,
   onSelect,
+  menuActions,
 }: NodeRowProps) {
   const isNotInRun = nodeDiff?.status === "not_in_run";
   const isNewInRun = nodeDiff?.status === "new_in_run";
@@ -43,7 +46,7 @@ export function NodeRow({
 
 
   const Row = onSelect ? "button" : "div";
-  return (
+  const row = (
     <Row
       type={onSelect ? "button" : undefined}
       onClick={onSelect ? () => onSelect(nodeId) : undefined}
@@ -167,4 +170,10 @@ export function NodeRow({
 
     </Row>
   );
+  return menuActions?.length ? (
+    <RowActionMenu label={`Operation ${nodeId}`} buttonLabel={`Actions for operation ${nodeId}`}
+      actions={menuActions} className="flex min-w-0 items-center gap-1">
+      {row}
+    </RowActionMenu>
+  ) : row;
 }
