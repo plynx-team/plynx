@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
@@ -150,3 +151,28 @@ def test_errors_on_missing_or_invalid_inputs(tmp_path: Path) -> None:
 
     with pytest.raises(FileNotFoundError):
         store.materialize(fake_sha, tmp_path / "target.txt")
+
+
+def test_concurrent_put_same_content(tmp_path: Path) -> None:
+    store = BlobStore(tmp_path / "blobs")
+    content = b"concurrent identical payload"
+    src = tmp_path / "note.txt"
+    src.write_bytes(content)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        file_results = list(
+            pool.map(lambda _: store.put_file(src, allow_hardlink=False), range(16))
+        )
+
+    expected_sha = hash_bytes(content)
+    assert all(sha == expected_sha and size == len(content) for sha, size in file_results)
+
+    raw_data = b"concurrent raw bytes"
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        bytes_results = list(pool.map(lambda _: store.put_bytes(raw_data), range(16)))
+
+    expected_raw_sha = hash_bytes(raw_data)
+    assert all(sha == expected_raw_sha and size == len(raw_data) for sha, size in bytes_results)
+
+    leftovers = [p for p in store.blobs_dir.rglob(".tmp.*")]
+    assert leftovers == []

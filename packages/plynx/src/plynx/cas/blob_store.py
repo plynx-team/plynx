@@ -6,7 +6,7 @@ import hashlib
 import os
 import shutil
 import stat
-import time
+import uuid
 from pathlib import Path
 from typing import BinaryIO
 
@@ -69,7 +69,7 @@ def link_or_copy(
             pass
 
     # Copy via temporary file in target directory for atomic write
-    temp_target = target.parent / f".tmp.{target.name}.{os.getpid()}.{time.time_ns()}"
+    temp_target = target.parent / f".tmp.{target.name}.{os.getpid()}.{uuid.uuid4().hex}"
     try:
         shutil.copy2(source, temp_target)
         if target.is_file():
@@ -196,7 +196,7 @@ class BlobStore:
             return data_sha256, target.stat().st_size
 
         target.parent.mkdir(parents=True, exist_ok=True)
-        temp_target = target.parent / f".tmp.{data_sha256}.{os.getpid()}.{time.time_ns()}"
+        temp_target = target.parent / f".tmp.{data_sha256}.{os.getpid()}.{uuid.uuid4().hex}"
         try:
             temp_target.write_bytes(data)
             if target.is_file():
