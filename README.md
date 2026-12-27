@@ -4,7 +4,9 @@
 
 [Try the examples](#try-plynx-with-examples) · [Create your first workflow](#create-your-first-workflow) · [Documentation](#documentation) · [Release notes](CHANGELOG.md)
 
-![PLynx Graph showing a JSON document transformed into draft release notes. The Markdown step waits for approval.](docs/images/release-notes-graph.png)
+[![PLynx Graph showing three steps that render a Mandelbrot image, enhance its edges and frame it as a poster.](docs/images/generative-art-graph.png)](examples/README.md#generative-art-studio)
+
+[Reproduce this poster](examples/README.md#generative-art-studio) · [Explore the workflow gallery](examples/README.md)
 
 ## Key features
 
@@ -29,11 +31,10 @@ uv run plynx ui
 
 In **Workflows**, select **Graph** next to a demo to inspect its steps and connections, or **Run** to try it with the supplied inputs.
 
-- [`data_bundle_pipeline`](examples/workflows/data_bundle_pipeline.yaml) — Package CSV statistics, metadata and release notes into a directory.
-- [`generative_art_studio`](examples/workflows/generative_art_studio.yaml) — Adjust the palette and zoom of a Mandelbrot poster.
-- [`midi_groove_studio`](examples/workflows/midi_groove_studio.yaml) — Edit chords, drums and bass, then preview the piano roll and listen to the mix.
-
-[Browse all examples and their requirements](examples/README.md)
+- [`data_bundle_pipeline`](examples/README.md#data-bundle-pipeline) — Package CSV statistics, metadata and release notes into a directory.
+- [`generative_art_studio`](examples/README.md#generative-art-studio) — Adjust the palette and zoom of a Mandelbrot poster.
+- [`midi_groove_studio`](examples/README.md#midi-groove-studio) — Edit chords, drums and bass, then preview the piano roll and listen to the mix.
+- [`video_clip_review`](examples/README.md#video-clip-review) — Select a clip and extract timestamped frames. Requires `ffmpeg` and `ffprobe`.
 
 ## Create your first workflow
 

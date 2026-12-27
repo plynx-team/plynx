@@ -70,7 +70,7 @@ Group nodes into ordered stages using the top-level `stages:` mapping and assign
 
 Use stage `inputs` and `outputs` lists to expose editable inputs and feature results. Each entry uses `ref: $node.port` for a port in the same stage and an optional `label`. The workflow's `stage-fields` API describes these ports with their Python schemas, operation defaults, and any authored presets. The [stage example](../../examples/workflows/stage_example.yaml) exposes **Message** and **Suffix** in the first stage and **Ending** in the second. Label inputs with what the operator should supply and feature results the operator needs to check or use. Required unbound ports appear after the declared fields. Edit stage declarations in YAML or star a declared port in the operation inspector. Pinning, unpinning, and editing a label preserve the node’s literal. For a file preset, enter its workspace-relative path. Wiring an exposed input removes its declaration. Edit field labels in the operation or stage inspector. Existing workflows can omit stage port declarations and still collect required inputs and list their outputs.
 
-Set `require_approval: true` on a stage to pause the run after all nodes in that stage succeed, before any later stage begins. In the interactive wizard, `AskQuestions` collects a project category and role in one checkpoint. The same stage features the resulting Markdown summary for approval. The next stage uses that exact summary as the report body. [Interactive wizard workflow](../../examples/workflows/interactive_wizard_staged.yaml)
+Set `require_approval: true` on a stage to pause the run after all nodes in that stage succeed, before any later stage begins. In the [onboarding wizard](../../examples/README.md#onboarding-wizard), `AskQuestions` collects a project category and role in one checkpoint. The same stage features the resulting Markdown summary for approval. The next stage uses that exact summary as the report body. [View the workflow YAML](../../examples/workflows/interactive_wizard_staged.yaml)
 
 Resolving a stage approval gate:
 
@@ -110,6 +110,8 @@ plynx ui
 
 
 ## 5. Previewing Inputs and Inspecting a Run
+
+See how [Graph shows the steps that produce a data bundle](../../examples/README.md#data-bundle-pipeline) and how [Stepper lets you select a video interval](../../examples/README.md#video-clip-review).
 
 In the editor, open Stepper to preview each stage’s **Inputs** with authored presets and Python defaults. The preview follows the current draft, including unsaved edits, and flags validation errors on affected stages. Click **Run Workflow** to edit the first stage’s values and choose whether to force a re-run. The browser asks for later stage values when those stages are ready.
 

@@ -87,6 +87,8 @@ agent:
 
 ## 4. Using Built-in Agent Ops
 
+The [repair examples](../../examples/README.md#agent-assisted-repairs) show how a stage validator responds to a language warning or missing fields in a ticket export. Both workflows ask you to review the proposed change.
+
 `standard_io` ships five ready-to-use agent ops:
 
 - `standard_io/agent:AgentPrompt` — takes `prompt` / `prompt_file`, `provider`, `model`, and arbitrary `**extra` inputs; returns `response: MarkdownFile`.
