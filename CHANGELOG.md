@@ -4,7 +4,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
-## [Unreleased]
+## [2.5.0] - 2026-12-28
 
 ### Added
 
@@ -19,12 +19,19 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - Graph input and output pins are 50% larger.
 - Subtle dividers group the **Move to** actions in the Draft Graph operation menu.
 - Action menus open without an item focused so keyboard users can choose where to start with the arrow keys.
+- The cancel API returns HTTP `409` (`run_not_cancelable`) for finished runs and when cancellation conflicts with a reset, duplicate, rename, or ownership handoff.
 
 ### Fixed
 
 - Reset previews show affected operations as pending and hide their old results in Graph and Stepper.
 - Graph distinguishes stage inputs from approvals and opens the corresponding form when you click the badge.
 - Allow a reset to clear a saved stage file input after the file has been removed.
+- Prevent pack widgets from missing the first message from their frame during startup.
+- Prevent temporary filename collisions during concurrent artifact writes on Windows.
+
+### Upgrading
+
+- Use `uv tool upgrade plynx` for a uv tool install or `python -m pip install --upgrade plynx` for a pip install. `plynx` 2.5.0 requires `plynx-sdk>=2.5.0,<3.0.0` in the engine environment.
 
 ## [2.4.0] - 2026-12-21
 
