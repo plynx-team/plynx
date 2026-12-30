@@ -84,10 +84,15 @@ Repository: `~/workspace/plynx-workspace`. Stay on `trip_triage`. **Change no co
 
 All checklist items in `plynx-workspace/plynx_trip_triage_spec.md` are ticked and every stage is committed, but the ticket is still open. On 2026-12-30 `plynx validate` reported no warnings and all 49 pack tests passed.
 
-- [ ] Run `.venv/bin/plynx validate workflows/trip_media_triage.yaml`. Expect `OK` and no warnings.
-- [ ] In `custom_packs/trip_triage`, run `.venv/bin/pytest -q -p no:cacheprovider --basetemp="$(mktemp -d ~/.cache/plynx-tests/XXXX)"` (create the parent folder first).
-- [ ] For each acceptance criterion in the ticket, name the test that proves it: no source file changes, no raw media in `.plynx/cache/blobs/`, and card positions kept on re-export.
-- [ ] Report any criterion without a test. Do not write one.
+- [x] Run `.venv/bin/plynx validate workflows/trip_media_triage.yaml`. Expect `OK` and no warnings.
+- [x] In `custom_packs/trip_triage`, run `.venv/bin/pytest -q -p no:cacheprovider --basetemp="$(mktemp -d ~/.cache/plynx-tests/XXXX)"` (create the parent folder first).
+- [x] For each acceptance criterion in the ticket, name the test that proves it: no source file changes, no raw media in `.plynx/cache/blobs/`, and card positions kept on re-export.
+- [x] Report any criterion without a test. Do not write one.
+
+Verified on 2026-12-30 at `bdbe9a6`: validate `OK` without warnings, 49 tests passed. Gaps (no test):
+
+- No test compares the source folder before and after a run.
+- No test checks that raw media stay out of `.plynx/cache/blobs/`. A one-off hash check of the end-to-end test's temporary workspace found none of its 5 source files among 18 blobs.
 
 **Done when** each criterion has evidence or is listed as a gap. Ivan then decides whether to close it. The Ireland footage itself is `IRE-2`.
 
@@ -240,8 +245,8 @@ for video in videos:
         continue
     results.append(items.save_json(key, review(video)))  # returns the saved value
 
-items.save_file(key, path)      # keep a finished file
-items.load_file(key, dest)      # hardlink it into the outputs, or copy
+items.save_file(key, path)  # keep a finished file
+items.load_file(key, dest)  # hardlink it into the outputs, or copy
 ```
 
 **Files:** new `plynx_sdk/saved_items.py`; `cas/cache_key.py`, `cas/materialize.py`, `engine/scheduler.py`, `engine/runner.py`, `store/node_reset.py`, `engine/reset.py`. **Tests:** new `tests/test_saved_items.py`, plus `tests/test_cache_key.py`, `tests/test_resume.py`, `tests/test_run_reset.py`, `tests/test_cancel.py`.
@@ -649,6 +654,6 @@ Cancel was read in code, not tested. The original failed run was not available l
 Implement the multi-stage PLynx custom pack (`trip_triage`) and workflow (`trip_media_triage.yaml`) specified in `plynx_trip_triage_spec.md` inside the `plynx-workflow` workspace so any travel folder (`YYYYMMDD_description/`) can be analyzed in place into video `3x1` strips, burst-deduplicated photo candidates, AI-enriched CSV catalogs, and an idempotent Obsidian `.canvas` whiteboard.
 
 ### Acceptance Criteria
-- [ ] All checklist stages in `plynx_trip_triage_spec.md` pass validation (`plynx validate` zero errors/warnings) and smoke tests.
+- [x] All checklist stages in `plynx_trip_triage_spec.md` pass validation (`plynx validate` zero errors/warnings) and smoke tests.
 - [ ] Source media folders remain untouched (`DirectoryUri` read-only access; zero raw media copies into `.plynx/cache/blobs/`).
-- [ ] Re-running vault export preserves manual `(x, y, width, height)` card positions in an existing `board.canvas`.
+- [x] Re-running vault export preserves manual `(x, y, width, height)` card positions in an existing `board.canvas`.
