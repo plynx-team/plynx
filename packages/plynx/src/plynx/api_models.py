@@ -1058,6 +1058,7 @@ class AgentTurnModel(BaseModel):
     graph_patch: GraphPatchModel | None = None
     warnings: list[str] = Field(default_factory=list)
     error: str | None = None
+    fingerprint: str | None = None
     started_at: float
     finished_at: float
 

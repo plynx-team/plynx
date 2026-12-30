@@ -228,6 +228,26 @@ def _materialize_literal_binding(
     return ScalarValue(value=binding)
 
 
+def resolve_own_agent_config(
+    node_id: str,
+    spec: NodeSpec,
+    completed_outputs: Mapping[str, Mapping[str, ResultValue | OutputValue]],
+    run_inputs: Mapping[str, Any] | None = None,
+) -> dict[str, str]:
+    """Return the ``provider`` and ``model`` set on the node itself, without inherited values."""
+    own: dict[str, str] = {}
+    for name, unset in (("provider", AgentProvider.DEFAULT.value), ("model", "")):
+        value: Any = spec.inputs.get(name)
+        if run_inputs and f"{node_id}.{name}" in run_inputs:
+            value = run_inputs[f"{node_id}.{name}"]
+        elif isinstance(value, NodeRef):
+            output = completed_outputs.get(value.from_node, {}).get(value.output)
+            value = output.value if isinstance(output, ScalarValue) else None
+        if isinstance(value, str) and value.strip() not in ("", unset):
+            own[name] = value.strip()
+    return own
+
+
 def materialize_inputs(
     *,
     node_id: str,

@@ -34,6 +34,7 @@ from plynx.cas.materialize import (
     materialize_input_directory,
     materialize_input_file,
     materialize_inputs,
+    resolve_own_agent_config,
     safe_rmtree,
 )
 
@@ -63,6 +64,7 @@ __all__ = [
     "materialize_input_file",
     "materialize_inputs",
     "parse_size_bytes",
+    "resolve_own_agent_config",
     "safe_rmtree",
     "write_result_manifest",
 ]

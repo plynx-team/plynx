@@ -104,16 +104,16 @@ Verified on 2026-12-30 at `bdbe9a6`: validate `OK` without warnings, 49 tests pa
 
 ### Steps
 
-- [ ] **Record.** Add optional `fingerprint: str | None = None` to `AgentTurnRecord` and `AgentTurnModel`. Omit it from JSON when it is `None`. Both reject unknown keys, so update `from_dict`, `to_dict` and `validate`. Regenerate the TypeScript types.
-- [ ] **Fingerprint.** SHA-256 of canonical JSON with: prompt text (including `prompt_file` content), task inputs, generated output schema, provider and model set on the operation itself, and the earlier questions and answers of this conversation. Compute it before looking up a turn.
-- [ ] **Paths.** Before hashing, replace the absolute node directory with a fixed marker in the prompt, in `Path` values and in nested strings. For a `Path` to an input file, hash its content too.
-- [ ] **Stage context (validators only).** Add a hash of the stable parts of `stage_context.json`: `mode`, `allow_graph_edits`, `completed_output_refs`, `workflow_snapshot_yaml`, and for each node its `op`, `status`, `error`, `warnings` and `outputs`. Leave out `run_id`, `attempt`, `cache_hit`, log tails, `packs` and `registered_ops`. Replace absolute run paths, as above.
-- [ ] **Own provider and model.** The SDK cannot see where a value came from, because `materialize_inputs` overwrites `provider` and `model` with the resolved values. In the engine, take the node's own binding or its `--set` value, ignoring `default` and empty strings. Pass it to the child as an environment variable, `PLYNX_AGENT_OWN_CONFIG`, holding JSON. Add a field to `ExecutionRequest` for this. Do not add it to `inputs.json`: older SDKs reject unknown keys there. If the variable is missing, use the resolved provider and model. Also include a provider or model that the operation's code passes itself, when it differs from its input.
-- [ ] **Lookup.** Search recorded turns from the start index given to `agent_context`. Skip turns that are `failed`, have no fingerprint, or were already used in this attempt. Prefer the turn at the current position, then the first match.
-- [ ] **Append.** If there is no match, call the provider and append with `turn_index = len(manifest.turns)`. Never remove or reorder turns. The manifest requires `turn_index` to equal the position.
-- [ ] **Counter.** Remove the "Cannot execute agent turn N" error. An error before recording must not affect later turns.
-- [ ] **Conversation.** `run_agent` saves answers at `manifest.turns[turn_idx]`. Use `turn.turn_index` of the returned record instead. Build "Prior questions and answers" from the turns of this conversation, not from the end of the list.
-- [ ] **Session.** Pass `resume_session_id` only when the earlier turn used the same provider.
+- [x] **Record.** Add optional `fingerprint: str | None = None` to `AgentTurnRecord` and `AgentTurnModel`. Omit it from JSON when it is `None`. Both reject unknown keys, so update `from_dict`, `to_dict` and `validate`. Regenerate the TypeScript types.
+- [x] **Fingerprint.** SHA-256 of canonical JSON with: prompt text (including `prompt_file` content), task inputs, generated output schema, provider and model set on the operation itself, and the earlier questions and answers of this conversation. Compute it before looking up a turn.
+- [x] **Paths.** Before hashing, replace the absolute node directory with a fixed marker in the prompt, in `Path` values and in nested strings. For a `Path` to an input file, hash its content too.
+- [x] **Stage context (validators only).** Add a hash of the stable parts of `stage_context.json`: `mode`, `allow_graph_edits`, `completed_output_refs`, `workflow_snapshot_yaml`, and for each node its `op`, `status`, `error`, `warnings` and `outputs`. Leave out `run_id`, `attempt`, `cache_hit`, log tails, `packs` and `registered_ops`. Replace absolute run paths, as above.
+- [x] **Own provider and model.** The SDK cannot see where a value came from, because `materialize_inputs` overwrites `provider` and `model` with the resolved values. In the engine, take the node's own binding or its `--set` value, ignoring `default` and empty strings. Pass it to the child as an environment variable, `PLYNX_AGENT_OWN_CONFIG`, holding JSON. Add a field to `ExecutionRequest` for this. Do not add it to `inputs.json`: older SDKs reject unknown keys there. If the variable is missing, use the resolved provider and model. Also include a provider or model that the operation's code passes itself, when it differs from its input.
+- [x] **Lookup.** Search recorded turns from the start index given to `agent_context`. Skip turns that are `failed`, have no fingerprint, or were already used in this attempt. Prefer the turn at the current position, then the first match.
+- [x] **Append.** If there is no match, call the provider and append with `turn_index = len(manifest.turns)`. Never remove or reorder turns. The manifest requires `turn_index` to equal the position.
+- [x] **Counter.** Remove the "Cannot execute agent turn N" error. An error before recording must not affect later turns.
+- [x] **Conversation.** `run_agent` saves answers at `manifest.turns[turn_idx]`. Use `turn.turn_index` of the returned record instead. Build "Prior questions and answers" from the turns of this conversation, not from the end of the list.
+- [x] **Session.** Pass `resume_session_id` only when the earlier turn used the same provider.
 
 ### Traps
 
@@ -380,13 +380,13 @@ Agreed (Ivan Khomyakov, 2026-12-30):
 
 ### Acceptance Criteria
 
-- [ ] Removing, adding or reordering items before a resume never returns an answer recorded for another request.
-- [ ] A resume after a `failed` turn calls the provider again.
-- [ ] A caught provider error does not break later turns in the same attempt.
-- [ ] An unchanged resume, a checkpoint restart and a duplicated run still replay completed turns with no provider call.
-- [ ] After removing one item, the remaining completed items replay with no provider call.
-- [ ] A stage validator calls the provider again when a stage result, status, error or the workflow changed, and replays when nothing did.
-- [ ] Turns without a fingerprint are never replayed and do not cause an error.
+- [x] Removing, adding or reordering items before a resume never returns an answer recorded for another request.
+- [x] A resume after a `failed` turn calls the provider again.
+- [x] A caught provider error does not break later turns in the same attempt.
+- [x] An unchanged resume, a checkpoint restart and a duplicated run still replay completed turns with no provider call.
+- [x] After removing one item, the remaining completed items replay with no provider call.
+- [x] A stage validator calls the provider again when a stage result, status, error or the workflow changed, and replays when nothing did.
+- [x] Turns without a fingerprint are never replayed and do not cause an error.
 
 ## Ticket BUG-ENG-3
 

@@ -1,7 +1,7 @@
 """``AgentOp`` and ``StageValidatorOp`` authoring API.
 
 Standard library only. Provides:
-- 0-token replay across ``checkpoint_batch()`` restarts via ``nodes/<node_id>/agent_turns.json``
+- 0-token replay of matching requests from ``nodes/<node_id>/agent_turns.json``
 - Auto-generated JSON Schema envelope (``workdir/turn_schema.json``) from ``class Outputs(TypedDict)``
 - Universal ``workdir/turn_output.json`` file-out contract with stdout fallback
 - Automatic scalar validation and file output materialization (``MarkdownFile`` -> ``.md``, etc.)
@@ -9,16 +9,18 @@ Standard library only. Provides:
 
 from __future__ import annotations
 
+import hashlib
 import inspect
 import json
 import os
+import re
 import tempfile
 import time
 import types
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import (
@@ -41,6 +43,7 @@ from plynx_sdk.adapters import (
 )
 from plynx_sdk.op import Op
 from plynx_sdk.protocol import (
+    AGENT_OWN_CONFIG_ENV,
     AgentProvider,
     AgentProviderLiteral,
     AgentTurnRecord,
@@ -53,6 +56,7 @@ from plynx_sdk.protocol import (
     InputsManifest,
     JsonValue,
     ProtocolError,
+    ScalarValue,
     SideEffect,
 )
 from plynx_sdk.types import DirectoryMarker, MarkdownFile, Media, Range
@@ -86,12 +90,17 @@ _MEDIA_EXTENSIONS: dict[str, str] = {
 
 @dataclass
 class _AgentExecutionState:
-    """Per-attempt node directory, workdir, and turn counter bound by the child harness."""
+    """Per-attempt node directory, workdir, and turn replay state bound by the child harness."""
 
     node_dir: Path
     workdir: Path
     inputs_manifest: InputsManifest | None = None
+    start_index: int = 0
+    # Preferred index in ``agent_turns.json`` for the next lookup.
     turn_counter: int = 0
+    used_turns: set[int] = field(default_factory=set)
+    # Turns of the current conversation, oldest first.
+    conversation: list[AgentTurnRecord] = field(default_factory=list)
 
 
 _CURRENT_AGENT_STATE: ContextVar[_AgentExecutionState | None] = ContextVar(
@@ -146,6 +155,7 @@ def agent_context(
         node_dir=resolved_node,
         workdir=resolved_work,
         inputs_manifest=inputs_manifest,
+        start_index=start_index,
         turn_counter=start_index,
     )
     token = _CURRENT_AGENT_STATE.set(state)
@@ -678,7 +688,7 @@ def _build_full_turn_prompt(
     domain_prompt: str,
     task_inputs: Mapping[str, Any],
     allow_graph_edits: GraphEditPolicy,
-    turn_index: int,
+    answered_turn: int | None,
     user_answers: Mapping[str, AnswerValue] | None,
 ) -> str:
     inputs_dir = node_dir / "inputs"
@@ -763,10 +773,10 @@ def _build_full_turn_prompt(
             pass
         sections.append("## Stage Context\n" + "\n".join(ctx_lines))
 
-    if turn_index > 0 and user_answers is not None:
+    if answered_turn is not None and user_answers is not None:
         answers_json = json.dumps(dict(user_answers), indent=2, ensure_ascii=False)
         sections.append(
-            f"## User Answers to Turn {turn_index - 1} Questions\n```json\n{answers_json}\n```"
+            f"## User Answers to Turn {answered_turn} Questions\n```json\n{answers_json}\n```"
         )
 
     return "\n\n".join(sections) + "\n"
@@ -783,6 +793,123 @@ def load_agent_turns(node_dir: Path) -> AgentTurnsManifest:
 def save_agent_turns(node_dir: Path, manifest: AgentTurnsManifest) -> None:
     """Atomically write ``nodes/<node_id>/agent_turns.json``."""
     _atomic_write_text(node_dir / AGENT_TURNS_FILENAME, manifest.to_json())
+
+
+def _canonical_sha256(value: Any) -> str:
+    canonical = json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(canonical.encode("ascii")).hexdigest()
+
+
+def _hash_file(path: Path) -> str:
+    with path.open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
+
+
+def _hash_node_path(path: Path, *, node_dir: Path, workdir: Path) -> str | None:
+    """Hash a file or directory inside the node. Other paths count by name only."""
+    target = Path(os.path.normpath(workdir / path))
+    if not target.is_relative_to(node_dir):
+        target = target.resolve()
+    # The node and work directories also hold files written by the turn itself.
+    if not target.is_relative_to(node_dir) or target in (node_dir, workdir):
+        return None
+    if target.is_file():
+        return _hash_file(target)
+    if target.is_dir():
+        return _canonical_sha256(
+            {
+                item.relative_to(target).as_posix(): _hash_file(item)
+                for item in target.rglob("*")
+                if item.is_file()
+            }
+        )
+    return None
+
+
+def _normalize_request_value(value: Any, *, node_dir: Path, workdir: Path) -> Any:
+    """Replace the node directory with a marker and add content hashes to ``Path`` values."""
+    if isinstance(value, Path):
+        return {
+            "path": _normalize_request_value(value.as_posix(), node_dir=node_dir, workdir=workdir),
+            "sha256": _hash_node_path(value, node_dir=node_dir, workdir=workdir),
+        }
+    if isinstance(value, str):
+        # Prompts can embed native, POSIX, or JSON-escaped forms of the same path.
+        native = str(node_dir)
+        for form in (json.dumps(native, ensure_ascii=False)[1:-1], native, node_dir.as_posix()):
+            value = value.replace(form, "<node_dir>")
+        return value
+    if isinstance(value, Mapping):
+        return {
+            str(key): _normalize_request_value(item, node_dir=node_dir, workdir=workdir)
+            for key, item in value.items()
+        }
+    if isinstance(value, (list, tuple)):
+        return [
+            _normalize_request_value(item, node_dir=node_dir, workdir=workdir) for item in value
+        ]
+    return value
+
+
+def _hash_stage_context(node_dir: Path) -> str | None:
+    """Hash the parts of ``stage_context.json`` that stay equal while the stage is unchanged."""
+    path = node_dir / STAGE_CONTEXT_FILENAME
+    if not path.is_file():
+        return None
+    context = json.loads(path.read_bytes())
+    stable = {
+        key: context.get(key) for key in ("mode", "allow_graph_edits", "workflow_snapshot_yaml")
+    }
+    # Refs are listed in completion order, which differs between a live and a resumed run.
+    stable["completed_output_refs"] = sorted(context.get("completed_output_refs") or [])
+    stable["nodes"] = {
+        node_id: {key: node.get(key) for key in ("op", "status", "error", "warnings", "outputs")}
+        for node_id, node in (context.get("nodes") or {}).items()
+    }
+    # A duplicated run keeps recorded errors and outputs that name the source run.
+    text = json.dumps(stable, sort_keys=True, ensure_ascii=False)
+    text = re.sub(r"""(\.plynx[/\\]+runs[/\\]+)[^/\\\s"']+""", r"\1<run_id>", text)
+    return _canonical_sha256(text)
+
+
+def _own_agent_config(
+    provider: str | AgentProvider, model: str, inputs_manifest: InputsManifest | None
+) -> dict[str, str]:
+    """Return the provider and model chosen by the operation rather than inherited."""
+    raw = os.environ.get(AGENT_OWN_CONFIG_ENV)
+    if raw is None:
+        return {
+            "provider": resolve_runtime_provider(provider).value,
+            "model": resolve_runtime_model(model),
+        }
+    own: dict[str, str] = json.loads(raw)
+    inputs = inputs_manifest.inputs if inputs_manifest is not None else {}
+    for name, passed, unset in (
+        ("provider", provider, AgentProvider.DEFAULT.value),
+        ("model", model, ""),
+    ):
+        value = passed.value if isinstance(passed, AgentProvider) else passed.strip()
+        port = inputs.get(name)
+        port_value = port.value if isinstance(port, ScalarValue) else None
+        if value and value != unset and value != port_value:
+            own[name] = value
+    return own
+
+
+def _find_recorded_turn(
+    manifest: AgentTurnsManifest, fingerprint: str, position: int, state: _AgentExecutionState
+) -> AgentTurnRecord | None:
+    """Return an unused turn recorded for the same request, preferring ``position``."""
+    matches = [
+        turn
+        for turn in manifest.turns[state.start_index :]
+        if turn.fingerprint == fingerprint
+        and turn.status != AgentTurnStatus.FAILED
+        and turn.turn_index not in state.used_turns
+    ]
+    return next((turn for turn in matches if turn.turn_index == position), None) or next(
+        iter(matches), None
+    )
 
 
 def _repair_answer_error(port: Mapping[str, Any], answer: AnswerValue) -> str | None:
@@ -872,33 +999,21 @@ class AgentOp(Op):
         output_schema: type[Any] | None = None,
         **task_inputs: Any,
     ) -> AgentTurnRecord:
-        """Execute one agent turn or replay it in 0 tokens from ``agent_turns.json``."""
-        node_dir, workdir, state = _resolve_dirs()
-        if turn_index is None:
-            if state is not None:
-                idx = state.turn_counter
-                state.turn_counter += 1
-            else:
-                idx = getattr(self, "_local_turn_counter", 0)
-                self._local_turn_counter = idx + 1
-        else:
-            idx = turn_index
-            if state is not None and state.turn_counter <= idx:
-                state.turn_counter = idx + 1
+        """Execute one agent turn, or replay a recorded turn of the same request in 0 tokens.
 
-        manifest = load_agent_turns(node_dir)
-        if idx < len(manifest.turns):
-            cached_turn = manifest.turns[idx]
-            print(
-                f"[agent] Turn {idx}: replaying cached turn from {AGENT_TURNS_FILENAME} "
-                f"(status={cached_turn.status.value}, 0 tokens)",
-                flush=True,
-            )
-            return cached_turn
-        if idx > len(manifest.turns):
-            raise ProtocolError(
-                f"Cannot execute agent turn {idx} when only {len(manifest.turns)} prior turn(s) exist"
-            )
+        ``turn_index`` is the preferred position in ``agent_turns.json`` when several recorded
+        turns match. A new turn is always appended.
+        """
+        node_dir, workdir, state = _resolve_dirs()
+        if state is None:
+            state = getattr(self, "_local_agent_state", None)
+            if state is None or state.node_dir != node_dir:
+                state = _AgentExecutionState(node_dir=node_dir, workdir=workdir)
+                self._local_agent_state = state
+        position = state.turn_counter if turn_index is None else turn_index
+        if user_answers is None:
+            state.conversation = []
+        conversation = state.conversation
 
         effective_policy = self._resolve_graph_edit_policy(
             allow_graph_edits, state=state, node_dir=node_dir
@@ -918,16 +1033,60 @@ class AgentOp(Op):
             domain_parts.append(inspect.cleandoc(self.__doc__))
         domain_text = "\n\n".join(part for part in domain_parts if part)
 
+        schema_target: type[Any] = output_schema if output_schema is not None else type(self)
+        schema_dict = generate_turn_schema(schema_target, allow_graph_edits=effective_policy)
+
+        if user_answers is not None and conversation:
+            conversation[-1].user_answers = dict(user_answers)
+        exchanges = [
+            {"questions": [q.to_dict() for q in prior.questions], "answers": prior.user_answers}
+            for prior in conversation
+            if prior.status == AgentTurnStatus.NEEDS_INPUT
+        ]
+        fingerprint = _canonical_sha256(
+            _normalize_request_value(
+                {
+                    "prompt": domain_text,
+                    "inputs": task_inputs,
+                    "schema": schema_dict,
+                    "agent": _own_agent_config(provider, model, state.inputs_manifest),
+                    "conversation": exchanges,
+                    "answers": user_answers,
+                    "stage_context": _hash_stage_context(node_dir),
+                },
+                node_dir=node_dir,
+                workdir=workdir,
+            )
+        )
+
+        manifest = load_agent_turns(node_dir)
+        cached_turn = _find_recorded_turn(manifest, fingerprint, position, state)
+        if cached_turn is not None:
+            print(
+                f"[agent] Turn {cached_turn.turn_index}: replaying cached turn from "
+                f"{AGENT_TURNS_FILENAME} (status={cached_turn.status.value}, 0 tokens)",
+                flush=True,
+            )
+            state.used_turns.add(cached_turn.turn_index)
+            state.turn_counter = cached_turn.turn_index + 1
+            conversation.append(cached_turn)
+            return cached_turn
+
+        idx = len(manifest.turns)
         resolved_provider = resolve_runtime_provider(provider)
         resolved_model = resolve_runtime_model(model)
+        if resume_session_id and any(
+            turn.session_id == resume_session_id and turn.provider != resolved_provider
+            for turn in manifest.turns
+        ):
+            # Another provider cannot continue this session.
+            resume_session_id = None
         print(
             f"[agent] Turn {idx}: starting provider={resolved_provider.value!r} "
             f"model={(resolved_model or 'default')!r} policy={effective_policy.value}",
             flush=True,
         )
 
-        schema_target: type[Any] = output_schema if output_schema is not None else type(self)
-        schema_dict = generate_turn_schema(schema_target, allow_graph_edits=effective_policy)
         schema_path = workdir / TURN_SCHEMA_FILENAME
         output_path = workdir / TURN_OUTPUT_FILENAME
         _atomic_write_text(
@@ -943,25 +1102,15 @@ class AgentOp(Op):
             domain_prompt=domain_text,
             task_inputs=task_inputs,
             allow_graph_edits=effective_policy,
-            turn_index=idx,
+            answered_turn=conversation[-1].turn_index if conversation else None,
             user_answers=user_answers,
         )
 
-        if user_answers is not None and not resume_session_id and manifest.turns:
+        if exchanges and not resume_session_id:
             # A fresh provider session needs the questions behind replayed answers.
-            exchanges = []
-            for prior in reversed(manifest.turns):
-                if prior.status != AgentTurnStatus.NEEDS_INPUT:
-                    break
-                exchanges.append(
-                    {
-                        "questions": [q.to_dict() for q in prior.questions],
-                        "answers": prior.user_answers,
-                    }
-                )
             full_prompt += (
                 "\n## Prior questions and answers\n"
-                + json.dumps(exchanges[::-1], ensure_ascii=False)
+                + json.dumps(exchanges, ensure_ascii=False)
                 + "\n"
             )
 
@@ -1066,11 +1215,15 @@ class AgentOp(Op):
             graph_patch=graph_patch,
             warnings=turn_warnings,
             error=error_msg,
+            fingerprint=fingerprint,
             started_at=started_at,
             finished_at=finished_at,
         )
         manifest.turns.append(record)
         save_agent_turns(node_dir, manifest)
+        state.used_turns.add(idx)
+        state.turn_counter = idx + 1
+        conversation.append(record)
         from plynx_sdk.log_mux import emit_mux_agent_turn
 
         turn_summary = _format_agent_turn_summary(record)
@@ -1159,8 +1312,6 @@ class AgentOp(Op):
         """Run the multi-turn agent loop with 0-token checkpoint replay and output materialization."""
         node_dir, workdir, _ = _resolve_dirs()
         schema_target: type[Any] = output_schema if output_schema is not None else type(self)
-        state = _CURRENT_AGENT_STATE.get()
-        turn_idx = state.turn_counter if state else 0
         prev_session_id: str | None = None
         latest_answers: dict[str, AnswerValue] | None = None
 
@@ -1170,7 +1321,6 @@ class AgentOp(Op):
                 prompt_file=prompt_file,
                 provider=provider,
                 model=model,
-                turn_index=turn_idx,
                 resume_session_id=prev_session_id,
                 user_answers=latest_answers,
                 allow_graph_edits=allow_graph_edits,
@@ -1191,12 +1341,10 @@ class AgentOp(Op):
                 answers = self._ask_turn_questions(turn.questions, node_dir)
                 if turn.user_answers != answers:
                     manifest = load_agent_turns(node_dir)
-                    if turn_idx < len(manifest.turns):
-                        manifest.turns[turn_idx].user_answers = dict(answers)
-                        save_agent_turns(node_dir, manifest)
+                    manifest.turns[turn.turn_index].user_answers = dict(answers)
+                    save_agent_turns(node_dir, manifest)
                 prev_session_id = turn.session_id
                 latest_answers = answers
-                turn_idx += 1
                 continue
 
             if turn.status == AgentTurnStatus.PROPOSE_PATCH:

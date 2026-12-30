@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol, runtime_checkable
@@ -28,6 +28,8 @@ class ExecutionRequest:
     timeout: float | None = None
     cancel_event: asyncio.Event | None = None
     on_status: StatusCallback | None = None
+    # Provider and model set on the node itself. None for operations without an agent.
+    agent_own_config: Mapping[str, str] | None = None
 
     async def notify_status(self, status: NodeStatus) -> None:
         """Invoke ``on_status`` if provided, awaiting coroutine results."""

@@ -4,6 +4,20 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Agent turns recorded by earlier versions are not replayed because they have no request fingerprint. Unfinished agent runs repeat those calls once.
+- A stage validator asks its agent again when a stage result, status, error or the workflow changed.
+
+### Fixed
+
+- Replay a recorded agent turn only when it matches the request, so adding, removing or reordering items before a resume no longer returns an answer recorded for another item.
+- Call the provider again after a `failed` agent turn instead of replaying the failure.
+- Keep later agent turns working when an operation catches a provider error.
+- Start a new agent session when the provider changed since the previous turn.
+
 ## [2.5.0] - 2026-12-28
 
 ### Added

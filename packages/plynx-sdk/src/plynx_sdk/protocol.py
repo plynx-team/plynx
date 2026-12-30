@@ -37,6 +37,7 @@ def is_typed_answer(answer: object) -> TypeGuard[TypedAnswer]:
 
 
 SINGLE_QUESTION_ID: Final[str] = "default"
+AGENT_OWN_CONFIG_ENV: Final[str] = "PLYNX_AGENT_OWN_CONFIG"
 LOG_MUX_ENV: Final[str] = "PLYNX_LOG_MUX"
 LOG_MUX_PREFIX: Final[str] = "\x1ePLYNX:"
 LOG_MUX_ESCAPE_RAW: Final[str] = "\x1e"
@@ -1546,6 +1547,7 @@ class AgentTurnRecord:
     graph_patch: GraphPatchPayload | None = None
     warnings: list[str] = field(default_factory=list)
     error: str | None = None
+    fingerprint: str | None = None
 
     def __post_init__(self) -> None:
         if isinstance(self.provider, str) and not isinstance(self.provider, AgentProvider):
@@ -1619,6 +1621,8 @@ class AgentTurnRecord:
             raise ProtocolError("AgentTurnRecord: 'warnings' must be a list of str")
         if self.error is not None and not isinstance(self.error, str):
             raise ProtocolError("AgentTurnRecord: 'error' must be a str or None")
+        if self.fingerprint is not None and not isinstance(self.fingerprint, str):
+            raise ProtocolError("AgentTurnRecord: 'fingerprint' must be a str or None")
 
         if self.status == AgentTurnStatus.NEEDS_INPUT and not self.questions:
             raise ProtocolError(
@@ -1660,6 +1664,8 @@ class AgentTurnRecord:
             out["warnings"] = list(self.warnings)
         if self.error is not None:
             out["error"] = self.error
+        if self.fingerprint is not None:
+            out["fingerprint"] = self.fingerprint
         return out
 
     @classmethod
@@ -1680,6 +1686,7 @@ class AgentTurnRecord:
                 "graph_patch",
                 "warnings",
                 "error",
+                "fingerprint",
             },
             context="AgentTurnRecord",
         )
@@ -1714,6 +1721,7 @@ class AgentTurnRecord:
             graph_patch=patch,
             warnings=list(raw_warnings),
             error=raw_error,
+            fingerprint=data.get("fingerprint"),
             started_at=data["started_at"],
             finished_at=data["finished_at"],
         )
@@ -1785,6 +1793,7 @@ class AgentTurnsManifest:
 
 
 __all__ = [
+    "AGENT_OWN_CONFIG_ENV",
     "AGENT_PROVIDER_VALUES",
     "MAX_SCALAR_BYTES",
     "SCHEMA_VERSION",

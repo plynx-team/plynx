@@ -412,13 +412,33 @@ The harness includes optional `run_title` in `outputs.json` and `checkpoint.json
       ],
       "user_answers": {
         "role": "ML"
-      }
+      },
+      "fingerprint": "63aa1c4229982a18e6569cf654bdc598262d72d16aeaae71ae0aa0b2f3fcc924"
     }
   ]
 }
 ```
 
-Before executing Turn `k`, `AgentOp` consults `agent_turns.json`. If Turn `k` is already recorded (e.g. replaying `run()` after a `checkpoint_batch()` exit `10`), `AgentOp` returns the recorded turn in 0 tokens, reads the stored checkpoint answer from `inputs.json`, and resumes Turn `k+1` via `--resume <session_id>`. Before each turn, `AgentOp` writes `workdir/turn_schema.json` and reads `workdir/turn_output.json` (falling back to CLI `stdout` JSON). Turns may include optional `"warnings": [...]` (forwarded to `self.warn()`) or `"status": "failed"` with `"error": "..."` (raising `RuntimeError` so the node exits `1` `FAILED` cleanly).
+Each turn stores the `fingerprint` of its request. The key is omitted for turns recorded before fingerprints existed. Before each turn, `AgentOp` computes the fingerprint and returns a recorded turn in 0 tokens when one matches. Otherwise it calls the provider and appends a turn with the next `turn_index`. Recorded turns are never removed or reordered.
+
+The fingerprint is a SHA-256 of canonical JSON with:
+
+- the prompt text, including the content of `prompt_file`, the task inputs and the generated output schema
+- the earlier questions and answers of the same conversation
+- `provider` and `model`, only when set on the node's own inputs (a binding or `--set`) or passed by the operation's code instead of its input. Values inherited from `plynx.yaml`, the workflow, `--agent-provider` or `--agent-model` are left out, so changing them keeps recorded turns
+- for a stage validator, these parts of `stage_context.json`: `mode`, `allow_graph_edits`, `completed_output_refs` in sorted order, `workflow_snapshot_yaml`, and the `op`, `status`, `error`, `warnings` and `outputs` of each node. Run IDs inside `.plynx/runs/<run_id>` paths are masked
+
+The absolute node directory is replaced with a marker, so a duplicated run replays its turns. A `Path` input inside the node directory also counts by the content of its file or directory. A `Path` outside it, and any path passed as a string, counts by name only.
+
+`resume_session_id` is not part of the fingerprint, because a duplicated run clears session IDs. An operation that continues a session through `agent_turn(...)` without `user_answers` must repeat the relevant earlier output in its prompt or inputs.
+
+A lookup starts at `next_turn` from `repair_replay.json` (0 when absent). It skips turns that are `failed`, have no fingerprint or were already returned in this attempt. It prefers the turn after the previous one, then takes the first match. Two equal requests in one attempt therefore keep separate answers.
+
+The engine passes the node's own values to the child in `PLYNX_AGENT_OWN_CONFIG`, a JSON object with optional `provider` and `model`. When the variable is missing, the SDK uses the resolved provider and model.
+
+After a `checkpoint_batch()` exit `10`, the replayed turn takes its answers from `inputs.json` and the conversation continues via `--resume <session_id>`. If another provider recorded that session, `AgentOp` starts a new session and adds the earlier questions and answers to the prompt.
+
+Before each provider call, `AgentOp` writes `workdir/turn_schema.json` and reads `workdir/turn_output.json` (falling back to CLI `stdout` JSON). Turns may include optional `"warnings": [...]` (forwarded to `self.warn()`) or `"status": "failed"` with `"error": "..."` (raising `RuntimeError` so the node exits `1` `FAILED` cleanly). A resume after a failed turn calls the provider again.
 
 ### `stage_context.json` (engine writes inside `nodes/__stage_validator__<stage_id>/`)
 

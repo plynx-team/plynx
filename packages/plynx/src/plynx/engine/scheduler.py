@@ -77,6 +77,7 @@ from plynx.cas import (
     enforce_cache_budget,
     ingest_outputs,
     materialize_inputs,
+    resolve_own_agent_config,
     write_result_manifest,
 )
 from plynx.cas.cache_key import SourceHashCache
@@ -1195,6 +1196,13 @@ class _RunExecution:
                 inputs=inputs_manifest,
                 cancel_event=self.cancel_event,
                 on_status=_on_attempt_status,
+                agent_own_config=(
+                    resolve_own_agent_config(
+                        nid, spec, self.completed_outputs, self.opts.run_inputs
+                    )
+                    if is_agent_op
+                    else None
+                ),
             )
             result = await self.scheduler.executor.run(req)
             if not emitted_running and result.status != NodeStatus.CANCELED:

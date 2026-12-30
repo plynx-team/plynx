@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sys
 import types
 from pathlib import Path
@@ -35,8 +36,10 @@ from plynx_sdk import (
     generate_turn_schema,
     load_agent_turns,
     materialize_turn_outputs,
+    save_agent_turns,
 )
 from plynx_sdk.adapters import _parse_envelope_from_text
+from plynx_sdk.checkpoint import checkpoint_context
 from plynx_sdk.harness import EXIT_CHECKPOINT, EXIT_SUCCESS, run_harness
 from plynx_sdk.protocol import (
     CheckpointManifest,
@@ -837,3 +840,276 @@ def test_agent_turn_record_export() -> None:
             finished_at=2.0,
             questions=[],
         )
+
+
+class _ItemAgent(AgentOp):
+    TITLE = "Item Agent"
+
+    class Outputs(TypedDict):
+        text: str
+
+
+def _ask_items(
+    node_dir: Path, items: list[str], calls: list[str], *, start_index: int = 0, **extra: Any
+) -> list[str]:
+    """Run one attempt with one agent call per item. Items ending in ``!`` crash the provider."""
+    results = []
+    with agent_context(node_dir=node_dir, start_index=start_index):
+        op = _ItemAgent()
+        for item in items:
+
+            def provider(item: str = item, **_: Any) -> dict[str, Any]:
+                calls.append(item)
+                if item.endswith("!"):
+                    raise RuntimeError("provider crashed")
+                return {"status": "completed", "outputs": {"text": f"{item}#{len(calls)}"}}
+
+            try:
+                out = op.run_agent(prompt=f"Do {item}", mock_responses=provider, **extra)
+                results.append(out["text"])
+            except RuntimeError:
+                results.append("error")
+    return results
+
+
+@pytest.mark.parametrize(
+    ("items", "expected", "new_calls"),
+    [
+        (["A", "B", "C"], ["A#1", "B#2", "C#3"], []),
+        (["B", "C"], ["B#2", "C#3"], []),
+        (["C", "A", "B"], ["C#3", "A#1", "B#2"], []),
+        (["A", "X", "B", "C"], ["A#1", "X#4", "B#2", "C#3"], ["X"]),
+    ],
+    ids=["unchanged", "removed", "reordered", "added"],
+)
+def test_turns_replay_only_for_the_same_request(
+    tmp_path: Path, items: list[str], expected: list[str], new_calls: list[str]
+) -> None:
+    calls: list[str] = []
+    assert _ask_items(tmp_path, ["A", "B", "C"], calls, provider="mock") == ["A#1", "B#2", "C#3"]
+    recorded = load_agent_turns(tmp_path).turns
+
+    assert _ask_items(tmp_path, items, calls, provider="mock") == expected
+    assert calls[3:] == new_calls
+    turns = load_agent_turns(tmp_path).turns
+    assert turns[:3] == recorded
+    assert [turn.turn_index for turn in turns] == list(range(3 + len(new_calls)))
+
+
+def test_same_request_twice_keeps_both_answers(tmp_path: Path) -> None:
+    calls: list[str] = []
+    assert _ask_items(tmp_path, ["A", "A"], calls, provider="mock") == ["A#1", "A#2"]
+    assert _ask_items(tmp_path, ["A", "A"], calls, provider="mock") == ["A#1", "A#2"]
+    assert calls == ["A", "A"]
+    assert _ask_items(tmp_path, ["A", "A", "A"], calls, provider="mock")[-1] == "A#3"
+
+
+def test_caught_provider_error_keeps_later_turns_working(tmp_path: Path) -> None:
+    calls: list[str] = []
+    assert _ask_items(tmp_path, ["A!", "B", "C"], calls, provider="mock") == ["error", "B#2", "C#3"]
+    assert _ask_items(tmp_path, ["A!", "B", "C"], calls, provider="mock") == ["error", "B#2", "C#3"]
+    assert calls == ["A!", "B", "C", "A!"]
+
+
+def test_failed_turn_is_asked_again(tmp_path: Path) -> None:
+    def ask(response: dict[str, Any]) -> dict[str, Any]:
+        with agent_context(node_dir=tmp_path):
+            return _ItemAgent().run_agent(
+                prompt="Go", provider="mock", mock_responses=lambda **_: response
+            )
+
+    with pytest.raises(RuntimeError, match="Quota"):
+        ask({"status": "failed", "error": "Quota"})
+    done = {"status": "completed", "outputs": {"text": "ok"}}
+    assert ask(done) == {"text": "ok"}
+    # The completed turn replays although a failed one is recorded before it.
+    assert ask({"status": "failed", "error": "Not called"}) == {"text": "ok"}
+    assert [t.status.value for t in load_agent_turns(tmp_path).turns] == ["failed", "completed"]
+
+
+def test_turn_without_fingerprint_is_kept_but_not_replayed(tmp_path: Path) -> None:
+    calls: list[str] = []
+    _ask_items(tmp_path, ["A"], calls, provider="mock")
+    manifest = load_agent_turns(tmp_path)
+    fingerprint = manifest.turns[0].fingerprint
+    assert fingerprint is not None and len(fingerprint) == 64
+    manifest.turns[0].fingerprint = None
+    save_agent_turns(tmp_path, manifest)
+    assert "fingerprint" not in (tmp_path / "agent_turns.json").read_text(encoding="utf-8")
+
+    assert _ask_items(tmp_path, ["A"], calls, provider="mock") == ["A#2"]
+    assert [t.fingerprint for t in load_agent_turns(tmp_path).turns] == [None, fingerprint]
+
+
+def test_turns_before_the_start_index_are_not_replayed(tmp_path: Path) -> None:
+    calls: list[str] = []
+    _ask_items(tmp_path, ["A"], calls, provider="mock")
+    assert _ask_items(tmp_path, ["A"], calls, start_index=1, provider="mock") == ["A#2"]
+    assert _ask_items(tmp_path, ["A"], calls, start_index=1, provider="mock") == ["A#2"]
+
+
+def test_fingerprint_ignores_the_node_directory_and_reads_input_files(tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    def ask(run: str, doc: str = "text", frame: str = "one") -> list[str]:
+        node_dir = tmp_path / run / "nodes" / "ask"
+        (node_dir / "inputs/frames").mkdir(parents=True, exist_ok=True)
+        (node_dir / "inputs/doc.txt").write_text(doc, encoding="utf-8")
+        (node_dir / "inputs/frames/a.txt").write_text(frame, encoding="utf-8")
+        prompt_file = node_dir / "inputs/prompt.md"
+        prompt_file.write_text(f"Read {node_dir}/inputs/doc.txt", encoding="utf-8")
+        return _ask_items(
+            node_dir,
+            ["A"],
+            calls,
+            provider="mock",
+            prompt_file=prompt_file,
+            doc=node_dir / "inputs/doc.txt",
+            frames=node_dir / "inputs/frames",
+            nested={"paths": [f"{node_dir}/inputs/doc.txt"]},
+        )
+
+    assert ask("run_a") == ["A#1"]
+    child = tmp_path / "run_b/nodes/ask"
+    child.mkdir(parents=True)
+    shutil.copy(tmp_path / "run_a/nodes/ask/agent_turns.json", child)
+    assert ask("run_b") == ["A#1"]
+    assert ask("run_b", doc="changed") == ["A#2"]
+    assert ask("run_b", frame="changed") == ["A#3"]
+    assert ask("run_b") == ["A#1"]
+
+
+def test_only_provider_and_model_of_the_operation_change_the_request(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+
+    def ask(model: str, *, resolved: str, own: dict[str, str] | None) -> list[str]:
+        if own is None:
+            monkeypatch.delenv("PLYNX_AGENT_OWN_CONFIG", raising=False)
+        else:
+            monkeypatch.setenv("PLYNX_AGENT_OWN_CONFIG", json.dumps(own))
+        inputs = InputsManifest(
+            inputs={"provider": ScalarValue(value="mock"), "model": ScalarValue(value=resolved)}
+        )
+        results = []
+        with agent_context(node_dir=tmp_path, inputs_manifest=inputs):
+
+            def provider(**_: Any) -> dict[str, Any]:
+                calls.append(model)
+                return {"status": "completed", "outputs": {"text": str(len(calls))}}
+
+            out = _ItemAgent().run_agent(
+                prompt="Go", provider="mock", model=model, mock_responses=provider
+            )
+            results.append(out["text"])
+        return results
+
+    # The engine reports no own value, so the inherited model can change freely.
+    assert ask("m1", resolved="m1", own={}) == ["1"]
+    assert ask("m2", resolved="m2", own={}) == ["1"]
+    # Set on the operation's own input.
+    assert ask("m2", resolved="m2", own={"model": "m2"}) == ["2"]
+    # Passed by the operation's code instead of its input.
+    assert ask("code", resolved="m2", own={}) == ["3"]
+    # Without the engine's report, the resolved values count.
+    assert ask("m1", resolved="m1", own=None) == ["4"]
+    assert ask("m2", resolved="m2", own=None) == ["5"]
+
+
+def test_conversation_depends_on_answers_and_drops_a_foreign_session(tmp_path: Path) -> None:
+    calls: list[tuple[int, str | None]] = []
+
+    def provider(
+        *, turn_index: int, resume_session_id: str | None, user_answers: Any, **_: Any
+    ) -> dict[str, Any]:
+        calls.append((turn_index, resume_session_id))
+        if user_answers is None:
+            question = {"id": "tone", "question": "Which tone?"}
+            return {"status": "needs_input", "session_id": "s0", "questions": [question]}
+        return {"status": "completed", "outputs": {"text": user_answers["tone"]}}
+
+    def ask(tone: str) -> str:
+        with (
+            agent_context(node_dir=tmp_path),
+            checkpoint_context(answers={"cp_0": {"tone": tone}}, node_dir=tmp_path),
+        ):
+            out = _ItemAgent().run_agent(prompt="Go", provider="mock", mock_responses=provider)
+            return str(out["text"])
+
+    # An unrelated recorded turn must not enter the conversation or receive its answers.
+    _ask_items(tmp_path, ["A"], [], provider="mock")
+    assert ask("calm") == "calm"
+    assert ask("calm") == "calm"
+    assert calls == [(1, None), (2, "s0")]
+    assert ask("bold") == "bold"
+    assert calls[2:] == [(3, "s0")]
+    turns = load_agent_turns(tmp_path).turns
+    assert turns[0].user_answers is None and turns[1].user_answers == {"tone": "bold"}
+
+    # The question was asked by another provider, whose session cannot be resumed.
+    manifest = load_agent_turns(tmp_path)
+    manifest.turns = manifest.turns[:2]
+    manifest.turns[1].provider = AgentProvider.CLAUDE
+    save_agent_turns(tmp_path, manifest)
+    assert ask("dry") == "dry"
+    assert calls[3:] == [(2, None)]
+    prompt = (tmp_path / "workdir/turn_prompt.md").read_text(encoding="utf-8")
+    assert "Which tone?" in prompt and "Turn 1 Questions" in prompt
+
+
+def _stage_context(run_id: str = "run_a") -> dict[str, Any]:
+    return {
+        "schema": 1,
+        "run_id": run_id,
+        "mode": "always",
+        "allow_graph_edits": "confirm",
+        "nodes": {
+            "load": {
+                "op": "p/ops:Load",
+                "status": "FAILED",
+                "cache_hit": False,
+                "attempt": 1,
+                "error": f"Missing /ws/.plynx/runs/{run_id}/nodes/load/workdir/x.csv",
+                "warnings": [],
+                "outputs": {"n": {"kind": "scalar", "value": 1}},
+                "stdout_tail": ["took 1s"],
+            }
+        },
+        "completed_output_refs": ["$a.x", "$b.y"],
+        "workflow_snapshot_yaml": "version: 1\n",
+        "packs": [],
+        "registered_ops": [],
+    }
+
+
+@pytest.mark.parametrize(
+    ("node_change", "change", "replays"),
+    [
+        ({}, {}, True),
+        ({"attempt": 2, "cache_hit": True, "stdout_tail": ["took 2s"]}, {}, True),
+        ({}, {"packs": [{"pack": "p"}], "completed_output_refs": ["$b.y", "$a.x"]}, True),
+        ({"error": "Other"}, {}, False),
+        ({"status": "SUCCESS"}, {}, False),
+        ({"warnings": ["Low"]}, {}, False),
+        ({"outputs": {"n": {"kind": "scalar", "value": 2}}}, {}, False),
+        ({"op": "p/ops:Other"}, {}, False),
+        ({}, {"workflow_snapshot_yaml": "version: 1\nname: x\n"}, False),
+        ({}, {"completed_output_refs": ["$a.x"]}, False),
+        ({}, {"mode": "on_anomaly"}, False),
+    ],
+)
+def test_validator_request_includes_stable_stage_context(
+    tmp_path: Path, node_change: dict[str, Any], change: dict[str, Any], replays: bool
+) -> None:
+    calls: list[str] = []
+    context_path = tmp_path / "stage_context.json"
+    context_path.write_text(json.dumps(_stage_context()), encoding="utf-8")
+    _ask_items(tmp_path, ["A"], calls, provider="mock")
+
+    # A duplicated run reports the same stage under another run ID.
+    changed = _stage_context("run_b") | change
+    changed["nodes"]["load"] |= node_change
+    context_path.write_text(json.dumps(changed), encoding="utf-8")
+    result = _ask_items(tmp_path, ["A"], calls, provider="mock")
+    assert result == (["A#1"] if replays else ["A#2"])

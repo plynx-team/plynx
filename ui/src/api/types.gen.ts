@@ -732,6 +732,7 @@ export interface AgentTurnModel {
   graph_patch?: GraphPatchModel | null;
   warnings: Array<string>;
   error?: string | null;
+  fingerprint?: string | null;
   started_at: number;
   finished_at: number;
 }

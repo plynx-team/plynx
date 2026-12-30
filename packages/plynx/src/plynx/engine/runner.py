@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, BinaryIO, Final
 
 from plynx_sdk.protocol import (
+    AGENT_OWN_CONFIG_ENV,
     LOG_MUX_ENV,
     LOG_MUX_ESCAPE_ENCODED,
     LOG_MUX_ESCAPE_RAW,
@@ -742,6 +743,8 @@ class LocalExecutor:
             child_env["PLYNX_AGENT_PROVIDER"] = ws_cfg.agent_provider.value
         if ws_cfg.agent_model and "PLYNX_AGENT_MODEL" not in child_env:
             child_env["PLYNX_AGENT_MODEL"] = ws_cfg.agent_model
+        # A PLynx process started by an agent node inherits that node's value.
+        child_env.pop(AGENT_OWN_CONFIG_ENV, None)
         return direct_python, env_dir, child_env
 
     async def _ensure_environment(
@@ -933,6 +936,8 @@ class LocalExecutor:
 
         child_env["PYTHONUNBUFFERED"] = "1"
         child_env[LOG_MUX_ENV] = "1"
+        if request.agent_own_config is not None:
+            child_env[AGENT_OWN_CONFIG_ENV] = json.dumps(dict(request.agent_own_config))
 
         started_at = time.time()
         await request.notify_status(NodeStatus.RUNNING)
