@@ -372,6 +372,8 @@ For steps that are not one loop, update the bar yourself: open it with `with pro
 
 PLynx also writes a log line at the start, at most every 30 seconds and at the end, such as `Reviewing videos: 120/400 (30%), 14m elapsed`. Outside a PLynx run, such as in a pack's unit tests, only these lines are written. Adding a bar changes the pack code, so the operation runs again once instead of using its cache.
 
+A bar only displays a count. It does not make a retry continue from that count. For that, [save finished items](#save-finished-items).
+
 ### Save finished items
 
 `plynx_sdk.saved_items` keeps the finished items of a batch operation, so a retry after a failure or cancel processes only the missing ones. Word counting is quick enough to need no saving. It stands here for a slow call for each item.
@@ -414,13 +416,16 @@ class CountWords(Op):
 
 When to use it:
 
-- Use the helper only for many independent items that are costly to redo. Do not use it for quick loops, dependent steps or external writes.
+- Use the helper for many independent items that are costly to redo: paid or rate-limited calls, or local work such as video decoding that takes more than about a minute in total. Without it, a retry starts again from item 0, even if files remain in `workdir/`. Do not use it for quick loops, dependent steps or external writes.
 - Identify an item by its content and settings. Leave out run-specific text such as "batch 3/40". Leave out the provider and model, because the operation receives the resolved values and the folder hash already covers its own inputs.
+- For source files too large to hash, identify the item by relative path, size and modification time.
+- Save each item as soon as it finishes, not after the loop. With a thread pool, save in the worker or as each future completes.
+- A key holds either JSON or a file. When an item has both, such as an image and its table row, use two keys, treat it as finished only when both exist, and count both in `total`.
 - Save only real results, never fallback values.
 - Stop at once on quota or login errors. For bad individual items, finish the rest, then fail or ask the user to accept the partial result.
 - After acceptance, list the failed items in the output. Offer only "Accept". PLynx replays a stored "Stop" answer on every later resume.
 
-Responsibilities: PLynx hashes every file of a `Directory` input, but only the path of a `DirectoryUri` or `FileUri`. With a `DirectoryUri`, deleting one broken file keeps the hash and the other saved items. Edited files are also not detected. Detecting them is the job of the upstream operation, the pack and the user. The hash also does not cover external programs or a model changed by its provider. Fixing a bug in the operation changes the hash and redoes every item.
+Responsibilities: PLynx hashes every file of a `Directory` input, but only the path of a `DirectoryUri` or `FileUri`. With a `DirectoryUri`, deleting one broken file keeps the hash and the other saved items. Edited files are also not detected, unless the item keys cover their content or modification time. Detecting them is the job of the upstream operation, the pack and the user. The hash also does not cover external programs or a model changed by its provider. Fixing a bug in the operation changes the hash and redoes every item.
 
 ## 4. Authoring Rules & Invariants
 
