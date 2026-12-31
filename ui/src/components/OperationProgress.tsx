@@ -31,7 +31,8 @@ function duration(seconds: number): string {
 const count = (value: number) => String(Number(value.toFixed(2)));
 
 /**
- * The progress bar of one operation, on a Graph card or a Stepper row.
+ * The progress bar of one operation, on a Graph card or a Stepper row. A failed or canceled
+ * operation without a bar shows the count of its saved items.
  * It renders only inline elements, because a Stepper row can be a button.
  */
 export function OperationProgress({ nodeState, variant }: {
@@ -42,7 +43,20 @@ export function OperationProgress({ nodeState, variant }: {
   const progress = nodeState?.progress;
   const status = nodeState?.status;
   const running = status === "RUNNING";
-  if (!progress || nodeState.cache_hit || !(running || status === "FAILED" || status === "CANCELED")) return null;
+  const stopped = status === "FAILED" || status === "CANCELED";
+  if (nodeState?.cache_hit || !(running || stopped)) return null;
+  const className = `op-progress ${variant}${status === "FAILED" ? " failed" : ""}`;
+  if (!progress) {
+    const saved = nodeState?.saved_items;
+    if (!stopped || !saved) return null;
+    return (
+      <span className={className}>
+        <span className="op-progress-text">
+          <span>{saved.total == null ? `${saved.done} done` : `${saved.done} of ${saved.total} done`}</span>
+        </span>
+      </span>
+    );
+  }
 
   const { n, total, unit, desc, postfix } = progress;
   const known = total != null;
@@ -62,7 +76,7 @@ export function OperationProgress({ nodeState, variant }: {
   );
 
   return (
-    <span className={`op-progress ${variant}${status === "FAILED" ? " failed" : ""}`}>
+    <span className={className}>
       {variant === "stepper" && track}
       <span className="op-progress-text">
         {/* A Graph card already has a spinner in its header. */}

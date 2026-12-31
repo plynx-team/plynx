@@ -120,6 +120,7 @@ export interface NodeRunState {
   started_at?: number | null;
   finished_at?: number | null;
   progress?: NodeProgress | null;
+  saved_items?: NodeSavedItems | null;
 }
 
 /** One question of a checkpoint prompt. */
@@ -825,6 +826,12 @@ export interface NodeResetDetail {
   cleared_inputs: Record<string, unknown>;
   overrides?: Record<string, unknown>;
   override_sources?: Record<string, "cli" | "api" | "stage" | "preset" | "default">;
+}
+
+/** Count of saved items from ``items.json``, when the operation uses them. */
+export interface NodeSavedItems {
+  done: number;
+  total: number | null;
 }
 
 /** A submitted, materialized or produced port in the selected run. */

@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - Report the progress of long loops with `plynx_sdk.progress`, which copies the shape of tqdm. It writes a log line at the start, at most every 30 seconds and at the end. The engine keeps the latest state in `progress.json`, and the server returns it on each node and streams it as `node_progress` events. Graph cards and Stepper operation rows show it live, and keep the last count of a failed or canceled operation.
 
 - Keep finished items of a batch operation with `plynx_sdk.saved_items`. After a failure or cancel, resume processes only the missing items, as JSON values or files. The items belong to a hash of the operation's code, inputs and own provider and model. Checkpoint answers and an inherited provider or model do not change it. Resetting the operation, or a new `plynx run --no-cache`, starts over.
+- Show **Retry** on failed and canceled runs. **Resume Run** stays for paused runs. A failed or canceled operation with saved items shows their count, such as "100 of 400 done", when it has no progress bar. The server returns it as `saved_items` on each node. `plynx agent-guide --section pack` and the pack guide say when to save items.
 
 - Delete saved items after the operation succeeds, and after 14 days without use at the end of any run or in `plynx clean`. A partial result keeps them. `cache.max_size` counts them, with hardlinked data counted once, and removes unused blobs first. `plynx clean` and `POST /clean` report the number of item folders.
 

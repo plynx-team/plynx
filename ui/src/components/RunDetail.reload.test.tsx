@@ -373,7 +373,7 @@ describe("RunDetail reload behavior (Task 6.13)", () => {
     expect(afterReplay.checkpoints[0].answered_at).toBe(1731800010);
   });
 
-  it("restores FAILED (engine_died) after server restart, hides dead checkpoints, and reconnects on Resume Run", async () => {
+  it("restores FAILED (engine_died) after server restart, hides dead checkpoints, and reconnects on Retry", async () => {
     const runId = "20261118_003500_reaped";
     const reapedState: RunState = {
       id: runId,
@@ -450,8 +450,8 @@ describe("RunDetail reload behavior (Task 6.13)", () => {
     expect(client.subscribeRunEvents).toHaveBeenCalledWith(runId, expect.any(Function), expect.any(Function), { follow: true });
     expect(screen.queryByTestId("checkpoint-card-cp_0")).not.toBeInTheDocument();
 
-    // Clicking Resume Run claims ownership, re-fetches SQLite state, and connects SSE
-    fireEvent.click(screen.getByRole("button", { name: "Resume Run" }));
+    // Clicking Retry claims ownership, re-fetches SQLite state, and connects SSE
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
 
     await waitFor(() => {
       expect(client.resumeRun).toHaveBeenCalledWith(runId);

@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Never
 
+import httpx
 import pytest
 from plynx.api_models import NodeStatus, RunState, RunStatus
 from plynx.cas import (
@@ -27,6 +28,7 @@ from plynx.cas import (
 from plynx.engine import LocalExecutor, Scheduler, SchedulerOptions
 from plynx.engine.reset import apply_reset, plan_reset
 from plynx.registry.pack_registry import PackRegistry
+from plynx.server.app import create_app
 from plynx.store import RunStore
 from plynx.store.node_reset import JOURNAL, ResetApplication
 from plynx.workflow.models import parse_workflow_yaml
@@ -34,6 +36,7 @@ from plynx_sdk import SavedItems, saved_items
 from plynx_sdk.protocol import (
     ITEMS_CONTEXT_ENV,
     ITEMS_DIR_ENV,
+    ITEMS_FILENAME,
     GraphEditPolicy,
     InputDirectoryValue,
     InputFileValue,
@@ -1242,3 +1245,35 @@ def test_a_duplicate_continues_with_the_items_of_its_source(batch: Batch) -> Non
     second = batch.store.duplicate_run(failed.id)
     assert batch.resume(second).status == RunStatus.SUCCESS
     assert batch.calls() == [4, 5]
+
+
+def test_run_state_from_the_server_has_the_saved_item_count(tmp_path: Path) -> None:
+    store = RunStore(tmp_path)
+    run_id = store.create_run(
+        workflow_path="workflows/test.yaml",
+        workflow_bytes=b"version: 1\nname: test\nnodes: {}\n",
+        node_ids=["batch", "quiet"],
+        status=RunStatus.RUNNING,
+    )
+    pointer = store.node_dir(run_id, "batch") / ITEMS_FILENAME
+    pointer.parent.mkdir(parents=True, exist_ok=True)
+    app = create_app(tmp_path)
+
+    async def _get() -> RunState:
+        transport = httpx.ASGITransport(app=app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            response = await client.get(f"/api/v1/runs/{run_id}")
+            return RunState.model_validate(response.json())
+
+    for total in (400, None):
+        pointer.write_text(json.dumps({"total": total, "done": 100}), encoding="utf-8")
+        state = asyncio.run(_get())
+        count = state.nodes["batch"].saved_items
+        assert count is not None and (count.done, count.total) == (100, total)
+        assert state.nodes["quiet"].saved_items is None
+
+    stored = store.get_run_state(run_id)
+    assert stored is not None and stored.nodes["batch"].saved_items is None
+    for invalid in ("{broken", "[]", "{}", '{"done": "many", "total": 400}'):
+        pointer.write_text(invalid, encoding="utf-8")
+        assert asyncio.run(_get()).nodes["batch"].saved_items is None

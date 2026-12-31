@@ -29,6 +29,7 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from plynx_sdk.protocol import (
+    ITEMS_FILENAME,
     PROGRESS_FILENAME,
     AgentTurnsManifest,
     CheckpointQuestion,
@@ -43,6 +44,7 @@ from plynx_sdk.protocol import (
     validate_batch_answers,
     validate_relative_path,
 )
+from plynx_sdk.saved_items import read_json_object
 from pydantic import ValidationError
 from starlette.background import BackgroundTask
 
@@ -66,6 +68,7 @@ from plynx.api_models import (
     NodeProgress,
     NodeProgressData,
     NodeProgressEvent,
+    NodeSavedItems,
     ResetApplyRequest,
     ResetApplyResponse,
     ResetPlan,
@@ -148,10 +151,20 @@ def _read_progress(path: Path) -> NodeProgress | None:
         return None
 
 
+def _read_saved_items(path: Path) -> NodeSavedItems | None:
+    data = read_json_object(path)
+    try:
+        return NodeSavedItems(done=data["done"], total=data["total"])
+    except (KeyError, ValueError):
+        return None
+
+
 def _attach_progress(run: RunState, run_dir: Path) -> None:
-    """Add each node's progress bar. ``RunStore.get_run_state`` leaves it out."""
+    """Add progress bars and saved item counts. ``RunStore.get_run_state`` leaves them out."""
     for node_id, node in run.nodes.items():
-        node.progress = _read_progress(run_dir / "nodes" / node_id / PROGRESS_FILENAME)
+        node_dir = run_dir / "nodes" / node_id
+        node.progress = _read_progress(node_dir / PROGRESS_FILENAME)
+        node.saved_items = _read_saved_items(node_dir / ITEMS_FILENAME)
 
 
 def _parse_last_event_id(request: Request) -> int:

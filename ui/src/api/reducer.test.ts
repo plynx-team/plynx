@@ -347,6 +347,13 @@ describe("operation progress", () => {
     expect(applyRunEvent(running(), status("RUNNING", 2)).nodes.n.progress).toBeNull();
   });
 
+  it("keeps the saved item count for the same attempt and drops it for a new one", () => {
+    const counted = running();
+    counted.nodes.n = { ...counted.nodes.n, saved_items: { done: 3, total: 10 } };
+    expect(applyRunEvent(counted, status("FAILED", 1)).nodes.n.saved_items).toEqual({ done: 3, total: 10 });
+    expect(applyRunEvent(counted, status("RUNNING", 2)).nodes.n.saved_items).toBeNull();
+  });
+
   it("does not let an older snapshot move a live bar back", () => {
     const live = running();
     const snapshot = (nodeStatus: "PENDING" | "RUNNING", value: NodeProgress | null, attempt = 1): RunState => ({

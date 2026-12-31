@@ -20,6 +20,8 @@ export function OperationReset({ run, nodeId, draft, actionBusy, onResume }: Ope
   const canReset = nodeId && canResetRunNode(run, nodeId);
   const canResumeSaved = run.status === "PENDING" || run.status === "FAILED" || run.status === "CANCELED"
     || (run.status === "WAITING_FOR_USER" && !run.owner_pid);
+  // Both labels resume the run, which continues every unfinished operation.
+  const resumeLabel = run.status === "FAILED" || run.status === "CANCELED" ? "Retry" : "Resume Run";
 
   async function resume(saveFirst: boolean, acknowledged = false) {
     setDialog(undefined);
@@ -44,10 +46,10 @@ export function OperationReset({ run, nodeId, draft, actionBusy, onResume }: Ope
       <ControlButton text="Discard" disabled={busy} onClick={draft.discard} />
     </>}
     {(canResumeSaved || (draft.dirty && draft.eligible)) && <ControlButton
-      icon="play" text="Resume Run" disabled={busy}
+      icon="play" text={resumeLabel} disabled={busy}
       onClick={() => draft.dirty ? setDialog("resume") : void resume(false)} />}
     {resumeError && <p role="alert" className="text-[var(--color-error)]">{resumeError}</p>}
-    {dialog && <ResetConfirmation key={draft.plan?.plan_id} mode={dialog} draft={draft}
+    {dialog && <ResetConfirmation key={draft.plan?.plan_id} mode={dialog} resumeLabel={resumeLabel} draft={draft}
       onCancel={() => setDialog(undefined)}
       onDiscard={() => { draft.discard(); setDialog(undefined); }}
       onConfirm={acknowledged => {
@@ -60,8 +62,9 @@ export function OperationReset({ run, nodeId, draft, actionBusy, onResume }: Ope
   </>;
 }
 
-function ResetConfirmation({ mode, draft, onCancel, onDiscard, onConfirm }: {
+function ResetConfirmation({ mode, resumeLabel, draft, onCancel, onDiscard, onConfirm }: {
   mode: "save" | "resume";
+  resumeLabel: "Retry" | "Resume Run";
   draft: RunResetDraft;
   onCancel: () => void;
   onDiscard: () => void;
@@ -81,14 +84,15 @@ function ResetConfirmation({ mode, draft, onCancel, onDiscard, onConfirm }: {
   }
 
   const writes = draft.plan?.external_writes ?? [];
-  const title = mode === "resume" ? "Resume Run with unsaved changes?" : "Acknowledge external writes";
+  const title = mode === "resume" ? `${resumeLabel} with unsaved changes?` : "Acknowledge external writes";
+  const confirmResume = resumeLabel === "Retry" ? "Save & Retry" : "Save & Resume";
   return <dialog ref={element} role="dialog" aria-label={title}
     onCancel={event => { event.preventDefault(); close(onCancel); }}
     className="m-auto max-h-[85vh] w-96 max-w-[90vw] space-y-3 overflow-y-auto rounded border border-[var(--border-subtle)] bg-[var(--bg-panel)] p-4 text-[var(--text-primary)] shadow-[var(--shadow-modal)] backdrop:bg-[var(--bg-overlay)]">
     <h2 className="text-sm font-semibold">{title}</h2>
-    {mode === "resume" && <p>Save &amp; Resume applies the draft before running. Discard returns to the saved run.</p>}
+    {mode === "resume" && <p>{confirmResume} applies the draft before running. Discard returns to the saved run.</p>}
     {writes.length > 0 && <>
-      <p>Resuming can repeat these external writes.</p>
+      <p>{resumeLabel === "Retry" ? "Retrying" : "Resuming"} can repeat these external writes.</p>
       <ul className="list-disc pl-5">{writes.map(write => <li key={write.node_id}><code>{write.node_id} ({write.op})</code></li>)}</ul>
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={acknowledged} onChange={event => setAcknowledged(event.target.checked)} />
@@ -100,7 +104,7 @@ function ResetConfirmation({ mode, draft, onCancel, onDiscard, onConfirm }: {
     <div className="flex flex-wrap justify-end gap-2">
       <ControlButton text="Cancel" autoFocus onClick={() => close(onCancel)} />
       {mode === "resume" && <ControlButton text="Discard" onClick={() => close(onDiscard)} />}
-      <ControlButton text={mode === "resume" ? "Save & Resume" : "Save"} variant="primary"
+      <ControlButton text={mode === "resume" ? confirmResume : "Save"} variant="primary"
         disabled={!draft.canSave || (writes.length > 0 && !acknowledged)} onClick={() => close(() => onConfirm(acknowledged))} />
     </div>
   </dialog>;

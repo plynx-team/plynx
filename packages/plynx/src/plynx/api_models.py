@@ -133,6 +133,15 @@ class NodeProgress(BaseModel):
     updated_at: float
 
 
+class NodeSavedItems(BaseModel):
+    """Count of saved items from ``items.json``, when the operation uses them."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    done: int
+    total: int | None
+
+
 class NodeRunState(BaseModel):
     """Per-node execution state within a run."""
 
@@ -149,6 +158,7 @@ class NodeRunState(BaseModel):
     started_at: float | None = None
     finished_at: float | None = None
     progress: NodeProgress | None = None
+    saved_items: NodeSavedItems | None = None
 
 
 SINGLE_QUESTION_ID = "default"

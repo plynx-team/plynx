@@ -65,6 +65,7 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
         finished_at: existing?.finished_at ?? null,
         // A new attempt starts without the bar of the last one.
         progress: existing?.attempt === event.data.attempt ? (existing.progress ?? null) : null,
+        saved_items: existing?.attempt === event.data.attempt ? (existing.saved_items ?? null) : null,
       };
       return {
         ...state,

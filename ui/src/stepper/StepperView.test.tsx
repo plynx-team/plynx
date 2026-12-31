@@ -1002,3 +1002,43 @@ describe("operation progress in the Stepper", () => {
     }
   });
 });
+
+describe("saved item count in the Stepper", () => {
+  const view = (node: Partial<NodeRunState>) => {
+    const run: RunState = {
+      ...mockRunState,
+      stage_gates: {},
+      nodes: { ...mockRunState.nodes, branch_a: { ...mockRunState.nodes!.branch_a, ...node } },
+    };
+    return <StepperView runState={run} workflowDoc={mockWorkflowDoc} />;
+  };
+  const bar: NodeProgress = {
+    desc: "Reviewing videos", n: 120, total: 400, unit: "it", postfix: "", started_at: 1, updated_at: 2,
+  };
+
+  it.each(["FAILED", "CANCELED"] as const)("shows the count of a %s operation", status => {
+    render(view({ status, saved_items: { done: 100, total: 400 } }));
+    expect(screen.getByText("100 of 400 done")).toBeInTheDocument();
+  });
+
+  it("leaves out an unknown total", () => {
+    render(view({ status: "FAILED", saved_items: { done: 100, total: null } }));
+    expect(screen.getByText("100 done")).toBeInTheDocument();
+  });
+
+  it("does not repeat the count when a progress bar is shown", () => {
+    render(view({ status: "FAILED", progress: bar, saved_items: { done: 100, total: 400 } }));
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    expect(screen.queryByText("100 of 400 done")).toBeNull();
+  });
+
+  it.each(["RUNNING", "SUCCESS", "PENDING"] as const)("shows no count while %s", status => {
+    render(view({ status, saved_items: { done: 100, total: 400 } }));
+    expect(screen.queryByText("100 of 400 done")).toBeNull();
+  });
+
+  it("shows no count for an operation without saved items", () => {
+    const { container } = render(view({ status: "FAILED", saved_items: null }));
+    expect(container.querySelector(".op-progress")).toBeNull();
+  });
+});

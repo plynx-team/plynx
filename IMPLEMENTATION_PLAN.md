@@ -346,11 +346,11 @@ Every row of the action table. A failure and a cancel at item 100 of 400, for JS
 
 **Files:** `ui/src/components/OperationReset.tsx`, `RunDetail.tsx`, `ui/src/graph/WorkflowEditor.tsx`, the Stage 4 component, `api_models.py`, `server/routes/runs.py`, `docs/`.
 
-- [ ] Show **Retry** on `FAILED` and `CANCELED` runs. Keep **Resume Run** for paused runs. Both call `resumeRun`. Add no status and no endpoint.
-- [ ] Return the count from `items.json` on the node, filled in where Stage 3 fills `progress`. Show "100 of 400 done" only when it exists.
-- [ ] When a progress bar is also shown, do not repeat the count. Show it on failed and canceled nodes.
-- [ ] Add the ticket's "Guidance for operation authors" and "Responsibilities" to the pack guide and `plynx agent-guide --section pack`, with one short example that uses `saved_items` and `progress(initial=...)` together.
-- [ ] Test the button for each run status, and unsaved reset edits followed by Retry.
+- [x] Show **Retry** on `FAILED` and `CANCELED` runs. Keep **Resume Run** for paused runs. Both call `resumeRun`. Add no status and no endpoint.
+- [x] Return the count from `items.json` on the node, filled in where Stage 3 fills `progress`. Show "100 of 400 done" only when it exists.
+- [x] When a progress bar is also shown, do not repeat the count. Show it on failed and canceled nodes.
+- [x] Add the ticket's "Guidance for operation authors" and "Responsibilities" to the pack guide and `plynx agent-guide --section pack`, with one short example that uses `saved_items` and `progress(initial=...)` together.
+- [x] Test the button for each run status, and unsaved reset edits followed by Retry.
 
 **Done when** the UI and guide criteria pass, with screenshots in both themes.
 
@@ -692,10 +692,10 @@ Cancel was read in code, not tested. The original failed run was not available l
 - [x] A process killed during a save never leaves an item that counts as finished.
 - [x] After a quota failure, changing the provider in `plynx.yaml` and retrying keeps the finished items. Changing it on the operation's input starts over.
 - [x] Accepting a partial result does not redo finished items.
-- [ ] Operations that do not use the helper create no extra files and show no count.
+- [x] Operations that do not use the helper create no extra files and show no count.
 - [x] After success, reset, code changes and abandoned runs, no items folder outlives the rules above. `plynx clean --dry-run` reports what it would delete.
 - [x] 400 image outputs use disk space once on a filesystem that supports hardlinks.
-- [ ] The agent guide says when to use the helper and when not to.
+- [x] The agent guide says when to use the helper and when not to.
 
 ## Ticket IRE-1
 
