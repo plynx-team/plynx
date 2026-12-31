@@ -275,6 +275,22 @@ describe("applyRunEvent reducer", () => {
     expect(pending.status).toBe("PENDING");
     expect(pending.error).toBeNull();
   });
+
+  it.each(["PENDING", "RUNNING"] as const)("clears the last attempt's node error on %s", (status) => {
+    const nodeStatus = (data: object) => ({
+      seq: 1,
+      ts: 30,
+      type: "node_status" as const,
+      data: { run_id: "r1", node_id: "pick", cache_hit: false, attempt: 1, status: "FAILED" as const, warnings: [], ...data },
+    });
+    const failed = applyRunEvent(
+      createInitialRunState("r1"),
+      nodeStatus({ exit_code: 1, error: "connection reset" }),
+    );
+    expect(failed.nodes.pick).toMatchObject({ exit_code: 1, error: "connection reset" });
+    const restarted = applyRunEvent(failed, nodeStatus({ status }));
+    expect(restarted.nodes.pick).toMatchObject({ status, exit_code: null, error: null });
+  });
 });
 
 it("preserves decision history and the replacement draft when old checkpoint events replay", () => {

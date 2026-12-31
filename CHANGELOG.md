@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - Reset an operation when a later stage has an empty `FileUri` or `DirectoryUri` preset.
 - Do not report a `FileUri` or `DirectoryUri` stage input without a preset as an unbound run input.
 - Ask for an empty URI preset at its stage in runs that ask only for missing inputs, instead of rejecting the launch.
+- Clear the error of the last attempt from the graph card when a node starts again.
 
 ## [2.5.0] - 2026-12-28
 

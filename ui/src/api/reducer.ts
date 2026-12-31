@@ -49,18 +49,17 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
     case "node_status": {
       const existing: NodeRunState | undefined =
         state.nodes[event.data.node_id];
+      // A node that starts again drops the outcome of its last attempt.
+      const restarted = event.data.status === "RUNNING" || event.data.status === "PENDING";
       const updatedNode: NodeRunState = {
         node_id: event.data.node_id,
         status: event.data.status,
         cache_hit: event.data.cache_hit,
         cache_key: existing?.cache_key ?? null,
         attempt: event.data.attempt,
-        exit_code: event.data.exit_code ?? existing?.exit_code ?? null,
-        error: event.data.error ?? existing?.error ?? null,
-        warnings:
-          event.data.status === "RUNNING" || event.data.status === "PENDING"
-            ? []
-            : (event.data.warnings ?? existing?.warnings ?? []),
+        exit_code: event.data.exit_code ?? (restarted ? null : existing?.exit_code) ?? null,
+        error: event.data.error ?? (restarted ? null : existing?.error) ?? null,
+        warnings: restarted ? [] : (event.data.warnings ?? existing?.warnings ?? []),
         started_at: existing?.started_at ?? null,
         finished_at: existing?.finished_at ?? null,
         // A new attempt starts without the bar of the last one.
