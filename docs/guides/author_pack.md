@@ -330,6 +330,48 @@ class JoinFiles(Op):
         return {"out_dir": out_dir, "combined": combined}
 ```
 
+### Report progress
+
+`plynx_sdk.progress` reports how far a long loop is. It copies the shape of tqdm, uses only the standard library and never calls tqdm.
+
+```python
+from pathlib import Path
+from typing import TypedDict
+
+from plynx_sdk import Directory, Op, TextFile, progress
+
+
+class CountLines(Op):
+    """Write the line count of each UTF-8 text file in a directory."""
+
+    TITLE = "Count Lines"
+
+    class Outputs(TypedDict):
+        report: TextFile
+
+    def run(self, folder: Directory) -> Outputs:
+        files = sorted(path for path in folder.rglob("*") if path.is_file())
+        rows = []
+        for path in progress(files, desc="Counting lines", unit="file"):
+            count = len(path.read_text(encoding="utf-8").splitlines())
+            rows.append(f"{path.relative_to(folder).as_posix()}: {count}")
+        report = Path("lines.txt")
+        report.write_text("\n".join(rows), encoding="utf-8")
+        return {"report": report}
+```
+
+For steps that are not one loop, update the bar yourself: open it with `with progress(total=28, desc="Fitting", unit="round") as bar:`, then call `bar.update(1)` after each round and `bar.set_postfix(loss=loss)` to show details.
+
+`progress` takes `iterable`, `desc`, `total`, `unit` and `initial`. The bar has `update`, `set_description`, `set_postfix` and `close`. `total` is read from `len()` when possible and is otherwise unknown. `update()` also works from worker threads.
+
+- Use it for loops over many items or steps that are expected to take more than about 10 seconds. Skip it for quick operations.
+- Do not use tqdm in an operation. Each tqdm refresh becomes a separate log line and the UI shows no bar.
+- When a library shows its own tqdm bar, turn it off if the library allows it. Report the outer loop with `progress`.
+- For external tools, report progress only when their output gives a reliable count.
+- Nested loops show only the outermost open bar. Close a bar you create without `for` or `with`.
+
+PLynx also writes a log line at the start, at most every 30 seconds and at the end, such as `Reviewing videos: 120/400 (30%), 14m elapsed`. Outside a PLynx run, such as in a pack's unit tests, only these lines are written. Adding a bar changes the pack code, so the operation runs again once instead of using its cache.
+
 ## 4. Authoring Rules & Invariants
 
 The engine cannot enforce every rule below; breaking them can produce stale cache hits or broken runs.

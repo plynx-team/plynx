@@ -42,6 +42,10 @@ LOG_MUX_ENV: Final[str] = "PLYNX_LOG_MUX"
 LOG_MUX_PREFIX: Final[str] = "\x1ePLYNX:"
 LOG_MUX_ESCAPE_RAW: Final[str] = "\x1e"
 LOG_MUX_ESCAPE_ENCODED: Final[str] = "\x1e\x1f"
+# Set by an engine that reads ``progress`` frames from the log mux.
+PROGRESS_ENV: Final[str] = "PLYNX_PROGRESS"
+PROGRESS_FRAME_HEADER: Final[str] = f"{LOG_MUX_PREFIX}progress:"
+PROGRESS_FILENAME: Final[str] = "progress.json"
 
 _PORT_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 _CHECKPOINT_ID_RE: Final[re.Pattern[str]] = re.compile(r"^cp_[0-9]+$")
@@ -1796,6 +1800,9 @@ __all__ = [
     "AGENT_OWN_CONFIG_ENV",
     "AGENT_PROVIDER_VALUES",
     "MAX_SCALAR_BYTES",
+    "PROGRESS_ENV",
+    "PROGRESS_FILENAME",
+    "PROGRESS_FRAME_HEADER",
     "SCHEMA_VERSION",
     "SINGLE_QUESTION_ID",
     "AgentProvider",

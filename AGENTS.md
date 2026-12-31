@@ -18,7 +18,7 @@ Instructions for AI coding agents working on the PLynx codebase.
 
 ## Code Structure
 
-- `packages/plynx-sdk/src/plynx_sdk/` — zero-dependency SDK (`Op`, `@op`, types, `checkpoint()`, `protocol.py`, child-process `harness.py`). Stdlib only.
+- `packages/plynx-sdk/src/plynx_sdk/` — zero-dependency SDK (`Op`, `@op`, types, `checkpoint()`, `progress()`, `protocol.py`, child-process `harness.py`). Stdlib only.
 - `packages/plynx/src/plynx/` — core engine and CLI:
   - `workflow/` — YAML workflow models and static DAG validator.
   - `registry/` — static AST op extractor (`extractor.py`) and pack discovery (`pack_registry.py`).

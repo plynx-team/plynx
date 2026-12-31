@@ -174,7 +174,8 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
         },
       };
     }
-    case "node_log": {
+    case "node_log":
+    case "node_progress": {
       return state;
     }
   }

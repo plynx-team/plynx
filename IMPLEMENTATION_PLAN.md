@@ -214,16 +214,16 @@ One per criterion and one per table row. Cover a later stage that finished and o
 
 ### Steps
 
-- [ ] **SDK.** Implement `progress` with the parameters in the ticket. Keep one shared state behind a lock. The outermost open bar is the one reported. Do not use a `ContextVar`.
-- [ ] **Rate.** At most 2 frames per second. Send the first one at once. If updates are waiting, a daemon thread or timer sends the latest count, so it appears even when the next item is slow. Check the clock cheaply on each update.
-- [ ] **Log lines.** Plain lines on **stdout** at the start, at most every 30 seconds, and at the end. Do not use stderr: the engine reads the failure message from the end of `stderr.log`.
-- [ ] **Support flag.** Add `PLYNX_PROGRESS=1`, set by the runner next to `PLYNX_LOG_MUX`. Without it, write only log lines. Remove it in `run_in_scratch`, as is done for the log variable.
-- [ ] **Frame.** Add a `progress` frame to the mux with JSON: `desc`, `n`, `total`, `unit`, `postfix`, `started_at`, `updated_at`.
-- [ ] **Runner.** Read the frame and write `nodes/<node_id>/progress.json` atomically. Do not write it to any log. Ignore an invalid frame. Add `progress.json` to the stale files removed at the start of `run`.
-- [ ] **Duplication.** Add it to the names copied for unfinished nodes in `_stage_node`. Reset already archives every file in the node directory.
-- [ ] **API.** Add a `NodeProgress` model, an optional `progress` on `NodeRunState`, and a `node_progress` event. Fill `progress` when the server returns one run, not in `RunStore.get_run_state`: the scheduler calls that often and the reset plan hashes its result.
-- [ ] **SSE.** Send `node_progress` from the tailer when the file changes, without a sequence number, like `node_log`. Send the last state when the run ends.
-- [ ] **Docs.** Update `docs/AGENT_GUIDE.md` (pack section), `docs/guides/author_pack.md` and `docs/PROTOCOL.md` with the ticket's rules.
+- [x] **SDK.** Implement `progress` with the parameters in the ticket. Keep one shared state behind a lock. The outermost open bar is the one reported. Do not use a `ContextVar`.
+- [x] **Rate.** At most 2 frames per second. Send the first one at once. If updates are waiting, a daemon thread or timer sends the latest count, so it appears even when the next item is slow. Check the clock cheaply on each update.
+- [x] **Log lines.** Plain lines on **stdout** at the start, at most every 30 seconds, and at the end. Do not use stderr: the engine reads the failure message from the end of `stderr.log`.
+- [x] **Support flag.** Add `PLYNX_PROGRESS=1`, set by the runner next to `PLYNX_LOG_MUX`. Without it, write only log lines. Remove it in `run_in_scratch`, as is done for the log variable.
+- [x] **Frame.** Add a `progress` frame to the mux with JSON: `desc`, `n`, `total`, `unit`, `postfix`, `started_at`, `updated_at`.
+- [x] **Runner.** Read the frame and write `nodes/<node_id>/progress.json` atomically. Do not write it to any log. Ignore an invalid frame. Add `progress.json` to the stale files removed at the start of `run`.
+- [x] **Duplication.** Add it to the names copied for unfinished nodes in `_stage_node`. Reset already archives every file in the node directory.
+- [x] **API.** Add a `NodeProgress` model, an optional `progress` on `NodeRunState`, and a `node_progress` event. Fill `progress` when the server returns one run, not in `RunStore.get_run_state`: the scheduler calls that often and the reset plan hashes its result.
+- [x] **SSE.** Send `node_progress` from the tailer when the file changes, without a sequence number, like `node_log`. Send the last state when the run ends.
+- [x] **Docs.** Update `docs/AGENT_GUIDE.md` (pack section), `docs/guides/author_pack.md` and `docs/PROTOCOL.md` with the ticket's rules.
 
 ### Traps
 
@@ -594,15 +594,15 @@ Try it first in the Stage 8 scratch pack. `trip_triage` and SHRUB follow later.
 
 - [ ] Both API forms show a live bar on the Graph card and Stepper row without a page reload, in Day and Night themes.
 - [ ] Each row of the display table behaves as described, including after a page reload.
-- [ ] Nested loops show only the outermost bar. Updates from worker threads are counted correctly.
-- [ ] A loop of 1 million items sends at most 2 updates per second and adds no noticeable delay. The last count before a slow item is shown.
-- [ ] Logs contain the start and end lines, and at most one line every 30 seconds between them.
+- [x] Nested loops show only the outermost bar. Updates from worker threads are counted correctly.
+- [x] A loop of 1 million items sends at most 2 updates per second and adds no noticeable delay. The last count before a slow item is shown.
+- [x] Logs contain the start and end lines, and at most one line every 30 seconds between them.
 - [ ] Progress updates do not reload the run snapshot or add rows to `events.jsonl`.
 - [ ] A retry or reset starts without the old bar. A duplicated failed run keeps it.
-- [ ] Progress values never change a cache key or result.
-- [ ] A new SDK with an engine that does not support progress writes only the plain log lines.
+- [x] Progress values never change a cache key or result.
+- [x] A new SDK with an engine that does not support progress writes only the plain log lines.
 - [ ] Operations that do not call the helper create no extra files and look the same as today.
-- [ ] The agent guide and pack guide contain the rules above, and `docs/PROTOCOL.md` describes the frame, file and event.
+- [x] The agent guide and pack guide contain the rules above, and `docs/PROTOCOL.md` describes the frame, file and event.
 
 ## Ticket FEAT-ENG-15
 

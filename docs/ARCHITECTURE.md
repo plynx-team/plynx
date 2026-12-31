@@ -32,6 +32,8 @@ packages/
       checkpoint.py       CheckpointInterrupt, checkpoint() / checkpoint_batch() replay logic
       anomaly.py          warn() per-attempt warning collection
       run_title.py        set_run_title() per-attempt display metadata
+      progress.py         progress() bar: shared state, rate limit and log lines
+      log_mux.py          framed stdout/stderr, agent and progress lines for the engine
   plynx/                  engine, CLI, server
     pyproject.toml
     src/plynx/

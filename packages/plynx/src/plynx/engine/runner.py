@@ -22,6 +22,9 @@ from plynx_sdk.protocol import (
     LOG_MUX_ENV,
     LOG_MUX_ESCAPE_ENCODED,
     LOG_MUX_ESCAPE_RAW,
+    PROGRESS_ENV,
+    PROGRESS_FILENAME,
+    PROGRESS_FRAME_HEADER,
     AgentProvider,
     AgentTurnStatus,
     CheckpointManifest,
@@ -30,7 +33,7 @@ from plynx_sdk.protocol import (
     ProtocolError,
 )
 
-from plynx.api_models import NodeStatus
+from plynx.api_models import NodeProgress, NodeStatus
 from plynx.cas.materialize import safe_rmtree
 from plynx.config import load_workspace_config
 from plynx.engine.env import build_child_environment
@@ -45,8 +48,9 @@ from plynx.store.run_store import atomic_write_text
 ENV_READY_SENTINEL: Final[str] = ".plynx_env_ready"
 _PIPE_READ_CHUNK_BYTES: Final[int] = 8192
 _MAX_PARTIAL_LINE_BYTES: Final[int] = 64 * 1024
-_MUX_FRAME_RE: Final[re.Pattern[bytes]] = re.compile(rb"\x1ePLYNX:(stdout|stderr|agent):")
-_MAX_MUX_HEADER_LEN: Final[int] = len(b"\x1ePLYNX:stderr:")
+_MUX_FRAME_RE: Final[re.Pattern[bytes]] = re.compile(rb"\x1ePLYNX:(stdout|stderr|agent|progress):")
+_PROGRESS_HEADER_BYTES: Final[bytes] = PROGRESS_FRAME_HEADER.encode("utf-8")
+_MAX_MUX_HEADER_LEN: Final[int] = len(_PROGRESS_HEADER_BYTES)
 _MUX_ESCAPE_RAW_BYTES: Final[bytes] = LOG_MUX_ESCAPE_RAW.encode("utf-8")
 _MUX_ESCAPE_ENCODED_BYTES: Final[bytes] = LOG_MUX_ESCAPE_ENCODED.encode("utf-8")
 _GATE_TRIGGERED_MARKER: Final[str] = "validator triggered"
@@ -301,6 +305,11 @@ def _safe_partial_cut(buf: bytearray, limit: int, *, in_framed: bool) -> int:
     cut = min(len(buf), limit)
     if cut <= 0:
         return 0
+    # The buffer holds no newline, so a progress frame in it is incomplete. Its payload must not
+    # be written as text: keep the whole frame for the next read.
+    progress_start = buf.rfind(_PROGRESS_HEADER_BYTES, 0, cut)
+    if progress_start > 0:
+        cut = progress_start
     if in_framed:
         if buf[cut - 1] == 0x1E:
             cut -= 1
@@ -329,7 +338,9 @@ class _NodeLogWriter:
         combined_path: Path,
         *,
         start_seq: int,
+        progress_path: Path,
     ) -> None:
+        self._progress_path = progress_path
         self._lock = threading.Lock()
         self._stdout_handle = stdout_path.open("ab")
         try:
@@ -414,6 +425,13 @@ class _NodeLogWriter:
             status=status,
         )
 
+    def _write_progress_locked(self, payload: bytes) -> None:
+        """Keep the latest valid progress state. It is never written to a log."""
+        # Progress is best effort: a bad frame or a failed write must not fail the node.
+        with contextlib.suppress(OSError, ValueError):
+            progress = NodeProgress.model_validate_json(payload)
+            atomic_write_text(self._progress_path, progress.model_dump_json() + "\n")
+
     def process_fd1_segment(
         self,
         raw_segment: bytes,
@@ -464,8 +482,11 @@ class _NodeLogWriter:
                     raw_payload = raw_payload[:-1]
                 payload = raw_payload.replace(_MUX_ESCAPE_ENCODED_BYTES, _MUX_ESCAPE_RAW_BYTES)
 
-                if tag == b"agent":
-                    self._write_agent_frame_locked(payload)
+                if tag in (b"agent", b"progress"):
+                    if tag == b"agent":
+                        self._write_agent_frame_locked(payload)
+                    else:
+                        self._write_progress_locked(payload)
                     if is_last:
                         return None
                 else:
@@ -846,7 +867,12 @@ class LocalExecutor:
         await asyncio.to_thread(workdir.mkdir, parents=True, exist_ok=True)
 
         # Remove stale manifest files from any earlier attempt on this node directory.
-        for stale_name in ("outputs.json", "checkpoint.json", "graph_patch.json"):
+        for stale_name in (
+            "outputs.json",
+            "checkpoint.json",
+            "graph_patch.json",
+            PROGRESS_FILENAME,
+        ):
             stale_path = node_dir / stale_name
             if stale_path.is_file():
                 await asyncio.to_thread(stale_path.unlink)
@@ -936,6 +962,7 @@ class LocalExecutor:
 
         child_env["PYTHONUNBUFFERED"] = "1"
         child_env[LOG_MUX_ENV] = "1"
+        child_env[PROGRESS_ENV] = "1"
         if request.agent_own_config is not None:
             child_env[AGENT_OWN_CONFIG_ENV] = json.dumps(dict(request.agent_own_config))
 
@@ -955,6 +982,7 @@ class LocalExecutor:
             stderr_path,
             combined_path,
             start_seq=last_seq,
+            progress_path=node_dir / PROGRESS_FILENAME,
         )
         stdout_task: asyncio.Task[None] | None = None
         stderr_task: asyncio.Task[None] | None = None
@@ -1198,6 +1226,7 @@ class LocalExecutor:
 
         direct_python, env_dir, child_env = await self._resolve_child_env(pack_name, pack_dir)
         child_env.pop(LOG_MUX_ENV, None)
+        child_env.pop(PROGRESS_ENV, None)
 
         scratch_dir = Path(
             await asyncio.to_thread(

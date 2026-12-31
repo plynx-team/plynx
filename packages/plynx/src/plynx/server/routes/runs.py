@@ -29,6 +29,7 @@ from fastapi.responses import (
     StreamingResponse,
 )
 from plynx_sdk.protocol import (
+    PROGRESS_FILENAME,
     AgentTurnsManifest,
     CheckpointQuestion,
     DirectoryEntry,
@@ -62,6 +63,9 @@ from plynx.api_models import (
     NodeLogData,
     NodeLogEvent,
     NodeLogStream,
+    NodeProgress,
+    NodeProgressData,
+    NodeProgressEvent,
     ResetApplyRequest,
     ResetApplyResponse,
     ResetPlan,
@@ -137,6 +141,19 @@ def _safe_unlink(path: Path) -> None:
 router = APIRouter()
 
 
+def _read_progress(path: Path) -> NodeProgress | None:
+    try:
+        return NodeProgress.model_validate_json(path.read_bytes())
+    except (OSError, ValueError):
+        return None
+
+
+def _attach_progress(run: RunState, run_dir: Path) -> None:
+    """Add each node's progress bar. ``RunStore.get_run_state`` leaves it out."""
+    for node_id, node in run.nodes.items():
+        node.progress = _read_progress(run_dir / "nodes" / node_id / PROGRESS_FILENAME)
+
+
 def _parse_last_event_id(request: Request) -> int:
     raw = request.headers.get("Last-Event-ID") or request.query_params.get("last_event_id")
     if raw is None or not raw.strip():
@@ -163,7 +180,7 @@ def _format_sse_frame(
 
 
 class _LogTailer:
-    """Incrementally tails per-node stdout/stderr log files into SSE ``node_log`` frames."""
+    """Tails a run's node files into SSE ``node_log`` and ``node_progress`` frames."""
 
     def __init__(
         self,
@@ -179,6 +196,29 @@ class _LogTailer:
         self.initial_log_offset = initial_log_offset
         self.log_offsets: dict[tuple[str, str], int] = {}
         self.last_emit_times: dict[tuple[str, str], float] = {}
+        self.sent_progress: dict[str, NodeProgress] = {}
+
+    def collect_progress_frames(self) -> list[str]:
+        """Return a frame for each progress file that changed since it was last returned."""
+        frames: list[str] = []
+        nodes_dir = self.logs_dir.parent / "nodes"
+        for path in sorted(nodes_dir.glob(f"*/{PROGRESS_FILENAME}")):
+            node_id = path.parent.name
+            progress = _read_progress(path)
+            if progress is None or self.sent_progress.get(node_id) == progress:
+                continue
+            self.sent_progress[node_id] = progress
+            event = NodeProgressEvent(
+                ts=time.time(),
+                data=NodeProgressData(run_id=self.run_id, node_id=node_id, progress=progress),
+            )
+            payload = json.dumps(
+                event.model_dump(mode="json", exclude={"seq"}),
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            frames.append(_format_sse_frame(event_type="node_progress", data_json=payload))
+        return frames
 
     def collect_frames(self, *, force_flush: bool = False) -> list[str]:
         """Read any newly appended log lines and return formatted SSE frames."""
@@ -340,7 +380,10 @@ async def _stream_run_events_generator(
 ) -> AsyncIterator[str]:
     event_log = state.store.event_log(resolved_id)
     event_byte_offset = 0
+    progress_frames: list[str] = []
     while True:
+        # Read before the events, so the node_status of a new attempt is sent ahead of its progress.
+        progress_frames += await asyncio.to_thread(tailer.collect_progress_frames)
         events, next_offset = await asyncio.to_thread(
             event_log.read_from_offset,
             event_byte_offset,
@@ -384,9 +427,13 @@ async def _stream_run_events_generator(
             ):
                 is_terminal = False
 
+        if is_terminal:
+            # The last state, written after the first read.
+            progress_frames += await asyncio.to_thread(tailer.collect_progress_frames)
         log_frames = await asyncio.to_thread(tailer.collect_frames, force_flush=is_terminal)
-        for frame in log_frames:
+        for frame in progress_frames + log_frames:
             yield frame
+        progress_frames.clear()
 
         if (
             run_status is None
@@ -470,6 +517,7 @@ async def get_run(
     if run_state is None:
         return error_response(404, "run_not_found", f"Run {run_id!r} not found")
     _restore_legacy_gate_fields(run_state, state)
+    await asyncio.to_thread(_attach_progress, run_state, state.store.run_dir(resolved_id))
     return run_state
 
 
@@ -740,6 +788,7 @@ async def apply_run_reset(run_id: str, body: ResetApplyRequest, state: ServerSta
     )
     assert run is not None
     _restore_legacy_gate_fields(run, state)
+    await asyncio.to_thread(_attach_progress, run, state.store.run_dir(resolved_id))
     return ResetApplyResponse(receipt=receipt, run=run)
 
 

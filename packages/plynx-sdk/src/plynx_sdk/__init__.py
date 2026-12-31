@@ -19,6 +19,7 @@ from plynx_sdk.checkpoint import (
     checkpoint_typed,
 )
 from plynx_sdk.op import Op, OpMetadata, op
+from plynx_sdk.progress import ProgressBar, progress
 from plynx_sdk.protocol import (
     AGENT_PROVIDER_VALUES,
     AgentProvider,
@@ -84,6 +85,7 @@ __all__ = [
     "Op",
     "OpMetadata",
     "PdfFile",
+    "ProgressBar",
     "Range",
     "SideEffect",
     "StageValidatorOp",
@@ -103,6 +105,7 @@ __all__ = [
     "materialize_turn_outputs",
     "op",
     "path_from_file_uri",
+    "progress",
     "save_agent_turns",
     "set_run_title",
     "value_type",

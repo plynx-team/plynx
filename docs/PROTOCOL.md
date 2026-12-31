@@ -483,6 +483,18 @@ The run owner writes the validated candidate and its original snapshot digest to
 
 The node's `repair_replay.json` stores the next turn and checkpoint indices and the completed nodes its validator has handled. A subsequent repair can ask a new question and propose a separate patch. Stepper and Graph show **DAG changed** from the committed receipt.
 
+### `progress.json` (engine writes from `progress` frames)
+
+One object, such as `{"desc":"Reviewing videos","n":120,"total":400,"unit":"it","postfix":"","started_at":1731800000.1,"updated_at":1731800840.5}`. All keys are required and unknown keys are invalid. `total` is `null` when unknown. `n` and `total` are finite numbers. `started_at` is when the bar was created and `updated_at` is when the frame was sent, both in Unix seconds. The SDK truncates `desc`, `unit` and `postfix` to 200 characters.
+
+The engine sets `PLYNX_PROGRESS=1` next to `PLYNX_LOG_MUX=1`. When both are set, `plynx_sdk.progress` in the harness sends this object as a frame, `\x1ePLYNX:progress:<json>`, on FD 1. Without `PLYNX_PROGRESS` it writes only its log lines, because an older engine would log the frame as text. `plynx run-node` removes both variables.
+
+- **Reported bar:** one per process, the oldest open bar that has not reached its total, or the newest open bar when all have. Nested bars are not reported. Bars that run one after another replace each other.
+- **Rate:** at most two frames per second across all bars. The first is sent at once and a timer sends a waiting update. An update still waiting when the operation returns is sent then.
+- **Log lines:** plain `stdout` lines for the reported bar at its start, at most every 30 seconds while it changes, and at its end, such as `Reviewing videos: 120/400 (30%), 14m elapsed`.
+
+The engine replaces `nodes/<node_id>/progress.json` atomically with each valid frame and ignores an invalid one. Frames are not written to any log. The file is removed when a new attempt starts and kept when the attempt ends, so a failed or canceled node keeps its last count. A reset archives it with the node directory, and duplication copies it for unfinished nodes. Progress is not part of the cache key, `result.json`, the blob store or SQLite.
+
 ### Child exit codes
 
 | Exit | Files | Node status |
@@ -632,6 +644,7 @@ The run-state response also includes `recorded_ports`. Each entry names a node, 
   logs/<node_id>.combined.jsonl  append-only ordered JSONL ({ seq, ts, source, text, turn_index?, provider?, status?, attempt? })
   nodes/<node_id>/
     inputs.json  stage_context.json  checkpoint.json  agent_turns.json  graph_patch.json  outputs.json  result.json
+    progress.json            last progress state of the attempt, when the operation reports one
     inputs/<port>/<filename>
     workdir/
     attempts/<reset_id>/     prior active manifests, materialized inputs and work files
@@ -639,7 +652,7 @@ The run-state response also includes `recorded_ports`. Each entry names a node, 
 
 Blob store: `.plynx/cache/blobs/<first 2 hex>/<sha256>`, mode read-only. Link order: `os.link`, then `shutil.copy2` on any `OSError`.
 
-For harnessed node executions, the engine sets `PLYNX_LOG_MUX=1` and `PYTHONUNBUFFERED=1`. The SDK harness frames `stdout`, `stderr`, and 1-line `agent` turn summaries on FD 1 with `\x1ePLYNX:<stdout|stderr|agent>:` (escaping literal `\x1e` in user text), and the engine demultiplexes fixed-size pipe chunks into clean `stdout.log`/`stderr.log` plus append-only `logs/<node_id>.combined.jsonl` with monotonic `seq`. Retries and post-reset resumes append a `source: "attempt"` entry (`--- attempt N ---`) continuing `seq` and incrementing `attempt` past prior attempts. Duplicated runs copy `logs/` including `combined.jsonl`.
+For harnessed node executions, the engine sets `PLYNX_LOG_MUX=1`, `PLYNX_PROGRESS=1` and `PYTHONUNBUFFERED=1`. The SDK harness frames `stdout`, `stderr`, 1-line `agent` turn summaries and `progress` states (section 5) on FD 1 with `\x1ePLYNX:<stdout|stderr|agent|progress>:` (escaping literal `\x1e` in user text), and the engine demultiplexes fixed-size pipe chunks into clean `stdout.log`/`stderr.log` plus append-only `logs/<node_id>.combined.jsonl` with monotonic `seq`. Retries and post-reset resumes append a `source: "attempt"` entry (`--- attempt N ---`) continuing `seq` and incrementing `attempt` past prior attempts. Duplicated runs copy `logs/` including `combined.jsonl`.
 
 ### Node reset
 
@@ -678,7 +691,7 @@ Cleanup and cache budget eviction protect file blobs and every directory-entry b
 
 `RunStore.duplicate_run(run_id)` claims an idle `PENDING`, `WAITING_FOR_USER`, `SUCCESS`, `FAILED` or `CANCELED` source and returns the new run ID. It uses the same waiting-scheduler handoff as reset. Active nodes and environment builds prevent duplication. A cancellation in progress blocks a copy until the run reaches a terminal status. Schema 7 adds nullable `parent_run_id` to run summaries and state. Existing runs have null lineage. A child retains its parent ID after parent cleanup.
 
-The child starts idle with the source status. A terminal copy records its creation time as its finish time and retains the source error. A successful copy can be reset before resume. It inherits the accepted snapshot, layout, effective inputs and sources, active node manifests, validator repair cursors and cumulative patch budget. Completed outputs reference shared blobs. Completed work directories stay with the parent. From earlier attempt archives the child retains applied patch files. The child copies unfinished work files for replay and clears provider session IDs in every inherited SDK turn. The first live child turn opens a fresh provider session and receives the replayed questions and answers. Work directory links within the node’s inputs and work directory resolve inside the child. A link outside those directories prevents publication.
+The child starts idle with the source status. A terminal copy records its creation time as its finish time and retains the source error. A successful copy can be reset before resume. It inherits the accepted snapshot, layout, effective inputs and sources, active node manifests, validator repair cursors and cumulative patch budget. Completed outputs reference shared blobs. Completed work directories stay with the parent. From earlier attempt archives the child retains applied patch files. The child copies unfinished work files for replay, copies the `progress.json` of unfinished nodes and clears provider session IDs in every inherited SDK turn. The first live child turn opens a fresh provider session and receives the replayed questions and answers. Work directory links within the node’s inputs and work directory resolve inside the child. A link outside those directories prevents publication.
 
 Decision sequence 1 is `duplicated_from`. Current checkpoints and gates have new occurrences and retain their effective answers. Applied patch receipts retain their association with copied approvals. The child has its own event log starting at sequence 1. Drift detection compares each injected node's signatures with its signatures at duplication.
 
@@ -699,14 +712,17 @@ While copying, the source row reserves `duplicating_child_id`. Files are staged 
 | `stage_approval` | `run_id`, `stage_id`, `title`, `occurrence_id`, `fields`, `kind` (`input`/`approval`) |
 | `stage_resolved` | `run_id`, `stage_id`, `occurrence_id`, `kind` (`input`/`approval`) |
 | `node_log` | `run_id`, `node_id`, `stream` (`stdout`/`stderr`/`combined`), `offset`, `lines` |
+| `node_progress` | `run_id`, `node_id`, `progress` (the `progress.json` object, section 5) |
 
 Checkpoint and stage notifications identify each request by occurrence. Resume emits each opening and resolution once per occurrence, including when reset reuses a checkpoint key or stage.
 
 `node_log` is not stored in `events.jsonl`. The server creates it by tailing the log files and batches at most one event per 50 ms per node. When `logs/<node_id>.combined.jsonl` grows (including agent-turn summaries emitted without growing `stdout.log` or `stderr.log`), the tailer emits a `node_log` notification with `stream: "combined"` and `lines: []` so clients can advance their `after_seq` cursor against `GET .../logs/all`.
 
+`node_progress` is not stored in `events.jsonl` either. The server sends it for each existing `progress.json` when a client connects, then each time the file changes, including the last state when the run ends. Intermediate states can be skipped. A new attempt's `node_status` is sent before its progress.
+
 A `run_status` event with `title` updates the display title even when the status is unchanged. An explicit `null` clears the title. Events that omit `title` leave the display title as it was.
 
-SSE (`GET /api/v1/runs/{run_id}/stream`): frames `id: <seq>`, `event: <type>`, `data: <json>`. `Last-Event-ID` resumes after that `seq`. `node_log` frames have no `id`. A client opening a page first calls `GET /runs/{id}` (full state from SQLite, including `event_seq`) and `GET .../logs/...` (history), then connects the stream with `last_event_id` set to `event_seq`. The inspector uses `?follow=true` to keep receiving events after terminal states.
+SSE (`GET /api/v1/runs/{run_id}/stream`): frames `id: <seq>`, `event: <type>`, `data: <json>`. `Last-Event-ID` resumes after that `seq`. `node_log` and `node_progress` frames have no `id`. A client opening a page first calls `GET /runs/{id}` (full state from SQLite, including `event_seq`) and `GET .../logs/...` (history), then connects the stream with `last_event_id` set to `event_seq`. The inspector uses `?follow=true` to keep receiving events after terminal states.
 
 ## 10. REST API
 
@@ -730,7 +746,7 @@ JSON over loopback, with no auth. Routes are mounted at `/api/v1` and root `/`.
 | `POST /runs` | `{ workflow_path, title?: str, workflow?: Workflow, layout?: WorkflowLayout, input_review_mode?: "missing" | "review", reviewed_stage?: str, occurrence_id?: str, inputs?: { "node.name": value }, no_cache?: bool, agent_provider?: AgentProvider, agent_model?: str, max_injected_nodes?: int }`, returns `{ run_id }` |
 | `GET /runs` | list runs, newest first, `?limit=50&cursor=...&workflow_path=...`, returns `{ runs: [...], next_cursor: ..., drift_alerts?: [...] }` |
 | `GET /runs/stats` | aggregated per-node execution stats & baseline drift alerts (`?workflow_path=...`), returns `{ total_runs, nodes: [...], drift_alerts: [...] }` (`RunStatsResponse`) |
-| `GET /runs/{id}` | full state: run, nodes, open checkpoints (including `graph_patch` when applicable), stage gates, run inputs, ordered decisions and recorded ports (`RunState`) |
+| `GET /runs/{id}` | full state: run, nodes, open checkpoints (including `graph_patch` when applicable), stage gates, run inputs, ordered decisions and recorded ports (`RunState`). A node has `progress` (the `progress.json` object) while that file exists, whatever its status; `POST /runs/{id}/reset/apply` returns it too |
 | `PATCH /runs/{id}` | set or clear the title of an idle run by full ID or unique prefix. Send `{ title: string or null }`. A null or omitted title clears it. Returns `RunState` or HTTP 409 if the run is busy |
 | `POST /runs/{id}/cancel` | request cancellation for a pending, running or waiting run. A terminal run or a conflicting reset, duplicate, rename or ownership handoff returns 409 `run_not_cancelable` |
 | `POST /runs/{id}/duplicate` | copy an idle run by full ID or unique prefix. No request body. Returns 201 with `{ run_id, parent_run_id }` (`DuplicateRunResponse`). Missing runs return `404 run_not_found`. Ambiguous prefixes return `409 ambiguous_run_id`. Busy or ineligible sources and unavailable copy data return `409 duplication_conflict` |

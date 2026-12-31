@@ -27,9 +27,9 @@ export type WidgetViewName = "mini" | "full";
 
 export type LogStream = "stdout" | "stderr";
 
-export type EventType = "run_status" | "node_status" | "node_checkpoint" | "checkpoint_resolved" | "stage_approval" | "stage_resolved" | "node_log";
+export type EventType = "run_status" | "node_status" | "node_checkpoint" | "checkpoint_resolved" | "stage_approval" | "stage_resolved" | "node_log" | "node_progress";
 
-export type RunEvent = RunStatusEvent | NodeStatusEvent | NodeCheckpointEvent | CheckpointResolvedEvent | StageApprovalEvent | StageResolvedEvent | NodeLogEvent;
+export type RunEvent = RunStatusEvent | NodeStatusEvent | NodeCheckpointEvent | CheckpointResolvedEvent | StageApprovalEvent | StageResolvedEvent | NodeLogEvent | NodeProgressEvent;
 
 /** A wire reference to an upstream node's output port. */
 export interface NodeRef {
@@ -96,6 +96,17 @@ export interface Workflow {
   nodes?: Record<string, NodeSpec>;
 }
 
+/** Latest state of an operation's progress bar, as kept in ``progress.json``. */
+export interface NodeProgress {
+  desc: string;
+  n: number;
+  total: number | null;
+  unit: string;
+  postfix: string;
+  started_at: number;
+  updated_at: number;
+}
+
 /** Per-node execution state within a run. */
 export interface NodeRunState {
   node_id: string;
@@ -108,6 +119,7 @@ export interface NodeRunState {
   warnings: Array<string>;
   started_at?: number | null;
   finished_at?: number | null;
+  progress?: NodeProgress | null;
 }
 
 /** One question of a checkpoint prompt. */
@@ -263,6 +275,13 @@ export interface NodeLogData {
   lines: Array<string>;
 }
 
+/** Payload for ``node_progress`` SSE events. */
+export interface NodeProgressData {
+  run_id: string;
+  node_id: string;
+  progress: NodeProgress;
+}
+
 /** Single ordered entry in ``logs/<node_id>.combined.jsonl`` and ``GET .../logs/all``. */
 export interface CombinedLogEntry {
   seq: number;
@@ -336,6 +355,14 @@ export interface NodeLogEvent {
   ts: number;
   type: "node_log";
   data: NodeLogData;
+}
+
+/** SSE-only progress event (not stored in ``events.jsonl``; ``seq`` is omitted). */
+export interface NodeProgressEvent {
+  seq?: number | null;
+  ts: number;
+  type: "node_progress";
+  data: NodeProgressData;
 }
 
 /** Input port schema in a registry entry. */

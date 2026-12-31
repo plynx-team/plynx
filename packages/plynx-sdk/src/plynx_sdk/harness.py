@@ -37,6 +37,7 @@ from plynx_sdk.checkpoint import CheckpointInterrupt, checkpoint_context
 from plynx_sdk.log_mux import emit_mux_agent_turn as emit_mux_agent_turn
 from plynx_sdk.log_mux import log_mux_context
 from plynx_sdk.op import Op
+from plynx_sdk.progress import finish_progress
 from plynx_sdk.protocol import (
     InputDirectoryValue,
     InputFileValue,
@@ -574,6 +575,7 @@ def _run_harness_inner(op_spec: str, node_dir: Path) -> int:
         traceback.print_exc(file=sys.stderr)
         return EXIT_OP_ERROR
     finally:
+        finish_progress()
         os.chdir(prev_cwd)
 
     finished_at = time.time()

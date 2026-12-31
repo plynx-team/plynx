@@ -19,6 +19,7 @@ from plynx_sdk.protocol import (
     LOG_MUX_ESCAPE_ENCODED,
     LOG_MUX_ESCAPE_RAW,
     LOG_MUX_PREFIX,
+    PROGRESS_FRAME_HEADER,
     CombinedLogSource,
 )
 
@@ -144,7 +145,8 @@ class _LogMuxController:
     """Synchronizes framed stdout/stderr/agent writes onto the original FD 1 sink."""
 
     def __init__(self, orig_stdout: Any, orig_stderr: Any) -> None:
-        self.lock = threading.Lock()
+        # Reentrant: closing an abandoned progress loop writes a line, at any allocation.
+        self.lock = threading.RLock()
         for stream in (orig_stdout, orig_stderr):
             flush_fn = getattr(stream, "flush", None)
             if callable(flush_fn):
@@ -161,7 +163,10 @@ class _LogMuxController:
         self.stderr_stream = _MuxTextStream(self, CombinedLogSource.STDERR, orig_stderr)
 
     def emit_line_locked(self, source: CombinedLogSource, payload: str) -> None:
-        framed = f"{LOG_MUX_PREFIX}{source.value}:{_escape_mux_payload(payload)}\n"
+        self._write_frame_locked(f"{LOG_MUX_PREFIX}{source.value}:", payload)
+
+    def _write_frame_locked(self, header: str, payload: str) -> None:
+        framed = f"{header}{_escape_mux_payload(payload)}\n"
         if self._binary_sink is not None:
             self._binary_sink.write(framed.encode("utf-8", errors="replace"))
             self._binary_sink.flush()
@@ -186,6 +191,12 @@ class _LogMuxController:
             self.flush_all_locked()
             self.emit_line_locked(CombinedLogSource.AGENT, raw_json)
 
+    def emit_progress(self, payload: Mapping[str, Any]) -> None:
+        """Frame a progress state. Unfinished stdout and stderr lines stay buffered."""
+        raw_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        with self.lock:
+            self._write_frame_locked(PROGRESS_FRAME_HEADER, raw_json)
+
 
 def emit_mux_agent_turn(payload: Mapping[str, Any]) -> bool:
     """Emit a framed ``agent`` turn summary when ``PLYNX_LOG_MUX=1`` is active."""
@@ -194,6 +205,27 @@ def emit_mux_agent_turn(payload: Mapping[str, Any]) -> bool:
     if controller is None:
         return False
     controller.emit_agent_turn(payload)
+    return True
+
+
+def emit_mux_progress(payload: Mapping[str, Any]) -> bool:
+    """Emit a framed ``progress`` state when ``PLYNX_LOG_MUX=1`` is active."""
+    with _LOG_MUX_GLOBAL_LOCK:
+        controller = _ACTIVE_LOG_MUX
+    if controller is None:
+        return False
+    controller.emit_progress(payload)
+    return True
+
+
+def emit_mux_stdout_line(line: str) -> bool:
+    """Write one whole framed ``stdout`` line when ``PLYNX_LOG_MUX=1`` is active."""
+    with _LOG_MUX_GLOBAL_LOCK:
+        controller = _ACTIVE_LOG_MUX
+    if controller is None:
+        return False
+    with controller.lock:
+        controller.emit_line_locked(CombinedLogSource.STDOUT, line)
     return True
 
 

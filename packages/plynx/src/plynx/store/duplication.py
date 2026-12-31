@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from plynx_sdk.agent import AGENT_TURNS_FILENAME, load_agent_turns, save_agent_turns
-from plynx_sdk.protocol import ResultManifest
+from plynx_sdk.protocol import PROGRESS_FILENAME, ResultManifest
 
 from plynx.api_models import DecisionOccurrence, NodeStatus, RunState, RunStatusData
 from plynx.store import decisions
@@ -65,6 +65,7 @@ def _stage_node(src: Path, dst: Path, status: NodeStatus, child_id: str, blobs: 
     else:
         # Pending patch approval may still refer to an output in workdir.
         names.extend(("outputs.json", "graph_patch.json", "checkpoint.json", "result.json"))
+        names.append(PROGRESS_FILENAME)
         if (src / "workdir").is_dir():
             _copy_workdir(src / "workdir", dst / "workdir", agent=agent)
     for name in names:

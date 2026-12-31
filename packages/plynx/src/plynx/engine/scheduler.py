@@ -20,6 +20,7 @@ from typing import Any, TypeVar
 
 from plynx_sdk.agent import load_agent_turns
 from plynx_sdk.protocol import (
+    PROGRESS_FILENAME,
     AgentProvider,
     CheckpointAnswer,
     CheckpointManifest,
@@ -1105,6 +1106,8 @@ class _RunExecution:
                 return True, True
             attempt = self.node_attempts[nid] + 1
             self.node_attempts[nid] = attempt
+            # An attempt can fail or hit the cache before the runner starts.
+            await asyncio.to_thread((node_dir / PROGRESS_FILENAME).unlink, missing_ok=True)
 
             if is_validator:
                 sid = self.validator_stage_by_nid[nid]
