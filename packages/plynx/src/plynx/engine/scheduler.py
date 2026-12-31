@@ -945,7 +945,8 @@ class _RunExecution:
         fresh: bool,
     ) -> dict[str, str]:
         """Describe the saved items of this attempt. The SDK helper creates the folder on use."""
-        file_sha256, uv_lock_sha256 = self.scheduler._op_digests(spec, self.source_hash_cache)
+        # Not the shared cache: the environment build can have written uv.lock since the cache key.
+        file_sha256, uv_lock_sha256 = self.scheduler._op_digests(spec, SourceHashCache())
         parts = items_hash_parts(
             op_entrypoint=spec.op,
             file_sha256=file_sha256,
@@ -1245,23 +1246,26 @@ class _RunExecution:
                 if is_agent_op
                 else None
             )
-            # A validator also reads the stage context, which no hash covers.
-            items_env = (
-                None
-                if is_validator
-                else await asyncio.to_thread(
-                    self._items_env_sync,
-                    nid,
-                    node_dir,
-                    spec,
-                    inputs_manifest,
-                    agent_own_config,
-                    # A selected reset root and ``run --no-cache`` start without items, once.
-                    # Resume can turn on no_cache by itself, so only a new run counts.
-                    fresh=attempt == 1
-                    and (nid in self.bypass_cache or bool(self.is_new_run and self.opts.no_cache)),
+            built_items_env: dict[str, str] = {}
+
+            async def _items_env() -> dict[str, str]:
+                built_items_env.update(
+                    await asyncio.to_thread(
+                        self._items_env_sync,
+                        nid,
+                        node_dir,
+                        spec,
+                        inputs_manifest,
+                        agent_own_config,
+                        # A selected reset root and ``run --no-cache`` start without items, once.
+                        # Resume can turn on no_cache by itself, so only a new run counts.
+                        fresh=attempt == 1
+                        and (
+                            nid in self.bypass_cache or bool(self.is_new_run and self.opts.no_cache)
+                        ),
+                    )
                 )
-            )
+                return built_items_env
 
             emitted_running = False
 
@@ -1294,7 +1298,8 @@ class _RunExecution:
                 cancel_event=self.cancel_event,
                 on_status=_on_attempt_status,
                 agent_own_config=agent_own_config,
-                items_env=items_env,
+                # A validator also reads the stage context, which no hash covers.
+                items_env=None if is_validator else _items_env,
             )
             result = await self.scheduler.executor.run(req)
             if not emitted_running and result.status != NodeStatus.CANCELED:
@@ -1371,7 +1376,7 @@ class _RunExecution:
                     started_at=result.started_at,
                     finished_at=result.finished_at,
                 )
-                if is_cacheable and items_env is not None:
+                if is_cacheable and built_items_env:
                     # The node cache holds the result now.
                     await asyncio.to_thread(
                         delete_finished_items,
@@ -1379,7 +1384,7 @@ class _RunExecution:
                         node_dir,
                         self.active_run_id,
                         nid,
-                        Path(items_env[ITEMS_DIR_ENV]).name,
+                        Path(built_items_env[ITEMS_DIR_ENV]).name,
                     )
                 return True, True
 

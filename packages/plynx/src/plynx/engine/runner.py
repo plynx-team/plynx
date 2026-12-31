@@ -943,33 +943,36 @@ class LocalExecutor:
             )
 
         direct_python, env_dir, child_env = await self._resolve_child_env(pack_name, pack_dir)
+        ok_env, env_err = True, None
         if env_dir is not None:
             ok_env, env_err = await self._ensure_environment(request, pack_dir, env_dir, child_env)
-            if not ok_env:
-                if request.cancel_event is not None and request.cancel_event.is_set():
-                    return NodeResult(
-                        status=NodeStatus.CANCELED,
-                        exit_code=-9,
-                        started_at=started_at,
-                        finished_at=time.time(),
-                        error="canceled",
-                    )
-                await request.notify_status(NodeStatus.RUNNING)
-                if env_err:
-                    await asyncio.to_thread(
-                        self._append_stderr_line,
-                        stderr_path,
-                        env_err,
-                        logs_dir=logs_dir,
-                        node_id=request.node_id,
-                    )
+        # Also after a failed build: a fresh start empties the items on the first attempt only.
+        items_env = await request.items_env() if request.items_env is not None else None
+        if not ok_env:
+            if request.cancel_event is not None and request.cancel_event.is_set():
                 return NodeResult(
-                    status=NodeStatus.FAILED,
-                    exit_code=2,
+                    status=NodeStatus.CANCELED,
+                    exit_code=-9,
                     started_at=started_at,
                     finished_at=time.time(),
-                    error=env_err or "Environment build failed",
+                    error="canceled",
                 )
+            await request.notify_status(NodeStatus.RUNNING)
+            if env_err:
+                await asyncio.to_thread(
+                    self._append_stderr_line,
+                    stderr_path,
+                    env_err,
+                    logs_dir=logs_dir,
+                    node_id=request.node_id,
+                )
+            return NodeResult(
+                status=NodeStatus.FAILED,
+                exit_code=2,
+                started_at=started_at,
+                finished_at=time.time(),
+                error=env_err or "Environment build failed",
+            )
 
         if request.cancel_event is not None and request.cancel_event.is_set():
             return NodeResult(
@@ -985,8 +988,8 @@ class LocalExecutor:
         child_env[PROGRESS_ENV] = "1"
         if request.agent_own_config is not None:
             child_env[AGENT_OWN_CONFIG_ENV] = json.dumps(dict(request.agent_own_config))
-        if request.items_env is not None:
-            child_env.update(request.items_env)
+        if items_env is not None:
+            child_env.update(items_env)
 
         started_at = time.time()
         await request.notify_status(NodeStatus.RUNNING)

@@ -362,14 +362,92 @@ Every row of the action table. A failure and a cancel at item 100 of 400, for JS
 
 The pack has one operation that makes 400 small image files, uses `progress(initial=...)` and `saved_items` together, and can be told to fail at an item. Use no real delays except a short one where you need time to cancel.
 
-- [ ] **Fail and retry.** Fail at item 100, then retry. Count the items made: only the missing ones.
-- [ ] **Cancel and retry.** Cancel partway, then retry. Same check.
-- [ ] **Succeed.** The items folder is gone, the outputs are complete, and `du` shows that disk space is used once.
-- [ ] **Reset.** Reset the operation and resume. It starts over, and other nodes keep their saved items.
-- [ ] **Agent calls.** Add a second operation that makes one agent call per item with the `mock` provider. Fail partway and retry. The provider is called only for missing items, and each item gets its own answer.
-- [ ] **Evidence.** Go through every acceptance criterion of the four PLynx tickets and name the test or result that proves it. Add a missing test if it is small. List the rest as open.
+- [x] **Fail and retry.** Fail at item 100, then retry. Count the items made: only the missing ones.
+- [x] **Cancel and retry.** Cancel partway, then retry. Same check.
+- [x] **Succeed.** The items folder is gone, the outputs are complete, and `du` shows that disk space is used once.
+- [x] **Reset.** Reset the operation and resume. It starts over, and other nodes keep their saved items.
+- [x] **Agent calls.** Add a second operation that makes one agent call per item with the `mock` provider. Fail partway and retry. The provider is called only for missing items, and each item gets its own answer.
+- [x] **Evidence.** Go through every acceptance criterion of the four PLynx tickets and name the test or result that proves it. Add a missing test if it is small. List the rest as open.
 
 **Done when** every criterion has evidence or is listed as open.
+
+Verified on 2026-12-30 in `~/.cache/plynx-tests/stage8.9yHW` (400 items, `mock` provider). One bug was fixed: a pack without `uv.lock` got the file from the first environment build, after the items hash, so the first retry redid every item (`test_a_lock_file_made_by_the_first_environment_build_keeps_items`).
+
+| Scenario | Observed result |
+|---|---|
+| Fail at item 100, retry (files) | 100 items kept, 400 made in total, none twice, items folder gone |
+| Cancel at item 100, retry (files and JSON) | `CANCELED`, count and bar 100 of 400, then only the missing 300 |
+| Succeed | No items folder. 400 images are 400 inodes, each shared by the blob and two `workdir/` paths |
+| Reset one of two failed operations, resume | The reset one made all 400 again. The other kept 100 and made 299 of 399 |
+| One agent call per item, fail at item 100, retry | 401 calls: the failed one twice, every other once. Each item has its own answer |
+
+#### Evidence
+
+Test files are in `tests/`, UI tests in `ui/src/`. UI tests were last run in stages 4 and 7. "Scratch" is the table above.
+
+**BUG-ENG-2**
+
+| Criterion | Proof |
+|---|---|
+| Changed item list never returns another answer | `test_sdk_agent_op.py::test_turns_replay_only_for_the_same_request`, `test_engine_agent_op.py::test_resume_matches_turns_by_request` |
+| `failed` turn is asked again | `test_sdk_agent_op.py::test_failed_turn_is_asked_again` |
+| Caught provider error does not break later turns | `test_sdk_agent_op.py::test_caught_provider_error_keeps_later_turns_working` |
+| Unchanged resume, checkpoint restart, duplicate replay | `test_sdk_agent_op.py::test_zero_token_replay_across_exit_10_restarts_in_harness`, `test_engine_agent_op.py::test_e2e_agent_op_checkpoint_replay_cache_invalidation_and_rest`, `test_run_duplication.py::test_duplicate_paused_agent` |
+| Remaining items replay after removing one | `test_engine_agent_op.py::test_resume_matches_turns_by_request` |
+| Validator asks again only when the stage changed | `test_engine_stage_validator.py::test_validator_asks_again_only_when_the_stage_changed` |
+| Turns without a fingerprint | `test_sdk_agent_op.py::test_turn_without_fingerprint_is_kept_but_not_replayed` |
+
+**BUG-ENG-3**
+
+| Criterion | Proof |
+|---|---|
+| Upstream reset works with an empty preset | `test_reset_interfaces.py::test_api_resets_upstream_of_an_empty_preset_on_a_stage_field`, `test_reset_keeps_inputs.py::test_reset_after_finish_keeps_inputs_and_does_not_ask`, `::test_later_stage_that_was_never_reached_asks_and_rejects_empty` |
+| Saved inputs and sources unchanged, no question | `test_reset_keeps_inputs.py::test_reset_after_finish_keeps_inputs_and_does_not_ask` |
+| Deleted folder: only that field is asked | `test_reset_keeps_inputs.py::test_deleted_folder_is_asked_again_and_nothing_else`, `test_reset_interfaces.py::test_reset_can_reopen_a_missing_saved_file` |
+| Unreached stage asks and rejects an empty value | `test_reset_keeps_inputs.py::test_later_stage_that_was_never_reached_asks_and_rejects_empty` |
+| Ask-for-missing runs, no empty URI | `test_reset_keeps_inputs.py::test_later_stage_that_was_never_reached_asks_and_rejects_empty`, `::test_reached_stage_asks_for_a_field_without_a_saved_value` |
+| Invalid preset on a field no stage asks for | `test_reset_keeps_inputs.py::test_invalid_value_on_a_field_no_stage_asks_for_is_rejected` |
+| Validator table, value supplied at launch | `test_validator.py::test_empty_uri_preset`, `::test_malformed_uri_preset`, `::test_omitted_and_null_uri_preset`, `test_local_uri_inputs.py::test_value_supplied_at_launch_replaces_an_empty_preset` |
+| Existing runs, snapshot not edited | `test_reset_interfaces.py::test_api_resets_upstream_of_an_empty_preset_on_a_stage_field` |
+
+**FEAT-ENG-14**
+
+| Criterion | Proof |
+|---|---|
+| Both API forms, live bar, both themes | `test_progress.py::test_iterable_form_reports_start_and_end`, `::test_manual_form_reports_description_and_postfix`, `::test_stream_sends_node_progress_without_storing_it`; screenshots `stage-4/live-*` |
+| Display table, also after reload | `StepperView.test.tsx` and `GraphView.test.tsx` progress cases; screenshots `stage-4/*reloaded*`; `test_progress.py::test_run_state_from_the_server_has_progress` |
+| Outermost bar, worker threads | `test_progress.py::test_only_the_outermost_bar_is_reported`, `::test_updates_from_worker_threads_are_counted` |
+| 1 million items, last count before a slow item | `test_progress.py::test_million_items_is_rate_limited_and_fast`, `::test_last_count_is_sent_while_an_item_is_slow` |
+| Log lines | `test_progress.py::test_log_lines_are_at_most_every_30_seconds` |
+| No snapshot reload, no `events.jsonl` rows | `reducer.test.ts` "stores progress without asking for a snapshot", `test_progress.py::test_stream_sends_node_progress_without_storing_it` |
+| Retry and reset drop the bar, duplicate keeps it | `test_progress.py::test_new_attempt_drops_the_bar_before_the_executor_runs`, `::test_duplicate_keeps_the_bar_and_reset_archives_it` |
+| No cache key or result change | `test_progress.py::test_progress_is_not_part_of_the_cache_or_the_result` |
+| Engine without progress support | `test_progress.py::test_engine_without_support_gets_only_log_lines` |
+| No helper: no files, same look | `test_saved_items.py::test_operations_without_the_helper_leave_the_same_files`, `GraphView.test.tsx` "looks the same as before without progress", `StepperView.test.tsx` "shows nothing when the operation reports no progress" |
+| Guides and protocol | `docs/AGENT_GUIDE.md`, `docs/guides/author_pack.md`, `docs/PROTOCOL.md`; `test_docs_snippets.py` |
+
+**FEAT-ENG-15**
+
+| Criterion | Proof |
+|---|---|
+| Retry after failure or cancel runs only missing items | `test_saved_items.py::test_retry_after_a_failure_runs_only_missing_items`, `::test_retry_after_a_cancel_runs_only_missing_items`, `::test_a_lock_file_made_by_the_first_environment_build_keeps_items`; scratch; `OperationReset.test.tsx` "Retry and Resume Run" |
+| Action table | `test_saved_items.py`: `::test_a_new_run_with_the_same_hash_continues_a_failed_one`, `::test_upstream_reset_with_the_same_output_keeps_items`, `::test_changed_input_starts_empty_and_the_log_says_why`, `::test_changed_code_and_dependencies_start_empty_and_the_log_says_why`, `::test_provider_change_elsewhere_keeps_items_and_on_the_input_starts_over`, `::test_reset_of_the_node_starts_over_and_a_later_retry_keeps_new_items`, `::test_no_cache_run_starts_over_once` |
+| Killed during a save | `::test_a_process_killed_during_a_save_leaves_no_finished_item` |
+| Provider change after a quota failure | `::test_provider_change_elsewhere_keeps_items_and_on_the_input_starts_over` |
+| Accepted partial result | `::test_accepting_a_partial_result_keeps_finished_items` |
+| No helper: no files, no count | `::test_operations_without_the_helper_leave_the_same_files`, `StepperView.test.tsx` count cases |
+| No folder outlives the rules, `--dry-run` | `::test_items_are_deleted_after_success`, `::test_the_end_of_any_run_deletes_abandoned_items`, `::test_items_of_a_failed_run_survive_cleanup_until_14_days_without_use`, `::test_dry_run_expects_the_owner_run_to_be_deleted_first`, `::test_clean_reports_the_space_it_really_frees` |
+| 400 images use disk space once | `::test_retry_after_a_failure_runs_only_missing_items` (`FileBatch`), scratch |
+| Agent guide says when to use it | `docs/AGENT_GUIDE.md`, `docs/guides/author_pack.md` |
+
+#### Open
+
+No criterion is without evidence. Limits seen in the proof:
+
+- The node cache key of a pack without `uv.lock` is computed before the first build creates the file, so the next run misses the cache once. This is older than this branch.
+- An output whose content is already in the blob store is not relinked, so it takes space twice. This is older than this branch.
+- A retry keeps `workdir/`. An operation that calls `mkdir()` there without `exist_ok=True` fails on its retry. The pack guide does not say this.
+
 
 ---
 
@@ -687,7 +765,7 @@ Cancel was read in code, not tested. The original failed run was not available l
 
 ### Acceptance Criteria
 
-- [ ] After a failure or cancel at item 100 of 400, Retry processes only the missing items, for JSON and for binary files.
+- [x] After a failure or cancel at item 100 of 400, Retry processes only the missing items, for JSON and for binary files.
 - [x] Each row of the action table behaves as described.
 - [x] A process killed during a save never leaves an item that counts as finished.
 - [x] After a quota failure, changing the provider in `plynx.yaml` and retrying keeps the finished items. Changing it on the operation's input starts over.

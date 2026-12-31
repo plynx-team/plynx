@@ -25,7 +25,7 @@ from plynx.cas import (
     enforce_cache_budget,
     items_hash_parts,
 )
-from plynx.engine import LocalExecutor, Scheduler, SchedulerOptions
+from plynx.engine import ExecutionRequest, LocalExecutor, Scheduler, SchedulerOptions
 from plynx.engine.reset import apply_reset, plan_reset
 from plynx.registry.pack_registry import PackRegistry
 from plynx.server.app import create_app
@@ -619,6 +619,34 @@ def test_retry_after_a_failure_runs_only_missing_items(batch: Batch, op: str) ->
             assert blob.stat().st_nlink == 2
             assert not blob.stat().st_mode & 0o222
     assert batch.pointer(done.id)["done"] == 400
+
+
+def test_a_lock_file_made_by_the_first_environment_build_keeps_items(
+    batch: Batch, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    resolve = LocalExecutor._resolve_child_env
+
+    async def with_environment(
+        self: LocalExecutor, pack_name: str, pack_dir: Path
+    ) -> tuple[bool, Path | None, dict[str, str]]:
+        python, _, env = await resolve(self, pack_name, pack_dir)
+        return python, tmp_path / "env", env
+
+    async def build(
+        self: LocalExecutor, request: ExecutionRequest, pack_dir: Path, *_: Any
+    ) -> tuple[bool, str | None]:
+        (pack_dir / "uv.lock").write_text("version = 1\n", encoding="utf-8")  # as uv sync does
+        return True, None
+
+    monkeypatch.setattr(LocalExecutor, "_resolve_child_env", with_environment)
+    monkeypatch.setattr(LocalExecutor, "_ensure_environment", build)
+    batch.control(fail_at=3)
+    failed = batch.run("JsonBatch", "count: 5")
+    assert batch.calls() == [0, 1, 2]
+
+    batch.control()
+    assert batch.resume(failed.id).status == RunStatus.SUCCESS
+    assert batch.calls() == [3, 4]
 
 
 @pytest.mark.parametrize("op", ["JsonBatch", "FileBatch"])
