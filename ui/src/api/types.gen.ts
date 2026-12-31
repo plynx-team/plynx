@@ -734,6 +734,7 @@ export interface CleanRequest {
 export interface CleanResponse {
   deleted_runs: number;
   deleted_blobs: number;
+  deleted_item_folders: number;
   reclaimed_bytes: number;
 }
 

@@ -81,6 +81,8 @@ from plynx.cas import (
     compute_inputs_hash,
     compute_items_hash,
     compute_params_hash,
+    delete_abandoned_items,
+    delete_finished_items,
     enforce_cache_budget,
     ingest_outputs,
     items_hash_parts,
@@ -1369,6 +1371,16 @@ class _RunExecution:
                     started_at=result.started_at,
                     finished_at=result.finished_at,
                 )
+                if is_cacheable and items_env is not None:
+                    # The node cache holds the result now.
+                    await asyncio.to_thread(
+                        delete_finished_items,
+                        self.store,
+                        node_dir,
+                        self.active_run_id,
+                        nid,
+                        Path(items_env[ITEMS_DIR_ENV]).name,
+                    )
                 return True, True
 
         # Semaphore is released while waiting for user input so other branches proceed.
@@ -2843,6 +2855,7 @@ class Scheduler:
         final_state = await _await_finalizer(
             asyncio.to_thread(execution._finalize_run, status, run_error)
         )
+        await asyncio.to_thread(delete_abandoned_items, self.store)
         await asyncio.to_thread(
             enforce_cache_budget,
             self.store.workspace_root,

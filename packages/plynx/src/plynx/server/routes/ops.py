@@ -284,7 +284,7 @@ async def clean_endpoint(
     state: ServerStateDep,
     req: CleanRequest | None = None,
 ) -> Any:
-    """Mark-and-sweep garbage collection of old unpinned runs and unreferenced blobs."""
+    """Delete old unpinned runs, abandoned saved items and unreferenced blobs."""
     clean_req = req if req is not None else CleanRequest()
     try:
         res = await asyncio.to_thread(
@@ -299,5 +299,6 @@ async def clean_endpoint(
     return CleanResponse(
         deleted_runs=res.runs_deleted,
         deleted_blobs=res.blobs_deleted,
+        deleted_item_folders=res.item_folders_deleted,
         reclaimed_bytes=res.bytes_reclaimed,
     )

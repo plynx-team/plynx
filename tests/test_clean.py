@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from pathlib import Path
 from typing import Any
@@ -285,6 +286,31 @@ def test_clean_cli(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert res_real.exit_code == 0
     assert "[dry-run]" not in res_real.output
     assert not blob_store.blob_path(sha).exists()
+
+
+def test_clean_reports_saved_items(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    folder = RunStore(tmp_path).items_dir("a" * 64)
+    folder.mkdir(parents=True)
+    (folder / "1.json").write_bytes(b"x" * 50)
+    expected = "1 folder of saved items (50 bytes reclaimed)."
+    assert "0 folders of saved items" in CliRunner().invoke(main, ["clean"]).output
+    assert expected in CliRunner().invoke(main, ["clean", "--days", "0", "--dry-run"]).output
+    assert folder.is_dir()
+    assert expected in CliRunner().invoke(main, ["clean", "--days", "0"]).output
+    assert not folder.exists()
+
+
+def test_a_blob_with_another_link_frees_nothing(tmp_path: Path) -> None:
+    blobs = BlobStore.from_workspace(tmp_path)
+    blob = blobs.blob_path(blobs.put_bytes(b"b" * 100)[0])
+    blobs.put_bytes(b"c" * 10)
+    output = tmp_path / "output.bin"
+    os.link(blob, output)
+    assert clean(tmp_path, dry_run=True).bytes_reclaimed == 10
+    result = clean(tmp_path)
+    assert (result.blobs_deleted, result.bytes_reclaimed) == (2, 10)
+    assert output.read_bytes() == b"b" * 100 and not output.stat().st_mode & 0o222
 
 
 def test_clean_directory_output_entries_survive(tmp_path: Path) -> None:

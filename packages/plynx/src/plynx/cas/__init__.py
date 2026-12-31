@@ -32,6 +32,7 @@ from plynx.cas.ingest import (
     materialize_directory,
     write_result_manifest,
 )
+from plynx.cas.items import delete_abandoned_items, delete_finished_items
 from plynx.cas.materialize import (
     materialize_input_directory,
     materialize_input_file,
@@ -52,6 +53,8 @@ __all__ = [
     "compute_items_hash",
     "compute_params_hash",
     "compute_tree_hash",
+    "delete_abandoned_items",
+    "delete_finished_items",
     "enforce_cache_budget",
     "hash_bytes",
     "hash_file",

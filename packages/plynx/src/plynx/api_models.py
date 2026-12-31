@@ -1076,6 +1076,7 @@ class CleanResponse(BaseModel):
 
     deleted_runs: int = 0
     deleted_blobs: int = 0
+    deleted_item_folders: int = 0
     reclaimed_bytes: int = 0
 
 

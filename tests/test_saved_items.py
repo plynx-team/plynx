@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import importlib
 import json
+import os
 import threading
 import time
 from collections.abc import Callable
@@ -14,7 +16,14 @@ from typing import Any, Never
 
 import pytest
 from plynx.api_models import NodeStatus, RunState, RunStatus
-from plynx.cas import compute_items_hash, items_hash_parts
+from plynx.cas import (
+    CleanResult,
+    clean,
+    compute_items_hash,
+    delete_finished_items,
+    enforce_cache_budget,
+    items_hash_parts,
+)
 from plynx.engine import LocalExecutor, Scheduler, SchedulerOptions
 from plynx.engine.reset import apply_reset, plan_reset
 from plynx.registry.pack_registry import PackRegistry
@@ -388,8 +397,8 @@ def _work(n: int) -> None:
         handle.write(f"{n}\\n")
 
 
-def _asks() -> bool:
-    return bool(json.loads((CONTROL / "control.json").read_text(encoding="utf-8")).get("ask"))
+def _control(name: str) -> object:
+    return json.loads((CONTROL / "control.json").read_text(encoding="utf-8")).get(name)
 
 
 class JsonBatch(Op):
@@ -406,9 +415,11 @@ class JsonBatch(Op):
             if key in items:
                 values.append(items.load_json(key))
                 continue
+            if n in (_control("skip") or []):
+                continue
             _work(n)
             values.append(items.save_json(key, n))
-        if _asks():
+        if _control("ask"):
             self.checkpoint("Accept the partial result?", ["Accept"])
         return {"values": values}
 
@@ -599,9 +610,11 @@ def test_retry_after_a_failure_runs_only_missing_items(batch: Batch, op: str) ->
         for entry in output.entries:
             blob = blobs / entry.sha256[:2] / entry.sha256
             work = batch.node_dir(done.id) / "workdir" / "images" / entry.path
-            # The saved item, the work file and the blob are one file on disk.
+            # The work file and the blob are the saved item, one file on disk.
             assert blob.stat().st_ino == work.stat().st_ino
-            assert blob.stat().st_nlink == 3
+            # The result is in the node cache, so the third link is gone.
+            assert blob.stat().st_nlink == 2
+            assert not blob.stat().st_mode & 0o222
     assert batch.pointer(done.id)["done"] == 400
 
 
@@ -801,6 +814,290 @@ def test_accepting_a_partial_result_keeps_finished_items(batch: Batch) -> None:
     done = batch.resume(waiting.id, answers={"batch.cp_0": "Accept"})
     assert batch.output(done) == list(range(6))
     assert batch.calls() == []
+
+
+# ---------------------------------------------------------------------------
+# Cleanup: what it keeps
+# ---------------------------------------------------------------------------
+
+
+def _age(folder: Path, days: float = 30) -> None:
+    then = time.time() - days * 86400
+    for path in (folder / "owner.json", folder):
+        os.utime(path, (then, then))
+
+
+def _clean_dry_and_real(batch: Batch, **options: Any) -> CleanResult:
+    """Check that a dry run changes nothing and reports what the next real run does."""
+    items = batch.store.plynx_dir / "cache" / "items"
+    before = sorted(items.rglob("*"))
+    planned = clean(batch.root, dry_run=True, **options)
+    assert sorted(items.rglob("*")) == before
+    done = clean(batch.root, **options)
+    assert planned == dataclasses.replace(done, dry_run=True)
+    return done
+
+
+def test_items_of_a_failed_run_survive_cleanup_until_14_days_without_use(batch: Batch) -> None:
+    batch.control(fail_at=4)
+    failed = batch.run()
+    folder = batch.folder(failed.id)
+    _age(folder, 13.9)
+    assert _clean_dry_and_real(batch).item_folders_deleted == 0
+    batch.run("Plain", "text: other")
+    assert folder.is_dir()
+    batch.calls()
+    batch.control()
+    assert batch.resume(failed.id).status == RunStatus.SUCCESS
+    assert batch.calls() == [4, 5]
+
+
+def test_a_partial_result_keeps_its_items(batch: Batch) -> None:
+    batch.control(ask=True, skip=[1, 4])
+    waiting = batch.run()
+    done = batch.resume(waiting.id, answers={"batch.cp_0": "Accept"})
+    assert batch.output(done) == [0, 2, 3, 5]
+    assert (batch.pointer(done.id)["done"], batch.pointer(done.id)["total"]) == (4, 6)
+    batch.calls()
+    # A new run asks again, and needs only the items that failed.
+    batch.control(ask=True)
+    assert batch.run().status == RunStatus.WAITING_FOR_USER
+    assert batch.calls() == [1, 4]
+
+
+def test_items_without_a_total_are_kept(batch: Batch) -> None:
+    batch.ops.write_text(OPS.replace("total=count", ""), encoding="utf-8")
+    done = batch.run()
+    assert done.status == RunStatus.SUCCESS
+    assert batch.folder(done.id).is_dir()
+
+
+def test_items_of_an_operation_without_a_cache_are_kept(batch: Batch) -> None:
+    source = OPS.replace('TITLE = "JSON batch"', 'TITLE = "JSON batch"\n    CACHEABLE = False')
+    batch.ops.write_text(source, encoding="utf-8")
+    done = batch.run()
+    assert done.status == RunStatus.SUCCESS and len(batch.calls()) == 6
+    assert batch.folder(done.id).is_dir()
+    batch.run()
+    assert batch.calls() == []
+
+
+def test_cleanup_and_other_runs_keep_items_of_a_waiting_node(batch: Batch) -> None:
+    batch.control(ask=True)
+    waiting = batch.run()
+    batch.calls()
+    folder = batch.folder(waiting.id)
+    _age(folder, 100)
+    assert _clean_dry_and_real(batch, days=0).item_folders_deleted == 0
+    enforce_cache_budget(batch.root, max_size=0)
+    batch.run("Plain")
+    # Another run with the same hash succeeds with its private items.
+    batch.control()
+    other = batch.run()
+    assert other.status == RunStatus.SUCCESS and batch.calls() == [0, 1, 2, 3, 4, 5]
+    assert not (batch.node_dir(other.id) / "items").exists()
+    assert folder.is_dir()
+
+    assert batch.resume(waiting.id, answers={"batch.cp_0": "Accept"}).status == RunStatus.SUCCESS
+    assert batch.calls() == []
+
+
+def test_cleanup_keeps_items_of_a_running_node(batch: Batch) -> None:
+    batch.control(block_at=2)
+
+    async def _run() -> RunState:
+        # Wired, so that no other node is active while this one is blocked.
+        task = asyncio.create_task(batch.run_async(inputs="prompt: $source.text"))
+        await _until(batch.control_dir / "blocked")
+        (folder,) = batch.folders()
+        _age(folder, 100)
+        assert _clean_dry_and_real(batch, days=0).item_folders_deleted == 0
+        enforce_cache_budget(batch.root, max_size=0)
+        assert folder.is_dir()
+        (batch.control_dir / "release").touch()
+        return await task
+
+    assert batch.output(asyncio.run(_run())) == list(range(6))
+
+
+@pytest.mark.parametrize("status", [NodeStatus.BUILDING_ENVIRONMENT, NodeStatus.PENDING])
+def test_cleanup_keeps_items_of_a_node_that_is_about_to_run(
+    batch: Batch, status: NodeStatus
+) -> None:
+    batch.control(fail_at=4)
+    failed = batch.run()
+    folder = batch.folder(failed.id)
+    _age(folder)
+    batch.store.update_run_status(failed.id, RunStatus.RUNNING)
+    batch.store.update_node_status(failed.id, "batch", status)
+    assert _clean_dry_and_real(batch).item_folders_deleted == 0
+    batch.store.update_run_status(failed.id, RunStatus.FAILED)
+    batch.store.update_node_status(failed.id, "batch", NodeStatus.FAILED)
+    assert _clean_dry_and_real(batch).item_folders_deleted == 1
+
+
+def test_cleanup_keeps_a_locked_folder(batch: Batch) -> None:
+    batch.control(fail_at=4)
+    folder = batch.folder(batch.run().id)
+    _age(folder)
+    lock = items_module.try_lock(items_module.items_lock_path(folder))
+    assert lock is not None
+    assert _clean_dry_and_real(batch).item_folders_deleted == 0
+    enforce_cache_budget(batch.root, max_size=0)
+    lock.close()
+    assert len(list(folder.glob("*.json"))) == 4 + 1
+
+
+@pytest.mark.parametrize("change", ["used", "waiting"])
+def test_cleanup_checks_again_when_it_holds_the_lock(batch: Batch, change: str) -> None:
+    batch.control(fail_at=4)
+    failed = batch.run()
+    folder = batch.folder(failed.id)
+    _age(folder)
+
+    def _use_then_lock(path: Path) -> Any:
+        if change == "used":
+            os.utime(folder / "owner.json")
+        else:
+            batch.store.update_node_status(failed.id, "batch", NodeStatus.WAITING_FOR_USER)
+        return items_module.try_lock(path)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("plynx.cas.items.try_lock", _use_then_lock)
+        assert clean(batch.root).item_folders_deleted == 0
+    assert folder.is_dir()
+
+
+def test_success_leaves_a_folder_that_another_node_took_over(batch: Batch) -> None:
+    batch.control(ask=True)
+    done = batch.run()
+    folder = batch.folder(done.id)
+    owner = items_module.read_json_object(folder / "owner.json")
+    (folder / "owner.json").write_text(json.dumps(owner | {"run_id": "other"}), encoding="utf-8")
+    delete_finished_items(batch.store, batch.node_dir(done.id), done.id, "batch", folder.name)
+    assert folder.is_dir()
+
+
+def test_cleanup_ignores_unknown_names_and_links(batch: Batch, tmp_path: Path) -> None:
+    parent = batch.store.items_dir("a" * 64).parent
+    (parent / "notes").mkdir(parents=True)
+    target = tmp_path / "target"
+    target.mkdir()
+    (target / "owner.json").write_text("{}", encoding="utf-8")
+    (parent / ("b" * 64)).symlink_to(target)
+    _age(target)
+    os.utime(parent / "notes", (0, 0))
+    assert _clean_dry_and_real(batch, days=0).item_folders_deleted == 0
+    assert (parent / "notes").is_dir() and (target / "owner.json").is_file()
+
+
+def test_loading_counts_as_use(tmp_path: Path, opened: Callable[..., SavedItems]) -> None:
+    items = opened()
+    key = items.key("a")
+    items.save_json(key, 1)
+    for use in (lambda: items.load_json(key), lambda: key in items):
+        _age(items._folder)
+        items._touched = 0.0
+        use()
+        assert time.time() - (items._folder / "owner.json").stat().st_mtime < 60
+
+
+# ---------------------------------------------------------------------------
+# Cleanup: what it deletes
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("op", ["JsonBatch", "FileBatch"])
+def test_items_are_deleted_after_success(batch: Batch, op: str) -> None:
+    batch.control(fail_at=4)
+    failed = batch.run(op)
+    batch.control()
+    done = batch.resume(failed.id)
+    batch.output(done)
+    assert list((batch.store.plynx_dir / "cache" / "items").iterdir()) == []
+    assert batch.pointer(done.id)["done"] == 6
+
+
+@pytest.mark.parametrize("status", [RunStatus.FAILED, RunStatus.SUCCESS])
+def test_the_end_of_any_run_deletes_abandoned_items(batch: Batch, status: RunStatus) -> None:
+    batch.control(fail_at=4)
+    abandoned = batch.folder(batch.run("JsonBatch", "prompt: old").id)
+    _age(abandoned)
+    batch.control(**({"fail_at": 0} if status == RunStatus.FAILED else {}))
+    assert batch.run().status == status
+    assert not abandoned.exists()
+
+
+def test_clean_reports_the_space_it_really_frees(batch: Batch) -> None:
+    batch.control(fail_at=4)
+    failed = batch.run("FileBatch", f"prompt: {'x' * 5000}")
+    folder = batch.folder(failed.id)
+    _age(folder)
+    small = sum(p.stat().st_size for p in folder.iterdir() if p.suffix != ".file")
+    # The work files of the run still use the space of the items.
+    result = _clean_dry_and_real(batch)
+    assert (result.item_folders_deleted, result.bytes_reclaimed) == (1, small)
+    assert not folder.exists() and not items_module.items_lock_path(folder).exists()
+
+    # Now the last links go, with the run.
+    with batch.store._connect() as conn:
+        conn.execute("UPDATE runs SET created_at=1")
+    result = _clean_dry_and_real(batch)
+    assert result.runs_deleted == 1 and result.bytes_reclaimed > 4 * 5000
+
+
+def test_clean_counts_data_once_when_run_items_and_blob_go_together(batch: Batch) -> None:
+    source = OPS.replace('TITLE = "File batch"', 'TITLE = "File batch"\n    CACHEABLE = False')
+    batch.ops.write_text(source, encoding="utf-8")
+    done = batch.run("FileBatch")
+    folder = batch.folder(done.id)
+    _age(folder)
+    with batch.store._connect() as conn:
+        conn.execute("UPDATE runs SET created_at=1")
+    doomed = (batch.store.run_dir(done.id), folder, batch.store.plynx_dir / "cache" / "blobs")
+    files = [path for parent in doomed for path in parent.rglob("*") if path.is_file()]
+    unique = {path.stat().st_ino: path.stat().st_size for path in files}
+    assert len(files) == len(unique) + 2 * 6  # Work file, saved item and blob are one file.
+    result = _clean_dry_and_real(batch)
+    assert (result.item_folders_deleted, result.blobs_deleted) == (1, 6)
+    assert result.bytes_reclaimed == sum(unique.values())
+
+
+def test_dry_run_expects_the_owner_run_to_be_deleted_first(batch: Batch) -> None:
+    batch.control(fail_at=4)
+    failed = batch.run()
+    _age(batch.folder(failed.id))
+    # A crash can leave a node status that disagrees with the finished run.
+    batch.store.update_node_status(failed.id, "batch", NodeStatus.RUNNING)
+    with batch.store._connect() as conn:
+        conn.execute("UPDATE runs SET created_at=1")
+    result = _clean_dry_and_real(batch)
+    assert (result.runs_deleted, result.item_folders_deleted) == (1, 1)
+
+
+def test_a_folder_that_cannot_be_moved_is_deleted_next_time(batch: Batch) -> None:
+    batch.control(fail_at=4)
+    folder = batch.folder(batch.run().id)
+    _age(folder)
+    before = sorted(folder.iterdir())
+
+    def _in_use(*_: object) -> Never:
+        raise PermissionError("a file is open")
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Path, "rename", _in_use)
+        assert clean(batch.root).item_folders_deleted == 0
+    assert sorted(folder.iterdir()) == before
+    assert clean(batch.root).item_folders_deleted == 1
+
+
+def test_an_interrupted_deletion_is_finished(batch: Batch) -> None:
+    batch.control(fail_at=4)
+    folder = batch.folder(batch.run().id)
+    leftover = folder.with_name(f"{folder.name}.deleted")
+    folder.rename(leftover)
+    assert batch.run().status == RunStatus.FAILED
+    assert not leftover.exists() and folder.is_dir()
 
 
 def test_two_runs_at_once_use_separate_folders(batch: Batch) -> None:

@@ -44,7 +44,7 @@ plynx run --non-interactive workflows/my_flow.yaml
 | `resume <id>` | Continue with completed outputs. See `plynx agent-guide --section run` for gate decisions. |
 | `run-node <node_dir>` | Replay a node in a scratch directory. |
 | `runs --stats` | Inspect cache hits, durations and recurring repairs. |
-| `ui` / `clean --dry-run` | Open the inspector / preview garbage collection. |
+| `ui` / `clean --dry-run` | Open the inspector / preview what cleanup deletes. |
 
 ### Workflow design
 

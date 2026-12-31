@@ -12,6 +12,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 - Keep finished items of a batch operation with `plynx_sdk.saved_items`. After a failure or cancel, resume processes only the missing items, as JSON values or files. The items belong to a hash of the operation's code, inputs and own provider and model. Checkpoint answers and an inherited provider or model do not change it. Resetting the operation, or a new `plynx run --no-cache`, starts over.
 
+- Delete saved items after the operation succeeds, and after 14 days without use at the end of any run or in `plynx clean`. A partial result keeps them. `cache.max_size` counts them, with hardlinked data counted once, and removes unused blobs first. `plynx clean` and `POST /clean` report the number of item folders.
+
 ### Changed
 
 - Agent turns recorded by earlier versions are not replayed because they have no request fingerprint. Unfinished agent runs repeat those calls once.
@@ -21,6 +23,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Fixed
 
+- Report the space that `plynx clean` really frees. It includes run directories, and leaves out blobs that another hardlink still uses.
+- Keep cached blobs and outputs read-only when a run or another hardlink to the same file is deleted on Linux or macOS.
 - Replay a recorded agent turn only when it matches the request, so adding, removing or reordering items before a resume no longer returns an answer recorded for another item.
 - Call the provider again after a `failed` agent turn instead of replaying the failure.
 - Keep later agent turns working when an operation catches a provider error.

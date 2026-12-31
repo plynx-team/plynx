@@ -17,7 +17,8 @@ from plynx_sdk.protocol import (
     ResultManifest,
 )
 
-from plynx.cas.blob_store import BlobStore, make_writable
+from plynx.cas.blob_store import BlobStore, unlink_readonly
+from plynx.cas.items import DEFAULT_CLEAN_DAYS, LinkedSizes, delete_abandoned_items, files_in
 from plynx.cas.materialize import safe_rmtree
 from plynx.store.node_reset import ARCHIVES
 from plynx.store.run_store import RunStore
@@ -33,6 +34,8 @@ class CleanResult:
     runs_deleted: int = 0
     cache_entries_deleted: int = 0
     blobs_deleted: int = 0
+    item_folders_deleted: int = 0
+    # Space freed on disk. Data with a remaining hardlink frees nothing.
     bytes_reclaimed: int = 0
     dry_run: bool = False
 
@@ -88,18 +91,20 @@ def _collect_attempt_shas(node_dir: Path) -> set[str]:
 def clean(
     workspace_root: Path,
     *,
-    days: int = 14,
+    days: int = DEFAULT_CLEAN_DAYS,
     dry_run: bool = False,
     store: RunStore | None = None,
     blob_store: BlobStore | None = None,
 ) -> CleanResult:
-    """Perform mark-and-sweep cleanup on runs, cache_index, and content-addressed blobs."""
+    """Delete old runs, stale cache entries, abandoned saved items and unreferenced blobs."""
     if days < 0:
         raise ValueError(f"days must be non-negative, got {days}")
 
     active_store = store or RunStore(workspace_root)
     active_blob_store = blob_store or BlobStore.from_workspace(workspace_root)
     cutoff_ts = time.time() - (days * 86400.0)
+    sizes = LinkedSizes()
+    bytes_reclaimed = 0
 
     # A reset can claim an old terminal run before it becomes PENDING.
     expired = """pinned=0 AND owner_token IS NULL AND owner_kind IS NOT 'reset' AND handoff_token IS NULL
@@ -115,8 +120,9 @@ def clean(
             if conn.execute(
                 f"SELECT 1 FROM runs WHERE id=? AND {expired}", (rid, cutoff_ts)
             ).fetchone():
+                run_dir = active_store.run_dir(rid)
+                bytes_reclaimed += sum(sizes.remove(path) for path in files_in(run_dir))
                 if not dry_run:
-                    run_dir = active_store.run_dir(rid)
                     if run_dir.exists():
                         safe_rmtree(run_dir)
                     conn.execute("DELETE FROM runs WHERE id=?", (rid,))
@@ -167,9 +173,14 @@ def clean(
                     continue
                 referenced_shas.update(_collect_node_dir_referenced_shas(node_dir))
 
-    # 4. Sweep phase: delete unreferenced blobs
+    # 4. Delete abandoned saved items
+    item_folders_deleted, items_bytes = delete_abandoned_items(
+        active_store, days=days, sizes=sizes, dry_run=dry_run, deleted_runs=deleted_ids
+    )
+    bytes_reclaimed += items_bytes
+
+    # 5. Sweep phase: delete unreferenced blobs
     blobs_deleted = 0
-    bytes_reclaimed = 0
 
     if active_blob_store.blobs_dir.is_dir():
         for prefix_dir in sorted(active_blob_store.blobs_dir.iterdir()):
@@ -181,11 +192,9 @@ def clean(
                 sha = blob_file.name
                 if sha not in referenced_shas:
                     blobs_deleted += 1
-                    size = blob_file.stat().st_size
-                    bytes_reclaimed += size
+                    bytes_reclaimed += sizes.remove(blob_file)
                     if not dry_run:
-                        make_writable(blob_file)
-                        blob_file.unlink()
+                        unlink_readonly(blob_file)
 
             if not dry_run:
                 with contextlib.suppress(OSError):
@@ -195,6 +204,7 @@ def clean(
         runs_deleted=len(deleted_ids),
         cache_entries_deleted=cache_entries_deleted,
         blobs_deleted=blobs_deleted,
+        item_folders_deleted=item_folders_deleted,
         bytes_reclaimed=bytes_reclaimed,
         dry_run=dry_run,
     )

@@ -532,6 +532,11 @@ One key holds a JSON value or a file, not both. Write each saved file to its own
 | Changed code, dependencies or input | Another hash, so another folder |
 | Reset of the node itself | The folder moves to `attempts/<reset_id>/items/`. The next attempt starts empty |
 | New `plynx run --no-cache` | Emptied once, before the first attempt of the node |
+| Success of a cacheable node | Deleted after the result is in the node cache. Kept when `done < total` or `total` is `null`, because the result can be partial and a new run asks again. Kept when another node owns the folder |
+| 14 days without use | Deleted at the end of any run and by `plynx clean`, which uses its `--days` |
+| `cache.max_size` exceeded | Deleted at the end of a run, least recently used first, after all unused blobs |
+
+**Cleanup.** Opening the folder and saving or loading an item count as use. Cleanup never deletes a folder that is locked, or whose owner is `RUNNING`, `BUILDING_ENVIRONMENT` or `WAITING_FOR_USER`, or `PENDING` in a run that is `RUNNING` or `WAITING_FOR_USER`. It checks this again while it holds the lock. It renames the folder to `<items_hash>.deleted` first, so a folder is deleted as a whole. If Windows refuses because a file is open, the next cleanup tries again. An interrupted deletion is also finished then. Private items are deleted after success or with their run, and archived items with their run.
 
 ### Child exit codes
 
@@ -725,7 +730,7 @@ A reset leaves the same run `PENDING`, with its terminal time, error and cancell
 
 After a reset, CLI and API resume bypass cache lookup for selected roots through checkpoint pauses and retries until success. Other pending cacheable nodes can reuse matching results, including consumers whose input content is unchanged. Before a run’s first reset, CLI resume skips shared cache lookup for pending nodes. Reset agents start a new provider session in a fresh work directory. Affected validators evaluate the new stage results using their configured mode. Selecting a validator also bypasses its all-cache-hit shortcut.
 
-Cleanup and cache budget eviction protect file blobs and every directory-entry blob named in a retained attempt’s `inputs.json` or `result.json`. Cleanup preserves runs claimed for reset. A blob shared across attempts or runs remains reachable until its last manifest reference is gone.
+Cleanup and cache budget eviction protect file blobs and every directory-entry blob named in a retained attempt’s `inputs.json` or `result.json`. Cleanup preserves runs claimed for reset. A blob shared across attempts or runs remains reachable until its last manifest reference is gone. Deleting one hardlink leaves the others read-only, except on Windows.
 
 ### Duplicate an idle run
 
@@ -809,7 +814,7 @@ JSON over loopback, with no auth. Routes are mounted at `/api/v1` and root `/`.
 | `GET /runs/{id}/nodes/{node_id}/outputs/{name}/raw` | open the original file in a single response with `HEAD` and byte-range support. Use the URL-encoded `entry` parameter for a directory file. The UI uses this route for HTML, images, audio, video, and PDFs. HTML renders as a standalone document with an opaque origin, inline scripts and styles, and embedded images. The document can navigate its own tab. Unsupported binary formats are sent as attachments. |
 | `GET /runs/{id}/nodes/{node_id}/outputs/{name}/view` | serve image, audio, video, and PDF bytes inline with byte-range support. HTML opens in a lightweight report page. Other files open in the PLynx preview UI. Omit `entry` for a standalone file. For a directory file, pass the complete manifest path in the URL-encoded `entry` query parameter. The server resolves the file again on each visit. |
 | `GET /runs/{id}/nodes/{node_id}/outputs/{name}/view/report` | stream original HTML bytes for the report page's iframe, using the same optional `entry` parameter. Iframe requests receive `text/html` with a sandbox content policy. Direct requests receive `text/plain`. |
-| `POST /clean` | body `{ days?: int, dry_run?: bool }`, returns `{ runs_deleted, cache_entries_deleted, blobs_deleted, bytes_reclaimed }` |
+| `POST /clean` | body `{ days?: int, dry_run?: bool }`, returns `{ deleted_runs, deleted_blobs, deleted_item_folders, reclaimed_bytes }`. Abandoned saved items are deleted as in section 5. `reclaimed_bytes` is the space freed on disk by runs, saved items and blobs. Data with a remaining hardlink frees nothing |
 
 Errors: HTTP status plus `{ "error": { "code": "snake_case", "message": "…" } }`.
 Server binds `127.0.0.1` (or loopback host). CORS allows only the Vite dev origins (`http://localhost:3000`, `http://127.0.0.1:3000`) in dev mode.
@@ -855,7 +860,7 @@ PLynx checks submitted URI fields against the server filesystem and checks refer
 | `plynx run-node <node_dir> [--op <op>] [--allow-side-effects]` | re-run one node attempt from `node_dir` in a scratch copy without touching SQLite (reads op from snapshot if omitted; blocks `side_effects='write'` ops unless `--allow-side-effects` is set) |
 | `plynx runs [run_id] [--limit N] [--workflow PATH] [--stats] [--title TEXT] [--json]` | list recent runs (with `[DRIFT]` alerts), inspect or rename an idle run by full ID or unique prefix, or compute per-node execution & drift stats (`--stats`). The plain list with `--json` uses the `RunListResponse` shape |
 | `plynx ops [OP_IDS...] [--packs] [--pack P] [--json]` | progressively discover packs (`--packs`) or registered operations filtered by `--pack` and/or `<pack>/<module>:<Name>` (or unique bare `<Name>`); `--packs` accepts pack filters. Positional IDs select operations and require omitting `--packs`. Operation tables truncate summaries to 100 characters. JSON contains full schemas for operations and summaries for packs |
-| `plynx clean [--days 14] [--dry-run]` | mark-and-sweep garbage collection of old unpinned runs and unreferenced blobs |
+| `plynx clean [--days 14] [--dry-run]` | delete old unpinned runs, saved items unused for `--days`, stale cache entries and unreferenced blobs. Reports the counts and the space freed on disk. `--dry-run` reports the same without deleting |
 | `plynx ui [--port 8080] [--host 127.0.0.1] [--no-browser]` | start the server on loopback host and open the UI |
 | `plynx agent-guide` | print the short overview and task index to stdout |
 | `plynx agent-guide --section workflow\|pack\|run\|cache\|widgets` | print one reference section |
@@ -880,7 +885,8 @@ packs: [custom_packs]               # default: [], searched in order, after the 
 db: .plynx/plynx.db                  # default: ".plynx/plynx.db"
 concurrency: 4                       # default: None (falls back to os.cpu_count())
 env_passthrough: ["*"]               # default: inherit all; or a list of specific env var names
-cache: { max_size: 10GB }            # optional LRU budget for blobs (e.g. "10GB", 10737418240)
+cache: { max_size: 10GB }            # optional LRU budget for blobs and saved items (e.g. "10GB", 10737418240)
+                                     # hardlinked data counts once
 agent:                               # optional coding-agent settings
   provider: default                  # AgentProvider (or PLYNX_AGENT_PROVIDER env var)
   model: ""                          # default model (or PLYNX_AGENT_MODEL env var)

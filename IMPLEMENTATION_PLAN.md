@@ -325,11 +325,11 @@ Every row of the action table. A failure and a cancel at item 100 of 400, for JS
 
 ### Steps
 
-- [ ] **After success.** Delete the folder after the result is saved in the node cache. Keep it if `done < total` (the user accepted a partial result) or if the operation is not cacheable.
-- [ ] **Abandoned.** Delete folders unused for 14 days, at the end of a run and in `plynx clean`. Saving, loading or opening counts as use. `clean --days` applies here too.
-- [ ] **Never delete** a folder that is locked, or whose owner is running, building or waiting. Check again just before deleting, while holding the lock.
-- [ ] **Size.** Count items in `cache.max_size`. Count hardlinked data once, by device and inode. Remove unused blobs first, then the oldest unused items folders.
-- [ ] **Report.** Show the number of item folders and the space really freed in `clean`, `clean --dry-run` and the API. A blob with another hardlink frees nothing.
+- [x] **After success.** Delete the folder after the result is saved in the node cache. Keep it if `done < total` (the user accepted a partial result) or if the operation is not cacheable.
+- [x] **Abandoned.** Delete folders unused for 14 days, at the end of a run and in `plynx clean`. Saving, loading or opening counts as use. `clean --days` applies here too.
+- [x] **Never delete** a folder that is locked, or whose owner is running, building or waiting. Check again just before deleting, while holding the lock.
+- [x] **Size.** Count items in `cache.max_size`. Count hardlinked data once, by device and inode. Remove unused blobs first, then the oldest unused items folders.
+- [x] **Report.** Show the number of item folders and the space really freed in `clean`, `clean --dry-run` and the API. A blob with another hardlink frees nothing.
 
 ### Traps
 
@@ -693,7 +693,7 @@ Cancel was read in code, not tested. The original failed run was not available l
 - [x] After a quota failure, changing the provider in `plynx.yaml` and retrying keeps the finished items. Changing it on the operation's input starts over.
 - [x] Accepting a partial result does not redo finished items.
 - [ ] Operations that do not use the helper create no extra files and show no count.
-- [ ] After success, reset, code changes and abandoned runs, no items folder outlives the rules above. `plynx clean --dry-run` reports what it would delete.
+- [x] After success, reset, code changes and abandoned runs, no items folder outlives the rules above. `plynx clean --dry-run` reports what it would delete.
 - [x] 400 image outputs use disk space once on a filesystem that supports hardlinks.
 - [ ] The agent guide says when to use the helper and when not to.
 

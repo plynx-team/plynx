@@ -145,6 +145,7 @@ class SavedItems:
         self._used: set[str] = set()
         self._pointer_written = 0.0
         self._pointer_current = True
+        self._touched = 0.0
 
     @staticmethod
     def key(*parts: Any) -> str:
@@ -250,6 +251,7 @@ class SavedItems:
 
     def _mark_used(self, key: str, *, saved: bool = False) -> None:
         with self._mutex:
+            self._touch_locked()
             if key in self._used:
                 return
             self._used.add(key)
@@ -259,6 +261,14 @@ class SavedItems:
                 # The count is only information. It must not fail an item that is saved.
                 with suppress(OSError):
                     self._write_pointer_locked()
+
+    def _touch_locked(self) -> None:
+        """Record the use. Cleanup deletes folders that were not used for some time."""
+        if self._node_dir is None or time.monotonic() - self._touched < _POINTER_INTERVAL:
+            return
+        self._touched = time.monotonic()
+        with suppress(OSError):
+            os.utime(self._folder / ITEMS_OWNER_FILENAME)
 
     def _write_pointer_locked(self) -> None:
         if self._node_dir is None:

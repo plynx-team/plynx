@@ -38,14 +38,17 @@ from plynx.workflow.models import NodeRef, NodeSpec
 
 
 def safe_rmtree(path: Path) -> None:
-    """Recursively remove a directory, clearing read-only attributes so deletion succeeds."""
+    """Recursively remove a directory that can contain read-only files."""
     if not path.exists():
         return
-    for root, _, files in os.walk(path):
-        for f in files:
-            p = Path(root) / f
-            with contextlib.suppress(OSError):
-                make_writable(p)
+    # Only Windows needs this. The mode belongs to the data, so it would also make every other
+    # hardlink writable, such as a cached blob.
+    if os.name == "nt":
+        for root, _, files in os.walk(path):
+            for f in files:
+                p = Path(root) / f
+                with contextlib.suppress(OSError):
+                    make_writable(p)
     shutil.rmtree(path)
 
 
