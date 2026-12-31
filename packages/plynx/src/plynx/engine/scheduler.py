@@ -340,6 +340,7 @@ class _RunExecution:
         self.waiting_nodes: set[str] = set()
         self.waiting_gates: set[tuple[str, StageGateKind]] = set()
         self.bypass_cache: set[str] = set()
+        self.start_over: set[str] = set()
         self.is_new_run = False
         self.reset_fields: dict[str, set[str]] = {}
         self.opened_input_gates: set[str] = set()
@@ -458,6 +459,9 @@ class _RunExecution:
         if existing_state is not None:
             self.bypass_cache, self.reset_fields = await asyncio.to_thread(
                 self.store.reset_execution_state, self.active_run_id
+            )
+            self.start_over = await asyncio.to_thread(
+                self.store.nodes_to_start_over, self.active_run_id
             )
             await self._restore_stage_gates()
 
@@ -1261,7 +1265,7 @@ class _RunExecution:
                         # Resume can turn on no_cache by itself, so only a new run counts.
                         fresh=attempt == 1
                         and (
-                            nid in self.bypass_cache or bool(self.is_new_run and self.opts.no_cache)
+                            nid in self.start_over or bool(self.is_new_run and self.opts.no_cache)
                         ),
                     )
                 )

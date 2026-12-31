@@ -6,6 +6,8 @@ import asyncio
 import importlib
 import io
 import json
+import os
+import subprocess
 import sys
 import threading
 import time
@@ -209,6 +211,65 @@ def test_updates_from_worker_threads_are_counted(monkeypatch: pytest.MonkeyPatch
 
     assert out.frames[-1]["n"] == 8000
     assert out.log[-1].startswith("Threads: 8000/8000 (100%)")
+
+
+ABANDONED_LOOP = """
+import gc, importlib, threading, time
+from plynx_sdk import log_mux, progress
+
+module = importlib.import_module("plynx_sdk.progress")
+gc.disable()
+
+
+class Cycle:
+    pass
+
+
+def abandon():
+    cycle = Cycle()
+    cycle.me, cycle.loop = cycle, iter(progress(range(3), desc="Abandoned"))
+    next(cycle.loop)
+
+
+with log_mux.log_mux_context():
+    bar = progress(total=5, desc="Live")
+    abandon()
+    time.sleep(0.6)  # The next update is sent at once, by the thread below.
+    sending = threading.Event()
+    emit, controller, main = module.emit_mux_progress, log_mux._ACTIVE_LOG_MUX, threading.get_ident()
+    write_frame = controller._write_frame_locked
+
+    def slow_emit(payload):
+        sending.set()
+        time.sleep(0.3)
+        return emit(payload)
+
+    def collect_then_write(header, payload):
+        if threading.get_ident() == main and payload == "text":
+            gc.collect()
+        write_frame(header, payload)
+
+    module.emit_mux_progress = slow_emit
+    controller._write_frame_locked = collect_then_write
+    worker = threading.Thread(target=bar.update, daemon=True)
+    worker.start()
+    assert sending.wait(10)
+    print("text")
+    worker.join()
+"""
+
+
+def test_an_abandoned_loop_closed_during_output_does_not_block_other_threads() -> None:
+    done = subprocess.run(
+        [sys.executable, "-c", ABANDONED_LOOP],
+        env=os.environ | {LOG_MUX_ENV: "1", PROGRESS_ENV: "1"},
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        timeout=30,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "\x1ePLYNX:stdout:text\n" in done.stdout
 
 
 def test_only_the_outermost_bar_is_reported(monkeypatch: pytest.MonkeyPatch, clock: _Clock) -> None:

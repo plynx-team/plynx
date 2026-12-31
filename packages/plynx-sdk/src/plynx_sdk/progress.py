@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from types import TracebackType
 from typing import Any, Generic, TypeVar, overload
 
-from plynx_sdk.log_mux import emit_mux_progress, emit_mux_stdout_line
+from plynx_sdk.log_mux import OUTPUT_LOCK, emit_mux_progress, emit_mux_stdout_line
 from plynx_sdk.protocol import PROGRESS_ENV
 
 _T = TypeVar("_T")
@@ -50,8 +50,7 @@ class _State:
         return self.total is not None and self.n >= self.total
 
 
-# Reentrant: the garbage collector can close an abandoned loop while this thread holds the lock.
-_lock = threading.RLock()
+_lock = OUTPUT_LOCK
 _open: list[tuple[weakref.ref[ProgressBar[Any]], _State]] = []
 _waiting: _State | None = None
 _timer: threading.Timer | None = None

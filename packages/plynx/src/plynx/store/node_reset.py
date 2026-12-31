@@ -107,7 +107,8 @@ class ResetApplication(BaseModel):
             conn.execute(
                 """UPDATE node_runs SET status='PENDING', attempt=0, cache_hit=0, cache_key=NULL,
                 exit_code=NULL, error=NULL, warnings_json=NULL, started_at=NULL, finished_at=NULL,
-                bypass_cache=MAX(bypass_cache, ?) WHERE run_id=? AND node_id=?""",
+                bypass_cache=CASE WHEN ? THEN 1 WHEN bypass_cache=1 AND attempt>0 THEN 2
+                ELSE bypass_cache END WHERE run_id=? AND node_id=?""",
                 (nid in roots, run_id, nid),
             )
             conn.execute(

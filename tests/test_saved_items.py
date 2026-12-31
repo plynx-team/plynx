@@ -779,6 +779,32 @@ def test_reset_of_the_node_starts_over_and_a_later_retry_keeps_new_items(batch: 
     assert batch.calls() == [3, 4, 5]
 
 
+def test_upstream_reset_after_a_reset_of_the_node_keeps_the_new_items(batch: Batch) -> None:
+    failed = _wired(batch)
+    batch.reset(failed.id, "batch")
+    batch.control(fail_at=3)
+    batch.resume(failed.id)
+    assert batch.calls() == [0, 1, 2]
+    # The node still bypasses the cache, but it has already started over.
+    batch.reset(failed.id, "source")
+    assert batch.store.reset_execution_state(failed.id)[0] == {"batch", "source"}
+    batch.control()
+    assert batch.resume(failed.id).status == RunStatus.SUCCESS
+    assert batch.calls() == [3, 4, 5]
+
+
+def test_upstream_reset_before_the_node_started_over_still_starts_it_over(batch: Batch) -> None:
+    batch.control(fail_at=4)
+    batch.run("JsonBatch", "prompt: two")
+    failed = batch.run("JsonBatch", "prompt: one")
+    batch.calls()
+    batch.control()
+    batch.reset(failed.id, "batch", batch__prompt="two")
+    batch.reset(failed.id, "source")
+    assert batch.resume(failed.id).status == RunStatus.SUCCESS
+    assert batch.calls() == [0, 1, 2, 3, 4, 5]
+
+
 def test_reset_with_an_edit_ignores_items_that_exist_for_the_new_input(batch: Batch) -> None:
     batch.control(fail_at=4)
     batch.run("JsonBatch", "prompt: two")

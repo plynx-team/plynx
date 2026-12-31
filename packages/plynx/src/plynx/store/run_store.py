@@ -772,7 +772,7 @@ class RunStore:
             bypass = {
                 row[0]
                 for row in conn.execute(
-                    "SELECT node_id FROM node_runs WHERE run_id=? AND bypass_cache=1", (run_id,)
+                    "SELECT node_id FROM node_runs WHERE run_id=? AND bypass_cache>0", (run_id,)
                 )
             }
             fields: dict[str, set[str]] = {}
@@ -781,6 +781,18 @@ class RunStore:
             ):
                 fields.setdefault(sid, set()).add(ref)
             return bypass, fields
+
+    def nodes_to_start_over(self, run_id: str) -> set[str]:
+        """Return selected reset roots without an attempt since that reset.
+
+        ``bypass_cache`` is 2 when a later upstream reset set the attempt back to zero.
+        """
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT node_id FROM node_runs WHERE run_id=? AND bypass_cache=1 AND attempt=0",
+                (run_id,),
+            )
+            return {row[0] for row in rows}
 
     def update_run_title_owned(
         self, run_id: str, title: str | None, *, notify_unchanged: bool = False

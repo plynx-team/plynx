@@ -453,13 +453,20 @@ No criterion is without evidence. Limits seen in the proof:
 
 ## Stage 9: Independent review and full tests
 
-- [ ] Review `git diff main...HEAD` against the plan and the tickets. Fix confirmed bugs, each with a test.
-- [ ] **After the last fix**, run everything in "Checks": the full suite, static checks, UI checks and `tests/test_wheel.py`.
-- [ ] Fix each failure and run its file and the related tests. Run the full suite a second time only if a fix changed code in `packages/`.
-- [ ] A test that fails in the full run but passes alone is not automatically fine. Read the error. Report it as unstable only if the cause is load, and name the cause.
-- [ ] Report to Ivan. He closes the tickets in his own notes, removes this file and decides about the merge.
+- [x] Review `git diff main...HEAD` against the plan and the tickets. Fix confirmed bugs, each with a test.
+- [x] **After the last fix**, run everything in "Checks": the full suite, static checks, UI checks and `tests/test_wheel.py`.
+- [x] Fix each failure and run its file and the related tests. Run the full suite a second time only if a fix changed code in `packages/`.
+- [x] A test that fails in the full run but passes alone is not automatically fine. Read the error. Report it as unstable only if the cause is load, and name the cause.
+- [x] Report to Ivan. He closes the tickets in his own notes, removes this file and decides about the merge.
 
 **Done when** every check passes on the final code. Publishing a release is a separate request.
+
+Verified on 2026-12-31. Two bugs were fixed:
+
+- Resetting an operation, failing it again and then resetting an upstream one deleted the items saved since the first reset (`test_saved_items.py::test_upstream_reset_after_a_reset_of_the_node_keeps_the_new_items`, `::test_upstream_reset_before_the_node_started_over_still_starts_it_over`).
+- An abandoned progress loop closed by the garbage collector during output could block an operation forever, because output and progress used two locks (`test_progress.py::test_an_abandoned_loop_closed_during_output_does_not_block_other_threads`).
+
+The full suite ran on the fixed code with its temporary files in `/dev/shm`. On the SD card, `test_stage_inputs.py::test_reviewed_launch_and_atomic_later_form` failed once with `database is locked`: disk writes took longer than the 5 second SQLite limit. It passed alone on the card and in the full run in memory.
 
 ---
 
