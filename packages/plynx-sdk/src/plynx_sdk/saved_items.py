@@ -145,6 +145,7 @@ class SavedItems:
         self._used: set[str] = set()
         self._pointer_written = 0.0
         self._pointer_current = True
+        self._flush_scheduled = False
         self._touched = 0.0
 
     @staticmethod
@@ -261,6 +262,19 @@ class SavedItems:
                 # The count is only information. It must not fail an item that is saved.
                 with suppress(OSError):
                     self._write_pointer_locked()
+            else:
+                self._schedule_flush_locked()
+
+    def _schedule_flush_locked(self) -> None:
+        """Write grouped updates soon. The next save can be minutes away, and a kill skips the end."""
+        if self._node_dir is None or self._flush_scheduled:
+            return
+        timer = threading.Timer(_POINTER_INTERVAL, self._flush)
+        timer.daemon = True
+        # Without a free thread, the next save or the end of the operation writes the count.
+        with suppress(RuntimeError):
+            timer.start()
+            self._flush_scheduled = True
 
     def _touch_locked(self) -> None:
         """Record the use. Cleanup deletes folders that were not used for some time."""
@@ -290,8 +304,9 @@ class SavedItems:
         self._pointer_written = time.monotonic()
         self._pointer_current = True
 
-    def _finish(self) -> None:
+    def _flush(self) -> None:
         with self._mutex, suppress(OSError):
+            self._flush_scheduled = False
             if not self._pointer_current:
                 self._write_pointer_locked()
 
@@ -338,7 +353,7 @@ def _open(shared: Path, context: dict[str, Any], node_dir: Path) -> SavedItems:
 def finish_saved_items() -> None:
     """Write the last count. The harness calls this after the operation."""
     for items in list(_opened.values()):
-        items._finish()
+        items._flush()
 
 
 def saved_items(total: int | None = None) -> SavedItems:

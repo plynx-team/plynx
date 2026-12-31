@@ -308,6 +308,48 @@ def test_threads_and_later_calls_share_one_folder_and_count(
     assert _pointer(tmp_path)["total"] is None
 
 
+def test_the_count_includes_found_items_before_the_next_save(
+    tmp_path: Path, opened: Callable[..., SavedItems], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    items = opened(total=300)
+    keys = [items.key(n) for n in range(200)]
+    for key in keys:
+        (items._folder / f"{key}.json").write_text('{"value": 1}', encoding="utf-8")
+
+    written: list[int] = []
+    write_json = items_module._write_json
+
+    def _count_writes(path: Path, data: dict[str, Any], **options: Any) -> None:
+        write_json(path, data, **options)
+        # Timers of earlier tests can still write to their own folders.
+        if path.name == ITEMS_FILENAME and path.parent == again._node_dir:
+            written.append(data["done"])
+
+    again = opened(total=300)
+    monkeypatch.setattr(items_module, "_write_json", _count_writes)
+    started = time.monotonic()
+    with ThreadPoolExecutor(8) as pool:
+        assert all(pool.map(again.__contains__, keys))
+    # The operation now works on a slow item. Nothing is saved, and a kill skips the last write.
+    while _pointer(tmp_path)["done"] != 200 and time.monotonic() - started < 10:
+        time.sleep(0.02)
+    elapsed = time.monotonic() - started
+
+    assert _pointer(tmp_path)["done"] == 200
+    # Writes are at least one interval apart.
+    assert len(written) <= 1 + elapsed / items_module._POINTER_INTERVAL
+
+    # A later group of lookups is written as well.
+    late = again.key("late")
+    (again._folder / f"{late}.json").write_text('{"value": 1}', encoding="utf-8")
+    again._pointer_written = time.monotonic()
+    assert late in again
+    started = time.monotonic()
+    while _pointer(tmp_path)["done"] != 201 and time.monotonic() - started < 10:
+        time.sleep(0.02)
+    assert _pointer(tmp_path)["done"] == 201
+
+
 # ---------------------------------------------------------------------------
 # Items hash
 # ---------------------------------------------------------------------------
