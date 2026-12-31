@@ -515,15 +515,11 @@ def test_scoped_renewable_grants_byte_ranges_expiry_and_retention(
     # 3. Reset upstream + review to clip_b.webm so occ_1 becomes an archived superseded decision
     #    whose clip_a.webm blobs are ONLY referenced by archived attempts/<reset_id>/.
     registry = PackRegistry(ws)
-    plan = plan_reset(store, registry, run_id, ["prepare"])
-    apply_reset(store, registry, run_id, ["prepare"], plan.plan_id)
+    edits = {"prepare.video": "clip_b.webm"}
+    plan = plan_reset(store, registry, run_id, ["prepare"], overrides=edits)
+    apply_reset(store, registry, run_id, ["prepare"], plan.plan_id, overrides=edits)
 
-    open_gate_res = runner.invoke(cli_main, ["resume", run_id, "--non-interactive"])
-    assert open_gate_res.exit_code == 2, open_gate_res.output
-    resume_res = runner.invoke(
-        cli_main,
-        ["resume", run_id, "--non-interactive", "--input", "prepare.video=clip_b.webm"],
-    )
+    resume_res = runner.invoke(cli_main, ["resume", run_id, "--non-interactive"])
     assert resume_res.exit_code == 2, resume_res.output
 
     # Answer the second occurrence so the run completes (SUCCESS), then age cache_index and run

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from pydantic import BaseModel, Field
 
-from plynx.api_models import DecisionOccurrence, InputSource, NodeResetDetail, StageInputField
+from plynx.api_models import DecisionOccurrence, NodeResetDetail, StageInputField
 from plynx.store import decisions
 
 JOURNAL = ".node-reset.json"
@@ -89,47 +89,32 @@ class ResetApplication(BaseModel):
             conn.execute("DELETE FROM checkpoints WHERE run_id=? AND node_id=?", (run_id, nid))
 
         row = conn.execute(
-            "SELECT run_inputs_json, input_sources_json FROM runs WHERE id=?", (run_id,)
+            "SELECT run_inputs_json, input_sources_json, input_review_mode FROM runs WHERE id=?",
+            (run_id,),
         ).fetchone()
-        values, sources = (json.loads(column) for column in row)
-        cleared_sources: dict[str, InputSource] = {}
+        values, sources = (json.loads(row[n]) for n in ("run_inputs_json", "input_sources_json"))
         for sid, refs in self.input_fields.items():
             requested = set(refs)
             gate = conn.execute(
                 "SELECT * FROM stage_gates WHERE run_id=? AND stage_id=? AND kind='input'",
                 (run_id, sid),
             ).fetchone()
-            if gate:
-                open_fields = (
-                    {StageInputField.model_validate(f).ref for f in json.loads(gate["fields_json"])}
-                    if gate["status"] == "WAITING"
-                    else set()
-                )
-                if not open_fields or open_fields & requested:
-                    if gate["status"] == "WAITING":
-                        # Legacy forms with no frozen fields displayed the whole stage.
-                        requested.update(open_fields or {"*"})
-                        keys = [ref[1:] for ref in open_fields or requested]
-                        conn.execute(
-                            """UPDATE decisions SET answer_json=?, input_sources_json=?
-                            WHERE run_id=? AND kind='input' AND occurrence_id=?""",
-                            (
-                                json.dumps({k: values[k] for k in keys if k in values} or None),
-                                json.dumps({k: sources[k] for k in keys if k in sources}),
-                                run_id,
-                                gate["occurrence_id"],
-                            ),
-                        )
-                    self._retire_gate(conn, run_id, sid, "input")
-            for ref in refs:
-                key = ref[1:]
-                # A reset without edits retains the original clear-and-review behavior.
-                if self.detail.overrides and key not in self.detail.overrides:
-                    continue
-                if key in values:
-                    self.detail.cleared_inputs[key] = values.pop(key)
-                if key in sources:
-                    cleared_sources[key] = sources.pop(key)
+            if gate and gate["status"] == "WAITING":
+                # The open form stays. A form saved without field descriptors shows the whole stage.
+                frozen = {
+                    StageInputField.model_validate(f).ref for f in json.loads(gate["fields_json"])
+                }
+                requested = requested - frozen if frozen else set()
+            elif gate:
+                self._retire_gate(conn, run_id, sid, "input")
+            elif (
+                row["input_review_mode"] == "review"
+                and not conn.execute(
+                    "SELECT 1 FROM reset_input_fields WHERE run_id=? AND stage_id=?", (run_id, sid)
+                ).fetchone()
+            ):
+                # A stage that was never reached will ask for every field.
+                continue
             conn.executemany(
                 "INSERT OR IGNORE INTO reset_input_fields VALUES (?, ?, ?)",
                 [(run_id, sid, ref) for ref in sorted(requested)],
@@ -148,7 +133,6 @@ class ResetApplication(BaseModel):
             kind="node_reset",
             occurrence_id=self.reset_id,
             reset=self.detail,
-            input_sources=cleared_sources,
             outcome="applied",
             created_at=self.created_at,
             decided_at=self.created_at,

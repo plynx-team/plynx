@@ -573,7 +573,7 @@ async def create_run_endpoint(
         sidecar = wf_candidate.with_name(f".{wf_candidate.stem}.layout.json")
         layout_bytes = await asyncio.to_thread(sidecar.read_bytes) if sidecar.is_file() else None
 
-    issues = validate_workflow(wf_model, state.registry)
+    issues = validate_workflow(wf_model, state.registry, run_inputs=body.inputs)
     errors = [issue for issue in issues if issue.severity == "error"]
     if errors:
         msg = "; ".join(issue.message for issue in errors)

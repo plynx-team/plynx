@@ -42,8 +42,11 @@ class ReviewFileUri(BaseModel):
             )
 
 
-def resolve_local_uri(value: object, root: Path, kind: Literal["file", "directory"]) -> str:
-    """Return the canonical file URI for a path visible to this PLynx process."""
+def parse_local_uri(value: object, kind: Literal["file", "directory"]) -> Path:
+    """Check the text of a local reference and return the path it names.
+
+    This neither touches the disk nor expands ``~``, so it holds on any machine.
+    """
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"Enter a {kind} path or an absolute file:// URI")
 
@@ -54,14 +57,21 @@ def resolve_local_uri(value: object, root: Path, kind: Literal["file", "director
             raise ValueError(
                 f"Unsupported URI scheme '{scheme[0][:-1]}'. Use a local path or file:// URI"
             )
-        path = path_from_file_uri(value)
-    else:
-        try:
-            path = path.expanduser()
-        except RuntimeError as exc:
-            raise ValueError(f"Cannot resolve home directory in path: {value}") from exc
-        if path.drive and not path.is_absolute():
-            raise ValueError("Use an absolute drive path or a workspace-relative path")
+        return path_from_file_uri(value)
+    if path.drive and not path.is_absolute():
+        raise ValueError("Use an absolute drive path or a workspace-relative path")
+    if path.drive.startswith("\\\\"):
+        raise ValueError("Use a local or mounted drive path for a file:// URI")
+    return path
+
+
+def resolve_local_uri(value: object, root: Path, kind: Literal["file", "directory"]) -> str:
+    """Return the canonical file URI for a path visible to this PLynx process."""
+    path = parse_local_uri(value, kind)
+    try:
+        path = path.expanduser()
+    except RuntimeError as exc:
+        raise ValueError(f"Cannot resolve home directory in path: {value}") from exc
 
     path = root / path
     if path.drive.startswith("\\\\"):

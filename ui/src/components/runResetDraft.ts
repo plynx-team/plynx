@@ -32,8 +32,8 @@ export function previewRunState(run: RunState, affected: ReadonlySet<string>, pl
   const stage_gates = { ...run.stage_gates };
   for (const [id, gate] of Object.entries(stage_gates)) {
     const reopened = gate.kind === "approval" ? plan?.stage_approvals.includes(id)
-      : plan?.stage_input_fields[id] && (gate.status !== "WAITING" || !gate.fields.length ||
-        gate.fields.some(field => affected.has(field.node_id)));
+      // An open form stays. An answered one reopens only for the fields the plan lists.
+      : gate.status !== "WAITING" && plan?.stage_input_fields[id];
     if (reopened) delete stage_gates[id];
   }
   return {

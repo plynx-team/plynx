@@ -176,18 +176,18 @@ One per acceptance criterion, plus: a validator that patches, runs again and mak
 
 ### Steps: reset
 
-- [ ] **Keep values.** In `commit_state`, stop removing keys from `run_inputs_json` and `input_sources_json`. Edits still overwrite their own keys. Keep `cleared_inputs` in the receipt so old runs load. New resets leave it empty.
-- [ ] **Plan.** In `plan_reset`, `cleared` is no longer needed. For each field in a stage's authored `inputs`, use the saved value. If it is valid, keep it. If it is invalid, add the field to `stage_input_fields` and do not fail.
-- [ ] **No saved value.** Skip `field_error` on the YAML preset of an authored stage field. Do not queue a stage that was never reached: it asks as usual.
-- [ ] **Still reject** an invalid preset or saved value on a field that no stage lists, and an invalid edit.
-- [ ] **Gates.** Retire an approved input gate only if the stage has queued fields. Leave the others approved, so resume does not ask. Approval gates and checkpoints behave as before.
+- [x] **Keep values.** In `commit_state`, stop removing keys from `run_inputs_json` and `input_sources_json`. Edits still overwrite their own keys. Keep `cleared_inputs` in the receipt so old runs load. New resets leave it empty.
+- [x] **Plan.** In `plan_reset`, `cleared` is no longer needed. For each field in a stage's authored `inputs`, use the saved value. If it is valid, keep it. If it is invalid, add the field to `stage_input_fields` and do not fail.
+- [x] **No saved value.** Skip `field_error` on the YAML preset of an authored stage field. Do not queue a stage that was never reached: it asks as usual.
+- [x] **Still reject** an invalid preset or saved value on a field that no stage lists, and an invalid edit.
+- [x] **Gates.** Retire an approved input gate only if the stage has queued fields. Leave the others approved, so resume does not ask. Approval gates and checkpoints behave as before.
 
 ### Steps: validator
 
-- [ ] **Format check.** Add a function in `local_uri.py` that checks only the text: not empty, scheme is `file` or absent, a valid `file://` address, no relative drive path, no network share. Call it from `resolve_local_uri` so the rules exist once. It must not touch the disk or expand `~`.
-- [ ] **Validator.** Apply the ticket's table to `FileUri` and `DirectoryUri` ports (`port.uri_kind`), for nodes and for stage validators. `null` on a nullable port stays valid.
-- [ ] **Warning.** In `_check_unbound_inputs`, skip URI ports that a stage lists.
-- [ ] **API launch.** In `runs.py`, pass `run_inputs=body.inputs` to `validate_workflow`. The CLI already does.
+- [x] **Format check.** Add a function in `local_uri.py` that checks only the text: not empty, scheme is `file` or absent, a valid `file://` address, no relative drive path, no network share. Call it from `resolve_local_uri` so the rules exist once. It must not touch the disk or expand `~`.
+- [x] **Validator.** Apply the ticket's table to `FileUri` and `DirectoryUri` ports (`port.uri_kind`), for nodes and for stage validators. `null` on a nullable port stays valid.
+- [x] **Warning.** In `_check_unbound_inputs`, skip URI ports that a stage lists.
+- [x] **API launch.** In `runs.py`, pass `run_inputs=body.inputs` to `validate_workflow`. The CLI already does.
 
 ### Traps
 
@@ -493,14 +493,14 @@ The server validates a launch without the supplied inputs (`server/routes/runs.p
 
 ### Acceptance Criteria
 
-- [ ] With an empty preset on a listed field, resetting an upstream node works before the later stage is reached and after it has finished, with and without edits to the upstream node.
-- [ ] After a reset without edits, all saved inputs and their sources are unchanged, and resume uses them without asking.
-- [ ] If a saved folder was deleted, the reset works and the stage asks for that field only.
-- [ ] A later stage that was never reached asks for its field and rejects an empty value.
-- [ ] The same holds for runs that ask only for missing inputs. No node starts with an empty URI.
-- [ ] A reset still rejects an invalid preset on a field that no stage asks for.
-- [ ] The validator returns the result in each row of the table. A value supplied at launch through the CLI or the API clears the error in the second row.
-- [ ] Existing runs with an empty preset can be reset without editing their snapshot.
+- [x] With an empty preset on a listed field, resetting an upstream node works before the later stage is reached and after it has finished, with and without edits to the upstream node.
+- [x] After a reset without edits, all saved inputs and their sources are unchanged, and resume uses them without asking.
+- [x] If a saved folder was deleted, the reset works and the stage asks for that field only.
+- [x] A later stage that was never reached asks for its field and rejects an empty value.
+- [x] The same holds for runs that ask only for missing inputs. No node starts with an empty URI.
+- [x] A reset still rejects an invalid preset on a field that no stage asks for.
+- [x] The validator returns the result in each row of the table. A value supplied at launch through the CLI or the API clears the error in the second row.
+- [x] Existing runs with an empty preset can be reset without editing their snapshot.
 
 ## Ticket FEAT-ENG-14
 

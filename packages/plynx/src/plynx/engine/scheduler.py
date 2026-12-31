@@ -115,7 +115,12 @@ from plynx.workflow.mutation import (
     prepare_and_validate_patch,
     validate_snapshot_mutation,
 )
-from plynx.workflow.stage_inputs import StageInputError, launch_inputs, resolve_stage_inputs
+from plynx.workflow.stage_inputs import (
+    StageInputError,
+    launch_inputs,
+    needs_value,
+    resolve_stage_inputs,
+)
 from plynx.workflow.validator import get_stage_fields
 
 CheckpointCallback = Callable[[str, str, CheckpointManifest], Awaitable[str | None] | str | None]
@@ -661,12 +666,10 @@ class _RunExecution:
             return [
                 f
                 for f in fields
-                if f.ref in self.reset_fields[sid]
-                or (f.required and not f.has_preset and f.ref[1:] not in self.opts.run_inputs)
+                if f.ref in self.reset_fields[sid] or needs_value(f, self.opts.run_inputs)
             ]
         if self.opts.input_review_mode == "review" or any(
-            f.required and not f.has_preset and f.ref[1:] not in self.opts.run_inputs
-            for f in fields
+            needs_value(f, self.opts.run_inputs) for f in fields
         ):
             return fields
         return []
@@ -2341,7 +2344,7 @@ class Scheduler:
                 )
                 for key in submitted:
                     remaining.pop(key)
-                if any(f.required and not f.has_preset and f.ref[1:] not in values for f in fields):
+                if any(needs_value(f, values) for f in fields):
                     partials.append((gate, submitted))
                     continue
             submissions.append((gate, values, sources, submitted))

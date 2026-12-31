@@ -56,6 +56,19 @@ def field_error(field: InputPortSpec, value: Any, root: Path) -> str | None:
     return None
 
 
+def needs_value(field: StageInputField, values: Mapping[str, Any]) -> bool:
+    """Whether a stage must ask for ``field``: no saved value and nothing to fall back on.
+
+    An empty ``FileUri`` or ``DirectoryUri`` preset is not a value.
+    """
+    if field.ref[1:] in values:
+        return False
+    if field.has_preset:
+        preset = field.preset
+        return bool(field.uri_kind) and isinstance(preset, str) and not preset.strip()
+    return field.required
+
+
 def resolve_stage_inputs(
     fields: Sequence[StageInputField],
     submitted: Mapping[str, Any],
@@ -75,6 +88,8 @@ def resolve_stage_inputs(
             sources[key] = source
         elif key in existing:
             value = existing[key]
+        elif allow_missing and needs_value(field, existing):
+            continue
         elif field.has_preset:
             value = field.preset
             sources[key] = "preset"
@@ -82,8 +97,7 @@ def resolve_stage_inputs(
             value = field.default
             sources[key] = "default"
         else:
-            if not allow_missing:
-                errors[key] = "This input is required"
+            errors[key] = "This input is required"
             continue
         error = field_error(field, value, root)
         if error:

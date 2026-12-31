@@ -452,3 +452,50 @@ def test_server_recovers_unchanged_uri_op_from_old_registry_cache(workspace: Pat
             ]
 
     asyncio.run(check())
+
+
+@pytest.mark.parametrize("surface", ["cli", "api"])
+def test_value_supplied_at_launch_replaces_an_empty_preset(
+    workspace: Path, surface: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.chdir(workspace)
+    video = workspace / "clip.mp4"
+    video.write_bytes(b"clip")
+    dataset = workspace / "dataset"
+    dataset.mkdir()
+    (workspace / "workflows" / "preset.yaml").write_text(
+        """
+version: 1
+nodes:
+  sources:
+    op: uri_test/sources:echo
+    inputs: {video: clip.mp4, dataset: ""}
+""",
+        encoding="utf-8",
+    )
+    if surface == "cli":
+        args = ["run", "--non-interactive", "workflows/preset.yaml"]
+        rejected = CliRunner().invoke(main, args)
+        assert rejected.exit_code != 0 and "empty input 'dataset'" in rejected.output
+        accepted = CliRunner().invoke(main, [*args, "--input", f"sources.dataset={dataset}"])
+        assert accepted.exit_code == 0, accepted.output
+        return
+
+    async def launch() -> None:
+        app = server_app.create_app(workspace)
+        async with (
+            app.router.lifespan_context(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://localhost"
+            ) as client,
+        ):
+            body = {"workflow_path": "workflows/preset.yaml"}
+            rejected = await client.post("/api/v1/runs", json=body)
+            assert rejected.status_code == 422
+            assert "empty input 'dataset'" in rejected.json()["error"]["message"]
+            inputs = {"sources.dataset": str(dataset)}
+            accepted = await client.post("/api/v1/runs", json={**body, "inputs": inputs})
+            assert accepted.status_code == 201, accepted.text
+            await asyncio.wait_for(asyncio.gather(*app.state.background_tasks), timeout=60)
+
+    asyncio.run(launch())

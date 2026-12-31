@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 - Agent turns recorded by earlier versions are not replayed because they have no request fingerprint. Unfinished agent runs repeat those calls once.
 - A stage validator asks its agent again when a stage result, status, error or the workflow changed.
+- A reset keeps every saved input. Resume asks again only for stage fields without a usable value.
+- `plynx validate` checks the format of `FileUri` and `DirectoryUri` literals. A malformed literal, or an empty one on an input that no stage lists and no launch value replaces, is now an error. An empty one on a stage input is a warning.
 
 ### Fixed
 
@@ -17,6 +19,9 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 - Call the provider again after a `failed` agent turn instead of replaying the failure.
 - Keep later agent turns working when an operation catches a provider error.
 - Start a new agent session when the provider changed since the previous turn.
+- Reset an operation when a later stage has an empty `FileUri` or `DirectoryUri` preset.
+- Do not report a `FileUri` or `DirectoryUri` stage input without a preset as an unbound run input.
+- Ask for an empty URI preset at its stage in runs that ask only for missing inputs, instead of rejecting the launch.
 
 ## [2.5.0] - 2026-12-28
 

@@ -6,7 +6,14 @@ from pathlib import Path
 from typing import Literal
 
 import pytest
-from plynx.api_models import InputPortSpec, NodeStatus, OpEntry, OutputPortSpec, RunStatus
+from plynx.api_models import (
+    InputPortSpec,
+    NodeStatus,
+    OpEntry,
+    OutputPortSpec,
+    RunStatus,
+    StageGateKind,
+)
 from plynx.engine.reset import ResetPlanError, apply_reset, plan_reset
 from plynx.store import RunOwnershipError, RunStore, StoreError
 from plynx.workflow.models import execution_node_ids, parse_workflow_yaml
@@ -39,6 +46,15 @@ nodes:
   delivery: {op: 'test/ops:Write', stage: consume, inputs: {text: $retired.text}}
   independent: {op: 'test/ops:Write', stage: publish, inputs: {text: Independent}}
 """
+
+
+def _answer_input_form(store: RunStore, run_id: str) -> None:
+    store.update_run_status(run_id, RunStatus.WAITING_FOR_USER)
+    gate = store.create_stage_gate(run_id, "prepare", kind=StageGateKind.INPUT)
+    assert store.approve_stage_gate(
+        run_id, "prepare", kind=gate.kind, occurrence_id=gate.occurrence_id
+    )
+    store.update_run_status(run_id, RunStatus.SUCCESS)
 
 
 @pytest.fixture
@@ -98,6 +114,7 @@ def test_reset_follows_accepted_data_edges_and_preserves_independent_write(
     # A draft rewires the independent write and omits the accepted injection.
     draft = BASELINE.replace(b"{text: Independent}", b"{text: $producer.text}")
     (rdir / "workflow.snapshot.yaml").write_bytes(draft)
+    _answer_input_form(store, run_id)
     before = store.get_run_state(run_id)
     assert before is not None and before.nodes["independent"].status == NodeStatus.SUCCESS
     files_before = {path: path.read_bytes() for path in rdir.rglob("*") if path.is_file()}
@@ -113,8 +130,7 @@ def test_reset_follows_accepted_data_edges_and_preserves_independent_write(
     ]
     assert {
         sid: [field.ref for field in fields] for sid, fields in plan.stage_input_fields.items()
-    } == {"prepare": ["$producer.style", "$__stage_validator__prepare.text"]}
-    assert plan.stage_input_fields["prepare"][0].default == "plain"
+    } == {"prepare": ["$__stage_validator__prepare.text"]}
     assert store.get_run_state(run_id) == before
     assert {path: path.read_bytes() for path in rdir.rglob("*") if path.is_file()} == files_before
 
@@ -150,6 +166,7 @@ def test_validator_can_be_selected_without_resetting_stage_nodes(
     accepted_run: tuple[RunStore, FakeRegistry, str],
 ) -> None:
     store, registry, run_id = accepted_run
+    _answer_input_form(store, run_id)
     validator = "__stage_validator__prepare"
     plan = plan_reset(store, registry, run_id, [validator])
     assert plan.roots == [validator]
