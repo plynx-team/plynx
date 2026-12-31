@@ -30,7 +30,7 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/plynx-team/plynx"
+Homepage = "https://plynx.com/"
 Repository = "https://github.com/plynx-team/plynx"
 Issues = "https://github.com/plynx-team/plynx/issues"
 Changelog = "https://github.com/plynx-team/plynx/blob/main/CHANGELOG.md"

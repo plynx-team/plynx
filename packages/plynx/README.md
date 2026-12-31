@@ -75,6 +75,7 @@ runnable RGB review example, or `--all` for the complete guide.
 
 ## Documentation
 
+- [PLynx website](https://plynx.com/)
 - [GitHub Repository](https://github.com/plynx-team/plynx)
 - [Guide: Creating a Workflow](https://github.com/plynx-team/plynx/blob/main/docs/guides/create_workflow.md)
 - [Guide: Authoring a Node Pack](https://github.com/plynx-team/plynx/blob/main/docs/guides/author_pack.md)
