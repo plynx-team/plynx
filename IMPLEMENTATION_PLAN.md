@@ -31,7 +31,7 @@ Run the stages in order. They share one checkout.
 
 | ID | Question | Answer |
 |---|---|---|
-| D1 | The ticket does not define the Python functions pack authors call to save items. Is the proposal in Stage 5 right? | **Open. Get approval before Stage 5.** |
+| D1 | The ticket does not define the Python functions pack authors call to save items. Is the proposal in Stage 5 right? | Yes, approved (Ivan Khomyakov, 2026-12-30) |
 | D2 | Does a changed stage context make a validator ask the agent again? | Yes (Ivan Khomyakov, 2026-12-30) |
 | D3 | Does a reset change inputs? | No (Ivan Khomyakov, 2026-12-30). See `BUG-ENG-3` |
 | D4 | Does this plan change `trip_triage`? | No (Ivan Khomyakov, 2026-12-30). A newer version is on another computer and is debugged separately |
@@ -269,9 +269,7 @@ Build the UI. Run a small test pack in a scratch workspace outside `/tmp` with a
 
 ## Stage 5: FEAT-ENG-15, saved items core
 
-**Do not start without Ivan's answer to D1.**
-
-### Proposed API (D1, not approved)
+### API (D1, approved)
 
 These are Python functions used inside an operation. The progress bar has its own function, `progress`. **Retry** is a UI button and needs no code in the operation.
 
@@ -294,15 +292,15 @@ items.load_file(key, dest)  # hardlink it into the outputs, or copy
 
 ### Steps
 
-- [ ] **Items hash.** Compute it beside the cache key from the same parts, with two differences: no checkpoint answers, and the operation's own provider and model (from Stage 1) instead of the resolved ones. Do not change `compute_cache_key`. Add a test that pins its current output.
-- [ ] **Folder.** `.plynx/cache/items/<items_hash>/`. Pass the path to the child in `PLYNX_ITEMS_DIR`. **The helper** creates it on first use, so other operations create nothing.
-- [ ] **Pointer.** On first use the helper writes `nodes/<node_id>/items.json` with the folder, hash, hash parts, `total` and `done`. The engine, cleanup and UI use this file. The engine passes the hash parts.
-- [ ] **Safe writes.** Write to a temporary name in the same folder, flush, then `os.replace`. Only final names count as finished. Remove leftover temporary files when the folder is opened. Save the resolved provider and model with each item.
-- [ ] **Outside PLynx** (no variable set), use a temporary folder so unit tests of packs work.
-- [ ] **Two runs, same hash.** The helper takes a non-blocking file lock and holds it until the process exits. It also writes the owner (`run_id`, `node_id`). If the lock is taken, use `nodes/<node_id>/items/` instead. A **waiting** node has no process and no lock, so the engine must also check the owner's status and give the second run the private folder.
-- [ ] **Reset.** For selected roots only, move the folder into `nodes/<node_id>/attempts/<reset_id>/`. Downstream nodes keep theirs. Do it in the journaled reset so a crash can be recovered. If another active node owns the folder, leave it and use a private one.
-- [ ] **`run --no-cache`.** Empty the folder once, when a new run first starts the node.
-- [ ] **Log.** When the hash differs from the one in the old `items.json`, write one line that names what changed: code, dependencies, or which input.
+- [x] **Items hash.** Compute it beside the cache key from the same parts, with two differences: no checkpoint answers, and the operation's own provider and model (from Stage 1) instead of the resolved ones. Do not change `compute_cache_key`. Add a test that pins its current output.
+- [x] **Folder.** `.plynx/cache/items/<items_hash>/`. Pass the path to the child in `PLYNX_ITEMS_DIR`. **The helper** creates it on first use, so other operations create nothing.
+- [x] **Pointer.** On first use the helper writes `nodes/<node_id>/items.json` with the folder, hash, hash parts, `total` and `done`. The engine, cleanup and UI use this file. The engine passes the hash parts.
+- [x] **Safe writes.** Write to a temporary name in the same folder, flush, then `os.replace`. Only final names count as finished. Remove leftover temporary files when the folder is opened. Save the resolved provider and model with each item.
+- [x] **Outside PLynx** (no variable set), use a temporary folder so unit tests of packs work.
+- [x] **Two runs, same hash.** The helper takes a non-blocking file lock and holds it until the process exits. It also writes the owner (`run_id`, `node_id`). If the lock is taken, use `nodes/<node_id>/items/` instead. A **waiting** node has no process and no lock, so the engine must also check the owner's status and give the second run the private folder.
+- [x] **Reset.** For selected roots only, move the folder into `nodes/<node_id>/attempts/<reset_id>/`. Downstream nodes keep theirs. Do it in the journaled reset so a crash can be recovered. If another active node owns the folder, leave it and use a private one.
+- [x] **`run --no-cache`.** Empty the folder once, when a new run first starts the node.
+- [x] **Log.** When the hash differs from the one in the old `items.json`, write one line that names what changed: code, dependencies, or which input.
 
 ### Traps
 
@@ -690,13 +688,13 @@ Cancel was read in code, not tested. The original failed run was not available l
 ### Acceptance Criteria
 
 - [ ] After a failure or cancel at item 100 of 400, Retry processes only the missing items, for JSON and for binary files.
-- [ ] Each row of the action table behaves as described.
-- [ ] A process killed during a save never leaves an item that counts as finished.
-- [ ] After a quota failure, changing the provider in `plynx.yaml` and retrying keeps the finished items. Changing it on the operation's input starts over.
-- [ ] Accepting a partial result does not redo finished items.
+- [x] Each row of the action table behaves as described.
+- [x] A process killed during a save never leaves an item that counts as finished.
+- [x] After a quota failure, changing the provider in `plynx.yaml` and retrying keeps the finished items. Changing it on the operation's input starts over.
+- [x] Accepting a partial result does not redo finished items.
 - [ ] Operations that do not use the helper create no extra files and show no count.
 - [ ] After success, reset, code changes and abandoned runs, no items folder outlives the rules above. `plynx clean --dry-run` reports what it would delete.
-- [ ] 400 image outputs use disk space once on a filesystem that supports hardlinks.
+- [x] 400 image outputs use disk space once on a filesystem that supports hardlinks.
 - [ ] The agent guide says when to use the helper and when not to.
 
 ## Ticket IRE-1

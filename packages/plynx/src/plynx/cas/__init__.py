@@ -19,7 +19,9 @@ from plynx.cas.cache_key import (
     compute_cache_key,
     compute_cache_key_raw,
     compute_inputs_hash,
+    compute_items_hash,
     compute_params_hash,
+    items_hash_parts,
 )
 from plynx.cas.clean import CleanResult, clean
 from plynx.cas.ingest import (
@@ -47,6 +49,7 @@ __all__ = [
     "compute_cache_key",
     "compute_cache_key_raw",
     "compute_inputs_hash",
+    "compute_items_hash",
     "compute_params_hash",
     "compute_tree_hash",
     "enforce_cache_budget",
@@ -55,6 +58,7 @@ __all__ = [
     "ingest_directory",
     "ingest_file",
     "ingest_outputs",
+    "items_hash_parts",
     "link_or_copy",
     "load_cache_max_size",
     "make_readonly",

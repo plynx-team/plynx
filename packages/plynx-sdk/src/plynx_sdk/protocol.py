@@ -46,6 +46,12 @@ LOG_MUX_ESCAPE_ENCODED: Final[str] = "\x1e\x1f"
 PROGRESS_ENV: Final[str] = "PLYNX_PROGRESS"
 PROGRESS_FRAME_HEADER: Final[str] = f"{LOG_MUX_PREFIX}progress:"
 PROGRESS_FILENAME: Final[str] = "progress.json"
+# Folder of saved items for this node's hash, and a JSON object that describes the attempt.
+ITEMS_DIR_ENV: Final[str] = "PLYNX_ITEMS_DIR"
+ITEMS_CONTEXT_ENV: Final[str] = "PLYNX_ITEMS_CONTEXT"
+ITEMS_FILENAME: Final[str] = "items.json"
+ITEMS_DIRNAME: Final[str] = "items"
+ITEMS_OWNER_FILENAME: Final[str] = "owner.json"
 
 _PORT_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 _CHECKPOINT_ID_RE: Final[re.Pattern[str]] = re.compile(r"^cp_[0-9]+$")
@@ -1799,6 +1805,11 @@ class AgentTurnsManifest:
 __all__ = [
     "AGENT_OWN_CONFIG_ENV",
     "AGENT_PROVIDER_VALUES",
+    "ITEMS_CONTEXT_ENV",
+    "ITEMS_DIRNAME",
+    "ITEMS_DIR_ENV",
+    "ITEMS_FILENAME",
+    "ITEMS_OWNER_FILENAME",
     "MAX_SCALAR_BYTES",
     "PROGRESS_ENV",
     "PROGRESS_FILENAME",

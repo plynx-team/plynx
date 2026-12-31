@@ -328,3 +328,44 @@ def compute_cache_key(
         inputs_hash=inputs_hash,
         params_hash=params_hash,
     )
+
+
+def items_hash_parts(
+    *,
+    op_entrypoint: str,
+    file_sha256: str,
+    uv_lock_sha256: str,
+    inputs: InputsManifest,
+    own_agent_config: Mapping[str, str] | None = None,
+) -> dict[str, str]:
+    """Return the named digests that select a folder of saved items.
+
+    They cover the same parts as the cache key, except checkpoint answers. For an operation with an
+    agent, ``own_agent_config`` replaces the resolved provider and model.
+    """
+    parts = {
+        "operation": hash_bytes(op_entrypoint.encode("utf-8")),
+        "code": file_sha256,
+        "dependencies": uv_lock_sha256,
+    }
+    policy = inputs.allow_graph_edits
+    if policy is not None and policy != GraphEditPolicy.FORBIDDEN:
+        parts["graph edit policy"] = hash_bytes(policy.value.encode("utf-8"))
+    for port, value in inputs.inputs.items():
+        if own_agent_config is not None and port in ("provider", "model"):
+            continue
+        if isinstance(value, InputFileValue):
+            digest = value.sha256
+        elif isinstance(value, InputDirectoryValue):
+            digest = value.tree_sha256
+        else:
+            digest = hash_bytes(canonical_json(value.value).encode("utf-8"))
+        parts[f"input {port}"] = digest
+    for port, setting in (own_agent_config or {}).items():
+        parts[f"input {port}"] = hash_bytes(canonical_json(setting).encode("utf-8"))
+    return parts
+
+
+def compute_items_hash(parts: Mapping[str, str]) -> str:
+    """Compute the hash that names a folder of saved items from ``items_hash_parts``."""
+    return hash_bytes(f"plynx-items-1\n{canonical_json(dict(parts))}".encode())

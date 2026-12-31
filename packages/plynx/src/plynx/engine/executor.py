@@ -30,6 +30,8 @@ class ExecutionRequest:
     on_status: StatusCallback | None = None
     # Provider and model set on the node itself. None for operations without an agent.
     agent_own_config: Mapping[str, str] | None = None
+    # Environment variables for ``plynx_sdk.saved_items``. None when items are not kept.
+    items_env: Mapping[str, str] | None = None
 
     async def notify_status(self, status: NodeStatus) -> None:
         """Invoke ``on_status`` if provided, awaiting coroutine results."""

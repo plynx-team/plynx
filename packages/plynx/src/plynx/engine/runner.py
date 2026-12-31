@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import threading
@@ -19,6 +20,9 @@ from typing import Any, BinaryIO, Final
 
 from plynx_sdk.protocol import (
     AGENT_OWN_CONFIG_ENV,
+    ITEMS_CONTEXT_ENV,
+    ITEMS_DIR_ENV,
+    ITEMS_FILENAME,
     LOG_MUX_ENV,
     LOG_MUX_ESCAPE_ENCODED,
     LOG_MUX_ESCAPE_RAW,
@@ -34,6 +38,7 @@ from plynx_sdk.protocol import (
 )
 
 from plynx.api_models import NodeProgress, NodeStatus
+from plynx.cas.blob_store import make_writable
 from plynx.cas.materialize import safe_rmtree
 from plynx.config import load_workspace_config
 from plynx.engine.env import build_child_environment
@@ -106,6 +111,18 @@ def _release_env_file_lock(handle: BinaryIO) -> None:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
     finally:
         handle.close()
+
+
+def _unlink_saved_files(workdir: Path) -> None:
+    """Remove read-only hardlinks to saved items, so that a new attempt can write these paths."""
+    for directory, _, files in os.walk(workdir):
+        for name in files:
+            path = Path(directory) / name
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode) and info.st_nlink > 1 and not info.st_mode & stat.S_IWUSR:
+                if os.name == "nt":
+                    make_writable(path)
+                path.unlink()
 
 
 def _parse_op_spec(op: str) -> tuple[str, str]:
@@ -764,8 +781,9 @@ class LocalExecutor:
             child_env["PLYNX_AGENT_PROVIDER"] = ws_cfg.agent_provider.value
         if ws_cfg.agent_model and "PLYNX_AGENT_MODEL" not in child_env:
             child_env["PLYNX_AGENT_MODEL"] = ws_cfg.agent_model
-        # A PLynx process started by an agent node inherits that node's value.
-        child_env.pop(AGENT_OWN_CONFIG_ENV, None)
+        # A PLynx process started by a node inherits that node's values.
+        for name in (AGENT_OWN_CONFIG_ENV, ITEMS_DIR_ENV, ITEMS_CONTEXT_ENV):
+            child_env.pop(name, None)
         return direct_python, env_dir, child_env
 
     async def _ensure_environment(
@@ -876,6 +894,8 @@ class LocalExecutor:
             stale_path = node_dir / stale_name
             if stale_path.is_file():
                 await asyncio.to_thread(stale_path.unlink)
+        if (node_dir / ITEMS_FILENAME).is_file():
+            await asyncio.to_thread(_unlink_saved_files, workdir)
 
         await asyncio.to_thread(
             atomic_write_text,
@@ -965,6 +985,8 @@ class LocalExecutor:
         child_env[PROGRESS_ENV] = "1"
         if request.agent_own_config is not None:
             child_env[AGENT_OWN_CONFIG_ENV] = json.dumps(dict(request.agent_own_config))
+        if request.items_env is not None:
+            child_env.update(request.items_env)
 
         started_at = time.time()
         await request.notify_status(NodeStatus.RUNNING)

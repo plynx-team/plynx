@@ -7,6 +7,7 @@ import os
 import secrets
 import shutil
 import sqlite3
+import stat
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -50,6 +51,8 @@ def _copy_workdir(source: Path, dest: Path, *, agent: bool) -> None:
                 )
             elif path.is_file():
                 shutil.copy2(path, out / name)
+                # A read-only link to a saved item becomes a separate copy that a retry can replace.
+                (out / name).chmod(path.stat().st_mode | stat.S_IWUSR)
 
 
 def _stage_node(src: Path, dst: Path, status: NodeStatus, child_id: str, blobs: BlobStore) -> None:

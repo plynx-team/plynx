@@ -14,6 +14,7 @@ from plynx.cas import (
     hash_bytes,
 )
 from plynx_sdk.protocol import (
+    GraphEditPolicy,
     InputDirectoryValue,
     InputFileValue,
     InputsManifest,
@@ -377,3 +378,36 @@ def test_pack_dependency_files_invalidate_the_key(tmp_path: Path) -> None:
     (tmp_path / "uv.lock").write_text("version = 3\n", encoding="utf-8")
     assert _pack_key(tmp_path) != locked
     assert _pack_key(tmp_path, lock=custom_lock) == custom
+
+
+def _pinned_inputs() -> InputsManifest:
+    return InputsManifest(
+        inputs={
+            "doc": InputFileValue(path="inputs/doc/a.txt", sha256="33" * 32, size_bytes=3),
+            "frames": InputDirectoryValue(path="inputs/frames", tree_sha256="44" * 32),
+            "prompt": ScalarValue(value="hello"),
+            "provider": ScalarValue(value="mock"),
+            "model": ScalarValue(value="m1"),
+        },
+        checkpoint_answers={"cp_0": "yes"},
+        allow_graph_edits=GraphEditPolicy.CONFIRM,
+    )
+
+
+def test_compute_cache_key_output_is_pinned(tmp_path: Path) -> None:
+    """A changed value here makes every stored result unreachable."""
+    pack = tmp_path / "pinned_pack"
+    source = pack / "src" / "pinned_pack" / "ops.py"
+    source.parent.mkdir(parents=True)
+    source.write_bytes(b"class MyOp:\n    pass\n")
+    (pack / "pyproject.toml").write_bytes(b'[project]\nname = "pinned-pack"\n')
+    (pack / "uv.lock").write_bytes(b"lockfile v1\n")
+
+    key = compute_cache_key(
+        op_entrypoint="pinned_pack/ops:MyOp",
+        op_source_file=source,
+        inputs=_pinned_inputs(),
+        pack_dir=pack,
+    )
+
+    assert key == "f09f04daf384ba551703123d73461949b6dcd8e4421b519baafe3abaea75625c"

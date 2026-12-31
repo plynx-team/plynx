@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 - Report the progress of long loops with `plynx_sdk.progress`, which copies the shape of tqdm. It writes a log line at the start, at most every 30 seconds and at the end. The engine keeps the latest state in `progress.json`, and the server returns it on each node and streams it as `node_progress` events. Graph cards and Stepper operation rows show it live, and keep the last count of a failed or canceled operation.
 
+- Keep finished items of a batch operation with `plynx_sdk.saved_items`. After a failure or cancel, resume processes only the missing items, as JSON values or files. The items belong to a hash of the operation's code, inputs and own provider and model. Checkpoint answers and an inherited provider or model do not change it. Resetting the operation, or a new `plynx run --no-cache`, starts over.
+
 ### Changed
 
 - Agent turns recorded by earlier versions are not replayed because they have no request fingerprint. Unfinished agent runs repeat those calls once.

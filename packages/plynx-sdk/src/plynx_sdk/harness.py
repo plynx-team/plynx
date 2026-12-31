@@ -50,6 +50,7 @@ from plynx_sdk.protocol import (
     ScalarValue,
 )
 from plynx_sdk.run_title import title_context
+from plynx_sdk.saved_items import finish_saved_items
 from plynx_sdk.types import (
     DirectoryMarker,
     Media,
@@ -576,6 +577,7 @@ def _run_harness_inner(op_spec: str, node_dir: Path) -> int:
         return EXIT_OP_ERROR
     finally:
         finish_progress()
+        finish_saved_items()
         os.chdir(prev_cwd)
 
     finished_at = time.time()

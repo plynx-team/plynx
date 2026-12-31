@@ -495,6 +495,44 @@ The engine sets `PLYNX_PROGRESS=1` next to `PLYNX_LOG_MUX=1`. When both are set,
 
 The engine replaces `nodes/<node_id>/progress.json` atomically with each valid frame and ignores an invalid one. Frames are not written to any log. The file is removed when a new attempt starts and kept when the attempt ends, so a failed or canceled node keeps its last count. A reset archives it with the node directory, and duplication copies it for unfinished nodes. Progress is not part of the cache key, `result.json`, the blob store or SQLite.
 
+### Saved items (`plynx_sdk.saved_items`)
+
+`saved_items(total=None)` returns a `SavedItems` object for finished items of a batch operation. Call it once per operation, in its main process. Later calls return the same object and add their `total`.
+
+| Method | Effect |
+|---|---|
+| `items.key(*parts)` | SHA-256 of the JSON-like parts that identify an item. The other methods accept only such keys |
+| `key in items` | Whether the item is finished |
+| `items.save_json(key, value)` | Save a JSON value and return it as `load_json` will |
+| `items.load_json(key)` | Return the value, or raise `KeyError` |
+| `items.save_file(key, path)` | Keep a finished file. A file inside the node directory is hardlinked and becomes read-only. Other files are copied |
+| `items.load_file(key, dest)` | Hardlink the file to `dest`, or copy it where links are unsupported. Replaces `dest` and returns it. Raises `KeyError` without a file |
+
+One key holds a JSON value or a file, not both. Write each saved file to its own path and do not change it afterwards. Before a new attempt of a node that has `items.json`, the engine removes the read-only hardlinks from `workdir/`, so the attempt can write the same paths.
+
+**Items hash.** `sha256("plynx-items-1\n" + <canonical JSON of the parts>)`. The parts are named digests: `operation`, `code` and `dependencies` (`op_entrypoint`, `file_sha256` and `uv_lock_sha256` of section 6), `input <port>` for each input, and `graph edit policy` when it is not `forbidden`. A file or directory input uses its content hash, and a scalar the SHA-256 of its canonical JSON. Checkpoint answers are not included. For an operation with an agent, `provider` and `model` count only when set on the operation itself (`PLYNX_AGENT_OWN_CONFIG`), not when they come from `plynx.yaml`, the workflow, the CLI or the environment. The cache key does not change. A `FileUri` or `DirectoryUri` counts by its path only.
+
+**Folder.** `.plynx/cache/items/<items_hash>/`, created by the helper on first use:
+
+- `<key>.json`: `{"provider", "model", "value"}`, or `<key>.file` with `<key>.meta`: `{"provider", "model"}`. These are the resolved `provider` and `model` inputs, or `null`.
+- `owner.json`: `{"run_id", "node_id", "hash", "token"}` of the node that opened the folder last. `token` is new each time.
+- `.tmp.*`: an unfinished write. An item counts only under its final name. The helper removes leftovers when it opens the folder.
+
+**Environment.** The engine sets `PLYNX_ITEMS_DIR` to the folder and `PLYNX_ITEMS_CONTEXT` to a JSON object with the run and node IDs, node and workspace directories, hash, parts, resolved provider and model, and the owner token that the node can replace. Without them, as in unit tests and `plynx run-node`, each call returns an empty temporary folder. Stage validators do not receive them, because the hash does not cover the stage context.
+
+**`nodes/<node_id>/items.json`.** Written by the helper on first use and as items are saved or found, such as `{"schema": 1, "folder": ".plynx/cache/items/<items_hash>", "shared": true, "hash": "…", "parts": { "code": "<16 hex>", "input prompt": "<16 hex>" }, "total": 400, "done": 100}`. `folder` is relative to the workspace root. `done` counts the different items that this attempt found or saved. `total` is `null` when a call did not give one. When the hash differs from the one in the previous `items.json`, the helper logs a line such as `Saved items: items of the earlier attempt are not reused. Changed: code, input prompt`.
+
+**Two nodes with the same hash.** The helper locks `<items_hash>.lock` beside the folder until its process exits. When the lock is taken, or the owner is another node that is `RUNNING`, `BUILDING_ENVIRONMENT` or `WAITING_FOR_USER`, the node uses the private folder `nodes/<node_id>/items/`. It keeps using that folder while the hash stays the same.
+
+| Action | Saved items |
+|---|---|
+| Resume after a failure, cancel or answer | Kept |
+| New run with the same hash | Kept, unless another active node owns them |
+| Reset of an upstream node | Kept while the hash stays the same |
+| Changed code, dependencies or input | Another hash, so another folder |
+| Reset of the node itself | The folder moves to `attempts/<reset_id>/items/`. The next attempt starts empty |
+| New `plynx run --no-cache` | Emptied once, before the first attempt of the node |
+
 ### Child exit codes
 
 | Exit | Files | Node status |
@@ -645,6 +683,8 @@ The run-state response also includes `recorded_ports`. Each entry names a node, 
   nodes/<node_id>/
     inputs.json  stage_context.json  checkpoint.json  agent_turns.json  graph_patch.json  outputs.json  result.json
     progress.json            last progress state of the attempt, when the operation reports one
+    items.json               folder and count of saved items, when the operation uses them
+    items/                   private saved items, when another node uses the shared folder
     inputs/<port>/<filename>
     workdir/
     attempts/<reset_id>/     prior active manifests, materialized inputs and work files
@@ -666,7 +706,7 @@ The preview maps each editable key to its current `InputPortSpec` in `editable_i
 
 `plan_id` hashes the plan, overrides, relevant port schemas and observed run state, including the accepted snapshot digest, node attempts, inputs, and decisions. Recompute the plan for the same run and selection and compare identifiers before using a preview. A changed identifier requires a fresh preview.
 
-`apply_reset(store, registry, run_id, node_ids, plan_id, overrides=..., acknowledged_writes=...)` uses the confirmed plan ID as its reset ID. Under the reset claim, it writes `.node-reset.json` with the archive inventory, overrides and their sources before moving any entries. Each prior node directory's active contents move into `nodes/<node_id>/attempts/<reset_id>/`. Run logs remain append-only. Recovery finishes outstanding moves and recognizes a committed reset by its unique `node_reset` decision. Retrying the same confirmation returns that decision.
+`apply_reset(store, registry, run_id, node_ids, plan_id, overrides=..., acknowledged_writes=...)` uses the confirmed plan ID as its reset ID. Under the reset claim, it writes `.node-reset.json` with the archive inventory, overrides and their sources before moving any entries. Each prior node directory's active contents move into `nodes/<node_id>/attempts/<reset_id>/`. The shared folder of saved items of a selected root moves there as `items/`, unless another active node owns it. Other affected nodes keep their saved items, including a private `items/` folder. Run logs remain append-only. Recovery finishes outstanding moves and recognizes a committed reset by its unique `node_reset` decision. Retrying the same confirmation returns that decision.
 
 The SQLite commit clears affected node results, attempt counters and active checkpoints, marks the nodes `PENDING`, and sets `bypass_cache` on selected roots. The decision stores `reset.roots`, `reset.affected_nodes`, `reset.external_writes` and `reset.cleared_inputs`, with provenance in `input_sources`. A reset does not change inputs: `run_inputs_json` and `input_sources_json` keep every value and source, and only `overrides` overwrite their own keys, with `cli` or `api` origins. `reset.cleared_inputs` and the decision's `input_sources` are empty. Receipts from earlier versions can list values removed then. The receipt includes `reset.overrides` and `reset.override_sources`. Superseded occurrences retain their frozen questions, answers, provenance and original answer times. A re-asked SDK checkpoint key receives a fresh occurrence ID. Recovery synchronizes the run manifest from SQLite before removing the journal.
 
@@ -691,7 +731,7 @@ Cleanup and cache budget eviction protect file blobs and every directory-entry b
 
 `RunStore.duplicate_run(run_id)` claims an idle `PENDING`, `WAITING_FOR_USER`, `SUCCESS`, `FAILED` or `CANCELED` source and returns the new run ID. It uses the same waiting-scheduler handoff as reset. Active nodes and environment builds prevent duplication. A cancellation in progress blocks a copy until the run reaches a terminal status. Schema 7 adds nullable `parent_run_id` to run summaries and state. Existing runs have null lineage. A child retains its parent ID after parent cleanup.
 
-The child starts idle with the source status. A terminal copy records its creation time as its finish time and retains the source error. A successful copy can be reset before resume. It inherits the accepted snapshot, layout, effective inputs and sources, active node manifests, validator repair cursors and cumulative patch budget. Completed outputs reference shared blobs. Completed work directories stay with the parent. From earlier attempt archives the child retains applied patch files. The child copies unfinished work files for replay, copies the `progress.json` of unfinished nodes and clears provider session IDs in every inherited SDK turn. The first live child turn opens a fresh provider session and receives the replayed questions and answers. Work directory links within the node’s inputs and work directory resolve inside the child. A link outside those directories prevents publication.
+The child starts idle with the source status. A terminal copy records its creation time as its finish time and retains the source error. A successful copy can be reset before resume. It inherits the accepted snapshot, layout, effective inputs and sources, active node manifests, validator repair cursors and cumulative patch budget. Completed outputs reference shared blobs. Completed work directories stay with the parent. From earlier attempt archives the child retains applied patch files. The child copies unfinished work files for replay, copies the `progress.json` of unfinished nodes, leaves `items.json` and private saved items with the parent and clears provider session IDs in every inherited SDK turn. The first live child turn opens a fresh provider session and receives the replayed questions and answers. Work directory links within the node’s inputs and work directory resolve inside the child. A link outside those directories prevents publication.
 
 Decision sequence 1 is `duplicated_from`. Current checkpoints and gates have new occurrences and retain their effective answers. Applied patch receipts retain their association with copied approvals. The child has its own event log starting at sequence 1. Drift detection compares each injected node's signatures with its signatures at duplication.
 

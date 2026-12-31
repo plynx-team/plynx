@@ -4,16 +4,22 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
+from typing import Annotated
 
+from plynx_sdk.protocol import ITEMS_DIRNAME, ITEMS_FILENAME
+from plynx_sdk.saved_items import read_json_object
 from pydantic import BaseModel, Field
 
 from plynx.api_models import DecisionOccurrence, NodeResetDetail, StageInputField
-from plynx.store import decisions
+from plynx.store import decisions, saved_items
 
 JOURNAL = ".node-reset.json"
 ARCHIVES = "attempts"
+HASH_PATTERN = r"^[0-9a-f]{64}$"
 FIELDS_SQL = """
 CREATE TABLE IF NOT EXISTS reset_input_fields (
   run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, stage_id TEXT NOT NULL,
@@ -23,9 +29,11 @@ CREATE TABLE IF NOT EXISTS reset_input_fields (
 
 
 class ResetApplication(BaseModel):
-    reset_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    reset_id: str = Field(pattern=HASH_PATTERN)
     detail: NodeResetDetail
     entries: dict[str, list[str]] = Field(default_factory=dict)
+    # Hash of the shared folder of saved items that each selected root used last.
+    items: dict[str, Annotated[str, Field(pattern=HASH_PATTERN)]] = Field(default_factory=dict)
     input_fields: dict[str, list[str]]
     approvals: list[str]
     created_at: float
@@ -34,8 +42,16 @@ class ResetApplication(BaseModel):
         """Capture the active entries once, including cache hits with attempt zero."""
         for nid in self.detail.affected_nodes:
             active = run_dir / "nodes" / nid
+            kept = {ARCHIVES}
+            if nid in self.detail.roots:
+                pointer = read_json_object(active / ITEMS_FILENAME)
+                if pointer.get("shared") and re.match(HASH_PATTERN, str(pointer.get("hash"))):
+                    self.items[nid] = pointer["hash"]
+            else:
+                # Saved items stay valid while the hash of a downstream node stays the same.
+                kept.add(ITEMS_DIRNAME)
             paths = (
-                sorted(p for p in active.iterdir() if p.name != ARCHIVES) if active.is_dir() else []
+                sorted(p for p in active.iterdir() if p.name not in kept) if active.is_dir() else []
             )
             row = conn.execute(
                 "SELECT attempt, cache_hit, started_at FROM node_runs WHERE run_id=? AND node_id=?",
@@ -70,6 +86,20 @@ class ResetApplication(BaseModel):
                         raise FileExistsError(f"Both active and archived entries exist for {src}")
                     continue
                 src.rename(dst)
+
+    def archive_items(
+        self,
+        conn: sqlite3.Connection,
+        run_id: str,
+        run_dir: Path,
+        items_dir: Callable[[str], Path],
+    ) -> None:
+        """Move the shared items of each root into its archive, unless another node uses them."""
+        for nid, items_hash in self.items.items():
+            destination = run_dir / "nodes" / nid / ARCHIVES / self.reset_id / ITEMS_DIRNAME
+            # After a crash, a folder with this hash can already belong to a later run.
+            if not destination.exists():
+                saved_items.take_folder(conn, items_dir(items_hash), destination, run_id, nid)
 
     def commit_state(self, conn: sqlite3.Connection, run_id: str) -> None:
         roots = set(self.detail.roots)
