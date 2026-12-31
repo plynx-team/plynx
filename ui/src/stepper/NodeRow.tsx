@@ -8,6 +8,7 @@ import type { NodeDiff } from "../graph/runDiff";
 import { RowActionMenu, type MenuAction } from "../components/ActionMenu";
 import { ResetDraftBadges } from "../components/ResetParameters";
 import { FeatherIcon } from "../components/FeatherIcon";
+import { OperationProgress } from "../components/OperationProgress";
 import { getCacheHint, getStatusHint } from "../graph/types";
 
 export function nodeStatusBadgeClasses(status: NodeStatus): string {
@@ -167,7 +168,7 @@ export function NodeRow({
           )}
         </span>}
       </span>
-
+      <OperationProgress nodeState={nodeState} variant="stepper" />
     </Row>
   );
   return menuActions?.length ? (

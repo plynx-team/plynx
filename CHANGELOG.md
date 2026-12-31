@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ### Added
 
-- Report the progress of long loops with `plynx_sdk.progress`, which copies the shape of tqdm. It writes a log line at the start, at most every 30 seconds and at the end. The engine keeps the latest state in `progress.json`, and the server returns it on each node and streams it as `node_progress` events.
+- Report the progress of long loops with `plynx_sdk.progress`, which copies the shape of tqdm. It writes a log line at the start, at most every 30 seconds and at the end. The engine keeps the latest state in `progress.json`, and the server returns it on each node and streams it as `node_progress` events. Graph cards and Stepper operation rows show it live, and keep the last count of a failed or canceled operation.
 
 ### Changed
 

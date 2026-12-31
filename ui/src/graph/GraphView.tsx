@@ -41,6 +41,7 @@ import {
   type StageGroupGraphNode,
 } from "./types";
 import { useTheme } from "../theme";
+import { ProgressClock } from "../components/OperationProgress";
 import { ActionMenu, prefersNativeContextMenu, type MenuAction, type MenuAnchor } from "../components/ActionMenu";
 import { GraphMenuButton, GraphMenuContext, type GraphMenuPlacement, type GraphMenuTarget } from "./GraphMenuTarget";
 import { WorkflowNode } from "./WorkflowNode";
@@ -756,7 +757,9 @@ export function GraphView(props: GraphViewProps) {
   return (
     <ReactFlowProvider>
       <GraphMenuContext.Provider value={props.getMenuActions ? (props.readOnly ? "run" : "draft") : null}>
-        <GraphCanvasInner {...props} />
+        <ProgressClock nodes={props.runState?.nodes}>
+          <GraphCanvasInner {...props} />
+        </ProgressClock>
       </GraphMenuContext.Provider>
     </ReactFlowProvider>
   );

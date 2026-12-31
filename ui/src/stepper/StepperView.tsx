@@ -4,6 +4,7 @@ import type { OpEntry, RunState, StageFields, Workflow, WorkflowDocument } from 
 import type { MenuAction } from "../components/ActionMenu";
 import { StageInputForm } from "../components/StageInputForm";
 import { StageRunContent } from "../components/StageRunContent";
+import { ProgressClock } from "../components/OperationProgress";
 import { RunResetDraftContext } from "../components/runResetDraft";
 import { getRunStages, stageOfNode, type RunStage } from "../components/runStages";
 import { NodeInspector, type NodeInspectorProps, type OperationTab, type ArtifactPreviewTarget } from "../graph/NodeInspector";
@@ -61,7 +62,7 @@ function stageHasProducedOutputs(stage: RunStage, runState?: RunState | null): b
   );
 }
 
-export function StepperView({
+function StepperContent({
   runState,
   workflowPath,
   workflowDoc,
@@ -227,5 +228,13 @@ export function StepperView({
       </div>
       {!inline && inspector}
     </div>
+  );
+}
+
+export function StepperView(props: StepperViewProps) {
+  return (
+    <ProgressClock nodes={props.runState?.nodes}>
+      <StepperContent {...props} />
+    </ProgressClock>
   );
 }

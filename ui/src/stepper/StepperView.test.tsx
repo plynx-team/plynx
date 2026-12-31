@@ -3,7 +3,7 @@ import { describe, expect, it, vi, afterEach } from "vitest";
 import { act, render, screen, fireEvent, cleanup, within } from "@testing-library/react";
 import * as client from "../api/client";
 import { StepperView } from "./StepperView";
-import type { RunState, StageFields, WorkflowDocument } from "../api/types.gen";
+import type { NodeProgress, NodeRunState, RunState, StageFields, WorkflowDocument } from "../api/types.gen";
 
 afterEach(() => {
   cleanup();
@@ -895,5 +895,110 @@ describe("StepperView component (Task 6.3)", () => {
     const transposeDd = inputsRegion.getByText("0").closest("dd")!;
     expect(transposeDd.className).toContain("text-[var(--text-secondary)]");
     expect(transposeDd).toHaveTextContent("0 · default");
+  });
+});
+
+describe("operation progress in the Stepper", () => {
+  const now = () => Date.now() / 1000;
+  const bar = (patch: Partial<NodeProgress> = {}): NodeProgress => ({
+    desc: "Reviewing videos", n: 120, total: 400, unit: "it", postfix: "",
+    started_at: now() - 840, updated_at: now(), ...patch,
+  });
+  const view = (node: Partial<NodeRunState>) => {
+    const run: RunState = {
+      ...mockRunState,
+      stage_gates: {},
+      nodes: { ...mockRunState.nodes, branch_a: { ...mockRunState.nodes!.branch_a, ...node } },
+    };
+    return <StepperView runState={run} workflowDoc={mockWorkflowDoc} />;
+  };
+
+  it("shows a bar, label, count and elapsed time for a known total", () => {
+    const { container } = render(view({ progress: bar({ postfix: "loss=0.1" }) }));
+    const element = screen.getByRole("progressbar", { name: "Reviewing videos" });
+    expect(element).toHaveAttribute("aria-valuenow", "120");
+    expect(element).toHaveAttribute("aria-valuemax", "400");
+    expect(element.firstElementChild).toHaveStyle({ width: "30%" });
+    const row = container.querySelector(".op-progress")!;
+    expect(row).toHaveTextContent("120/400");
+    expect(row).toHaveTextContent("loss=0.1");
+    expect(row).toHaveTextContent("14m elapsed");
+    expect(row).not.toHaveTextContent("%");
+    expect(row).not.toHaveTextContent("last update");
+    // The row can be a button, so it holds only inline elements.
+    expect(row.closest(".list-row")!.querySelector("div")).toBeNull();
+  });
+
+  it("shows a spinner and no bar or percentage for an unknown total", () => {
+    const { container } = render(view({ progress: bar({ total: null }) }));
+    const element = screen.getByRole("progressbar", { name: "Reviewing videos" });
+    expect(element).not.toHaveAttribute("aria-valuenow");
+    const row = container.querySelector(".op-progress")!;
+    expect(row).toHaveTextContent("120 it");
+    expect(row).toHaveTextContent("14m elapsed");
+    expect(row).not.toHaveTextContent("%");
+    expect(row.querySelector(".op-progress-track")).toBeNull();
+    expect(row.querySelector("svg")).not.toBeNull();
+  });
+
+  it("shows nothing when the operation reports no progress", () => {
+    const { container } = render(view({ progress: null }));
+    expect(screen.queryByRole("progressbar")).toBeNull();
+    expect(container.querySelector(".op-progress")).toBeNull();
+  });
+
+  it("says when the last update is old", () => {
+    const { container } = render(view({ progress: bar({ updated_at: now() - 185 }) }));
+    expect(screen.getByRole("progressbar")).toBeInTheDocument();
+    expect(container.querySelector(".op-progress")).toHaveTextContent("last update 3m ago");
+    expect(container).not.toHaveTextContent("stalled");
+  });
+
+  it.each(["FAILED", "CANCELED"] as const)("keeps the bar where it stopped after %s", status => {
+    const { container } = render(view({ status, progress: bar({ n: 143, updated_at: now() - 600 }) }));
+    const element = screen.getByRole("progressbar");
+    expect(element.firstElementChild).toHaveStyle({ width: "35.75%" });
+    const row = container.querySelector(".op-progress")!;
+    expect(row).toHaveTextContent("Stopped at 143/400");
+    expect(row).not.toHaveTextContent("elapsed");
+    expect(row).not.toHaveTextContent("last update");
+    expect(row.classList.contains("failed")).toBe(status === "FAILED");
+  });
+
+  it.each(["PENDING", "BUILDING_ENVIRONMENT", "WAITING_FOR_USER", "SUCCESS", "BLOCKED"] as const)(
+    "shows no bar for %s", status => {
+      render(view({ status, progress: bar() }));
+      expect(screen.queryByRole("progressbar")).toBeNull();
+    });
+
+  it("shows no bar for a cache hit", () => {
+    render(view({ cache_hit: true, progress: bar() }));
+    expect(screen.queryByRole("progressbar")).toBeNull();
+  });
+
+  it("counts elapsed time with one timer that runs only while something runs", () => {
+    vi.useFakeTimers();
+    try {
+      const interval = vi.spyOn(window, "setInterval");
+      const clear = vi.spyOn(window, "clearInterval");
+      const running = bar({ started_at: now() - 5 });
+      const run: RunState = {
+        ...mockRunState,
+        stage_gates: {},
+        nodes: {
+          branch_a: { ...mockRunState.nodes!.branch_a, progress: running },
+          branch_b: { ...mockRunState.nodes!.branch_b, status: "RUNNING", progress: running },
+        },
+      };
+      const { container, rerender } = render(<StepperView runState={run} workflowDoc={mockWorkflowDoc} />);
+      expect(interval).toHaveBeenCalledTimes(1);
+      act(() => { vi.advanceTimersByTime(3000); });
+      expect(container.querySelector(".op-progress")).toHaveTextContent("8s elapsed");
+      rerender(view({ status: "FAILED", progress: running }));
+      expect(clear).toHaveBeenCalledTimes(1);
+      expect(interval).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

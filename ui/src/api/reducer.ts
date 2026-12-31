@@ -63,6 +63,8 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
             : (event.data.warnings ?? existing?.warnings ?? []),
         started_at: existing?.started_at ?? null,
         finished_at: existing?.finished_at ?? null,
+        // A new attempt starts without the bar of the last one.
+        progress: existing?.attempt === event.data.attempt ? (existing.progress ?? null) : null,
       };
       return {
         ...state,
@@ -174,11 +176,34 @@ export function applyRunEvent(state: RunState, event: RunEvent): RunState {
         },
       };
     }
-    case "node_log":
     case "node_progress": {
+      const node = state.nodes[event.data.node_id];
+      if (!node) return state;
+      return {
+        ...state,
+        nodes: { ...state.nodes, [node.node_id]: { ...node, progress: event.data.progress } },
+      };
+    }
+    case "node_log": {
       return state;
     }
   }
+}
+
+/**
+ * A snapshot can be read before the latest ``node_progress`` event and arrive after it. Keep the
+ * newer progress of the same attempt, so that the bar does not move back.
+ */
+export function keepNewerProgress(previous: RunState | null, latest: RunState): RunState {
+  if (!previous || previous.id !== latest.id) return latest;
+  const nodes = { ...latest.nodes };
+  for (const [nodeId, node] of Object.entries(latest.nodes ?? {})) {
+    const known = previous.nodes[nodeId];
+    if (!known?.progress || known.attempt !== node.attempt || known.status !== node.status) continue;
+    if (node.progress && node.progress.updated_at >= known.progress.updated_at) continue;
+    nodes[nodeId] = { ...node, progress: known.progress };
+  }
+  return { ...latest, nodes };
 }
 
 export function reduceRunEvents(

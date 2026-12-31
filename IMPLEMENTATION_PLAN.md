@@ -246,11 +246,11 @@ The SDK, engine and server criteria. Include 1 million items (frame count and ti
 
 ### Steps
 
-- [ ] Handle `node_progress` in the reducer, and return `false` for it in `needsRunSnapshot`.
-- [ ] Build one component used by both views. Implement every row of the ticket's display table.
-- [ ] Graph card: 3px bar on the bottom edge of `.flow-node-header`. Stepper: 4px bar under the operation name.
-- [ ] Use the colors, 0.3 second motion, `prefers-reduced-motion` and `role="progressbar"` rules from the ticket. For an unknown total, leave out `aria-valuenow`.
-- [ ] Take elapsed time from `progress.started_at`. Use one timer per view, only while something runs. Show "last update" after 60 seconds without one.
+- [x] Handle `node_progress` in the reducer, and return `false` for it in `needsRunSnapshot`.
+- [x] Build one component used by both views. Implement every row of the ticket's display table.
+- [x] Graph card: 3px bar on the bottom edge of `.flow-node-header`. Stepper: 4px bar under the operation name.
+- [x] Use the colors, 0.3 second motion, `prefers-reduced-motion` and `role="progressbar"` rules from the ticket. For an unknown total, leave out `aria-valuenow`.
+- [x] Take elapsed time from `progress.started_at`. Use one timer per view, only while something runs. Show "last update" after 60 seconds without one.
 
 ### Traps
 
@@ -592,16 +592,16 @@ Try it first in the Stage 8 scratch pack. `trip_triage` and SHRUB follow later.
 
 ### Acceptance Criteria
 
-- [ ] Both API forms show a live bar on the Graph card and Stepper row without a page reload, in Day and Night themes.
-- [ ] Each row of the display table behaves as described, including after a page reload.
+- [x] Both API forms show a live bar on the Graph card and Stepper row without a page reload, in Day and Night themes.
+- [x] Each row of the display table behaves as described, including after a page reload.
 - [x] Nested loops show only the outermost bar. Updates from worker threads are counted correctly.
 - [x] A loop of 1 million items sends at most 2 updates per second and adds no noticeable delay. The last count before a slow item is shown.
 - [x] Logs contain the start and end lines, and at most one line every 30 seconds between them.
-- [ ] Progress updates do not reload the run snapshot or add rows to `events.jsonl`.
-- [ ] A retry or reset starts without the old bar. A duplicated failed run keeps it.
+- [x] Progress updates do not reload the run snapshot or add rows to `events.jsonl`.
+- [x] A retry or reset starts without the old bar. A duplicated failed run keeps it.
 - [x] Progress values never change a cache key or result.
 - [x] A new SDK with an engine that does not support progress writes only the plain log lines.
-- [ ] Operations that do not call the helper create no extra files and look the same as today.
+- [x] Operations that do not call the helper create no extra files and look the same as today.
 - [x] The agent guide and pack guide contain the rules above, and `docs/PROTOCOL.md` describes the frame, file and event.
 
 ## Ticket FEAT-ENG-15

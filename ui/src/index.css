@@ -847,6 +847,74 @@ textarea:read-only {
   background-color: var(--bg-card);
 }
 
+/* Operation progress: under the Stepper row name and on the Graph card header. */
+.op-progress {
+  display: block;
+  font-size: 10px;
+  font-weight: var(--font-weight-regular);
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--text-secondary);
+}
+
+.op-progress-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+  min-width: 0;
+}
+
+.op-progress-text > .truncate {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.op-progress-track {
+  display: block;
+  overflow: hidden;
+  background-color: var(--border-default);
+}
+
+.op-progress-fill {
+  display: block;
+  height: 100%;
+  background-color: var(--color-status-running);
+}
+
+.op-progress.failed .op-progress-fill {
+  background-color: var(--color-status-failed);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .op-progress-fill {
+    transition: width 0.3s ease;
+  }
+}
+
+.op-progress.stepper {
+  margin-top: 4px;
+}
+
+.op-progress.stepper > .op-progress-track {
+  height: 4px;
+  margin-bottom: 2px;
+  border-radius: 2px;
+}
+
+/* Cancel the header padding, so that the track is its bottom edge. */
+.op-progress.graph {
+  margin: 2px -8px -4px;
+}
+
+.op-progress.graph > .op-progress-text {
+  padding: 0 8px 2px;
+}
+
+.op-progress.graph > .op-progress-track {
+  height: 3px;
+}
+
 .flow-title-text {
   white-space: nowrap;
   text-overflow: ellipsis;
