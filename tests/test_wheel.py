@@ -471,7 +471,7 @@ def test_uvx_serves_ui_in_clean_machine_environment(tmp_path: Path) -> None:
     )
     try:
         # Wait for server to come up
-        deadline = time.monotonic() + 20.0
+        deadline = time.monotonic() + 90.0
         started = False
         while time.monotonic() < deadline:
             try:
@@ -483,24 +483,27 @@ def test_uvx_serves_ui_in_clean_machine_environment(tmp_path: Path) -> None:
                 time.sleep(0.3)
 
         if not started:
-            stdout_text = (
-                proc.stdout.read().decode("utf-8", errors="replace") if proc.stdout else ""
-            )
-            stderr_text = (
-                proc.stderr.read().decode("utf-8", errors="replace") if proc.stderr else ""
-            )
+            # Reading the pipes of a live server blocks until it exits, so stop it first.
+            proc.terminate()
+            try:
+                stdout, stderr = proc.communicate(timeout=10.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                stdout, stderr = b"", b"server did not stop"
+            stdout_text = stdout.decode("utf-8", errors="replace")
+            stderr_text = stderr.decode("utf-8", errors="replace")
             raise AssertionError(
                 f"Server did not start up:\nstdout={stdout_text}\nstderr={stderr_text}"
             )
 
         # Check UI static root
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/") as resp:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=30.0) as resp:
             assert resp.status == 200
             html = resp.read().decode("utf-8")
             assert "<title>PLynx</title>" in html or "index" in html
 
         # Check ops endpoint
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/ops") as resp:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/ops", timeout=30.0) as resp:
             assert resp.status == 200
             ops_json = resp.read().decode("utf-8")
             assert "standard_io/demo:Echo" in ops_json

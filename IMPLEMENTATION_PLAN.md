@@ -18,12 +18,14 @@ Tick a box only after you verified it. This file is temporary. The owner removes
 | 5 | [FEAT-ENG-15](#ticket-feat-eng-15) | Saved items: hash, SDK, engine | `plynx` | 1, 3, decision D1 |
 | 6 | FEAT-ENG-15 | Saved items: cleanup and size | `plynx` | 5 |
 | 7 | FEAT-ENG-15 | Saved items: Retry, count, docs | `plynx` | 4, 6 |
-| 8 | 14, 15, BUG-ENG-3 | Use all of it in `trip_triage` | `plynx-workspace` | 1-7 |
-| 9 | 14, 15 | Second pack, final checks, close | both | 8 |
+| 8 | 14, 15 | Prove it in a scratch pack | `plynx` | 1-7 |
+| 9 | all | Independent review, then the full test suite | `plynx` | 8 |
+
+`plynx-workspace` gets no changes. See [Later](#later-not-in-this-plan).
 
 Run the stages in order. They share one checkout.
 
-`FEAT-ENG-14` comes before `FEAT-ENG-15`. It is smaller, 15 reuses its per-node file and UI slot, and Stage 8 can then change the pack once. Each pack code change makes the AI steps run again.
+`FEAT-ENG-14` comes before `FEAT-ENG-15`. It is smaller, and 15 reuses its per-node file and UI slot.
 
 ## Decisions
 
@@ -32,6 +34,8 @@ Run the stages in order. They share one checkout.
 | D1 | The ticket does not define the Python functions pack authors call to save items. Is the proposal in Stage 5 right? | **Open. Get approval before Stage 5.** |
 | D2 | Does a changed stage context make a validator ask the agent again? | Yes (Ivan Khomyakov, 2026-12-30) |
 | D3 | Does a reset change inputs? | No (Ivan Khomyakov, 2026-12-30). See `BUG-ENG-3` |
+| D4 | Does this plan change `trip_triage`? | No (Ivan Khomyakov, 2026-12-30). A newer version is on another computer and is debugged separately |
+| D5 | When does the full test suite run? | Once, in Stage 9. Earlier stages run the tests that their change can break (Ivan Khomyakov, 2026-12-30) |
 
 Saving a draft in the UI already fails on any validation error. The new URI errors follow the same rule.
 
@@ -47,34 +51,70 @@ Saving a draft in the UI already fails on any validation error. The new URI erro
 8. Update `docs/PROTOCOL.md`, the other matching docs and `CHANGELOG.md` (`## [Unreleased]`) in the same commit.
 9. Never touch real media, a real Obsidian vault or paid AI providers. Use `tmp_path` and the `mock` provider.
 10. Do not delete folders you did not create.
+11. Do not change anything in `~/workspace/plynx-workspace`.
 
 ### Checks
 
-Run the related test files while you work. The commands are for `bash`. Run everything once before you report. The full suite takes about 8 minutes on the 4-core Raspberry Pi, so run it in the background if your tool has a time limit.
+**Stages 2-8 do not run the full suite. Stage 9 runs it once.** This replaces "Verification (Before Every Commit)" in `AGENTS.md` for this branch (D5). It does not allow skipping a test that your change can break.
 
-**Keep test files outside `/tmp`.** `/tmp/.plynx` exists on this machine. PLynx finds it and uses `/tmp` as the workspace, which breaks 24 tests that are fine. With the commands below, the baseline on 2026-12-30 is green.
+| When | Run |
+|---|---|
+| While you work | Only the tests you are working on |
+| Once before the commit, stages 2-8 | Static checks, the **quick set**, and the **related tests** |
+| Stage changed `ui/` or `types.gen.ts` | Also the UI checks |
+| Stage changed packaging or `builtin_packs/` | Also `tests/test_wheel.py` |
+| Stage 9 | Everything |
+
+**Related tests** are the files listed in your stage, plus every test file that uses something you changed. Find them with `grep -lE 'name1|name2' tests/test_*.py tests/e2e/test_*.py`. Search for changed functions, CLI commands, API routes, event names and file names. If you change behavior that users see, also search for the old behavior. If you are not sure about a file, run it.
+
+If a test fails, fix it and run **that test**, then its file. Do not repeat the whole set. Do not repeat a check that passed if nothing it covers has changed since.
+
+**Time limits.** Always start tests with `run_tests`. It stops a group that hangs and prints where it hung. Read each group's log as soon as that group ends. Do not wait for the others. After a timeout, look for the cause. Do not just start it again.
+
+**Keep test files outside `/tmp`.** `/tmp/.plynx` exists on this machine. PLynx finds it and uses `/tmp` as the workspace, which breaks 24 tests that are fine. `run_tests` handles this. The commands are for `bash`.
 
 ```bash
 cd ~/workspace/plynx
-mkdir -p ~/.cache/plynx-tests && OUT=$(mktemp -d ~/.cache/plynx-tests/XXXX)
-A="tests/test_server.py tests/test_wheel.py"; B=""; C=""; i=0   # keep these two together
-for f in tests/e2e/test_*.py $(ls -S tests/test_*.py); do
-  case $f in tests/test_server.py|tests/test_wheel.py) continue;; esac
-  case $((i%5)) in 0|3) B="$B $f";; 1|4) C="$C $f";; 2) A="$A $f";; esac; i=$((i+1))
-done
-shard() { n=$1; shift; uv run pytest -q -p no:cacheprovider --basetemp="$OUT/t$n" "$@" > "$OUT/$n.log" 2>&1; echo "$n exit $?"; }
-shard A $A & shard B $B & shard C $C & wait; tail -n 5 "$OUT"/[ABC].log
+run_tests() {  # run_tests LIMIT FILE...   three groups at once, each stopped after LIMIT
+  local limit=$1 i=0 f; shift
+  local A=() B=() C=()
+  mkdir -p ~/.cache/plynx-tests; OUT=$(mktemp -d ~/.cache/plynx-tests/XXXX); echo "Logs: $OUT"
+  for f in "$@"; do
+    case $f in tests/test_server.py|tests/test_wheel.py) A+=("$f"); continue;; esac  # keep together
+    case $((i%5)) in 0|3) B+=("$f");; 1|4) C+=("$f");; 2) A+=("$f");; esac; i=$((i+1))
+  done
+  group() {
+    local n=$1; shift; [ $# -gt 0 ] || return 0
+    timeout -k 10 "$limit" uv run pytest -q -p no:cacheprovider -o faulthandler_timeout=240 \
+      --durations=5 --basetemp="$OUT/t$n" "$@" > "$OUT/$n.log" 2>&1
+    echo "$n exit $? (124 = time limit)"; grep -E '^(FAILED|ERROR)|(passed|failed).* in ' "$OUT/$n.log"
+  }
+  group A "${A[@]}" & group B "${B[@]}" & group C "${C[@]}" & wait
+}
 
+# Stages 2-8, once before the commit. The quick set takes about 1 minute.
+QUICK="tests/e2e/test_skeleton.py tests/test_docs_snippets.py tests/test_scheduler.py tests/test_protocol.py
+  tests/test_stage_declarations.py tests/test_models.py tests/test_gen_ts_types.py tests/test_cache_key.py
+  tests/test_cache_hits.py"
+RELATED="tests/test_x.py tests/test_y.py"        # your list
+run_tests 9m $(printf '%s\n' $QUICK $RELATED | awk '!seen[$0]++')
+
+# Stage 9 only. About 8 minutes on the 4-core Raspberry Pi, so run it in the background.
+run_tests 15m tests/e2e/test_*.py $(ls -S tests/test_*.py)
+
+# Static checks, every stage, about 1 minute
 uv run ruff check && uv run ruff format --check && uv run mypy
 uv run python scripts/gen_ts_types.py --check
-(cd ui && npm run lint && npm run typecheck && npm test)   # after the shards, not beside them
+
+# UI checks, after the Python tests, not beside them
+(cd ui && npm run lint && npm run typecheck && timeout 10m npm test)
 ```
 
 Two UI tests (`GraphView`, `WorkflowEditor`) time out when the machine is busy. Re-run a failed test alone before you call it broken. A sandbox that blocks writes also causes `unable to open database file` and `EROFS`.
 
 ### Report
 
-End with: branch and commit, each acceptance criterion with the test that proves it, check results, anything skipped, and open questions. Do not mark a criterion done without a test or an observed result.
+End with: branch and commit, each acceptance criterion with the test that proves it, check results, the related test files you chose, anything skipped, and open questions. Do not mark a criterion done without a test or an observed result.
 
 ---
 
@@ -152,11 +192,12 @@ One per acceptance criterion, plus: a validator that patches, runs again and mak
 ### Traps
 
 - **Existing tests expect the old behavior**, for example `cleared_inputs == {...}` in `test_node_reset.py` and `test_reset_interfaces.py`. Change only the tests that describe clearing or asking again, and list each one in the report.
+- `tests/test_video_review.py::test_scoped_renewable_grants_byte_ranges_expiry_and_retention` also expects it: it resets `prepare`, then gives `prepare.video=clip_b.webm` on resume. Give the new video as an edit in the reset instead. Keep the rest of the test.
 - `v2.5.0` lets a reset continue after a saved stage file was deleted. This must still work, now by asking for that one field.
 - The stage may be waiting on an open input form during the reset. Keep the form and its frozen fields.
 - An interrupted reset is finished later from its journal. Test recovery with the new rule.
 - `resolve_local_uri` fails when the path does not exist. Do not use it in the validator.
-- `trip_media_triage.yaml` has two empty presets on listed fields. It must still launch, now with two warnings. Stage 8 removes them.
+- `trip_media_triage.yaml` in `plynx-workspace` has two empty presets on listed fields. A workflow like it must still launch, now with two warnings. Test this with a small workflow of your own.
 - `docs/PROTOCOL.md` and `docs/ARCHITECTURE.md` describe the clearing under "Node reset" and "Reset recovery". Update both.
 
 ### Tests to add
@@ -317,33 +358,45 @@ Every row of the action table. A failure and a cancel at item 100 of 400, for JS
 
 ---
 
-## Stage 8: Use it in `trip_triage`
+## Stage 8: FEAT-ENG-14 and 15, prove it in a scratch pack
 
-Repository: `~/workspace/plynx-workspace`. Create the branch `feat/trip-triage-reuse` from `trip_triage` and commit the pack changes there. Tick the boxes here in a separate `plynx` commit. The pack uses the PLynx code in `~/workspace/plynx`, so check first that this checkout contains Stages 1-7.
+**Files:** a scratch workspace under `~/.cache/plynx-tests/`, not committed. Change `packages/` or `ui/` only to fix a bug you find, with a test.
 
-**Files:** `custom_packs/trip_triage/src/trip_triage/ai_annotate.py`, `video_ingest.py`, `photo_ingest.py`, `workflows/trip_media_triage.yaml`, the pack tests and README.
+The pack has one operation that makes 400 small image files, uses `progress(initial=...)` and `saved_items` together, and can be told to fail at an item. Use no real delays except a short one where you need time to cancel.
 
-- [ ] **Progress.** Add a bar to the video loop, the photo loop and the AI batches. The first two collect results from a thread pool in order, so update the bar when each task finishes.
-- [ ] **Saved items.** In `_run_batched_annotations`, save one item per media file, not per batch. Build batches only from missing items. The key is the image content, the row values used in the prompt, the trip context and a prompt version.
-- [ ] **Prompt text.** Leave "batch 3/40" and batch folder names out of the item key.
-- [ ] **Provider errors.** Stop at once on quota or login errors. Do not save heuristic values as AI results.
-- [ ] **Bad items.** Finish the others, then ask with one option, "Accept". List the failed items in the output. Without an answer, the node waits.
-- [ ] **Last turn.** `_extract_raw_annotations_from_last_turn` reads `manifest.turns[-1]`. After Stage 1 that can be another batch. Remove this fallback and treat the batch as failed.
-- [ ] **YAML.** Delete `source_dir: ""` and `vault_dir: ""`. Both stay listed in their stage's `inputs`. Validate again and expect no warnings.
-- [ ] **Test.** With the mock provider and generated media, fail partway, retry, and count the provider calls.
+- [ ] **Fail and retry.** Fail at item 100, then retry. Count the items made: only the missing ones.
+- [ ] **Cancel and retry.** Cancel partway, then retry. Same check.
+- [ ] **Succeed.** The items folder is gone, the outputs are complete, and `du` shows that disk space is used once.
+- [ ] **Reset.** Reset the operation and resume. It starts over, and other nodes keep their saved items.
+- [ ] **Agent calls.** Add a second operation that makes one agent call per item with the `mock` provider. Fail partway and retry. The provider is called only for missing items, and each item gets its own answer.
+- [ ] **Evidence.** Go through every acceptance criterion of the four PLynx tickets and name the test or result that proves it. Add a missing test if it is small. List the rest as open.
 
-**Done when** the pack tests pass, validation has no warnings, and a retry calls the provider only for missing items.
+**Done when** every criterion has evidence or is listed as open.
 
 ---
 
-## Stage 9: Second pack, final checks and close
+## Stage 9: Independent review and full tests
 
-- [ ] Add `progress` to the SHRUB fitting rounds. Read `SHRUB.md` first. Skip it if the output gives no reliable count, and say so.
-- [ ] Use `saved_items` in a small scratch pack that makes 400 image files. Fail, cancel, retry and succeed. Confirm that disk space is used once with `du`.
-- [ ] Go through every acceptance criterion of the four PLynx tickets and list the evidence. Run all checks.
+- [ ] Review `git diff main...HEAD` against the plan and the tickets. Fix confirmed bugs, each with a test.
+- [ ] **After the last fix**, run everything in "Checks": the full suite, static checks, UI checks and `tests/test_wheel.py`.
+- [ ] Fix each failure and run its file and the related tests. Run the full suite a second time only if a fix changed code in `packages/`.
+- [ ] A test that fails in the full run but passes alone is not automatically fine. Read the error. Report it as unstable only if the cause is load, and name the cause.
 - [ ] Report to Ivan. He closes the tickets in his own notes, removes this file and decides about the merge.
 
-**Done when** every criterion has evidence or is listed as open. Publishing a release is a separate request.
+**Done when** every check passes on the final code. Publishing a release is a separate request.
+
+---
+
+## Later, not in this plan
+
+`trip_triage` and SHRUB live in `plynx-workspace`. Ivan debugs the newer `trip_triage` separately. Do nothing here. These notes are for that work:
+
+- **Check first:** `_extract_raw_annotations_from_last_turn` in `ai_annotate.py` reads `manifest.turns[-1]`. Since Stage 1 the last turn can belong to another batch, so this fallback can return wrong annotations. Remove it and treat the batch as failed.
+- Remove `source_dir: ""` and `vault_dir: ""` from `trip_media_triage.yaml`. Since Stage 2 they give warnings.
+- Add `progress` to the video, photo and AI batch loops, and to the SHRUB fitting rounds if they give a reliable count.
+- Use `saved_items` in `_run_batched_annotations`: one item per media file, keyed by image content, the row values in the prompt, trip context and a prompt version. Leave out "batch 3/40" and batch folder names.
+- Stop at once on quota or login errors. Do not save heuristic values as AI results.
+- For bad items, finish the others, then ask with one option, "Accept". List the failed items in the output.
 
 ---
 
@@ -535,7 +588,7 @@ Add to `plynx agent-guide --section pack` and `docs/guides/author_pack.md`:
 - An unknown `progress` frame appeared as raw text in the `stdout` log.
 - A `warn()` call from a worker thread was not collected.
 
-Try it first on the photo, video and AI batch loops in `trip_triage`, then on SHRUB rounds.
+Try it first in the Stage 8 scratch pack. `trip_triage` and SHRUB follow later.
 
 ### Acceptance Criteria
 
@@ -616,7 +669,7 @@ A trial with the current cleanup code showed that a new folder under `.plynx/cac
 - The hash does not cover external programs or a model changed by its provider.
 - `BUG-ENG-2` comes first. Skipping finished items shifts agent turns and can return the wrong answer.
 
-Order: fix `BUG-ENG-2`, try the helper in `trip_triage`, then confirm it with a second pack that produces files.
+Order: fix `BUG-ENG-2`, try the helper in the Stage 8 scratch pack. `trip_triage` follows later.
 
 #### Checked on 2026-12-30
 
