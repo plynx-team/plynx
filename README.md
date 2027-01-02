@@ -2,7 +2,7 @@
 
 **PLynx is a local-first workflow engine for Python.** Connect Python operations in YAML and run them from the terminal or browser. Pause to inspect a result, approve the next stage or rerun just the steps affected by a change.
 
-[Try the examples](#try-plynx-with-examples) · [Create your first workflow](#create-your-first-workflow) · [Documentation](#documentation) · [Release notes](CHANGELOG.md)
+[Website](https://plynx.com/) · [Try the examples](#try-plynx-with-examples) · [Create your first workflow](#create-your-first-workflow) · [Documentation](#documentation) · [Release notes](CHANGELOG.md)
 
 [![PLynx Graph showing three steps that render a Mandelbrot image, enhance its edges and frame it as a poster.](docs/images/generative-art-graph.png)](examples/README.md#generative-art-studio)
 
