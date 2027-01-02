@@ -287,7 +287,7 @@ def test_eviction_keeps_other_links_read_only(tmp_path: Path) -> None:
     _items_folder(store, "a", 100, {"1.file": blob})
     result = enforce_cache_budget(tmp_path, max_size=0)
     assert (result.blobs_evicted, result.item_folders_evicted) == (1, 1)
-    assert not output.stat().st_mode & 0o222
+    assert os.name == "nt" or not output.stat().st_mode & 0o222
 
 
 @pytest.mark.anyio

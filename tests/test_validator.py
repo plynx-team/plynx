@@ -1005,7 +1005,11 @@ def test_malformed_uri_preset(preset: str, listed: bool) -> None:
         assert severity == "error"
 
 
-@pytest.mark.parametrize("preset", ["does/not/exist", "~nobody_here/x", "file:///does/not/exist"])
+@pytest.mark.parametrize(
+    "preset",
+    # An absolute URI needs a drive letter on Windows.
+    ["does/not/exist", "~nobody_here/x", Path("does/not/exist").absolute().as_uri()],
+)
 def test_uri_preset_check_ignores_the_file_system(preset: str) -> None:
     assert _folder_issues(_uri_workflow(f'"{preset}"', listed=False), _uri_registry()) == []
 

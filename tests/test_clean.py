@@ -310,7 +310,8 @@ def test_a_blob_with_another_link_frees_nothing(tmp_path: Path) -> None:
     assert clean(tmp_path, dry_run=True).bytes_reclaimed == 10
     result = clean(tmp_path)
     assert (result.blobs_deleted, result.bytes_reclaimed) == (2, 10)
-    assert output.read_bytes() == b"b" * 100 and not output.stat().st_mode & 0o222
+    assert output.read_bytes() == b"b" * 100
+    assert os.name == "nt" or not output.stat().st_mode & 0o222
 
 
 def test_clean_directory_output_entries_survive(tmp_path: Path) -> None:
