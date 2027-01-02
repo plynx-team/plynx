@@ -9,6 +9,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 import threading
@@ -18,9 +19,16 @@ from pathlib import Path
 from typing import Any, BinaryIO, Final
 
 from plynx_sdk.protocol import (
+    AGENT_OWN_CONFIG_ENV,
+    ITEMS_CONTEXT_ENV,
+    ITEMS_DIR_ENV,
+    ITEMS_FILENAME,
     LOG_MUX_ENV,
     LOG_MUX_ESCAPE_ENCODED,
     LOG_MUX_ESCAPE_RAW,
+    PROGRESS_ENV,
+    PROGRESS_FILENAME,
+    PROGRESS_FRAME_HEADER,
     AgentProvider,
     AgentTurnStatus,
     CheckpointManifest,
@@ -29,7 +37,8 @@ from plynx_sdk.protocol import (
     ProtocolError,
 )
 
-from plynx.api_models import NodeStatus
+from plynx.api_models import NodeProgress, NodeStatus
+from plynx.cas.blob_store import make_writable
 from plynx.cas.materialize import safe_rmtree
 from plynx.config import load_workspace_config
 from plynx.engine.env import build_child_environment
@@ -44,8 +53,9 @@ from plynx.store.run_store import atomic_write_text
 ENV_READY_SENTINEL: Final[str] = ".plynx_env_ready"
 _PIPE_READ_CHUNK_BYTES: Final[int] = 8192
 _MAX_PARTIAL_LINE_BYTES: Final[int] = 64 * 1024
-_MUX_FRAME_RE: Final[re.Pattern[bytes]] = re.compile(rb"\x1ePLYNX:(stdout|stderr|agent):")
-_MAX_MUX_HEADER_LEN: Final[int] = len(b"\x1ePLYNX:stderr:")
+_MUX_FRAME_RE: Final[re.Pattern[bytes]] = re.compile(rb"\x1ePLYNX:(stdout|stderr|agent|progress):")
+_PROGRESS_HEADER_BYTES: Final[bytes] = PROGRESS_FRAME_HEADER.encode("utf-8")
+_MAX_MUX_HEADER_LEN: Final[int] = len(_PROGRESS_HEADER_BYTES)
 _MUX_ESCAPE_RAW_BYTES: Final[bytes] = LOG_MUX_ESCAPE_RAW.encode("utf-8")
 _MUX_ESCAPE_ENCODED_BYTES: Final[bytes] = LOG_MUX_ESCAPE_ENCODED.encode("utf-8")
 _GATE_TRIGGERED_MARKER: Final[str] = "validator triggered"
@@ -101,6 +111,18 @@ def _release_env_file_lock(handle: BinaryIO) -> None:
                 fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
     finally:
         handle.close()
+
+
+def _unlink_saved_files(workdir: Path) -> None:
+    """Remove read-only hardlinks to saved items, so that a new attempt can write these paths."""
+    for directory, _, files in os.walk(workdir):
+        for name in files:
+            path = Path(directory) / name
+            info = path.lstat()
+            if stat.S_ISREG(info.st_mode) and info.st_nlink > 1 and not info.st_mode & stat.S_IWUSR:
+                if os.name == "nt":
+                    make_writable(path)
+                path.unlink()
 
 
 def _parse_op_spec(op: str) -> tuple[str, str]:
@@ -300,6 +322,11 @@ def _safe_partial_cut(buf: bytearray, limit: int, *, in_framed: bool) -> int:
     cut = min(len(buf), limit)
     if cut <= 0:
         return 0
+    # The buffer holds no newline, so a progress frame in it is incomplete. Its payload must not
+    # be written as text: keep the whole frame for the next read.
+    progress_start = buf.rfind(_PROGRESS_HEADER_BYTES, 0, cut)
+    if progress_start > 0:
+        cut = progress_start
     if in_framed:
         if buf[cut - 1] == 0x1E:
             cut -= 1
@@ -328,7 +355,9 @@ class _NodeLogWriter:
         combined_path: Path,
         *,
         start_seq: int,
+        progress_path: Path,
     ) -> None:
+        self._progress_path = progress_path
         self._lock = threading.Lock()
         self._stdout_handle = stdout_path.open("ab")
         try:
@@ -413,6 +442,13 @@ class _NodeLogWriter:
             status=status,
         )
 
+    def _write_progress_locked(self, payload: bytes) -> None:
+        """Keep the latest valid progress state. It is never written to a log."""
+        # Progress is best effort: a bad frame or a failed write must not fail the node.
+        with contextlib.suppress(OSError, ValueError):
+            progress = NodeProgress.model_validate_json(payload)
+            atomic_write_text(self._progress_path, progress.model_dump_json() + "\n")
+
     def process_fd1_segment(
         self,
         raw_segment: bytes,
@@ -463,8 +499,11 @@ class _NodeLogWriter:
                     raw_payload = raw_payload[:-1]
                 payload = raw_payload.replace(_MUX_ESCAPE_ENCODED_BYTES, _MUX_ESCAPE_RAW_BYTES)
 
-                if tag == b"agent":
-                    self._write_agent_frame_locked(payload)
+                if tag in (b"agent", b"progress"):
+                    if tag == b"agent":
+                        self._write_agent_frame_locked(payload)
+                    else:
+                        self._write_progress_locked(payload)
                     if is_last:
                         return None
                 else:
@@ -742,6 +781,9 @@ class LocalExecutor:
             child_env["PLYNX_AGENT_PROVIDER"] = ws_cfg.agent_provider.value
         if ws_cfg.agent_model and "PLYNX_AGENT_MODEL" not in child_env:
             child_env["PLYNX_AGENT_MODEL"] = ws_cfg.agent_model
+        # A PLynx process started by a node inherits that node's values.
+        for name in (AGENT_OWN_CONFIG_ENV, ITEMS_DIR_ENV, ITEMS_CONTEXT_ENV):
+            child_env.pop(name, None)
         return direct_python, env_dir, child_env
 
     async def _ensure_environment(
@@ -843,10 +885,17 @@ class LocalExecutor:
         await asyncio.to_thread(workdir.mkdir, parents=True, exist_ok=True)
 
         # Remove stale manifest files from any earlier attempt on this node directory.
-        for stale_name in ("outputs.json", "checkpoint.json", "graph_patch.json"):
+        for stale_name in (
+            "outputs.json",
+            "checkpoint.json",
+            "graph_patch.json",
+            PROGRESS_FILENAME,
+        ):
             stale_path = node_dir / stale_name
             if stale_path.is_file():
                 await asyncio.to_thread(stale_path.unlink)
+        if (node_dir / ITEMS_FILENAME).is_file():
+            await asyncio.to_thread(_unlink_saved_files, workdir)
 
         await asyncio.to_thread(
             atomic_write_text,
@@ -894,33 +943,36 @@ class LocalExecutor:
             )
 
         direct_python, env_dir, child_env = await self._resolve_child_env(pack_name, pack_dir)
+        ok_env, env_err = True, None
         if env_dir is not None:
             ok_env, env_err = await self._ensure_environment(request, pack_dir, env_dir, child_env)
-            if not ok_env:
-                if request.cancel_event is not None and request.cancel_event.is_set():
-                    return NodeResult(
-                        status=NodeStatus.CANCELED,
-                        exit_code=-9,
-                        started_at=started_at,
-                        finished_at=time.time(),
-                        error="canceled",
-                    )
-                await request.notify_status(NodeStatus.RUNNING)
-                if env_err:
-                    await asyncio.to_thread(
-                        self._append_stderr_line,
-                        stderr_path,
-                        env_err,
-                        logs_dir=logs_dir,
-                        node_id=request.node_id,
-                    )
+        # Also after a failed build: a fresh start empties the items on the first attempt only.
+        items_env = await request.items_env() if request.items_env is not None else None
+        if not ok_env:
+            if request.cancel_event is not None and request.cancel_event.is_set():
                 return NodeResult(
-                    status=NodeStatus.FAILED,
-                    exit_code=2,
+                    status=NodeStatus.CANCELED,
+                    exit_code=-9,
                     started_at=started_at,
                     finished_at=time.time(),
-                    error=env_err or "Environment build failed",
+                    error="canceled",
                 )
+            await request.notify_status(NodeStatus.RUNNING)
+            if env_err:
+                await asyncio.to_thread(
+                    self._append_stderr_line,
+                    stderr_path,
+                    env_err,
+                    logs_dir=logs_dir,
+                    node_id=request.node_id,
+                )
+            return NodeResult(
+                status=NodeStatus.FAILED,
+                exit_code=2,
+                started_at=started_at,
+                finished_at=time.time(),
+                error=env_err or "Environment build failed",
+            )
 
         if request.cancel_event is not None and request.cancel_event.is_set():
             return NodeResult(
@@ -933,6 +985,11 @@ class LocalExecutor:
 
         child_env["PYTHONUNBUFFERED"] = "1"
         child_env[LOG_MUX_ENV] = "1"
+        child_env[PROGRESS_ENV] = "1"
+        if request.agent_own_config is not None:
+            child_env[AGENT_OWN_CONFIG_ENV] = json.dumps(dict(request.agent_own_config))
+        if items_env is not None:
+            child_env.update(items_env)
 
         started_at = time.time()
         await request.notify_status(NodeStatus.RUNNING)
@@ -950,6 +1007,7 @@ class LocalExecutor:
             stderr_path,
             combined_path,
             start_seq=last_seq,
+            progress_path=node_dir / PROGRESS_FILENAME,
         )
         stdout_task: asyncio.Task[None] | None = None
         stderr_task: asyncio.Task[None] | None = None
@@ -1193,6 +1251,7 @@ class LocalExecutor:
 
         direct_python, env_dir, child_env = await self._resolve_child_env(pack_name, pack_dir)
         child_env.pop(LOG_MUX_ENV, None)
+        child_env.pop(PROGRESS_ENV, None)
 
         scratch_dir = Path(
             await asyncio.to_thread(

@@ -67,6 +67,17 @@ The [RGB review example](AGENT_GUIDE.md#widgets) uses native controls and v1 spa
 - **Node Cards (`.flow-node`)**: 240px wide, rounded corners (10px), status-tinted Blender-style header with status icon, rotating border glow animation when `RUNNING`, socket zone (type-colored circular handle dots), and pill widget zone for unwired inputs.
 - Graph cards (`WorkflowNode`) collapse untouched optional inputs under **+ N default(s)** (**Hide defaults** when expanded) while keeping every socket visible. Star-pinned stage inputs show a `★` icon and their stage label in a read-only pill. During run inspection, keep overrides, changed inputs, and unavailable values visible.
 - **Edges** use the source port's socket color, falling back to the target port when the source port is unavailable. URL ports use teal. Run inspection animates active edges, shows upstream failures in red, and uses dashed lines after canceled or blocked sources.
+- **Operation progress** (`OperationProgress`, shared by both views) appears only when the operation reports it through `plynx_sdk.progress`: a `3px` bar on the bottom edge of the Graph card header, and a `4px` bar under the operation name in a Stepper operation row. The text shows the label, count and postfix.
+
+  | State | Display |
+  |---|---|
+  | Running, total known | Bar. Percentage on a Graph card, elapsed time in a Stepper row |
+  | Running, total unknown | No bar or percentage. Elapsed time and a spinner (the header spinner on a Graph card) |
+  | Running, no update for 60 seconds | Adds "last update 3m ago". Never "stalled" |
+  | Failed or canceled | Bar stays with "Stopped at 143/400", red after a failure |
+  | Any other status or a cache hit | Nothing |
+
+  The bar uses `--color-status-running` or `--color-status-failed` and moves over 0.3 seconds, without motion under `prefers-reduced-motion`. It has `role="progressbar"` with a label, and omits values for an unknown total. Each view runs one timer, only while a running operation reports progress. **Overall Progress** stays green.
 - Selecting an operation emphasizes incoming and outgoing edges and dims unrelated edges. In the editor and run inspector, selecting an edge takes priority and highlights it in blue. Stage and validator selections show the base edge styles.
 
 ## 6. Stepper Stage Cards

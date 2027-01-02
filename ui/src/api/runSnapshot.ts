@@ -2,7 +2,7 @@ import type { RunEvent, RunState } from "./types.gen";
 import { isStageValidatorNodeId } from "../graph/types";
 
 export function needsRunSnapshot(event: RunEvent, snapshot: RunState): boolean {
-  if (event.type === "node_log") return false;
+  if (event.type === "node_log" || event.type === "node_progress") return false;
   if (event.type === "node_status") {
     if (["SUCCESS", "FAILED", "CANCELED", "BLOCKED"].includes(event.data.status)) return true;
     const nodes = snapshot.workflow_snapshot?.nodes;

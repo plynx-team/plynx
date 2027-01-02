@@ -7,11 +7,12 @@ import os
 import secrets
 import shutil
 import sqlite3
+import stat
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from plynx_sdk.agent import AGENT_TURNS_FILENAME, load_agent_turns, save_agent_turns
-from plynx_sdk.protocol import ResultManifest
+from plynx_sdk.protocol import PROGRESS_FILENAME, ResultManifest
 
 from plynx.api_models import DecisionOccurrence, NodeStatus, RunState, RunStatusData
 from plynx.store import decisions
@@ -50,6 +51,8 @@ def _copy_workdir(source: Path, dest: Path, *, agent: bool) -> None:
                 )
             elif path.is_file():
                 shutil.copy2(path, out / name)
+                # A read-only link to a saved item becomes a separate copy that a retry can replace.
+                (out / name).chmod(path.stat().st_mode | stat.S_IWUSR)
 
 
 def _stage_node(src: Path, dst: Path, status: NodeStatus, child_id: str, blobs: BlobStore) -> None:
@@ -65,6 +68,7 @@ def _stage_node(src: Path, dst: Path, status: NodeStatus, child_id: str, blobs: 
     else:
         # Pending patch approval may still refer to an output in workdir.
         names.extend(("outputs.json", "graph_patch.json", "checkpoint.json", "result.json"))
+        names.append(PROGRESS_FILENAME)
         if (src / "workdir").is_dir():
             _copy_workdir(src / "workdir", dst / "workdir", agent=agent)
     for name in names:

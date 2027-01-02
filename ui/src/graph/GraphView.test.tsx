@@ -3,7 +3,7 @@ import { renderWithTheme as render } from "../test/renderWithTheme";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import "@testing-library/jest-dom/vitest";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import type { OpEntry, RunState, WorkflowDocument } from "../api/types.gen";
+import type { NodeRunState, OpEntry, RunState, WorkflowDocument } from "../api/types.gen";
 import { RunInspector } from "../components/RunInspector";
 import { RunDetail } from "../components/RunDetail";
 import { RouterProvider } from "../router/Router";
@@ -713,5 +713,58 @@ describe("graph input widgets", () => {
     expect(toggle).toHaveTextContent("+ 1 default");
     fireEvent.click(toggle);
     expect(screen.getByText("consumed · 0")).toBeInTheDocument();
+  });
+});
+
+describe("operation progress on Graph cards", () => {
+  const now = () => Date.now() / 1000;
+  const view = (patch: Partial<NodeRunState>) => (
+    <GraphView
+      workflowDoc={MOCK_WORKFLOW_DOC}
+      runState={{ ...MOCK_RUN_STATE, nodes: { echo: { ...MOCK_RUN_STATE.nodes!.echo, ...patch } } }}
+      ops={MOCK_OPS}
+      readOnly={true}
+    />
+  );
+  // React Flow hides unmeasured cards in jsdom, so role queries need `hidden`.
+  const bar = (total: number | null) => ({
+    desc: "Fitting", n: 7, total, unit: "round", postfix: "", started_at: now() - 75, updated_at: now(),
+  });
+
+  it("shows the label, count and percentage with a bar in the header", () => {
+    render(view({ progress: bar(28) }));
+    const card = screen.getByTestId("graph-node-echo");
+    const element = screen.getByRole("progressbar", { hidden: true });
+    expect(element.closest(".flow-node-header")).not.toBeNull();
+    expect(element).toHaveAttribute("aria-label", "Fitting");
+    expect(element).toHaveAttribute("aria-valuenow", "7");
+    expect(element.firstElementChild).toHaveStyle({ width: "25%" });
+    expect(card).toHaveTextContent("7/28");
+    expect(card).toHaveTextContent("25%");
+    expect(card).not.toHaveTextContent("elapsed");
+  });
+
+  it("shows elapsed time and no percentage for an unknown total", () => {
+    render(view({ progress: bar(null) }));
+    const card = screen.getByTestId("graph-node-echo");
+    const element = screen.getByRole("progressbar", { hidden: true });
+    expect(element).toHaveAttribute("aria-label", "Fitting");
+    expect(element).not.toHaveAttribute("aria-valuenow");
+    expect(card).toHaveTextContent("7 round");
+    expect(card).toHaveTextContent("1m elapsed");
+    expect(card).not.toHaveTextContent("%");
+    expect(card.querySelector(".op-progress-track")).toBeNull();
+  });
+
+  it("marks where a failed operation stopped", () => {
+    render(view({ status: "FAILED", progress: bar(28) }));
+    expect(screen.getByTestId("graph-node-echo")).toHaveTextContent("Stopped at 7/28");
+    expect(screen.getByRole("progressbar", { hidden: true }).closest(".op-progress")).toHaveClass("failed");
+  });
+
+  it("looks the same as before without progress", () => {
+    render(view({}));
+    expect(screen.queryByRole("progressbar", { hidden: true })).toBeNull();
+    expect(screen.getByTestId("graph-node-echo").querySelector(".op-progress")).toBeNull();
   });
 });

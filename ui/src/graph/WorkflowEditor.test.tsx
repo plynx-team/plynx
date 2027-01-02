@@ -668,7 +668,7 @@ describe("WorkflowEditor palette & node operations (Task 6.9)", () => {
       expect(screen.queryByText("Already answered?")).not.toBeInTheDocument();
 
       // Resume run triggers re-subscription
-      const resumeBtn = screen.getByRole("button", { name: "Resume Run" });
+      const resumeBtn = screen.getByRole("button", { name: "Retry" });
       fireEvent.click(resumeBtn);
 
       await waitFor(() => {

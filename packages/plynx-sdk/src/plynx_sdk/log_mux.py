@@ -19,11 +19,15 @@ from plynx_sdk.protocol import (
     LOG_MUX_ESCAPE_ENCODED,
     LOG_MUX_ESCAPE_RAW,
     LOG_MUX_PREFIX,
+    PROGRESS_FRAME_HEADER,
     CombinedLogSource,
 )
 
 _MUX_MAX_PENDING_CHARS = 256 * 1024
-_LOG_MUX_GLOBAL_LOCK = threading.Lock()
+# The one lock for output, shared with ``progress.py``. The garbage collector can close an abandoned
+# progress loop at any allocation, also while its thread writes output. A second lock could then be
+# taken in the opposite order and block both threads. Reentrant for the same reason.
+OUTPUT_LOCK = threading.RLock()
 _ACTIVE_LOG_MUX: _LogMuxController | None = None
 
 
@@ -144,7 +148,7 @@ class _LogMuxController:
     """Synchronizes framed stdout/stderr/agent writes onto the original FD 1 sink."""
 
     def __init__(self, orig_stdout: Any, orig_stderr: Any) -> None:
-        self.lock = threading.Lock()
+        self.lock = OUTPUT_LOCK
         for stream in (orig_stdout, orig_stderr):
             flush_fn = getattr(stream, "flush", None)
             if callable(flush_fn):
@@ -161,7 +165,10 @@ class _LogMuxController:
         self.stderr_stream = _MuxTextStream(self, CombinedLogSource.STDERR, orig_stderr)
 
     def emit_line_locked(self, source: CombinedLogSource, payload: str) -> None:
-        framed = f"{LOG_MUX_PREFIX}{source.value}:{_escape_mux_payload(payload)}\n"
+        self._write_frame_locked(f"{LOG_MUX_PREFIX}{source.value}:", payload)
+
+    def _write_frame_locked(self, header: str, payload: str) -> None:
+        framed = f"{header}{_escape_mux_payload(payload)}\n"
         if self._binary_sink is not None:
             self._binary_sink.write(framed.encode("utf-8", errors="replace"))
             self._binary_sink.flush()
@@ -186,14 +193,41 @@ class _LogMuxController:
             self.flush_all_locked()
             self.emit_line_locked(CombinedLogSource.AGENT, raw_json)
 
+    def emit_progress(self, payload: Mapping[str, Any]) -> None:
+        """Frame a progress state. Unfinished stdout and stderr lines stay buffered."""
+        raw_json = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+        with self.lock:
+            self._write_frame_locked(PROGRESS_FRAME_HEADER, raw_json)
+
 
 def emit_mux_agent_turn(payload: Mapping[str, Any]) -> bool:
     """Emit a framed ``agent`` turn summary when ``PLYNX_LOG_MUX=1`` is active."""
-    with _LOG_MUX_GLOBAL_LOCK:
+    with OUTPUT_LOCK:
         controller = _ACTIVE_LOG_MUX
     if controller is None:
         return False
     controller.emit_agent_turn(payload)
+    return True
+
+
+def emit_mux_progress(payload: Mapping[str, Any]) -> bool:
+    """Emit a framed ``progress`` state when ``PLYNX_LOG_MUX=1`` is active."""
+    with OUTPUT_LOCK:
+        controller = _ACTIVE_LOG_MUX
+    if controller is None:
+        return False
+    controller.emit_progress(payload)
+    return True
+
+
+def emit_mux_stdout_line(line: str) -> bool:
+    """Write one whole framed ``stdout`` line when ``PLYNX_LOG_MUX=1`` is active."""
+    with OUTPUT_LOCK:
+        controller = _ACTIVE_LOG_MUX
+    if controller is None:
+        return False
+    with controller.lock:
+        controller.emit_line_locked(CombinedLogSource.STDOUT, line)
     return True
 
 
@@ -208,7 +242,7 @@ def log_mux_context() -> Iterator[None]:
     orig_stdout = sys.stdout
     orig_stderr = sys.stderr
     controller = _LogMuxController(orig_stdout, orig_stderr)
-    with _LOG_MUX_GLOBAL_LOCK:
+    with OUTPUT_LOCK:
         prev_mux = _ACTIVE_LOG_MUX
         _ACTIVE_LOG_MUX = controller
     sys.stdout = controller.stdout_stream
@@ -220,5 +254,5 @@ def log_mux_context() -> Iterator[None]:
             controller.flush_all_locked()
         sys.stdout = orig_stdout
         sys.stderr = orig_stderr
-        with _LOG_MUX_GLOBAL_LOCK:
+        with OUTPUT_LOCK:
             _ACTIVE_LOG_MUX = prev_mux

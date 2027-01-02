@@ -11,7 +11,13 @@ from typing import Any, Never
 import pytest
 from click.testing import CliRunner
 from fastapi.testclient import TestClient
-from plynx.api_models import NodeRunState, NodeStatus, RunStatus, StageGateKind
+from plynx.api_models import (
+    NodeRunState,
+    NodeStatus,
+    RunStatus,
+    StageGateKind,
+    StageGateStatus,
+)
 from plynx.cas.blob_store import BlobStore
 from plynx.cli import main
 from plynx.engine import Scheduler, SchedulerOptions
@@ -182,8 +188,7 @@ def test_recover_reset_after_process_death(
         and receipt.reset.roots == ["ask"]
         and receipt.reset.affected_nodes == ["ask", "echo"]
     )
-    assert receipt.reset.cleared_inputs == {"ask.question": "Pick one"}
-    assert receipt.input_sources == {"ask.question": "stage"}
+    assert receipt.reset.cleared_inputs == {} and receipt.input_sources == {}
     assert not journal_path.exists()
     state = reopened.get_run_state(rid)
     assert state and state.id == rid and state.status == RunStatus.PENDING
@@ -194,16 +199,18 @@ def test_recover_reset_after_process_death(
         and not state.cancel_requested
     )
     assert [d for d in state.decisions if d.kind == "node_reset"] == [receipt]
-    assert not state.checkpoints and not state.stage_gates
+    assert not state.checkpoints
+    answered = state.stage_gates["prepare"]
+    assert (answered.kind, answered.status) == (StageGateKind.INPUT, StageGateStatus.APPROVED)
     assert state.nodes["sibling"] == before.nodes["sibling"]
     assert _files(store.node_dir(rid, "sibling")) == files["sibling"]
-    assert state.run_inputs == {"sibling.b": "!"} and state.input_sources == {"sibling.b": "stage"}
+    assert (state.run_inputs, state.input_sources) == (before.run_inputs, before.input_sources)
     manifest = json.loads((store.run_dir(rid) / "run_manifest.json").read_bytes())
     assert (manifest["run_inputs"], manifest["input_sources"]) == (
         state.run_inputs,
         state.input_sources,
     )
-    assert reopened.reset_execution_state(rid) == ({"ask"}, {"prepare": {"$ask.question"}})
+    assert reopened.reset_execution_state(rid) == ({"ask"}, {})
     assert reopened.launch_receipt("launch", "original") == rid
     assert earlier.read_bytes() == b"earlier"
     for nid in ("ask", "echo"):
@@ -216,10 +223,12 @@ def test_recover_reset_after_process_death(
         assert {p.name for p in (directory / "attempts").iterdir()} == (
             {reset_id, "previous"} if nid == "ask" else {reset_id}
         )
-    assert {
-        p.node_id
-        for p in recorded_ports(state, store.run_dir(rid), BlobStore.from_workspace(tmp_path))
-    } == {"sibling"}
+    ports = recorded_ports(state, store.run_dir(rid), BlobStore.from_workspace(tmp_path))
+    assert {p.node_id for p in ports} == {"ask", "sibling"}
+    # The reset node keeps its saved input, and nothing from its cleared attempt.
+    assert [(p.port, p.status, p.value) for p in ports if p.node_id == "ask"] == [
+        ("question", "submitted", "Pick one")
+    ]
     with pytest.raises(RunOwnershipError):
         reopened.claim_run(rid, "auto_resume")
     old_cp = next(d for d in state.decisions if d.kind == "checkpoint")
@@ -231,22 +240,7 @@ def test_recover_reset_after_process_death(
     scheduler = Scheduler(reopened, executor, registry)
     opts = SchedulerOptions(non_interactive=True)
     waiting = asyncio.run(scheduler.resume(rid, options=opts))
-    gate = waiting.stage_gates["prepare"]
-    assert gate.kind == StageGateKind.INPUT and gate.occurrence_id != old_input.occurrence_id
-    assert [f.ref for f in gate.fields] == ["$ask.question"] and gate.fields[0].default
-    assert not executor.executions
-    assert not reopened.approve_stage_gate(
-        rid, "prepare", kind=gate.kind, occurrence_id=old_input.occurrence_id
-    )
-    assert reopened.approve_stage_gate(
-        rid,
-        "prepare",
-        kind=gate.kind,
-        occurrence_id=gate.occurrence_id,
-        inputs={"ask.question": "Choose again"},
-        sources={"ask.question": "stage"},
-    )
-    waiting = asyncio.run(scheduler.resume(rid, options=opts))
+    assert waiting.stage_gates["prepare"] == answered
     (cp,) = waiting.checkpoints
     assert (
         cp.checkpoint_id == old_cp.checkpoint_id
@@ -308,16 +302,11 @@ def test_migrated_run_preserves_history_and_accepts_reset(tmp_path: Path, versio
     assert migrated.reset_execution_state(rid) == (set(), {})
     plan = plan_reset(migrated, registry, rid, ["ask"])
     apply_reset(migrated, registry, rid, ["ask"], plan.plan_id)
-    assert RunStore(tmp_path).reset_execution_state(rid) == (
-        {"ask"},
-        {"prepare": {"$ask.question"}},
-    )
+    assert RunStore(tmp_path).reset_execution_state(rid) == ({"ask"}, {})
 
 
 @pytest.mark.parametrize("mixed", [True, False])
-def test_pending_forms_survive_reset_and_partial_values_remain_in_history(
-    tmp_path: Path, mixed: bool
-) -> None:
+def test_pending_forms_and_partial_values_survive_reset(tmp_path: Path, mixed: bool) -> None:
     store, registry = RunStore(tmp_path), PackRegistry(tmp_path)
     rid = store.create_run(
         workflow_path="w.yaml",
@@ -341,31 +330,19 @@ def test_pending_forms_survive_reset_and_partial_values_remain_in_history(
     apply_reset(store, registry, rid, ["ask"], plan.plan_id)
     state = store.get_run_state(rid)
     assert state and state.checkpoints == [cp] and state.stage_gates["finish"] == unrelated
-    assert state.run_inputs == {"sibling.b": "keep"} and state.input_sources == {
-        "sibling.b": "stage"
-    }
+    assert state.stage_gates["prepare"] == current
+    assert state.run_inputs == {"ask.question": "prior", "sibling.b": "keep"}
+    assert state.input_sources == {"ask.question": "cli", "sibling.b": "stage"}
     assert not store.answer_checkpoint(rid, "ask", "cp_0", "yes", occurrence_id=old.occurrence_id)
     assert store.answer_checkpoint(rid, "sibling", "cp_0", "yes", occurrence_id=cp.occurrence_id)
-    if mixed:
-        retired = next(d for d in state.decisions if d.occurrence_id == current.occurrence_id)
-        assert retired.outcome == "superseded" and retired.answer == {
-            "ask.question": "prior",
-            "sibling.b": "keep",
-        }
-        assert not store.approve_stage_gate(
-            rid, "prepare", kind=current.kind, occurrence_id=current.occurrence_id
-        )
-    else:
-        assert state.stage_gates["prepare"] == current
-        assert store.approve_stage_gate(
-            rid, "prepare", kind=current.kind, occurrence_id=current.occurrence_id
-        )
     scheduler = Scheduler(store, FakeExecutor(), registry)
     waiting = asyncio.run(scheduler.resume(rid, options=SchedulerOptions(non_interactive=True)))
-    fresh = waiting.stage_gates["prepare"]
-    assert fresh.occurrence_id != current.occurrence_id
-    assert fresh.fields == (fields if mixed else fields[:1])
+    assert waiting.stage_gates["prepare"].occurrence_id == current.occurrence_id
+    assert waiting.stage_gates["prepare"].fields == (fields if mixed else fields[1:])
     assert waiting.stage_gates["finish"] == unrelated
+    assert store.approve_stage_gate(
+        rid, "prepare", kind=current.kind, occurrence_id=current.occurrence_id
+    )
 
 
 def test_reset_canceled_run_reopens_only_live_requests_on_resume(tmp_path: Path) -> None:
@@ -497,8 +474,7 @@ def test_recover_edited_reset_once(tmp_path: Path, after_commit: bool) -> None:
     receipt = apply_reset(reopened, registry, rid, ["ask"], plan.plan_id, overrides=edits)
     assert receipt.reset and receipt.reset.overrides == edits
     assert receipt.reset.override_sources == dict.fromkeys(edits, "cli")
-    assert receipt.reset.cleared_inputs == {"ask.question": "Pick one"}
-    assert receipt.input_sources == {"ask.question": "stage"}
+    assert receipt.reset.cleared_inputs == {} and receipt.input_sources == {}
     state = reopened.get_run_state(rid)
     assert state and state.status == RunStatus.PENDING and not state.owner_pid
     assert [d for d in state.decisions if d.kind == "node_reset"] == [receipt]
@@ -507,9 +483,9 @@ def test_recover_edited_reset_once(tmp_path: Path, after_commit: bool) -> None:
     manifest = json.loads((reopened.run_dir(rid) / "run_manifest.json").read_bytes())
     assert manifest["run_inputs"] == state.run_inputs
     assert manifest["input_sources"] == state.input_sources
-    assert reopened.reset_execution_state(rid) == ({"ask"}, {"prepare": {"$ask.question"}})
+    assert reopened.reset_execution_state(rid) == ({"ask"}, {})
     assert not (reopened.run_dir(rid) / JOURNAL).exists()
     assert (reopened.node_dir(rid, "ask") / "attempts" / plan.plan_id / "result.json").exists()
-    assert "prepare" not in state.stage_gates
+    assert state.stage_gates["prepare"].status == StageGateStatus.APPROVED
     assert state.nodes["sibling"].status == NodeStatus.SUCCESS
     assert plan_reset(reopened, registry, rid, ["ask"]).prefill["ask.question"] == ""

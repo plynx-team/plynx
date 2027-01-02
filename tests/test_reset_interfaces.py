@@ -377,6 +377,33 @@ def test_reset_can_reopen_a_missing_saved_file(tmp_path: Path) -> None:
         assert client.post(f"{base}/preview", json=invalid).status_code == 422
         saved = client.post(f"{base}/apply", json={**body, "plan_id": plan["plan_id"]})
         assert saved.status_code == 200, saved.text
-        assert saved.json()["run"]["run_inputs"] == {}
-        assert saved.json()["receipt"]["reset"]["cleared_inputs"] == {"read.path": "gone.txt"}
+        assert saved.json()["run"]["run_inputs"] == {"read.path": "gone.txt"}
+        assert saved.json()["receipt"]["reset"]["cleared_inputs"] == {}
         assert store.reset_execution_state(rid) == ({"read"}, {"main": {"$read.path"}})
+
+
+def test_api_resets_upstream_of_an_empty_preset_on_a_stage_field(tmp_path: Path) -> None:
+    store = RunStore(tmp_path)
+    flow = b"""
+stages:
+  first: {}
+  last: {inputs: [{ref: $read.path}]}
+nodes:
+  join: {op: 'standard_io/text:Concat', stage: first, inputs: {a: x, b: y}}
+  read: {op: 'standard_io/demo:ReadText', stage: last, inputs: {path: ""}}
+"""
+    rid = store.create_run(
+        workflow_path="flow.yaml",
+        workflow_bytes=flow,
+        node_ids=["join", "read"],
+        status=RunStatus.FAILED,
+        input_review_mode="review",
+    )
+    base = f"/api/v1/runs/{rid}/reset"
+    with TestClient(create_app(tmp_path)) as client:
+        preview = client.post(f"{base}/preview", json={"roots": ["join"]})
+        assert preview.status_code == 200, preview.text
+        assert preview.json()["stage_input_fields"] == {}
+        body = {"roots": ["join"], "plan_id": preview.json()["plan_id"]}
+        applied = client.post(f"{base}/apply", json=body)
+        assert applied.status_code == 200, applied.text

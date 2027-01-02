@@ -330,6 +330,103 @@ class JoinFiles(Op):
         return {"out_dir": out_dir, "combined": combined}
 ```
 
+### Report progress
+
+`plynx_sdk.progress` reports how far a long loop is. It copies the shape of tqdm, uses only the standard library and never calls tqdm.
+
+```python
+from pathlib import Path
+from typing import TypedDict
+
+from plynx_sdk import Directory, Op, TextFile, progress
+
+
+class CountLines(Op):
+    """Write the line count of each UTF-8 text file in a directory."""
+
+    TITLE = "Count Lines"
+
+    class Outputs(TypedDict):
+        report: TextFile
+
+    def run(self, folder: Directory) -> Outputs:
+        files = sorted(path for path in folder.rglob("*") if path.is_file())
+        rows = []
+        for path in progress(files, desc="Counting lines", unit="file"):
+            count = len(path.read_text(encoding="utf-8").splitlines())
+            rows.append(f"{path.relative_to(folder).as_posix()}: {count}")
+        report = Path("lines.txt")
+        report.write_text("\n".join(rows), encoding="utf-8")
+        return {"report": report}
+```
+
+For steps that are not one loop, update the bar yourself: open it with `with progress(total=28, desc="Fitting", unit="round") as bar:`, then call `bar.update(1)` after each round and `bar.set_postfix(loss=loss)` to show details.
+
+`progress` takes `iterable`, `desc`, `total`, `unit` and `initial`. The bar has `update`, `set_description`, `set_postfix` and `close`. `total` is read from `len()` when possible and is otherwise unknown. `update()` also works from worker threads.
+
+- Use it for loops over many items or steps that are expected to take more than about 10 seconds. Skip it for quick operations.
+- Do not use tqdm in an operation. Each tqdm refresh becomes a separate log line and the UI shows no bar.
+- When a library shows its own tqdm bar, turn it off if the library allows it. Report the outer loop with `progress`.
+- For external tools, report progress only when their output gives a reliable count.
+- Nested loops show only the outermost open bar. Close a bar you create without `for` or `with`.
+
+PLynx also writes a log line at the start, at most every 30 seconds and at the end, such as `Reviewing videos: 120/400 (30%), 14m elapsed`. Outside a PLynx run, such as in a pack's unit tests, only these lines are written. Adding a bar changes the pack code, so the operation runs again once instead of using its cache.
+
+A bar only displays a count. It does not make a retry continue from that count. For that, [save finished items](#save-finished-items).
+
+### Save finished items
+
+`plynx_sdk.saved_items` keeps the finished items of a batch operation, so a retry after a failure or cancel processes only the missing ones. Word counting is quick enough to need no saving. It stands here for a slow call for each item.
+
+```python
+import hashlib
+import json
+from pathlib import Path
+from typing import TypedDict
+
+from plynx_sdk import Directory, JsonFile, Op, SavedItems, progress, saved_items
+
+RULE = "word-count-1"  # Change it when the result of an item changes.
+
+
+class CountWords(Op):
+    """Write the word count of each UTF-8 text file in a directory as JSON."""
+
+    TITLE = "Count Words"
+
+    class Outputs(TypedDict):
+        report: JsonFile
+
+    def run(self, folder: Directory) -> Outputs:
+        files = sorted(path for path in folder.rglob("*") if path.is_file())
+        keys = {f: SavedItems.key(hashlib.sha256(f.read_bytes()).hexdigest(), RULE) for f in files}
+        sources = {key: path for path, key in keys.items()}  # Equal files are one item.
+        items = saved_items(total=len(sources))
+        missing = [key for key in sources if key not in items]
+        finished = len(sources) - len(missing)
+        for key in progress(missing, desc="Counting", total=len(sources), initial=finished):
+            items.save_json(key, len(sources[key].read_text(encoding="utf-8").split()))
+        counts = {f.relative_to(folder).as_posix(): items.load_json(keys[f]) for f in files}
+        report = Path("words.json")
+        report.write_text(json.dumps(counts), encoding="utf-8")
+        return {"report": report}
+```
+
+`saved_items(total=len(sources))` opens the folder of this operation. `items.key(...)` or `SavedItems.key(...)` hashes the parts that identify an item. `save_json` and `load_json` keep JSON values, `save_file` and `load_file` keep files. Give the bar `initial` to include the items of earlier attempts. See the [protocol](../PROTOCOL.md#saved-items-plynx_sdksaved_items).
+
+When to use it:
+
+- Use the helper for many independent items that are costly to redo: paid or rate-limited calls, or local work such as video decoding that takes more than about a minute in total. Without it, a retry starts again from item 0, even if files remain in `workdir/`. Do not use it for quick loops, dependent steps or external writes.
+- Identify an item by its content and settings. Leave out run-specific text such as "batch 3/40". Leave out the provider and model, because the operation receives the resolved values and the folder hash already covers its own inputs.
+- For source files too large to hash, identify the item by relative path, size and modification time.
+- Save each item as soon as it finishes, not after the loop. With a thread pool, save in the worker or as each future completes.
+- A key holds either JSON or a file. When an item has both, such as an image and its table row, use two keys, treat it as finished only when both exist, and count both in `total`.
+- Save only real results, never fallback values.
+- Stop at once on quota or login errors. For bad individual items, finish the rest, then fail or ask the user to accept the partial result.
+- After acceptance, list the failed items in the output. Offer only "Accept". PLynx replays a stored "Stop" answer on every later resume.
+
+Responsibilities: PLynx hashes every file of a `Directory` input, but only the path of a `DirectoryUri` or `FileUri`. With a `DirectoryUri`, deleting one broken file keeps the hash and the other saved items. Edited files are also not detected, unless the item keys cover their content or modification time. Detecting them is the job of the upstream operation, the pack and the user. The hash also does not cover external programs or a model changed by its provider. Fixing a bug in the operation changes the hash and redoes every item.
+
 ## 4. Authoring Rules & Invariants
 
 The engine cannot enforce every rule below; breaking them can produce stale cache hits or broken runs.

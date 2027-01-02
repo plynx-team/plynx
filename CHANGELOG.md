@@ -4,6 +4,37 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Report the progress of long loops with `plynx_sdk.progress`, which copies the shape of tqdm. It writes a log line at the start, at most every 30 seconds and at the end. The engine keeps the latest state in `progress.json`, and the server returns it on each node and streams it as `node_progress` events. Graph cards and Stepper operation rows show it live, and keep the last count of a failed or canceled operation.
+
+- Keep finished items of a batch operation with `plynx_sdk.saved_items`. After a failure or cancel, resume processes only the missing items, as JSON values or files. The items belong to a hash of the operation's code, inputs and own provider and model. Checkpoint answers and an inherited provider or model do not change it. Resetting the operation, or a new `plynx run --no-cache`, starts over.
+- Show **Retry** on failed and canceled runs. **Resume Run** stays for paused runs. A failed or canceled operation with saved items shows their count, such as "100 of 400 done", when it has no progress bar. The server returns it as `saved_items` on each node. `plynx agent-guide --section pack` and the pack guide say when to save items.
+
+- Delete saved items after the operation succeeds, and after 14 days without use at the end of any run or in `plynx clean`. A partial result keeps them. `cache.max_size` counts them, with hardlinked data counted once, and removes unused blobs first. `plynx clean` and `POST /clean` report the number of item folders.
+
+### Changed
+
+- Agent turns recorded by earlier versions are not replayed because they have no request fingerprint. Unfinished agent runs repeat those calls once.
+- A stage validator asks its agent again when a stage result, status, error or the workflow changed.
+- A reset keeps every saved input. Resume asks again only for stage fields without a usable value.
+- `plynx validate` checks the format of `FileUri` and `DirectoryUri` literals. A malformed literal, or an empty one on an input that no stage lists and no launch value replaces, is now an error. An empty one on a stage input is a warning.
+
+### Fixed
+
+- Report the space that `plynx clean` really frees. It includes run directories, and leaves out blobs that another hardlink still uses.
+- Keep cached blobs and outputs read-only when a run or another hardlink to the same file is deleted on Linux or macOS.
+- Replay a recorded agent turn only when it matches the request, so adding, removing or reordering items before a resume no longer returns an answer recorded for another item.
+- Call the provider again after a `failed` agent turn instead of replaying the failure.
+- Keep later agent turns working when an operation catches a provider error.
+- Start a new agent session when the provider changed since the previous turn.
+- Reset an operation when a later stage has an empty `FileUri` or `DirectoryUri` preset.
+- Do not report a `FileUri` or `DirectoryUri` stage input without a preset as an unbound run input.
+- Ask for an empty URI preset at its stage in runs that ask only for missing inputs, instead of rejecting the launch.
+- Clear the error of the last attempt from the graph card when a node starts again.
+
 ## [2.5.0] - 2026-12-28
 
 ### Added

@@ -1046,7 +1046,7 @@ nodes:
     expect((await request.post(url + "/cancel")).ok()).toBe(true);
     await expect(page.getByTestId("run-status-badge")).toHaveText("CANCELED");
     await expect(card).toHaveCount(0);
-    await page.getByRole("button", {name:"Resume Run"}).click();
+    await page.getByRole("button", {name:"Retry"}).click();
     await expect(card).toBeVisible();
     await expect(card.getByRole("radio", {name:"foo",exact:true})).not.toBeChecked();
     const stale = await request.post(url + "/checkpoints/pick/cp_0/answer", {data:{occurrence_id:old,answer:"foo"}});
@@ -1174,14 +1174,14 @@ nodes:
       server2 = startPlynxServer(workspaceRoot, restartPort);
       await waitForHealth(restartBase);
 
-      // Reload browser -> server 2 reconciled dead owner in SQLite -> UI shows FAILED (engine_died) + Resume Run
+      // Reload browser -> server 2 reconciled dead owner in SQLite -> UI shows FAILED (engine_died) + Retry
       await page.reload();
       await expect(page.getByTestId("run-status-badge")).toHaveText("FAILED", { timeout: 10000 });
       await expect(page.getByTestId("run-error-banner")).toContainText("engine_died");
       await expect(page.getByTestId("checkpoint-card-cp_0")).not.toBeVisible();
 
-      // Resume Run on server 2 -> checkpoint re-opens -> answer -> SUCCESS
-      await page.getByRole("button", { name: "Resume Run" }).click();
+      // Retry on server 2 -> checkpoint re-opens -> answer -> SUCCESS
+      await page.getByRole("button", { name: "Retry" }).click();
       const resumedCp = page.getByTestId("checkpoint-card-cp_0");
       await expect(resumedCp).toBeVisible({ timeout: 10000 });
       await resumedCp.getByRole("radio", { name: "woo", exact: true }).check();

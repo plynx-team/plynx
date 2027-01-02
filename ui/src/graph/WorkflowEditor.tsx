@@ -11,7 +11,7 @@ import {
   saveWorkflow,
   subscribeRunEvents,
 } from "../api/client";
-import { applyRunEvent, createInitialRunState } from "../api/reducer";
+import { applyRunEvent, createInitialRunState, keepNewerProgress } from "../api/reducer";
 import type {
   BaselineDriftAlert,
   InputPortSpec,
@@ -998,7 +998,7 @@ export function WorkflowEditor({ workflowPath }: { workflowPath: string }) {
     let snapshot: RunState;
     const triggerResync = snapshotRefresh(() => fetchRunState(selectedRunId), (latest) => {
       snapshot = latest;
-      setSelectedRun(latest);
+      setSelectedRun(prev => keepNewerProgress(prev, latest));
       setWorkflowRuns((prev) =>
         prev.map((item) =>
           item.id === latest.id

@@ -48,6 +48,14 @@ def make_writable(path: Path) -> None:
     os.chmod(path, current_mode | stat.S_IWUSR)
 
 
+def unlink_readonly(path: Path) -> None:
+    """Delete a read-only file. Its other hardlinks stay read-only where the system allows it."""
+    # Only Windows needs this, and it changes every link to the same data.
+    if os.name == "nt":
+        make_writable(path)
+    path.unlink()
+
+
 def link_or_copy(
     source: Path,
     target: Path,

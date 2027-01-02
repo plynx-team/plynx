@@ -5,7 +5,7 @@ from __future__ import annotations
 import graphlib
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from plynx_sdk.protocol import ScalarValue, SideEffect
 from plynx_sdk.values import check_shape
@@ -21,6 +21,7 @@ from plynx.api_models import (
     ValidationIssue,
     WorkflowInputSpec,
 )
+from plynx.local_uri import parse_local_uri
 from plynx.registry import (
     OpRegistry,
     PackRegistry,
@@ -96,6 +97,30 @@ def literal_matches_port_spec(value: Any, port: InputPortSpec) -> tuple[bool, st
             )
 
     return True, None
+
+
+def _check_uri_preset(
+    value: Any,
+    port: InputPortSpec,
+    name: str,
+    *,
+    listed: bool,
+    supplied: bool,
+) -> tuple[Literal["error", "warning"], str] | None:
+    """Check the format of a URI literal. The path may not exist on this machine."""
+    if not port.uri_kind or not isinstance(value, str):
+        return None
+    if not value.strip():
+        if listed:
+            return "warning", f"empty preset on input '{name}'; remove the line"
+        if supplied:
+            return None
+        return "error", f"empty input '{name}'; set a {port.uri_kind} path or remove the line"
+    try:
+        parse_local_uri(value, port.uri_kind)
+    except ValueError as exc:
+        return "error", f"input '{name}': {exc}"
+    return None
 
 
 def ports_compatible(
@@ -532,6 +557,20 @@ def _validate_stage_validators(
                             message=f"Stage '{stage_id}' validator: {err_msg}",
                         )
                     )
+                elif problem := _check_uri_preset(
+                    val,
+                    dst_port,
+                    port_name,
+                    listed=False,
+                    supplied=bool(run_inputs and f"{val_nid}.{port_name}" in run_inputs),
+                ):
+                    issues.append(
+                        ValidationIssue(
+                            severity=problem[0],
+                            node_id=val_nid,
+                            message=f"Stage '{stage_id}' validator: {problem[1]}",
+                        )
+                    )
     return validator_ops
 
 
@@ -613,18 +652,26 @@ def _check_pack_lockfiles(
                 )
 
 
+def _stage_input_refs(workflow: Workflow) -> set[str]:
+    return {declared.ref for stage in workflow.stages.values() for declared in stage.inputs}
+
+
 def _check_unbound_inputs(
     workflow: Workflow,
     node_ops: dict[str, OpEntry],
     run_inputs: dict[str, Any] | None,
     issues: list[ValidationIssue],
 ) -> None:
+    listed = _stage_input_refs(workflow)
     for node_id, node in workflow.nodes.items():
         dst_op = node_ops.get(node_id)
         if dst_op is None:
             continue
         for port in dst_op.inputs:
             if port.name in node.inputs:
+                continue
+            # A stage asks for a listed reference, so there is nothing to write in YAML.
+            if port.uri_kind and f"${node_id}.{port.name}" in listed:
                 continue
             bound_in_run_inputs = bool(run_inputs and f"{node_id}.{port.name}" in run_inputs)
             if not bound_in_run_inputs and port.required and port.default is None:
@@ -645,8 +692,10 @@ def _validate_node_inputs(
     node_ops: dict[str, OpEntry],
     stage_index: dict[str, int],
     dep_graph: dict[str, set[str]],
+    run_inputs: dict[str, Any] | None,
     issues: list[ValidationIssue],
 ) -> None:
+    listed = _stage_input_refs(workflow)
     for node_id, node in workflow.nodes.items():
         dst_op = node_ops.get(node_id)
         dst_inputs: dict[str, InputPortSpec] = (
@@ -738,6 +787,22 @@ def _validate_node_inputs(
                             severity="error",
                             node_id=node_id,
                             message=f"Node '{node_id}': {err_msg}",
+                        )
+                    )
+                elif node.meta and node.meta.superseded_by:
+                    continue  # A replaced node never starts.
+                elif problem := _check_uri_preset(
+                    val,
+                    dst_port,
+                    port_name,
+                    listed=f"${node_id}.{port_name}" in listed,
+                    supplied=bool(run_inputs and f"{node_id}.{port_name}" in run_inputs),
+                ):
+                    issues.append(
+                        ValidationIssue(
+                            severity=problem[0],
+                            node_id=node_id,
+                            message=f"Node '{node_id}': {problem[1]}",
                         )
                     )
 
@@ -839,7 +904,7 @@ def validate_workflow(
     _check_unbound_inputs(workflow, node_ops, run_inputs, issues)
 
     dep_graph: dict[str, set[str]] = {node_id: set() for node_id in workflow.nodes}
-    _validate_node_inputs(workflow, node_ops, stage_index, dep_graph, issues)
+    _validate_node_inputs(workflow, node_ops, stage_index, dep_graph, run_inputs, issues)
 
     sorter = graphlib.TopologicalSorter(dep_graph)
     try:

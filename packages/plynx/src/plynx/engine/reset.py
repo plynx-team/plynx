@@ -18,6 +18,7 @@ from plynx.api_models import (
     ResetWrite,
     RunState,
     RunStatus,
+    StageGateKind,
 )
 from plynx.registry import OpRegistry, PackRegistry
 from plynx.store import RunNotFoundError, RunOwnershipError, RunStore
@@ -25,7 +26,7 @@ from plynx.store.decisions import fingerprint
 from plynx.store.node_reset import ResetApplication
 from plynx.workflow.models import NodeRef, Workflow, stage_validator_node_id
 from plynx.workflow.mutation import compute_ancestors
-from plynx.workflow.stage_inputs import field_error
+from plynx.workflow.stage_inputs import field_error, needs_value
 from plynx.workflow.validator import get_stage_fields, ports_compatible
 
 
@@ -44,8 +45,12 @@ def _reset_inputs(
     state: RunState,
     affected: set[str],
     overrides: dict[str, Any],
-    cleared: set[str],
-) -> tuple[dict[str, InputPortSpec], dict[str, Any], list[ResetWrite], dict[str, Any]]:
+    asked: set[str],
+) -> tuple[dict[str, InputPortSpec], dict[str, Any], list[ResetWrite], dict[str, Any], set[str]]:
+    """Check the inputs of affected nodes.
+
+    The last result holds the ``asked`` stage fields whose saved value can no longer be used.
+    """
     specs = {nid: node.inputs for nid, node in workflow.nodes.items()}
     ops = {nid: node.op for nid, node in workflow.nodes.items()}
     for sid, stage in workflow.stages.items():
@@ -65,6 +70,7 @@ def _reset_inputs(
     prefill: dict[str, Any] = {}
     writes = []
     schemas: dict[str, Any] = {}
+    unusable: set[str] = set()
     for nid in sorted(affected):
         op_id = ops[nid]
         op = registry.get(op_id)
@@ -106,12 +112,15 @@ def _reset_inputs(
                 prefill[key] = binding
             elif not port.required:
                 prefill[key] = port.default
-            # A changed signature must still accept bindings that will survive this save.
-            saved_value = key in state.run_inputs and key not in cleared
-            if key not in overrides and (saved_value or name in bindings):
-                value = state.run_inputs[key] if saved_value else binding
+            # A changed signature must still accept the values that survive this save.
+            # A stage form checks its own presets, and can ask again for a saved value.
+            is_saved = key in state.run_inputs
+            if key not in overrides and (is_saved or (name in bindings and key not in asked)):
+                value = state.run_inputs[key] if is_saved else binding
                 if error := field_error(port, value, store.workspace_root):
-                    raise ResetPlanError(f"{key}: {error}")
+                    if key not in asked:
+                        raise ResetPlanError(f"{key}: {error}")
+                    unusable.add(key)
 
     for key, value in overrides.items():
         if key not in editable:
@@ -120,7 +129,7 @@ def _reset_inputs(
             )
         if error := field_error(editable[key], value, store.workspace_root):
             raise InvalidResetInput(f"{key}: {error}")
-    return editable, prefill, writes, schemas
+    return editable, prefill, writes, schemas, unusable
 
 
 def plan_reset(
@@ -200,10 +209,12 @@ def plan_reset(
     if isinstance(registry, PackRegistry):
         registry.refresh()
     stages = get_stage_fields(active_workflow, registry)
-    cleared = set() if overrides else {f.ref[1:] for stage in stages for f in stage.inputs}
-    editable, prefill, writes, schemas = _reset_inputs(
-        store, registry, active_workflow, state, affected_ids, overrides, cleared
+    asked = {f.ref[1:] for stage in stages for f in stage.inputs}
+    editable, prefill, writes, schemas, unusable = _reset_inputs(
+        store, registry, active_workflow, state, affected_ids, overrides, asked
     )
+    # An answered form is not shown again unless fields are queued for it.
+    gated = {g.stage_id for g in store.list_stage_gates(state.id) if g.kind == StageGateKind.INPUT}
     stage_input_fields = {}
     for stage_fields in stages:
         stage = workflow.stages[stage_fields.stage_id]
@@ -215,7 +226,19 @@ def plan_reset(
                 nid = declaration.ref[1:].partition(".")[0]
                 if nid in affected_ids and declaration.ref not in resolved:
                     raise ResetPlanError(f"Unresolved stage port {declaration.ref}")
-        fields = [field for field in stage_fields.inputs if field.node_id in affected_ids]
+        fields = [
+            field
+            for field in stage_fields.inputs
+            if field.node_id in affected_ids
+            and (
+                field.ref[1:] in unusable
+                or (
+                    stage_fields.stage_id in gated
+                    and field.ref[1:] not in overrides
+                    and needs_value(field, state.run_inputs)
+                )
+            )
+        ]
         if fields:
             stage_input_fields[stage_fields.stage_id] = fields
 

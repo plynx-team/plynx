@@ -10,7 +10,7 @@ import {
   resumeRun,
   subscribeRunEvents,
 } from "../api/client";
-import { applyRunEvent, createInitialRunState } from "../api/reducer";
+import { applyRunEvent, createInitialRunState, keepNewerProgress } from "../api/reducer";
 import type {
   OpEntry,
   RunState,
@@ -111,7 +111,7 @@ export function RunDetail({ runId }: { runId: string }) {
     let snapshot: RunState;
     const triggerResync = snapshotRefresh(() => fetchRunState(runId), (latest) => {
       snapshot = latest;
-      setRunState(latest);
+      setRunState(prev => keepNewerProgress(prev, latest));
     }, () => active);
     setLoading(true);
     setError(null);

@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any, Literal
 
 import pytest
 from click.testing import CliRunner
 from plynx.api_models import InputPortSpec, OpEntry, OutputPortSpec
 from plynx.cli import main as cli_main
 from plynx.registry import OpRegistry
-from plynx.workflow.models import Workflow, load_workflow
+from plynx.workflow.models import Workflow, load_workflow, parse_workflow_yaml
 from plynx.workflow.validator import validate_workflow, validate_workflow_file
 
 from tests.fakes import FakeRegistry
@@ -924,3 +925,110 @@ def test_builtin_and_example_custom_packs_emit_zero_hygiene_or_port_warnings() -
         i for i in issues if "pyproject.toml" in i.message or "raw 'str' path" in i.message
     ]
     assert hygiene_or_port_warnings == []
+
+
+def _uri_workflow(preset: str, *, listed: bool, on_validator: bool = False) -> Workflow:
+    """A workflow with one folder input, written as YAML text ``preset``."""
+    inputs = "" if preset == "omitted" else f"folder: {preset}"
+    stage_inputs = "inputs: [{ref: $save.folder}]" if listed else ""
+    node = "" if on_validator else inputs
+    validator = f"validator: {{op: 'test/ops:Check', inputs: {{{inputs}}}}}" if on_validator else ""
+    return parse_workflow_yaml(
+        f"""
+stages:
+  main:
+    {stage_inputs}
+    {validator}
+nodes:
+  save: {{op: 'test/ops:Save', stage: main, inputs: {{{node}}}}}
+""".encode()
+    )
+
+
+def _uri_registry(
+    *, nullable: bool = False, kind: Literal["file", "directory"] = "directory"
+) -> FakeRegistry:
+    port = InputPortSpec(name="folder", type="str", uri_kind=kind, nullable=nullable)
+    op = OpEntry(
+        id="test/ops:Save",
+        pack="test",
+        module="ops",
+        name="Save",
+        kind="class",
+        title="Save",
+        inputs=[port],
+        outputs=[OutputPortSpec(name="text", type="str")],
+        source="ops.py",
+    )
+    check = op.model_copy(update={"id": "test/ops:Check", "name": "Check", "agent_role": "agent"})
+    return FakeRegistry([op, check])
+
+
+def _folder_issues(
+    workflow: Workflow, registry: FakeRegistry, run_inputs: dict[str, Any] | None = None
+) -> list[tuple[str, str]]:
+    issues = validate_workflow(workflow, registry, run_inputs=run_inputs)
+    return [(i.severity, i.message) for i in issues if "folder" in i.message]
+
+
+@pytest.mark.parametrize("kind", ["file", "directory"])
+@pytest.mark.parametrize("preset", ['""', '"  "'])
+def test_empty_uri_preset(preset: str, kind: Literal["file", "directory"]) -> None:
+    registry = _uri_registry(kind=kind)
+    supplied = {"save.folder": "data"}
+
+    listed = _uri_workflow(preset, listed=True)
+    for run_inputs in (None, supplied):
+        [(severity, message)] = _folder_issues(listed, registry, run_inputs)
+        assert severity == "warning" and "remove the line" in message
+
+    unlisted = _uri_workflow(preset, listed=False)
+    [(severity, message)] = _folder_issues(unlisted, registry)
+    assert severity == "error" and f"set a {kind} path" in message
+    assert _folder_issues(unlisted, registry, supplied) == []
+
+
+@pytest.mark.parametrize("listed", [False, True])
+@pytest.mark.parametrize(
+    "preset",
+    [
+        "https://example.test/folder",
+        "file://otherhost/folder",
+        "file:relative",
+        "file:///folder?query",
+    ],
+)
+def test_malformed_uri_preset(preset: str, listed: bool) -> None:
+    workflow = _uri_workflow(f'"{preset}"', listed=listed)
+    for run_inputs in (None, {"save.folder": "data"}):
+        [(severity, _)] = _folder_issues(workflow, _uri_registry(), run_inputs)
+        assert severity == "error"
+
+
+@pytest.mark.parametrize(
+    "preset",
+    # An absolute URI needs a drive letter on Windows.
+    ["does/not/exist", "~nobody_here/x", Path("does/not/exist").absolute().as_uri()],
+)
+def test_uri_preset_check_ignores_the_file_system(preset: str) -> None:
+    assert _folder_issues(_uri_workflow(f'"{preset}"', listed=False), _uri_registry()) == []
+
+
+def test_omitted_and_null_uri_preset() -> None:
+    listed = _uri_workflow("omitted", listed=True)
+    assert _folder_issues(listed, _uri_registry()) == []
+    [(severity, message)] = _folder_issues(_uri_workflow("omitted", listed=False), _uri_registry())
+    assert severity == "warning" and "unbound run input" in message
+    null = _uri_workflow("null", listed=False)
+    assert _folder_issues(null, _uri_registry(nullable=True)) == []
+
+
+def test_uri_preset_on_a_stage_validator() -> None:
+    registry = _uri_registry()
+    empty = _uri_workflow('""', listed=False, on_validator=True)
+    supplied = {"save.folder": "data", "__stage_validator__main.folder": "data"}
+    errors = [s for s, m in _folder_issues(empty, registry, {"save.folder": "data"})]
+    assert errors == ["error"]
+    assert _folder_issues(empty, registry, supplied) == []
+    malformed = _uri_workflow('"ftp://x"', listed=False, on_validator=True)
+    assert [s for s, _ in _folder_issues(malformed, registry, supplied)] == ["error"]

@@ -37,10 +37,21 @@ def is_typed_answer(answer: object) -> TypeGuard[TypedAnswer]:
 
 
 SINGLE_QUESTION_ID: Final[str] = "default"
+AGENT_OWN_CONFIG_ENV: Final[str] = "PLYNX_AGENT_OWN_CONFIG"
 LOG_MUX_ENV: Final[str] = "PLYNX_LOG_MUX"
 LOG_MUX_PREFIX: Final[str] = "\x1ePLYNX:"
 LOG_MUX_ESCAPE_RAW: Final[str] = "\x1e"
 LOG_MUX_ESCAPE_ENCODED: Final[str] = "\x1e\x1f"
+# Set by an engine that reads ``progress`` frames from the log mux.
+PROGRESS_ENV: Final[str] = "PLYNX_PROGRESS"
+PROGRESS_FRAME_HEADER: Final[str] = f"{LOG_MUX_PREFIX}progress:"
+PROGRESS_FILENAME: Final[str] = "progress.json"
+# Folder of saved items for this node's hash, and a JSON object that describes the attempt.
+ITEMS_DIR_ENV: Final[str] = "PLYNX_ITEMS_DIR"
+ITEMS_CONTEXT_ENV: Final[str] = "PLYNX_ITEMS_CONTEXT"
+ITEMS_FILENAME: Final[str] = "items.json"
+ITEMS_DIRNAME: Final[str] = "items"
+ITEMS_OWNER_FILENAME: Final[str] = "owner.json"
 
 _PORT_NAME_RE: Final[re.Pattern[str]] = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 _CHECKPOINT_ID_RE: Final[re.Pattern[str]] = re.compile(r"^cp_[0-9]+$")
@@ -1546,6 +1557,7 @@ class AgentTurnRecord:
     graph_patch: GraphPatchPayload | None = None
     warnings: list[str] = field(default_factory=list)
     error: str | None = None
+    fingerprint: str | None = None
 
     def __post_init__(self) -> None:
         if isinstance(self.provider, str) and not isinstance(self.provider, AgentProvider):
@@ -1619,6 +1631,8 @@ class AgentTurnRecord:
             raise ProtocolError("AgentTurnRecord: 'warnings' must be a list of str")
         if self.error is not None and not isinstance(self.error, str):
             raise ProtocolError("AgentTurnRecord: 'error' must be a str or None")
+        if self.fingerprint is not None and not isinstance(self.fingerprint, str):
+            raise ProtocolError("AgentTurnRecord: 'fingerprint' must be a str or None")
 
         if self.status == AgentTurnStatus.NEEDS_INPUT and not self.questions:
             raise ProtocolError(
@@ -1660,6 +1674,8 @@ class AgentTurnRecord:
             out["warnings"] = list(self.warnings)
         if self.error is not None:
             out["error"] = self.error
+        if self.fingerprint is not None:
+            out["fingerprint"] = self.fingerprint
         return out
 
     @classmethod
@@ -1680,6 +1696,7 @@ class AgentTurnRecord:
                 "graph_patch",
                 "warnings",
                 "error",
+                "fingerprint",
             },
             context="AgentTurnRecord",
         )
@@ -1714,6 +1731,7 @@ class AgentTurnRecord:
             graph_patch=patch,
             warnings=list(raw_warnings),
             error=raw_error,
+            fingerprint=data.get("fingerprint"),
             started_at=data["started_at"],
             finished_at=data["finished_at"],
         )
@@ -1785,8 +1803,17 @@ class AgentTurnsManifest:
 
 
 __all__ = [
+    "AGENT_OWN_CONFIG_ENV",
     "AGENT_PROVIDER_VALUES",
+    "ITEMS_CONTEXT_ENV",
+    "ITEMS_DIRNAME",
+    "ITEMS_DIR_ENV",
+    "ITEMS_FILENAME",
+    "ITEMS_OWNER_FILENAME",
     "MAX_SCALAR_BYTES",
+    "PROGRESS_ENV",
+    "PROGRESS_FILENAME",
+    "PROGRESS_FRAME_HEADER",
     "SCHEMA_VERSION",
     "SINGLE_QUESTION_ID",
     "AgentProvider",

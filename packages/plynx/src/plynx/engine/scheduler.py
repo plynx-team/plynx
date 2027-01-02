@@ -20,6 +20,11 @@ from typing import Any, TypeVar
 
 from plynx_sdk.agent import load_agent_turns
 from plynx_sdk.protocol import (
+    ITEMS_CONTEXT_ENV,
+    ITEMS_DIR_ENV,
+    ITEMS_DIRNAME,
+    ITEMS_OWNER_FILENAME,
+    PROGRESS_FILENAME,
     AgentProvider,
     CheckpointAnswer,
     CheckpointManifest,
@@ -40,6 +45,7 @@ from plynx_sdk.protocol import (
     ValidatorMode,
     validate_batch_answers,
 )
+from plynx_sdk.saved_items import read_json_object
 from pydantic import ValidationError
 from ruamel.yaml import YAML
 
@@ -73,10 +79,16 @@ from plynx.cas import (
     compute_cache_key,
     compute_cache_key_raw,
     compute_inputs_hash,
+    compute_items_hash,
     compute_params_hash,
+    delete_abandoned_items,
+    delete_finished_items,
     enforce_cache_budget,
     ingest_outputs,
+    items_hash_parts,
     materialize_inputs,
+    resolve_own_agent_config,
+    safe_rmtree,
     write_result_manifest,
 )
 from plynx.cas.cache_key import SourceHashCache
@@ -98,6 +110,7 @@ from plynx.store.run_store import (
     generate_run_id,
     is_patch_approval_options,
 )
+from plynx.store.saved_items import IN_USE
 from plynx.workflow.models import (
     NodeRef,
     NodeSpec,
@@ -114,7 +127,12 @@ from plynx.workflow.mutation import (
     prepare_and_validate_patch,
     validate_snapshot_mutation,
 )
-from plynx.workflow.stage_inputs import StageInputError, launch_inputs, resolve_stage_inputs
+from plynx.workflow.stage_inputs import (
+    StageInputError,
+    launch_inputs,
+    needs_value,
+    resolve_stage_inputs,
+)
 from plynx.workflow.validator import get_stage_fields
 
 CheckpointCallback = Callable[[str, str, CheckpointManifest], Awaitable[str | None] | str | None]
@@ -322,6 +340,8 @@ class _RunExecution:
         self.waiting_nodes: set[str] = set()
         self.waiting_gates: set[tuple[str, StageGateKind]] = set()
         self.bypass_cache: set[str] = set()
+        self.start_over: set[str] = set()
+        self.is_new_run = False
         self.reset_fields: dict[str, set[str]] = {}
         self.opened_input_gates: set[str] = set()
         self.approved_input_gates: set[str] = set()
@@ -429,6 +449,7 @@ class _RunExecution:
         self, *, resume: bool, existing_state: RunState | None
     ) -> tuple[RunStatus, str | None]:
         """Run the workflow and determine its final status and error."""
+        self.is_new_run = not resume
         await asyncio.to_thread(
             self.event_log.append,
             "run_status",
@@ -438,6 +459,9 @@ class _RunExecution:
         if existing_state is not None:
             self.bypass_cache, self.reset_fields = await asyncio.to_thread(
                 self.store.reset_execution_state, self.active_run_id
+            )
+            self.start_over = await asyncio.to_thread(
+                self.store.nodes_to_start_over, self.active_run_id
             )
             await self._restore_stage_gates()
 
@@ -660,12 +684,10 @@ class _RunExecution:
             return [
                 f
                 for f in fields
-                if f.ref in self.reset_fields[sid]
-                or (f.required and not f.has_preset and f.ref[1:] not in self.opts.run_inputs)
+                if f.ref in self.reset_fields[sid] or needs_value(f, self.opts.run_inputs)
             ]
         if self.opts.input_review_mode == "review" or any(
-            f.required and not f.has_preset and f.ref[1:] not in self.opts.run_inputs
-            for f in fields
+            needs_value(f, self.opts.run_inputs) for f in fields
         ):
             return fields
         return []
@@ -916,6 +938,62 @@ class _RunExecution:
         )
         return True
 
+    def _items_env_sync(
+        self,
+        nid: str,
+        node_dir: Path,
+        spec: NodeSpec,
+        inputs: InputsManifest,
+        agent_own_config: Mapping[str, str] | None,
+        *,
+        fresh: bool,
+    ) -> dict[str, str]:
+        """Describe the saved items of this attempt. The SDK helper creates the folder on use."""
+        # Not the shared cache: the environment build can have written uv.lock since the cache key.
+        file_sha256, uv_lock_sha256 = self.scheduler._op_digests(spec, SourceHashCache())
+        parts = items_hash_parts(
+            op_entrypoint=spec.op,
+            file_sha256=file_sha256,
+            uv_lock_sha256=uv_lock_sha256,
+            inputs=inputs,
+            own_agent_config=agent_own_config,
+        )
+        items_hash = compute_items_hash(parts)
+        private = node_dir / ITEMS_DIRNAME
+        if private.is_dir() and (
+            fresh or read_json_object(private / ITEMS_OWNER_FILENAME).get("hash") != items_hash
+        ):
+            safe_rmtree(private)
+        folder = self.store.items_dir(items_hash)
+        if fresh and folder.is_dir():
+            # A crash can leave this folder behind. It is deleted with the run.
+            discarded = node_dir / ".items.discarded"
+            safe_rmtree(discarded)
+            self.store.take_items(self.active_run_id, nid, items_hash, discarded)
+            safe_rmtree(discarded)
+        owner_token = (
+            IN_USE
+            if fresh and folder.is_dir()
+            else self.store.items_owner_token(self.active_run_id, nid, items_hash)
+        )
+        resolved = {
+            name: value.value
+            for name in ("provider", "model")
+            if isinstance(value := inputs.inputs.get(name), ScalarValue)
+        }
+        context = {
+            "run_id": self.active_run_id,
+            "node_id": nid,
+            "node_dir": str(node_dir.resolve()),
+            "workspace_root": str(self.store.workspace_root),
+            "hash": items_hash,
+            # Short digests are enough to name a change, and environments have a size limit.
+            "parts": {name: digest[:16] for name, digest in parts.items()},
+            "owner_token": owner_token,
+            **resolved,
+        }
+        return {ITEMS_DIR_ENV: str(folder), ITEMS_CONTEXT_ENV: json.dumps(context)}
+
     def _evaluate_stage_validator_skip(self, val_nid: str) -> tuple[bool, bool, str]:
         """Return ``(should_skip, skip_as_cache_hit, summary_message)``."""
         sid = self.validator_stage_by_nid[val_nid]
@@ -1101,6 +1179,8 @@ class _RunExecution:
                 return True, True
             attempt = self.node_attempts[nid] + 1
             self.node_attempts[nid] = attempt
+            # An attempt can fail or hit the cache before the runner starts.
+            await asyncio.to_thread((node_dir / PROGRESS_FILENAME).unlink, missing_ok=True)
 
             if is_validator:
                 sid = self.validator_stage_by_nid[nid]
@@ -1165,6 +1245,32 @@ class _RunExecution:
             ):
                 return True, True
 
+            agent_own_config = (
+                resolve_own_agent_config(nid, spec, self.completed_outputs, self.opts.run_inputs)
+                if is_agent_op
+                else None
+            )
+            built_items_env: dict[str, str] = {}
+
+            async def _items_env() -> dict[str, str]:
+                built_items_env.update(
+                    await asyncio.to_thread(
+                        self._items_env_sync,
+                        nid,
+                        node_dir,
+                        spec,
+                        inputs_manifest,
+                        agent_own_config,
+                        # A selected reset root and ``run --no-cache`` start without items, once.
+                        # Resume can turn on no_cache by itself, so only a new run counts.
+                        fresh=attempt == 1
+                        and (
+                            nid in self.start_over or bool(self.is_new_run and self.opts.no_cache)
+                        ),
+                    )
+                )
+                return built_items_env
+
             emitted_running = False
 
             async def _on_attempt_status(st: NodeStatus) -> None:
@@ -1195,6 +1301,9 @@ class _RunExecution:
                 inputs=inputs_manifest,
                 cancel_event=self.cancel_event,
                 on_status=_on_attempt_status,
+                agent_own_config=agent_own_config,
+                # A validator also reads the stage context, which no hash covers.
+                items_env=None if is_validator else _items_env,
             )
             result = await self.scheduler.executor.run(req)
             if not emitted_running and result.status != NodeStatus.CANCELED:
@@ -1271,6 +1380,16 @@ class _RunExecution:
                     started_at=result.started_at,
                     finished_at=result.finished_at,
                 )
+                if is_cacheable and built_items_env:
+                    # The node cache holds the result now.
+                    await asyncio.to_thread(
+                        delete_finished_items,
+                        self.store,
+                        node_dir,
+                        self.active_run_id,
+                        nid,
+                        Path(built_items_env[ITEMS_DIR_ENV]).name,
+                    )
                 return True, True
 
         # Semaphore is released while waiting for user input so other branches proceed.
@@ -2333,7 +2452,7 @@ class Scheduler:
                 )
                 for key in submitted:
                     remaining.pop(key)
-                if any(f.required and not f.has_preset and f.ref[1:] not in values for f in fields):
+                if any(needs_value(f, values) for f in fields):
                     partials.append((gate, submitted))
                     continue
             submissions.append((gate, values, sources, submitted))
@@ -2745,6 +2864,7 @@ class Scheduler:
         final_state = await _await_finalizer(
             asyncio.to_thread(execution._finalize_run, status, run_error)
         )
+        await asyncio.to_thread(delete_abandoned_items, self.store)
         await asyncio.to_thread(
             enforce_cache_budget,
             self.store.workspace_root,
@@ -2799,29 +2919,46 @@ class Scheduler:
             cli_agent_model=opts.agent_model,
         )
 
+    def _op_source(self, spec: NodeSpec) -> tuple[Path, Path | None] | None:
+        """Return the source file and pack directory of an operation."""
+        op_entry = self.registry.get(spec.op)
+        if op_entry is None:
+            return None
+        source_file = (self.store.workspace_root / op_entry.source).resolve()
+        if not source_file.is_file():
+            return None
+        pack_dir = None
+        if hasattr(self.registry, "discovered_packs"):
+            discovered = self.registry.discovered_packs
+            packs_dict = discovered() if callable(discovered) else discovered
+            if isinstance(packs_dict, dict):
+                pack_dir = packs_dict.get(op_entry.pack)
+        return source_file, pack_dir
+
+    def _op_digests(self, spec: NodeSpec, source_hash_cache: SourceHashCache) -> tuple[str, str]:
+        """Return the code and dependency digests of an operation."""
+        source = self._op_source(spec)
+        if source is None:
+            return "00" * 32, ""
+        source_file, pack_dir = source
+        return source_hash_cache.digests(source_file, pack_dir, None, spec.op)
+
     def _compute_node_cache_key(
         self,
         spec: NodeSpec,
         inputs: InputsManifest,
         source_hash_cache: SourceHashCache,
     ) -> str:
-        op_entry = self.registry.get(spec.op)
-        if op_entry is not None:
-            source_file = (self.store.workspace_root / op_entry.source).resolve()
-            if source_file.is_file():
-                pack_dir = None
-                if hasattr(self.registry, "discovered_packs"):
-                    discovered = self.registry.discovered_packs
-                    packs_dict = discovered() if callable(discovered) else discovered
-                    if isinstance(packs_dict, dict):
-                        pack_dir = packs_dict.get(op_entry.pack)
-                return compute_cache_key(
-                    op_entrypoint=spec.op,
-                    op_source_file=source_file,
-                    inputs=inputs,
-                    pack_dir=pack_dir,
-                    source_cache=source_hash_cache,
-                )
+        source = self._op_source(spec)
+        if source is not None:
+            source_file, pack_dir = source
+            return compute_cache_key(
+                op_entrypoint=spec.op,
+                op_source_file=source_file,
+                inputs=inputs,
+                pack_dir=pack_dir,
+                source_cache=source_hash_cache,
+            )
 
         file_and_dir = {
             k: v.sha256 if isinstance(v, InputFileValue) else v.tree_sha256

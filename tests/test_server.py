@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import os
 import shutil
 import stat
 import subprocess
@@ -1181,6 +1182,10 @@ def test_server_clean_endpoint(tmp_path: Path) -> None:
     )
     (n1_dir / "result.json").write_text(manifest.to_json(), encoding="utf-8")
 
+    items_folder = store.items_dir("a" * 64)
+    items_folder.mkdir(parents=True)
+    os.utime(items_folder, (old_time, old_time))
+
     app = create_app(tmp_path)
 
     async def _test() -> None:
@@ -1197,6 +1202,7 @@ def test_server_clean_endpoint(tmp_path: Path) -> None:
             assert dry_data.deleted_runs == 1
             assert dry_data.deleted_blobs == 2
             assert dry_data.reclaimed_bytes > 0
+            assert dry_data.deleted_item_folders == 1
 
             # Verify files still exist after dry run
             assert old_run_dir.exists()
@@ -1212,10 +1218,11 @@ def test_server_clean_endpoint(tmp_path: Path) -> None:
             real_data = CleanResponse.model_validate(real_resp.json())
             assert real_data.deleted_runs == 1
             assert real_data.deleted_blobs == 2
-            assert real_data.reclaimed_bytes > 0
+            assert real_data == dry_data
 
             # Verify files deleted from disk
             assert not old_run_dir.exists()
+            assert not items_folder.exists()
             assert not blob_store.exists(sha_unreferenced)
             assert not blob_store.exists(sha_old_run_out)
 

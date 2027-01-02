@@ -42,7 +42,7 @@ from plynx.api_models import (
     is_batch_checkpoint,
 )
 from plynx.config import load_workspace_config
-from plynx.store import decisions, duplication, node_reset
+from plynx.store import decisions, duplication, node_reset, saved_items
 from plynx.store.event_log import EventLog
 from plynx.workflow.models import (
     Workflow,
@@ -332,6 +332,20 @@ class RunStore:
     def node_dir(self, run_id: str, node_id: str) -> Path:
         """Return the node directory path `.plynx/runs/<run_id>/nodes/<node_id>`."""
         return self.run_dir(run_id) / "nodes" / node_id
+
+    def items_dir(self, items_hash: str) -> Path:
+        """Return the shared folder of saved items `.plynx/cache/items/<items_hash>`."""
+        return self.plynx_dir / "cache" / "items" / items_hash
+
+    def items_owner_token(self, run_id: str, node_id: str, items_hash: str) -> str | None:
+        """Return the owner that this node can replace. See ``saved_items.owner_token``."""
+        with self._connect() as conn:
+            return saved_items.owner_token(conn, self.items_dir(items_hash), run_id, node_id)
+
+    def take_items(self, run_id: str, node_id: str, items_hash: str, destination: Path) -> None:
+        """Move a shared folder of saved items out of use, unless another node uses it."""
+        with self._connect() as conn:
+            saved_items.take_folder(conn, self.items_dir(items_hash), destination, run_id, node_id)
 
     def event_log(self, run_id: str) -> EventLog:
         """Return the ``EventLog`` for ``run_id``."""
@@ -741,6 +755,7 @@ class RunStore:
                 (run_id, application.reset_id),
             ).fetchone():
                 application.archive(rdir)
+                application.archive_items(conn, run_id, rdir, self.items_dir)
                 application.commit_state(conn, run_id)
             row = conn.execute(
                 "SELECT run_inputs_json, input_sources_json FROM runs WHERE id=?", (run_id,)
@@ -757,7 +772,7 @@ class RunStore:
             bypass = {
                 row[0]
                 for row in conn.execute(
-                    "SELECT node_id FROM node_runs WHERE run_id=? AND bypass_cache=1", (run_id,)
+                    "SELECT node_id FROM node_runs WHERE run_id=? AND bypass_cache>0", (run_id,)
                 )
             }
             fields: dict[str, set[str]] = {}
@@ -766,6 +781,18 @@ class RunStore:
             ):
                 fields.setdefault(sid, set()).add(ref)
             return bypass, fields
+
+    def nodes_to_start_over(self, run_id: str) -> set[str]:
+        """Return selected reset roots without an attempt since that reset.
+
+        ``bypass_cache`` is 2 when a later upstream reset set the attempt back to zero.
+        """
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT node_id FROM node_runs WHERE run_id=? AND bypass_cache=1 AND attempt=0",
+                (run_id,),
+            )
+            return {row[0] for row in rows}
 
     def update_run_title_owned(
         self, run_id: str, title: str | None, *, notify_unchanged: bool = False

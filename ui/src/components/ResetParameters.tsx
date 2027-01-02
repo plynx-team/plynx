@@ -37,10 +37,12 @@ export function ResetParameters({ run, nodeId }: { run: RunState; nodeId: string
   if (!draft) return null;
   const probe = canProbe && pendingPreview?.run === run ? pendingPreview : undefined;
   const plan = inDraft ? draft.displayPlan : probe?.plan;
+  const declared = Object.values(run.workflow_snapshot?.stages ?? {}).flatMap(stage => stage.inputs ?? []);
   const fields: Record<string, ResetField> = {};
   for (const [ref, port] of Object.entries(plan?.editable_inputs ?? {})) {
     if (!ref.startsWith(prefix)) continue;
-    const label = Object.values(plan?.stage_input_fields ?? {}).flat().find(field => field.ref === `$${ref}`)?.label;
+    // Stage labels come from the workflow: the plan lists only the fields that it asks again.
+    const label = declared.find(field => field.ref === `$${ref}`)?.label;
     fields[ref] = { port, label: label || port.name, prefill: plan?.prefill?.[ref] };
   }
   for (const [ref, edit] of Object.entries(draft.edits)) {

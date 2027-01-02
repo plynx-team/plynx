@@ -480,13 +480,7 @@ test("proves clip review on nonzero-offset video: drag handles, verify rendered 
   const resumeResp = await page.request.post(`${serverUrl}/api/v1/runs/${runId}/resume`);
   expect(resumeResp.ok()).toBeTruthy();
 
-  await expect.poll(async () => (await fetchRun(page, runId)).stage_gates.review?.status).toBe("WAITING");
-  const gate = (await fetchRun(page, runId)).stage_gates.review;
-  const inputResp = await page.request.post(`${serverUrl}/api/v1/runs/${runId}/stages/review/inputs`, {
-    data: { occurrence_id: gate.occurrence_id, inputs: { "review.video": "examples/samples/color_segments_offset.webm" } },
-  });
-  expect(inputResp.ok()).toBeTruthy();
-
+  // The reset keeps the saved video, so the checkpoint opens without a stage input form
   await expect(cpCard).toBeVisible({ timeout: 15000 });
   await cpCard.getByRole("button", { name: "Open in full" }).click();
   await expect(fullDialog).toBeVisible();

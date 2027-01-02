@@ -38,14 +38,17 @@ from plynx.workflow.models import NodeRef, NodeSpec
 
 
 def safe_rmtree(path: Path) -> None:
-    """Recursively remove a directory, clearing read-only attributes so deletion succeeds."""
+    """Recursively remove a directory that can contain read-only files."""
     if not path.exists():
         return
-    for root, _, files in os.walk(path):
-        for f in files:
-            p = Path(root) / f
-            with contextlib.suppress(OSError):
-                make_writable(p)
+    # Only Windows needs this. The mode belongs to the data, so it would also make every other
+    # hardlink writable, such as a cached blob.
+    if os.name == "nt":
+        for root, _, files in os.walk(path):
+            for f in files:
+                p = Path(root) / f
+                with contextlib.suppress(OSError):
+                    make_writable(p)
     shutil.rmtree(path)
 
 
@@ -226,6 +229,26 @@ def _materialize_literal_binding(
             blob_store=blob_store,
         )
     return ScalarValue(value=binding)
+
+
+def resolve_own_agent_config(
+    node_id: str,
+    spec: NodeSpec,
+    completed_outputs: Mapping[str, Mapping[str, ResultValue | OutputValue]],
+    run_inputs: Mapping[str, Any] | None = None,
+) -> dict[str, str]:
+    """Return the ``provider`` and ``model`` set on the node itself, without inherited values."""
+    own: dict[str, str] = {}
+    for name, unset in (("provider", AgentProvider.DEFAULT.value), ("model", "")):
+        value: Any = spec.inputs.get(name)
+        if run_inputs and f"{node_id}.{name}" in run_inputs:
+            value = run_inputs[f"{node_id}.{name}"]
+        elif isinstance(value, NodeRef):
+            output = completed_outputs.get(value.from_node, {}).get(value.output)
+            value = output.value if isinstance(output, ScalarValue) else None
+        if isinstance(value, str) and value.strip() not in ("", unset):
+            own[name] = value.strip()
+    return own
 
 
 def materialize_inputs(

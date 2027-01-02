@@ -95,10 +95,13 @@ Non-blocking issues return `severity: "warning"` (`plynx validate` still exits `
 | Stage input count | `stage_id` | `len(stages.<id>.inputs) > 6` (recommend `1–4` primary run inputs; keep optional knobs on node/port defaults) |
 | Stage output count | `stage_id` | `len(stages.<id>.outputs) > 3` (recommend `1–2` primary deliverables; secondary outputs stay under *View all outputs*) |
 | Stage field label | `stage_id` | `label` in `stages.<id>.inputs` or `outputs` contains `\n`/`\r` or exceeds `40` characters (recommend `<= 28` chars) |
-| Unbound required input | `node_id` | Required node or validator port (`default is None`) is unset in YAML and `run_inputs` |
+| Unbound required input | `node_id` | Required node or validator port (`default is None`) is unset in YAML and `run_inputs`. A `FileUri` or `DirectoryUri` port listed in stage `inputs` is not reported |
+| Empty URI preset | `node_id` | A `FileUri` or `DirectoryUri` input listed in stage `inputs` has an empty or whitespace literal. Remove the line |
 | Unguarded external write | `node_id` | `SideEffect.WRITE` node lacks a preceding `require_approval: true` stage gate after non-local upstream producers |
 | Raw `str` path output | `node_id` | Custom op output (`path`, `*_path`, `*_filepath`, `*_dir`) uses `str` instead of a typed CAS `Path` / `Directory` alias |
 | Pack hygiene | `null` | Isolated custom pack lacks `uv.lock`, or `[project].description` is missing, placeholder, multiline, or `> 140` chars |
+
+`FileUri` and `DirectoryUri` literals on nodes and stage validators are checked for format only, so a workflow stays portable. These are errors: an empty or whitespace literal on an input that no stage lists, unless `run_inputs` supplies the value (`--set`, `--input` or `inputs` of `POST /runs`), and a malformed reference (a scheme other than `file`, an invalid `file://` URI, a relative drive path or a network share). The path does not have to exist. `null` on a nullable port is valid. Superseded nodes are not checked.
 
 Layout sidecar `workflows/.<name>.layout.json` (UI-owned, engine ignores it, copied into the run snapshot; viewport coordinates are stored locally in the client):
 
@@ -412,13 +415,33 @@ The harness includes optional `run_title` in `outputs.json` and `checkpoint.json
       ],
       "user_answers": {
         "role": "ML"
-      }
+      },
+      "fingerprint": "63aa1c4229982a18e6569cf654bdc598262d72d16aeaae71ae0aa0b2f3fcc924"
     }
   ]
 }
 ```
 
-Before executing Turn `k`, `AgentOp` consults `agent_turns.json`. If Turn `k` is already recorded (e.g. replaying `run()` after a `checkpoint_batch()` exit `10`), `AgentOp` returns the recorded turn in 0 tokens, reads the stored checkpoint answer from `inputs.json`, and resumes Turn `k+1` via `--resume <session_id>`. Before each turn, `AgentOp` writes `workdir/turn_schema.json` and reads `workdir/turn_output.json` (falling back to CLI `stdout` JSON). Turns may include optional `"warnings": [...]` (forwarded to `self.warn()`) or `"status": "failed"` with `"error": "..."` (raising `RuntimeError` so the node exits `1` `FAILED` cleanly).
+Each turn stores the `fingerprint` of its request. The key is omitted for turns recorded before fingerprints existed. Before each turn, `AgentOp` computes the fingerprint and returns a recorded turn in 0 tokens when one matches. Otherwise it calls the provider and appends a turn with the next `turn_index`. Recorded turns are never removed or reordered.
+
+The fingerprint is a SHA-256 of canonical JSON with:
+
+- the prompt text, including the content of `prompt_file`, the task inputs and the generated output schema
+- the earlier questions and answers of the same conversation
+- `provider` and `model`, only when set on the node's own inputs (a binding or `--set`) or passed by the operation's code instead of its input. Values inherited from `plynx.yaml`, the workflow, `--agent-provider` or `--agent-model` are left out, so changing them keeps recorded turns
+- for a stage validator, these parts of `stage_context.json`: `mode`, `allow_graph_edits`, `completed_output_refs` in sorted order, `workflow_snapshot_yaml`, and the `op`, `status`, `error`, `warnings` and `outputs` of each node. Run IDs inside `.plynx/runs/<run_id>` paths are masked
+
+The absolute node directory is replaced with a marker, so a duplicated run replays its turns. A `Path` input inside the node directory also counts by the content of its file or directory. A `Path` outside it, and any path passed as a string, counts by name only.
+
+`resume_session_id` is not part of the fingerprint, because a duplicated run clears session IDs. An operation that continues a session through `agent_turn(...)` without `user_answers` must repeat the relevant earlier output in its prompt or inputs.
+
+A lookup starts at `next_turn` from `repair_replay.json` (0 when absent). It skips turns that are `failed`, have no fingerprint or were already returned in this attempt. It prefers the turn after the previous one, then takes the first match. Two equal requests in one attempt therefore keep separate answers.
+
+The engine passes the node's own values to the child in `PLYNX_AGENT_OWN_CONFIG`, a JSON object with optional `provider` and `model`. When the variable is missing, the SDK uses the resolved provider and model.
+
+After a `checkpoint_batch()` exit `10`, the replayed turn takes its answers from `inputs.json` and the conversation continues via `--resume <session_id>`. If another provider recorded that session, `AgentOp` starts a new session and adds the earlier questions and answers to the prompt.
+
+Before each provider call, `AgentOp` writes `workdir/turn_schema.json` and reads `workdir/turn_output.json` (falling back to CLI `stdout` JSON). Turns may include optional `"warnings": [...]` (forwarded to `self.warn()`) or `"status": "failed"` with `"error": "..."` (raising `RuntimeError` so the node exits `1` `FAILED` cleanly). A resume after a failed turn calls the provider again.
 
 ### `stage_context.json` (engine writes inside `nodes/__stage_validator__<stage_id>/`)
 
@@ -459,6 +482,63 @@ When a child exits `0` with `graph_patch.json` present:
 The run owner writes the validated candidate and its original snapshot digest to `.patch-application.json` before replacing the snapshot. Resume finishes an interrupted application when the snapshot matches either version. Each applied patch commits a `dag_changed` occurrence with outcome `applied` and source `approval` or `auto`. A confirmed patch shares the approval's occurrence ID. Automatic applications receive a fresh occurrence ID in the patch journal. The receipt is unique per run, kind and occurrence. Rejected proposals and failed applications retain their decisions. Only a completed application produces a receipt. Older runs retain the history originally recorded.
 
 The node's `repair_replay.json` stores the next turn and checkpoint indices and the completed nodes its validator has handled. A subsequent repair can ask a new question and propose a separate patch. Stepper and Graph show **DAG changed** from the committed receipt.
+
+### `progress.json` (engine writes from `progress` frames)
+
+One object, such as `{"desc":"Reviewing videos","n":120,"total":400,"unit":"it","postfix":"","started_at":1731800000.1,"updated_at":1731800840.5}`. All keys are required and unknown keys are invalid. `total` is `null` when unknown. `n` and `total` are finite numbers. `started_at` is when the bar was created and `updated_at` is when the frame was sent, both in Unix seconds. The SDK truncates `desc`, `unit` and `postfix` to 200 characters.
+
+The engine sets `PLYNX_PROGRESS=1` next to `PLYNX_LOG_MUX=1`. When both are set, `plynx_sdk.progress` in the harness sends this object as a frame, `\x1ePLYNX:progress:<json>`, on FD 1. Without `PLYNX_PROGRESS` it writes only its log lines, because an older engine would log the frame as text. `plynx run-node` removes both variables.
+
+- **Reported bar:** one per process, the oldest open bar that has not reached its total, or the newest open bar when all have. Nested bars are not reported. Bars that run one after another replace each other.
+- **Rate:** at most two frames per second across all bars. The first is sent at once and a timer sends a waiting update. An update still waiting when the operation returns is sent then.
+- **Log lines:** plain `stdout` lines for the reported bar at its start, at most every 30 seconds while it changes, and at its end, such as `Reviewing videos: 120/400 (30%), 14m elapsed`.
+
+The engine replaces `nodes/<node_id>/progress.json` atomically with each valid frame and ignores an invalid one. Frames are not written to any log. The file is removed when a new attempt starts and kept when the attempt ends, so a failed or canceled node keeps its last count. A reset archives it with the node directory, and duplication copies it for unfinished nodes. Progress is not part of the cache key, `result.json`, the blob store or SQLite.
+
+### Saved items (`plynx_sdk.saved_items`)
+
+`saved_items(total=None)` returns a `SavedItems` object for finished items of a batch operation. Call it once per operation, in its main process. Later calls return the same object and add their `total`.
+
+| Method | Effect |
+|---|---|
+| `items.key(*parts)` | SHA-256 of the JSON-like parts that identify an item. The other methods accept only such keys |
+| `key in items` | Whether the item is finished |
+| `items.save_json(key, value)` | Save a JSON value and return it as `load_json` will |
+| `items.load_json(key)` | Return the value, or raise `KeyError` |
+| `items.save_file(key, path)` | Keep a finished file. A file inside the node directory is hardlinked and becomes read-only. Other files are copied |
+| `items.load_file(key, dest)` | Hardlink the file to `dest`, or copy it where links are unsupported. Replaces `dest` and returns it. Raises `KeyError` without a file |
+
+One key holds a JSON value or a file, not both. Write each saved file to its own path and do not change it afterwards. Before a new attempt of a node that has `items.json`, the engine removes the read-only hardlinks from `workdir/`, so the attempt can write the same paths.
+
+**Items hash.** `sha256("plynx-items-1\n" + <canonical JSON of the parts>)`. The parts are named digests: `operation`, `code` and `dependencies` (`op_entrypoint`, `file_sha256` and `uv_lock_sha256` of section 6), `input <port>` for each input, and `graph edit policy` when it is not `forbidden`. A file or directory input uses its content hash, and a scalar the SHA-256 of its canonical JSON. Checkpoint answers are not included. For an operation with an agent, `provider` and `model` count only when set on the operation itself (`PLYNX_AGENT_OWN_CONFIG`), not when they come from `plynx.yaml`, the workflow, the CLI or the environment. The cache key does not change. A `FileUri` or `DirectoryUri` counts by its path only. The items hash is computed after the pack environment is built, so it includes a `uv.lock` that the first build creates.
+
+**Folder.** `.plynx/cache/items/<items_hash>/`, created by the helper on first use:
+
+- `<key>.json`: `{"provider", "model", "value"}`, or `<key>.file` with `<key>.meta`: `{"provider", "model"}`. These are the resolved `provider` and `model` inputs, or `null`.
+- `owner.json`: `{"run_id", "node_id", "hash", "token"}` of the node that opened the folder last. `token` is new each time.
+- `.tmp.*`: an unfinished write. An item counts only under its final name. The helper removes leftovers when it opens the folder.
+
+**Environment.** The engine sets `PLYNX_ITEMS_DIR` to the folder and `PLYNX_ITEMS_CONTEXT` to a JSON object with the run and node IDs, node and workspace directories, hash, parts, resolved provider and model, and the owner token that the node can replace. Without them, as in unit tests and `plynx run-node`, each call returns an empty temporary folder. Stage validators do not receive them, because the hash does not cover the stage context.
+
+**`nodes/<node_id>/items.json`.** Written by the helper on first use and as items are saved or found, such as `{"schema": 1, "folder": ".plynx/cache/items/<items_hash>", "shared": true, "hash": "…", "parts": { "code": "<16 hex>", "input prompt": "<16 hex>" }, "total": 400, "done": 100}`. `folder` is relative to the workspace root. `done` counts the different items that this attempt found or saved. A save updates it at once. Found items are grouped and written within about 0.5 seconds, so the count is also correct while the operation works on its next item or after a kill. `total` is `null` when a call did not give one. When the hash differs from the one in the previous `items.json`, the helper logs a line such as `Saved items: items of the earlier attempt are not reused. Changed: code, input prompt`.
+
+A failed or canceled operation card in Graph or Stepper shows `done` and `total`, such as "100 of 400 done", or `done` alone when `total` is `null`. A card with a progress bar shows only the bar.
+
+**Two nodes with the same hash.** The helper locks `<items_hash>.lock` beside the folder until its process exits. When the lock is taken, or the owner is another node that is `RUNNING`, `BUILDING_ENVIRONMENT` or `WAITING_FOR_USER`, the node uses the private folder `nodes/<node_id>/items/`. It keeps using that folder while the hash stays the same.
+
+| Action | Saved items |
+|---|---|
+| Resume after a failure, cancel or answer | Kept |
+| New run with the same hash | Kept, unless another active node owns them |
+| Reset of an upstream node | Kept while the hash stays the same, also after an earlier reset of the node itself |
+| Changed code, dependencies or input | Another hash, so another folder |
+| Reset of the node itself | The folder moves to `attempts/<reset_id>/items/`. The next attempt starts empty |
+| New `plynx run --no-cache` | Emptied once, before the first attempt of the node |
+| Success of a cacheable node | Deleted after the result is in the node cache. Kept when `done < total` or `total` is `null`, because the result can be partial and a new run asks again. Kept when another node owns the folder |
+| 14 days without use | Deleted at the end of any run and by `plynx clean`, which uses its `--days` |
+| `cache.max_size` exceeded | Deleted at the end of a run, least recently used first, after all unused blobs |
+
+**Cleanup.** Opening the folder and saving or loading an item count as use. Cleanup never deletes a folder that is locked, or whose owner is `RUNNING`, `BUILDING_ENVIRONMENT` or `WAITING_FOR_USER`, or `PENDING` in a run that is `RUNNING` or `WAITING_FOR_USER`. It checks this again while it holds the lock. It renames the folder to `<items_hash>.deleted` first, so a folder is deleted as a whole. If Windows refuses because a file is open, the next cleanup tries again. An interrupted deletion is also finished then. Private items are deleted after success or with their run, and archived items with their run.
 
 ### Child exit codes
 
@@ -574,7 +654,7 @@ SQLite assigns each request a per-run sequence when it opens. The same write tra
 
 In Graph or Stepper, selecting a run operation opens its properties. The top toolbar shows available actions for the current view and selection. **Reset Operation** adds or removes the selected operation from the run's reset draft. The draft lives in memory and follows the run between Graph and Stepper. The preview lists affected consumers and validators, stages that will reopen input review or approval, and external writes. The operation's **Reset parameters** section uses the preview's input schema and last effective values. Select **Edit Parameters** to inspect unconnected inputs on a pending operation without adding a reset root. Affected operations appear as `PENDING` without their previous results, cache hits or warnings. Input edits carry an **Inputs edited** label. The saved state changes only on **Save**.
 
-**Save** applies the confirmed plan and leaves the run idle. A plan with external writes requires a separate acknowledgement. **Resume Run** with a draft opens a choice. **Save & Resume** starts execution only after Save succeeds. **Discard** in the toolbar or the dialog removes the draft and shows the saved run, as does reloading the page. **Cancel** closes the dialog and keeps the draft. A failed save retains the draft. Refresh the preview after a stale-plan error. Retrying the same confirmation after a lost response returns the existing receipt when the save committed. Find decisions that affected an operation under **Reset receipts** in its properties.
+**Save** applies the confirmed plan and leaves the run idle. A plan with external writes requires a separate acknowledgement. **Retry** on a `FAILED` or `CANCELED` run and **Resume Run** otherwise both resume the run, which continues every unfinished operation. Either button with a draft opens a choice. **Save & Retry** or **Save & Resume** starts execution only after Save succeeds. **Discard** in the toolbar or the dialog removes the draft and shows the saved run, as does reloading the page. **Cancel** closes the dialog and keeps the draft. A failed save retains the draft. Refresh the preview after a stale-plan error. Retrying the same confirmation after a lost response returns the existing receipt when the save committed. Find decisions that affected an operation under **Reset receipts** in its properties.
 
 Graph opens the stage panel on resume. Select **Inputs required** to review the form and choose **Start stage**, or **Approval required** to review results and choose **Approve & Continue**. Checkpoints and approvals appear under **Needs your attention** in their owning stage. It uses the decision sequence when the snapshot includes the request. An SSE notification may supply a newly opened request before the next snapshot. Batches submit one answer while other open requests remain independently answerable. Stepper lists resolved requests and applied changes by sequence under **Technical details → Activity**. Graph exposes the same decision records in **History**. A repair approval and a successfully applied change have separate records.
 
@@ -609,6 +689,9 @@ The run-state response also includes `recorded_ports`. Each entry names a node, 
   logs/<node_id>.combined.jsonl  append-only ordered JSONL ({ seq, ts, source, text, turn_index?, provider?, status?, attempt? })
   nodes/<node_id>/
     inputs.json  stage_context.json  checkpoint.json  agent_turns.json  graph_patch.json  outputs.json  result.json
+    progress.json            last progress state of the attempt, when the operation reports one
+    items.json               folder and count of saved items, when the operation uses them
+    items/                   private saved items, when another node uses the shared folder
     inputs/<port>/<filename>
     workdir/
     attempts/<reset_id>/     prior active manifests, materialized inputs and work files
@@ -616,13 +699,13 @@ The run-state response also includes `recorded_ports`. Each entry names a node, 
 
 Blob store: `.plynx/cache/blobs/<first 2 hex>/<sha256>`, mode read-only. Link order: `os.link`, then `shutil.copy2` on any `OSError`.
 
-For harnessed node executions, the engine sets `PLYNX_LOG_MUX=1` and `PYTHONUNBUFFERED=1`. The SDK harness frames `stdout`, `stderr`, and 1-line `agent` turn summaries on FD 1 with `\x1ePLYNX:<stdout|stderr|agent>:` (escaping literal `\x1e` in user text), and the engine demultiplexes fixed-size pipe chunks into clean `stdout.log`/`stderr.log` plus append-only `logs/<node_id>.combined.jsonl` with monotonic `seq`. Retries and post-reset resumes append a `source: "attempt"` entry (`--- attempt N ---`) continuing `seq` and incrementing `attempt` past prior attempts. Duplicated runs copy `logs/` including `combined.jsonl`.
+For harnessed node executions, the engine sets `PLYNX_LOG_MUX=1`, `PLYNX_PROGRESS=1` and `PYTHONUNBUFFERED=1`. The SDK harness frames `stdout`, `stderr`, 1-line `agent` turn summaries and `progress` states (section 5) on FD 1 with `\x1ePLYNX:<stdout|stderr|agent|progress>:` (escaping literal `\x1e` in user text), and the engine demultiplexes fixed-size pipe chunks into clean `stdout.log`/`stderr.log` plus append-only `logs/<node_id>.combined.jsonl` with monotonic `seq`. Retries and post-reset resumes append a `source: "attempt"` entry (`--- attempt N ---`) continuing `seq` and incrementing `attempt` past prior attempts. Duplicated runs copy `logs/` including `combined.jsonl`.
 
 ### Node reset
 
 `plynx.engine.reset.plan_reset(store, registry, run_id, node_ids=(), overrides=...)` reads an idle run (not `RUNNING` and with no `RUNNING` or `BUILDING_ENVIRONMENT` nodes) and returns a `ResetPlan`. It uses `.workflow.accepted.yaml` and checks its digest against `runs.workflow_sha256`. Older runs can use `workflow.snapshot.yaml` when the accepted file is absent and the digest matches. A pending patch application must finish before the run can be previewed.
 
-`roots` contains the minimal unique selected IDs, omitting selected ordinary nodes that are already data descendants of another selected root. `pending_edits` lists edited pending nodes outside the selected roots. Together they determine the affected graph. `downstream_nodes` contains other active ordinary nodes reached through output references. `validators` contains additional affected runtime validators (outside `roots` and `pending_edits`) that own an affected stage or reference an affected output. The plan groups affected editable fields in `stage_input_fields`, lists affected stages requiring approval in `stage_approvals`, and names each affected write in `external_writes` as `{node_id, op}`. The roots, downstream nodes, and writes are sorted by node ID. Validators, fields, and approvals follow workflow stage order, with fields in stage form order.
+`roots` contains the minimal unique selected IDs, omitting selected ordinary nodes that are already data descendants of another selected root. `pending_edits` lists edited pending nodes outside the selected roots. Together they determine the affected graph. `downstream_nodes` contains other active ordinary nodes reached through output references. `validators` contains additional affected runtime validators (outside `roots` and `pending_edits`) that own an affected stage or reference an affected output. The plan groups the affected stage fields that need an answer again in `stage_input_fields`, lists affected stages requiring approval in `stage_approvals`, and names each affected write in `external_writes` as `{node_id, op}`. The roots, downstream nodes, and writes are sorted by node ID. Validators, fields, and approvals follow workflow stage order, with fields in stage form order.
 
 Supply roots, `overrides`, or both. Overrides map `node.port` to typed JSON values. Only unconnected inputs on pending nodes or nodes in the reset plan are editable. The planner uses the accepted graph and current operation schemas. It never reads new wiring from the source workflow or writes either YAML file.
 
@@ -630,11 +713,18 @@ The preview maps each editable key to its current `InputPortSpec` in `editable_i
 
 `plan_id` hashes the plan, overrides, relevant port schemas and observed run state, including the accepted snapshot digest, node attempts, inputs, and decisions. Recompute the plan for the same run and selection and compare identifiers before using a preview. A changed identifier requires a fresh preview.
 
-`apply_reset(store, registry, run_id, node_ids, plan_id, overrides=..., acknowledged_writes=...)` uses the confirmed plan ID as its reset ID. Under the reset claim, it writes `.node-reset.json` with the archive inventory, overrides and their sources before moving any entries. Each prior node directory's active contents move into `nodes/<node_id>/attempts/<reset_id>/`. Run logs remain append-only. Recovery finishes outstanding moves and recognizes a committed reset by its unique `node_reset` decision. Retrying the same confirmation returns that decision.
+`apply_reset(store, registry, run_id, node_ids, plan_id, overrides=..., acknowledged_writes=...)` uses the confirmed plan ID as its reset ID. Under the reset claim, it writes `.node-reset.json` with the archive inventory, overrides and their sources before moving any entries. Each prior node directory's active contents move into `nodes/<node_id>/attempts/<reset_id>/`. The shared folder of saved items of a selected root moves there as `items/`, unless another active node owns it. Other affected nodes keep their saved items, including a private `items/` folder. Run logs remain append-only. Recovery finishes outstanding moves and recognizes a committed reset by its unique `node_reset` decision. Retrying the same confirmation returns that decision.
 
-The SQLite commit clears affected node results, attempt counters and active checkpoints, marks the nodes `PENDING`, and sets `bypass_cache` on selected roots. The decision stores `reset.roots`, `reset.affected_nodes`, `reset.external_writes` and `reset.cleared_inputs`, with provenance in `input_sources`. Superseded occurrences retain their frozen questions, answers, provenance and original answer times. A re-asked SDK checkpoint key receives a fresh occurrence ID. A reset without overrides clears affected stage input values and sources. With overrides, the transaction retains unedited values and saves the edits in `run_inputs_json` with `cli` or `api` origins in `input_sources_json`. The receipt includes `reset.overrides` and `reset.override_sources`. Recovery synchronizes the run manifest from SQLite before removing the journal.
+The SQLite commit clears affected node results, attempt counters and active checkpoints, marks the nodes `PENDING`, and sets `bypass_cache` to 1 on selected roots. A later reset that reaches such a node only as a downstream node, after it was attempted, sets 2: the node still bypasses the cache, but keeps the items it saved since its own reset. Success sets 0. The decision stores `reset.roots`, `reset.affected_nodes`, `reset.external_writes` and `reset.cleared_inputs`, with provenance in `input_sources`. A reset does not change inputs: `run_inputs_json` and `input_sources_json` keep every value and source, and only `overrides` overwrite their own keys, with `cli` or `api` origins. `reset.cleared_inputs` and the decision's `input_sources` are empty. Receipts from earlier versions can list values removed then. The receipt includes `reset.overrides` and `reset.override_sources`. Superseded occurrences retain their frozen questions, answers, provenance and original answer times. A re-asked SDK checkpoint key receives a fresh occurrence ID. Recovery synchronizes the run manifest from SQLite before removing the journal.
 
-Missing required inputs can remain unset at save time. A reset without edits can clear a saved stage input even if its file has disappeared. The preview still shows the old path. Replacement paths must exist. Resume must resolve missing inputs before dispatch. Queued field refs in `reset_input_fields` require review, including defaults. A migrated open form without recorded fields uses `*` to restore its full stage form. Affected approvals open again after stage completion.
+`stage_input_fields` lists the stage form fields of affected nodes that need an answer again:
+
+- a saved value that is no longer valid, such as a deleted folder. The reset still applies and keeps the value.
+- in a stage that already has an input gate, a field with no saved value that is required without a preset, or has an empty URI preset.
+
+The planner does not check the preset of a stage form field that has no saved value. A stage that was never reached asks as usual. An invalid preset or saved value on an input that no stage form lists, and an invalid override, still reject the plan.
+
+An answered input gate is retired only when its stage has queued fields, so other stages resume without asking. An open input gate keeps its occurrence and frozen fields. Fields it does not cover are queued and get their own form after it. Queued field refs in `reset_input_fields` require review. In `review` mode, nothing is queued for a stage without an input gate, because it asks for every field. A `*` ref, written by earlier versions, restores the full stage form. Replacement paths must exist. Affected approvals open again after stage completion.
 
 Reset preserves the title. A duplicate starts untitled.
 
@@ -642,13 +732,13 @@ A reset leaves the same run `PENDING`, with its terminal time, error and cancell
 
 After a reset, CLI and API resume bypass cache lookup for selected roots through checkpoint pauses and retries until success. Other pending cacheable nodes can reuse matching results, including consumers whose input content is unchanged. Before a run’s first reset, CLI resume skips shared cache lookup for pending nodes. Reset agents start a new provider session in a fresh work directory. Affected validators evaluate the new stage results using their configured mode. Selecting a validator also bypasses its all-cache-hit shortcut.
 
-Cleanup and cache budget eviction protect file blobs and every directory-entry blob named in a retained attempt’s `inputs.json` or `result.json`. Cleanup preserves runs claimed for reset. A blob shared across attempts or runs remains reachable until its last manifest reference is gone.
+Cleanup and cache budget eviction protect file blobs and every directory-entry blob named in a retained attempt’s `inputs.json` or `result.json`. Cleanup preserves runs claimed for reset. A blob shared across attempts or runs remains reachable until its last manifest reference is gone. Deleting one hardlink leaves the others read-only, except on Windows.
 
 ### Duplicate an idle run
 
 `RunStore.duplicate_run(run_id)` claims an idle `PENDING`, `WAITING_FOR_USER`, `SUCCESS`, `FAILED` or `CANCELED` source and returns the new run ID. It uses the same waiting-scheduler handoff as reset. Active nodes and environment builds prevent duplication. A cancellation in progress blocks a copy until the run reaches a terminal status. Schema 7 adds nullable `parent_run_id` to run summaries and state. Existing runs have null lineage. A child retains its parent ID after parent cleanup.
 
-The child starts idle with the source status. A terminal copy records its creation time as its finish time and retains the source error. A successful copy can be reset before resume. It inherits the accepted snapshot, layout, effective inputs and sources, active node manifests, validator repair cursors and cumulative patch budget. Completed outputs reference shared blobs. Completed work directories stay with the parent. From earlier attempt archives the child retains applied patch files. The child copies unfinished work files for replay and clears provider session IDs in every inherited SDK turn. The first live child turn opens a fresh provider session and receives the replayed questions and answers. Work directory links within the node’s inputs and work directory resolve inside the child. A link outside those directories prevents publication.
+The child starts idle with the source status. A terminal copy records its creation time as its finish time and retains the source error. A successful copy can be reset before resume. It inherits the accepted snapshot, layout, effective inputs and sources, active node manifests, validator repair cursors and cumulative patch budget. Completed outputs reference shared blobs. Completed work directories stay with the parent. From earlier attempt archives the child retains applied patch files. The child copies unfinished work files for replay, copies the `progress.json` of unfinished nodes, leaves `items.json` and private saved items with the parent and clears provider session IDs in every inherited SDK turn. The first live child turn opens a fresh provider session and receives the replayed questions and answers. Work directory links within the node’s inputs and work directory resolve inside the child. A link outside those directories prevents publication.
 
 Decision sequence 1 is `duplicated_from`. Current checkpoints and gates have new occurrences and retain their effective answers. Applied patch receipts retain their association with copied approvals. The child has its own event log starting at sequence 1. Drift detection compares each injected node's signatures with its signatures at duplication.
 
@@ -669,14 +759,17 @@ While copying, the source row reserves `duplicating_child_id`. Files are staged 
 | `stage_approval` | `run_id`, `stage_id`, `title`, `occurrence_id`, `fields`, `kind` (`input`/`approval`) |
 | `stage_resolved` | `run_id`, `stage_id`, `occurrence_id`, `kind` (`input`/`approval`) |
 | `node_log` | `run_id`, `node_id`, `stream` (`stdout`/`stderr`/`combined`), `offset`, `lines` |
+| `node_progress` | `run_id`, `node_id`, `progress` (the `progress.json` object, section 5) |
 
 Checkpoint and stage notifications identify each request by occurrence. Resume emits each opening and resolution once per occurrence, including when reset reuses a checkpoint key or stage.
 
 `node_log` is not stored in `events.jsonl`. The server creates it by tailing the log files and batches at most one event per 50 ms per node. When `logs/<node_id>.combined.jsonl` grows (including agent-turn summaries emitted without growing `stdout.log` or `stderr.log`), the tailer emits a `node_log` notification with `stream: "combined"` and `lines: []` so clients can advance their `after_seq` cursor against `GET .../logs/all`.
 
+`node_progress` is not stored in `events.jsonl` either. The server sends it for each existing `progress.json` when a client connects, then each time the file changes, including the last state when the run ends. Intermediate states can be skipped. A new attempt's `node_status` is sent before its progress.
+
 A `run_status` event with `title` updates the display title even when the status is unchanged. An explicit `null` clears the title. Events that omit `title` leave the display title as it was.
 
-SSE (`GET /api/v1/runs/{run_id}/stream`): frames `id: <seq>`, `event: <type>`, `data: <json>`. `Last-Event-ID` resumes after that `seq`. `node_log` frames have no `id`. A client opening a page first calls `GET /runs/{id}` (full state from SQLite, including `event_seq`) and `GET .../logs/...` (history), then connects the stream with `last_event_id` set to `event_seq`. The inspector uses `?follow=true` to keep receiving events after terminal states.
+SSE (`GET /api/v1/runs/{run_id}/stream`): frames `id: <seq>`, `event: <type>`, `data: <json>`. `Last-Event-ID` resumes after that `seq`. `node_log` and `node_progress` frames have no `id`. A client opening a page first calls `GET /runs/{id}` (full state from SQLite, including `event_seq`) and `GET .../logs/...` (history), then connects the stream with `last_event_id` set to `event_seq`. The inspector uses `?follow=true` to keep receiving events after terminal states.
 
 ## 10. REST API
 
@@ -700,7 +793,7 @@ JSON over loopback, with no auth. Routes are mounted at `/api/v1` and root `/`.
 | `POST /runs` | `{ workflow_path, title?: str, workflow?: Workflow, layout?: WorkflowLayout, input_review_mode?: "missing" | "review", reviewed_stage?: str, occurrence_id?: str, inputs?: { "node.name": value }, no_cache?: bool, agent_provider?: AgentProvider, agent_model?: str, max_injected_nodes?: int }`, returns `{ run_id }` |
 | `GET /runs` | list runs, newest first, `?limit=50&cursor=...&workflow_path=...`, returns `{ runs: [...], next_cursor: ..., drift_alerts?: [...] }` |
 | `GET /runs/stats` | aggregated per-node execution stats & baseline drift alerts (`?workflow_path=...`), returns `{ total_runs, nodes: [...], drift_alerts: [...] }` (`RunStatsResponse`) |
-| `GET /runs/{id}` | full state: run, nodes, open checkpoints (including `graph_patch` when applicable), stage gates, run inputs, ordered decisions and recorded ports (`RunState`) |
+| `GET /runs/{id}` | full state: run, nodes, open checkpoints (including `graph_patch` when applicable), stage gates, run inputs, ordered decisions and recorded ports (`RunState`). A node has `progress` (the `progress.json` object) while that file exists, whatever its status, and `saved_items` (`{ done, total }` from `items.json`) while that file exists; `POST /runs/{id}/reset/apply` returns both too |
 | `PATCH /runs/{id}` | set or clear the title of an idle run by full ID or unique prefix. Send `{ title: string or null }`. A null or omitted title clears it. Returns `RunState` or HTTP 409 if the run is busy |
 | `POST /runs/{id}/cancel` | request cancellation for a pending, running or waiting run. A terminal run or a conflicting reset, duplicate, rename or ownership handoff returns 409 `run_not_cancelable` |
 | `POST /runs/{id}/duplicate` | copy an idle run by full ID or unique prefix. No request body. Returns 201 with `{ run_id, parent_run_id }` (`DuplicateRunResponse`). Missing runs return `404 run_not_found`. Ambiguous prefixes return `409 ambiguous_run_id`. Busy or ineligible sources and unavailable copy data return `409 duplication_conflict` |
@@ -723,7 +816,7 @@ JSON over loopback, with no auth. Routes are mounted at `/api/v1` and root `/`.
 | `GET /runs/{id}/nodes/{node_id}/outputs/{name}/raw` | open the original file in a single response with `HEAD` and byte-range support. Use the URL-encoded `entry` parameter for a directory file. The UI uses this route for HTML, images, audio, video, and PDFs. HTML renders as a standalone document with an opaque origin, inline scripts and styles, and embedded images. The document can navigate its own tab. Unsupported binary formats are sent as attachments. |
 | `GET /runs/{id}/nodes/{node_id}/outputs/{name}/view` | serve image, audio, video, and PDF bytes inline with byte-range support. HTML opens in a lightweight report page. Other files open in the PLynx preview UI. Omit `entry` for a standalone file. For a directory file, pass the complete manifest path in the URL-encoded `entry` query parameter. The server resolves the file again on each visit. |
 | `GET /runs/{id}/nodes/{node_id}/outputs/{name}/view/report` | stream original HTML bytes for the report page's iframe, using the same optional `entry` parameter. Iframe requests receive `text/html` with a sandbox content policy. Direct requests receive `text/plain`. |
-| `POST /clean` | body `{ days?: int, dry_run?: bool }`, returns `{ runs_deleted, cache_entries_deleted, blobs_deleted, bytes_reclaimed }` |
+| `POST /clean` | body `{ days?: int, dry_run?: bool }`, returns `{ deleted_runs, deleted_blobs, deleted_item_folders, reclaimed_bytes }`. Abandoned saved items are deleted as in section 5. `reclaimed_bytes` is the space freed on disk by runs, saved items and blobs. Data with a remaining hardlink frees nothing |
 
 Errors: HTTP status plus `{ "error": { "code": "snake_case", "message": "…" } }`.
 Server binds `127.0.0.1` (or loopback host). CORS allows only the Vite dev origins (`http://localhost:3000`, `http://127.0.0.1:3000`) in dev mode.
@@ -744,7 +837,7 @@ For an unattended API launch, send `workflow_path` and any supplied `inputs` to 
 
 A browser launch submits the first form with `input_review_mode: "review"`, `reviewed_stage` equal to the first stage ID, and a fresh client-generated `occurrence_id` (1–128 characters). Keep that ID when correcting errors or retrying the same form. Only first-stage editable keys are accepted in `inputs` on this request. The server validates before creating the run, records the review in the same transaction, and returns the same run ID for an identical retry or 409 for a changed request. A client can also create a review-mode run without a first-stage submission and answer the resulting gate.
 
-On later input gates, use `stage_gates[stage_id].fields` in display order. Submit edited values keyed by `node.port`. At launch and later gates, an explicit value takes precedence over the authored preset, followed by the Python default. A required input with none of these values needs an answer. An explicit JSON `null` requires a nullable port. Empty strings, zero and false are values. The Browse button opens the local filesystem at the workspace. Selecting a file or directory submits its path without uploading its contents. Paths inside the workspace are relative to its root. External paths are absolute. File inputs accept an uploaded path or an existing path, and directories accept an existing directory path. File and directory path defaults resolve against the workspace like literal paths. The SDK scalar size limit applies at submission. Validation errors preserve the upload for correction and retry. The run exposes effective values in `run_inputs` and their origins in `input_sources` (`cli`, `api`, `stage`, `preset`, or `default`). Node input manifests record materialized file and directory references.
+On later input gates, use `stage_gates[stage_id].fields` in display order. Submit edited values keyed by `node.port`. At launch and later gates, an explicit value takes precedence over the authored preset, followed by the Python default. A required input with none of these values needs an answer. An explicit JSON `null` requires a nullable port. Empty strings, zero and false are values, except that an empty `FileUri` or `DirectoryUri` preset is not: the input gate asks for that field in both review modes and rejects an empty answer. The Browse button opens the local filesystem at the workspace. Selecting a file or directory submits its path without uploading its contents. Paths inside the workspace are relative to its root. External paths are absolute. File inputs accept an uploaded path or an existing path, and directories accept an existing directory path. File and directory path defaults resolve against the workspace like literal paths. The SDK scalar size limit applies at submission. Validation errors preserve the upload for correction and retry. The run exposes effective values in `run_inputs` and their origins in `input_sources` (`cli`, `api`, `stage`, `preset`, or `default`). Node input manifests record materialized file and directory references.
 
 The input and approval endpoints require the occurrence ID from the open request. Resuming an ordinary wait preserves it. Resuming a canceled run opens a fresh occurrence for each pending gate. An identical retry succeeds. A conflicting or stale answer returns 409. Checkpoints retain their own answer endpoint.
 
@@ -769,7 +862,7 @@ PLynx checks submitted URI fields against the server filesystem and checks refer
 | `plynx run-node <node_dir> [--op <op>] [--allow-side-effects]` | re-run one node attempt from `node_dir` in a scratch copy without touching SQLite (reads op from snapshot if omitted; blocks `side_effects='write'` ops unless `--allow-side-effects` is set) |
 | `plynx runs [run_id] [--limit N] [--workflow PATH] [--stats] [--title TEXT] [--json]` | list recent runs (with `[DRIFT]` alerts), inspect or rename an idle run by full ID or unique prefix, or compute per-node execution & drift stats (`--stats`). The plain list with `--json` uses the `RunListResponse` shape |
 | `plynx ops [OP_IDS...] [--packs] [--pack P] [--json]` | progressively discover packs (`--packs`) or registered operations filtered by `--pack` and/or `<pack>/<module>:<Name>` (or unique bare `<Name>`); `--packs` accepts pack filters. Positional IDs select operations and require omitting `--packs`. Operation tables truncate summaries to 100 characters. JSON contains full schemas for operations and summaries for packs |
-| `plynx clean [--days 14] [--dry-run]` | mark-and-sweep garbage collection of old unpinned runs and unreferenced blobs |
+| `plynx clean [--days 14] [--dry-run]` | delete old unpinned runs, saved items unused for `--days`, stale cache entries and unreferenced blobs. Reports the counts and the space freed on disk. `--dry-run` reports the same without deleting |
 | `plynx ui [--port 8080] [--host 127.0.0.1] [--no-browser]` | start the server on loopback host and open the UI |
 | `plynx agent-guide` | print the short overview and task index to stdout |
 | `plynx agent-guide --section workflow\|pack\|run\|cache\|widgets` | print one reference section |
@@ -794,7 +887,8 @@ packs: [custom_packs]               # default: [], searched in order, after the 
 db: .plynx/plynx.db                  # default: ".plynx/plynx.db"
 concurrency: 4                       # default: None (falls back to os.cpu_count())
 env_passthrough: ["*"]               # default: inherit all; or a list of specific env var names
-cache: { max_size: 10GB }            # optional LRU budget for blobs (e.g. "10GB", 10737418240)
+cache: { max_size: 10GB }            # optional LRU budget for blobs and saved items (e.g. "10GB", 10737418240)
+                                     # hardlinked data counts once
 agent:                               # optional coding-agent settings
   provider: default                  # AgentProvider (or PLYNX_AGENT_PROVIDER env var)
   model: ""                          # default model (or PLYNX_AGENT_MODEL env var)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import time
 from pathlib import Path
@@ -218,6 +219,75 @@ def test_budget_dry_run_leaves_files_intact(tmp_path: Path) -> None:
     assert res.dry_run is True
     assert res.blobs_evicted == 1
     assert p.exists()
+
+
+def _items_folder(store: RunStore, name: str, age: float, files: dict[str, bytes | Path]) -> Path:
+    """Create saved items that nobody uses. A path becomes a hardlink."""
+    folder = store.items_dir(name * 64)
+    folder.mkdir(parents=True)
+    for file_name, content in files.items():
+        if isinstance(content, Path):
+            os.link(content, folder / file_name)
+        else:
+            (folder / file_name).write_bytes(content)
+    then = time.time() - age
+    os.utime(folder, (then, then))
+    return folder
+
+
+def test_budget_removes_unused_blobs_before_the_oldest_items(tmp_path: Path) -> None:
+    store, blobs = RunStore(tmp_path), BlobStore.from_workspace(tmp_path)
+    blob = blobs.blob_path(blobs.put_bytes(b"b" * 100)[0])
+    old = _items_folder(store, "a", 200, {"1.file": b"1" * 100})
+    new = _items_folder(store, "b", 100, {"2.file": b"2" * 100})
+
+    kept = enforce_cache_budget(tmp_path, max_size=300)
+    assert (kept.total_size_before, kept.blobs_evicted, kept.item_folders_evicted) == (300, 0, 0)
+
+    # The blob is newer than both folders and still goes first.
+    first = enforce_cache_budget(tmp_path, max_size=250)
+    assert (first.blobs_evicted, first.item_folders_evicted) == (1, 0)
+    assert not blob.exists() and old.is_dir() and new.is_dir()
+
+    planned = enforce_cache_budget(tmp_path, max_size=150, dry_run=True)
+    assert old.is_dir()
+    second = enforce_cache_budget(tmp_path, max_size=150)
+    assert planned == dataclasses.replace(second, dry_run=True)
+    assert (second.item_folders_evicted, second.total_size_after) == (1, 100)
+    assert not old.exists() and new.is_dir()
+
+
+def test_budget_counts_hardlinked_data_once(tmp_path: Path) -> None:
+    store, blobs = RunStore(tmp_path), BlobStore.from_workspace(tmp_path)
+    linked = blobs.blob_path(blobs.put_bytes(b"b" * 100)[0])
+    plain = blobs.blob_path(blobs.put_bytes(b"c" * 100)[0])
+    os.utime(linked, (1, 1))
+    folder = _items_folder(store, "a", 100, {"1.file": linked, "2.file": b"copy" * 25})
+
+    assert enforce_cache_budget(tmp_path, max_size=300).total_size_before == 300
+    # Removing the older blob would free nothing while the item holds its data.
+    result = enforce_cache_budget(tmp_path, max_size=200)
+    assert (result.blobs_evicted, result.item_folders_evicted) == (1, 0)
+    assert linked.exists() and not plain.exists()
+    assert not linked.stat().st_mode & 0o222
+
+    planned = enforce_cache_budget(tmp_path, max_size=50, dry_run=True)
+    result = enforce_cache_budget(tmp_path, max_size=50)
+    assert planned == dataclasses.replace(result, dry_run=True)
+    assert (result.blobs_evicted, result.item_folders_evicted) == (1, 1)
+    assert result.total_size_after == 0
+    assert not folder.exists() and not linked.exists()
+
+
+def test_eviction_keeps_other_links_read_only(tmp_path: Path) -> None:
+    store, blobs = RunStore(tmp_path), BlobStore.from_workspace(tmp_path)
+    blob = blobs.blob_path(blobs.put_bytes(b"b" * 100)[0])
+    output = tmp_path / "output.bin"
+    os.link(blob, output)
+    _items_folder(store, "a", 100, {"1.file": blob})
+    result = enforce_cache_budget(tmp_path, max_size=0)
+    assert (result.blobs_evicted, result.item_folders_evicted) == (1, 1)
+    assert os.name == "nt" or not output.stat().st_mode & 0o222
 
 
 @pytest.mark.anyio

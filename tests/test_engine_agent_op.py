@@ -12,7 +12,9 @@ import asyncio
 import json
 import sys
 import time
+from collections.abc import Coroutine
 from pathlib import Path
+from typing import Any
 
 import pytest
 from click.testing import CliRunner
@@ -26,6 +28,7 @@ from plynx.api_models import (
     StageGateStatus,
     StageResolvedEvent,
 )
+from plynx.cas import resolve_own_agent_config
 from plynx.cli import main as cli_main
 from plynx.config import load_workspace_config, resolve_effective_agent_config
 from plynx.engine import LocalExecutor, Scheduler, SchedulerOptions
@@ -33,8 +36,8 @@ from plynx.engine.reset import apply_reset, plan_reset
 from plynx.registry import PackRegistry
 from plynx.server import create_app
 from plynx.store import RunStore
-from plynx.workflow.models import Stage, parse_workflow_yaml
-from plynx_sdk.protocol import AgentProvider, AgentTurnsManifest, InputsManifest
+from plynx.workflow.models import NodeSpec, Stage, parse_workflow_yaml
+from plynx_sdk.protocol import AgentProvider, AgentTurnsManifest, InputsManifest, ScalarValue
 
 
 def _create_agent_custom_pack(workspace: Path) -> Path:
@@ -522,3 +525,123 @@ nodes:
     ] == checkpoints
     assert [e.data.occurrence_id for e in events if isinstance(e, StageApprovalEvent)] == gates
     assert [e.data.occurrence_id for e in events if isinstance(e, StageResolvedEvent)] == gates
+
+
+def test_own_agent_config_ignores_inherited_values() -> None:
+    def own(inputs: dict[str, Any], run_inputs: dict[str, Any] | None = None) -> dict[str, str]:
+        spec = NodeSpec.model_validate({"op": "p/ops:Ask", "inputs": inputs})
+        outputs = {"pick": {"name": ScalarValue(value="m-wired")}}
+        return resolve_own_agent_config("ask", spec, outputs, run_inputs)
+
+    assert own({}) == {}
+    assert own({"provider": "default", "model": " "}) == {}
+    assert own({"provider": "mock", "model": "$pick.name"}) == {
+        "provider": "mock",
+        "model": "m-wired",
+    }
+    assert own({"model": "m1"}, {"ask.model": "m2", "other.model": "m3"}) == {"model": "m2"}
+    assert own({"model": "m1"}, {"ask.model": "", "__agent_model__": "m3"}) == {}
+
+
+def test_resume_matches_turns_by_request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Completed items replay across config changes, duplication and removed items."""
+    pack = _create_agent_custom_pack(tmp_path)
+    (pack / "src/agent_demo/items.py").write_text(
+        """import os
+from pathlib import Path
+from typing import TypedDict
+
+from plynx_sdk import AgentOp
+
+
+class AskItems(AgentOp):
+    TITLE = "Ask once per item"
+    ALLOW_EXTRA_INPUTS = False
+
+    class Outputs(TypedDict):
+        text: str
+
+    def run(self, items: list, provider: str = "default", model: str = "") -> Outputs:
+        answers = []
+        for item in items:
+
+            def answer(**_):
+                with Path(os.environ["TEST_CALLS"]).open("a", encoding="utf-8") as log:
+                    log.write(item + "\\n")
+                if item == os.environ["TEST_CRASH_ON"]:
+                    raise RuntimeError("provider crashed")
+                return {"status": "completed", "outputs": {"text": item.lower()}}
+
+            out = self.run_agent(
+                prompt=f"Do {item}", provider=provider, model=model, mock_responses=answer
+            )
+            answers.append(out["text"])
+        return {"text": "".join(answers)}
+""",
+        encoding="utf-8",
+    )
+    calls = tmp_path / "calls.txt"
+    monkeypatch.setenv("TEST_CALLS", str(calls))
+    monkeypatch.setenv("TEST_CRASH_ON", "C")
+
+    other = tmp_path / "other_provider.py"
+    other.write_text(
+        "import os\n"
+        "with open(os.environ['TEST_CALLS'], 'a', encoding='utf-8') as log:\n"
+        "    log.write('custom\\n')\n"
+        'print(\'{"status": "completed", "outputs": {"text": "x"}}\')\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("PLYNX_AGENT_CUSTOM_COMMAND", f'"{sys.executable}" "{other}"')
+
+    def configure(model: str, provider: str = "mock") -> None:
+        (tmp_path / "plynx.yaml").write_text(
+            f"packs: [custom_packs]\nagent: {{provider: {provider}, model: {model}}}\n",
+            encoding="utf-8",
+        )
+
+    configure("m1")
+    store = RunStore(tmp_path)
+    scheduler = Scheduler(store, LocalExecutor(tmp_path), PackRegistry(tmp_path))
+    # The node cache would hide which turns are replayed.
+    options = SchedulerOptions(non_interactive=True, no_cache=True)
+
+    def new_calls(run: Coroutine[Any, Any, RunState], status: RunStatus) -> list[str]:
+        calls.write_text("", encoding="utf-8")
+        state = asyncio.run(run)
+        assert state.status == status, state
+        return calls.read_text(encoding="utf-8").split()
+
+    flow = b"nodes:\n  ask: {op: 'agent_demo/items:AskItems', inputs: {items: [A, B, C]}}\n"
+    first = scheduler.run(parse_workflow_yaml(flow), workflow_bytes=flow, options=options)
+    assert new_calls(first, RunStatus.FAILED) == ["A", "B", "C"]
+    rid = store.list_runs(limit=1)[0].id
+    assert new_calls(scheduler.resume(rid, options=options), RunStatus.FAILED) == ["C"]
+
+    # The workspace model is inherited, so a new default keeps the recorded turns.
+    configure("m2")
+    assert new_calls(scheduler.resume(rid, options=options), RunStatus.FAILED) == ["C"]
+    child = store.duplicate_run(rid)
+    assert new_calls(scheduler.resume(child, options=options), RunStatus.FAILED) == ["C"]
+
+    # The same holds for an inherited provider, but not for one set on the operation's input.
+    own_provider = store.duplicate_run(rid)
+    configure("m2", provider="custom")
+    assert new_calls(scheduler.resume(child, options=options), RunStatus.SUCCESS) == ["custom"]
+    configure("m2")
+    (store.run_dir(own_provider) / "workflow.snapshot.yaml").write_bytes(
+        flow.replace(b"[A, B, C]", b"[A, B, C], provider: custom")
+    )
+    asked_again = new_calls(scheduler.resume(own_provider, options=options), RunStatus.SUCCESS)
+    assert asked_again == ["custom"] * 3
+
+    snapshot = store.run_dir(rid) / "workflow.snapshot.yaml"
+    snapshot.write_bytes(flow.replace(b"[A, B, C]", b"[B, C]"))
+    assert new_calls(scheduler.resume(rid, options=options), RunStatus.FAILED) == ["C"]
+
+    # A model on the operation's own input is part of the request.
+    monkeypatch.setenv("TEST_CRASH_ON", "")
+    snapshot.write_bytes(flow.replace(b"[A, B, C]", b"[B, C], model: m2"))
+    assert new_calls(scheduler.resume(rid, options=options), RunStatus.SUCCESS) == ["B", "C"]
+    result = json.loads((store.node_dir(rid, "ask") / "result.json").read_bytes())
+    assert result["outputs"]["text"]["value"] == "bc"

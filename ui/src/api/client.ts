@@ -40,6 +40,7 @@ const EVENT_TYPES: ReadonlyArray<EventType> = [
   "stage_approval",
   "stage_resolved",
   "node_log",
+  "node_progress",
 ];
 
 export async function fetchOps(): Promise<Array<OpEntry>> {

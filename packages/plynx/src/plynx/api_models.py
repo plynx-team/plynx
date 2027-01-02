@@ -110,12 +110,36 @@ EventType = Literal[
     "stage_approval",
     "stage_resolved",
     "node_log",
+    "node_progress",
 ]
 
 
 # ---------------------------------------------------------------------------
 # Run state models (PROTOCOL.md sections 7 & 10)
 # ---------------------------------------------------------------------------
+
+
+class NodeProgress(BaseModel):
+    """Latest state of an operation's progress bar, as kept in ``progress.json``."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+    desc: str
+    n: int | float
+    total: int | float | None
+    unit: str
+    postfix: str
+    started_at: float
+    updated_at: float
+
+
+class NodeSavedItems(BaseModel):
+    """Count of saved items from ``items.json``, when the operation uses them."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    done: int
+    total: int | None
 
 
 class NodeRunState(BaseModel):
@@ -133,6 +157,8 @@ class NodeRunState(BaseModel):
     warnings: list[str] = Field(default_factory=list)
     started_at: float | None = None
     finished_at: float | None = None
+    progress: NodeProgress | None = None
+    saved_items: NodeSavedItems | None = None
 
 
 SINGLE_QUESTION_ID = "default"
@@ -371,7 +397,7 @@ class RunState(BaseModel):
 
 
 # ---------------------------------------------------------------------------
-# Seven event types as a tagged union (PROTOCOL.md section 9)
+# Eight event types as a tagged union (PROTOCOL.md section 9)
 # ---------------------------------------------------------------------------
 
 
@@ -463,6 +489,16 @@ class NodeLogData(BaseModel):
     stream: NodeLogStream
     offset: int = Field(ge=0)
     lines: list[str]
+
+
+class NodeProgressData(BaseModel):
+    """Payload for ``node_progress`` SSE events."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run_id: str
+    node_id: str
+    progress: NodeProgress
 
 
 class CombinedLogEntry(BaseModel):
@@ -567,6 +603,17 @@ class NodeLogEvent(BaseModel):
     data: NodeLogData
 
 
+class NodeProgressEvent(BaseModel):
+    """SSE-only progress event (not stored in ``events.jsonl``; ``seq`` is omitted)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    seq: int | None = None
+    ts: float
+    type: Literal["node_progress"] = "node_progress"
+    data: NodeProgressData
+
+
 RunEvent = Annotated[
     RunStatusEvent
     | NodeStatusEvent
@@ -574,7 +621,8 @@ RunEvent = Annotated[
     | CheckpointResolvedEvent
     | StageApprovalEvent
     | StageResolvedEvent
-    | NodeLogEvent,
+    | NodeLogEvent
+    | NodeProgressEvent,
     Field(discriminator="type"),
 ]
 
@@ -1038,6 +1086,7 @@ class CleanResponse(BaseModel):
 
     deleted_runs: int = 0
     deleted_blobs: int = 0
+    deleted_item_folders: int = 0
     reclaimed_bytes: int = 0
 
 
@@ -1058,6 +1107,7 @@ class AgentTurnModel(BaseModel):
     graph_patch: GraphPatchModel | None = None
     warnings: list[str] = Field(default_factory=list)
     error: str | None = None
+    fingerprint: str | None = None
     started_at: float
     finished_at: float
 

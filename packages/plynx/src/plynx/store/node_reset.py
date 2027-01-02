@@ -4,16 +4,22 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
+from typing import Annotated
 
+from plynx_sdk.protocol import ITEMS_DIRNAME, ITEMS_FILENAME
+from plynx_sdk.saved_items import read_json_object
 from pydantic import BaseModel, Field
 
-from plynx.api_models import DecisionOccurrence, InputSource, NodeResetDetail, StageInputField
-from plynx.store import decisions
+from plynx.api_models import DecisionOccurrence, NodeResetDetail, StageInputField
+from plynx.store import decisions, saved_items
 
 JOURNAL = ".node-reset.json"
 ARCHIVES = "attempts"
+HASH_PATTERN = r"^[0-9a-f]{64}$"
 FIELDS_SQL = """
 CREATE TABLE IF NOT EXISTS reset_input_fields (
   run_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, stage_id TEXT NOT NULL,
@@ -23,9 +29,11 @@ CREATE TABLE IF NOT EXISTS reset_input_fields (
 
 
 class ResetApplication(BaseModel):
-    reset_id: str = Field(pattern=r"^[0-9a-f]{64}$")
+    reset_id: str = Field(pattern=HASH_PATTERN)
     detail: NodeResetDetail
     entries: dict[str, list[str]] = Field(default_factory=dict)
+    # Hash of the shared folder of saved items that each selected root used last.
+    items: dict[str, Annotated[str, Field(pattern=HASH_PATTERN)]] = Field(default_factory=dict)
     input_fields: dict[str, list[str]]
     approvals: list[str]
     created_at: float
@@ -34,8 +42,16 @@ class ResetApplication(BaseModel):
         """Capture the active entries once, including cache hits with attempt zero."""
         for nid in self.detail.affected_nodes:
             active = run_dir / "nodes" / nid
+            kept = {ARCHIVES}
+            if nid in self.detail.roots:
+                pointer = read_json_object(active / ITEMS_FILENAME)
+                if pointer.get("shared") and re.match(HASH_PATTERN, str(pointer.get("hash"))):
+                    self.items[nid] = pointer["hash"]
+            else:
+                # Saved items stay valid while the hash of a downstream node stays the same.
+                kept.add(ITEMS_DIRNAME)
             paths = (
-                sorted(p for p in active.iterdir() if p.name != ARCHIVES) if active.is_dir() else []
+                sorted(p for p in active.iterdir() if p.name not in kept) if active.is_dir() else []
             )
             row = conn.execute(
                 "SELECT attempt, cache_hit, started_at FROM node_runs WHERE run_id=? AND node_id=?",
@@ -71,13 +87,28 @@ class ResetApplication(BaseModel):
                     continue
                 src.rename(dst)
 
+    def archive_items(
+        self,
+        conn: sqlite3.Connection,
+        run_id: str,
+        run_dir: Path,
+        items_dir: Callable[[str], Path],
+    ) -> None:
+        """Move the shared items of each root into its archive, unless another node uses them."""
+        for nid, items_hash in self.items.items():
+            destination = run_dir / "nodes" / nid / ARCHIVES / self.reset_id / ITEMS_DIRNAME
+            # After a crash, a folder with this hash can already belong to a later run.
+            if not destination.exists():
+                saved_items.take_folder(conn, items_dir(items_hash), destination, run_id, nid)
+
     def commit_state(self, conn: sqlite3.Connection, run_id: str) -> None:
         roots = set(self.detail.roots)
         for nid in self.detail.affected_nodes:
             conn.execute(
                 """UPDATE node_runs SET status='PENDING', attempt=0, cache_hit=0, cache_key=NULL,
                 exit_code=NULL, error=NULL, warnings_json=NULL, started_at=NULL, finished_at=NULL,
-                bypass_cache=MAX(bypass_cache, ?) WHERE run_id=? AND node_id=?""",
+                bypass_cache=CASE WHEN ? THEN 1 WHEN bypass_cache=1 AND attempt>0 THEN 2
+                ELSE bypass_cache END WHERE run_id=? AND node_id=?""",
                 (nid in roots, run_id, nid),
             )
             conn.execute(
@@ -89,47 +120,32 @@ class ResetApplication(BaseModel):
             conn.execute("DELETE FROM checkpoints WHERE run_id=? AND node_id=?", (run_id, nid))
 
         row = conn.execute(
-            "SELECT run_inputs_json, input_sources_json FROM runs WHERE id=?", (run_id,)
+            "SELECT run_inputs_json, input_sources_json, input_review_mode FROM runs WHERE id=?",
+            (run_id,),
         ).fetchone()
-        values, sources = (json.loads(column) for column in row)
-        cleared_sources: dict[str, InputSource] = {}
+        values, sources = (json.loads(row[n]) for n in ("run_inputs_json", "input_sources_json"))
         for sid, refs in self.input_fields.items():
             requested = set(refs)
             gate = conn.execute(
                 "SELECT * FROM stage_gates WHERE run_id=? AND stage_id=? AND kind='input'",
                 (run_id, sid),
             ).fetchone()
-            if gate:
-                open_fields = (
-                    {StageInputField.model_validate(f).ref for f in json.loads(gate["fields_json"])}
-                    if gate["status"] == "WAITING"
-                    else set()
-                )
-                if not open_fields or open_fields & requested:
-                    if gate["status"] == "WAITING":
-                        # Legacy forms with no frozen fields displayed the whole stage.
-                        requested.update(open_fields or {"*"})
-                        keys = [ref[1:] for ref in open_fields or requested]
-                        conn.execute(
-                            """UPDATE decisions SET answer_json=?, input_sources_json=?
-                            WHERE run_id=? AND kind='input' AND occurrence_id=?""",
-                            (
-                                json.dumps({k: values[k] for k in keys if k in values} or None),
-                                json.dumps({k: sources[k] for k in keys if k in sources}),
-                                run_id,
-                                gate["occurrence_id"],
-                            ),
-                        )
-                    self._retire_gate(conn, run_id, sid, "input")
-            for ref in refs:
-                key = ref[1:]
-                # A reset without edits retains the original clear-and-review behavior.
-                if self.detail.overrides and key not in self.detail.overrides:
-                    continue
-                if key in values:
-                    self.detail.cleared_inputs[key] = values.pop(key)
-                if key in sources:
-                    cleared_sources[key] = sources.pop(key)
+            if gate and gate["status"] == "WAITING":
+                # The open form stays. A form saved without field descriptors shows the whole stage.
+                frozen = {
+                    StageInputField.model_validate(f).ref for f in json.loads(gate["fields_json"])
+                }
+                requested = requested - frozen if frozen else set()
+            elif gate:
+                self._retire_gate(conn, run_id, sid, "input")
+            elif (
+                row["input_review_mode"] == "review"
+                and not conn.execute(
+                    "SELECT 1 FROM reset_input_fields WHERE run_id=? AND stage_id=?", (run_id, sid)
+                ).fetchone()
+            ):
+                # A stage that was never reached will ask for every field.
+                continue
             conn.executemany(
                 "INSERT OR IGNORE INTO reset_input_fields VALUES (?, ?, ?)",
                 [(run_id, sid, ref) for ref in sorted(requested)],
@@ -148,7 +164,6 @@ class ResetApplication(BaseModel):
             kind="node_reset",
             occurrence_id=self.reset_id,
             reset=self.detail,
-            input_sources=cleared_sources,
             outcome="applied",
             created_at=self.created_at,
             decided_at=self.created_at,

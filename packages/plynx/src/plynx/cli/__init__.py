@@ -1254,7 +1254,7 @@ def ops_cmd(
     default=14,
     type=click.IntRange(min=0),
     show_default=True,
-    help="Delete runs older than N days (must be >= 0).",
+    help="Delete runs older than N days and saved items unused for N days (must be >= 0).",
 )
 @click.option(
     "--dry-run",
@@ -1263,7 +1263,7 @@ def ops_cmd(
     help="Report what would be deleted without deleting.",
 )
 def clean_cmd(days: int, dry_run: bool) -> None:
-    """Mark-and-sweep garbage collection of old unpinned runs and unreferenced blobs."""
+    """Delete old unpinned runs, abandoned saved items and unreferenced blobs."""
     if days < 0:
         click.echo("error: --days must be non-negative", err=True)
         sys.exit(1)
@@ -1272,9 +1272,11 @@ def clean_cmd(days: int, dry_run: bool) -> None:
     workspace_root = find_workspace_root()
     res = clean(workspace_root, days=days, dry_run=dry_run)
     prefix = "[dry-run] " if dry_run else ""
+    folders = "folder" if res.item_folders_deleted == 1 else "folders"
     click.echo(
         f"{prefix}Deleted {res.runs_deleted} runs, {res.cache_entries_deleted} cache entries, "
-        f"{res.blobs_deleted} blobs ({res.bytes_reclaimed} bytes reclaimed)."
+        f"{res.blobs_deleted} blobs, {res.item_folders_deleted} {folders} of saved items "
+        f"({res.bytes_reclaimed} bytes reclaimed)."
     )
 
 

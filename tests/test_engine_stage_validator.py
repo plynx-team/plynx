@@ -13,7 +13,7 @@ import asyncio
 import json
 import subprocess
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Coroutine, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -22,6 +22,7 @@ import pytest
 from click.testing import CliRunner
 from plynx.api_models import NodeStatus, RunState, RunStatus
 from plynx.cli import main as cli_main
+from plynx.engine import LocalExecutor, Scheduler, SchedulerOptions
 from plynx.registry import PackRegistry
 from plynx.store import RunStore, atomic_write_text
 from plynx.workflow.models import (
@@ -1653,3 +1654,143 @@ nodes:
     assert snapshot.nodes["broken"].meta.superseded_by == "source"
     featured = snapshot.stages["main"].outputs[0]
     assert (featured.ref, featured.label) == ("$source.text", "summary")
+
+
+LOGGED_SUPERVISOR = """
+
+import os
+from pathlib import Path
+
+
+class LoadText(Op):
+    TITLE = "Load text or fail with the configured message"
+
+    class Outputs(TypedDict):
+        text: str
+
+    def run(self, text: str) -> Outputs:
+        if message := os.environ.get("TEST_STAGE_ERROR"):
+            raise RuntimeError(message)
+        return {"text": text}
+
+
+class LoggedSupervisor(StageValidatorOp):
+    TITLE = "Supervisor that logs each provider call"
+
+    def run(self, provider: str = "default", model: str = "", **extra: Any):
+        def answer(*, turn_index, user_answers, **_):
+            with Path(os.environ["TEST_CALLS"]).open("a", encoding="utf-8") as log:
+                log.write(("answered" if user_answers else "asked") + "\\n")
+            if os.environ["TEST_VALIDATOR"] == "repair":
+                if turn_index == 0:
+                    return {
+                        "status": "propose_patch",
+                        "graph_patch": {
+                            "reason": "Clean the text.",
+                            "add_nodes": {
+                                "clean": {
+                                    "op": "phase4_ops/ops:SanitizeText",
+                                    "inputs": {"text": "$load.text"},
+                                }
+                            },
+                            "rewire_inputs": {"finish": {"text": "$clean.text"}},
+                        },
+                    }
+                return {"status": "completed", "outputs": {"summary": "Clean"}}
+            if user_answers is None:
+                question = {"id": "go", "question": "Continue?"}
+                return {"status": "needs_input", "questions": [question]}
+            raise RuntimeError("provider crashed")
+
+        return self.run_agent(
+            prompt="Check", provider=provider, model=model, mock_responses=answer, **extra
+        )
+"""
+
+LOGGED_FLOW = b"""
+stages:
+  main:
+    validator: {op: 'phase4_ops/ops:LoggedSupervisor', mode: always, allow_graph_edits: auto}
+  end: {}
+nodes:
+  load: {op: 'phase4_ops/ops:LoadText', stage: main, inputs: {text: 'BAD: abc'}}
+  other: {op: 'phase4_ops/ops:SummarizeText', stage: main, inputs: {text: x}}
+  finish: {op: 'phase4_ops/ops:SummarizeText', stage: end, inputs: {text: $load.text}}
+"""
+
+
+def _logged_scheduler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, behavior: str
+) -> tuple[Scheduler, Callable[[Coroutine[Any, Any, RunState]], tuple[RunState, list[str]]]]:
+    _init_workspace(tmp_path)
+    with (tmp_path / "custom_packs/phase4_ops/src/phase4_ops/ops.py").open(
+        "a", encoding="utf-8"
+    ) as ops:
+        ops.write(LOGGED_SUPERVISOR)
+    calls = tmp_path / "calls.txt"
+    monkeypatch.setenv("TEST_CALLS", str(calls))
+    monkeypatch.setenv("TEST_VALIDATOR", behavior)
+
+    def execute(run: Coroutine[Any, Any, RunState]) -> tuple[RunState, list[str]]:
+        calls.write_text("", encoding="utf-8")
+        state = asyncio.run(run)
+        return state, calls.read_text(encoding="utf-8").split()
+
+    store = RunStore(tmp_path)
+    return Scheduler(store, LocalExecutor(tmp_path), PackRegistry(tmp_path)), execute
+
+
+def test_validator_asks_again_only_when_the_stage_changed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scheduler, execute = _logged_scheduler(tmp_path, monkeypatch, "question")
+    store = scheduler.store
+    monkeypatch.setenv("TEST_STAGE_ERROR", "Source is offline")
+    options = SchedulerOptions(non_interactive=True)
+    validator = stage_validator_node_id("main")
+
+    paused, calls = execute(
+        scheduler.run(parse_workflow_yaml(LOGGED_FLOW), workflow_bytes=LOGGED_FLOW, options=options)
+    )
+    assert paused.status == RunStatus.WAITING_FOR_USER and calls == ["asked"]
+    answer = SchedulerOptions(non_interactive=True, answers={f"{validator}.cp_0": {"go": "yes"}})
+    failed, calls = execute(scheduler.resume(paused.id, options=answer))
+    assert failed.nodes[validator].status == NodeStatus.FAILED and calls == ["answered"]
+
+    # The stage runs again with the same outcome, here and in a duplicated run.
+    child = store.duplicate_run(failed.id)
+    for run_id in (failed.id, child):
+        retried, calls = execute(scheduler.resume(run_id, options=options))
+        assert retried.nodes["load"].attempt == 2
+        assert calls == ["answered"]
+
+    monkeypatch.setenv("TEST_STAGE_ERROR", "Access denied")
+    _, calls = execute(scheduler.resume(failed.id, options=options))
+    assert calls == ["asked", "answered"]
+    # The stage recovers, so its status and result change.
+    monkeypatch.delenv("TEST_STAGE_ERROR")
+    recovered, calls = execute(scheduler.resume(failed.id, options=options))
+    assert recovered.nodes["load"].status == NodeStatus.SUCCESS
+    assert calls == ["asked", "answered"]
+    _, calls = execute(scheduler.resume(failed.id, options=options))
+    assert calls == ["answered"]
+
+
+def test_validator_makes_a_new_call_after_its_patch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scheduler, execute = _logged_scheduler(tmp_path, monkeypatch, "repair")
+    done, calls = execute(
+        scheduler.run(
+            parse_workflow_yaml(LOGGED_FLOW),
+            workflow_bytes=LOGGED_FLOW,
+            options=SchedulerOptions(non_interactive=True),
+        )
+    )
+    assert done.status == RunStatus.SUCCESS, done
+    assert done.nodes["clean"].status == NodeStatus.SUCCESS
+    assert calls == ["asked", "asked"]
+    node_dir = scheduler.store.node_dir(done.id, stage_validator_node_id("main"))
+    turns = json.loads((node_dir / "agent_turns.json").read_bytes())["turns"]
+    assert [turn["status"] for turn in turns] == ["propose_patch", "completed"]
+    assert json.loads((node_dir / "repair_replay.json").read_bytes())["next_turn"] == 1

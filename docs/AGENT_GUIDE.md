@@ -44,7 +44,7 @@ plynx run --non-interactive workflows/my_flow.yaml
 | `resume <id>` | Continue with completed outputs. See `plynx agent-guide --section run` for gate decisions. |
 | `run-node <node_dir>` | Replay a node in a scratch directory. |
 | `runs --stats` | Inspect cache hits, durations and recurring repairs. |
-| `ui` / `clean --dry-run` | Open the inspector / preview garbage collection. |
+| `ui` / `clean --dry-run` | Open the inspector / preview what cleanup deletes. |
 
 ### Workflow design
 
@@ -93,7 +93,7 @@ nodes:
 
 - Declare `nodes` at the top level. Node IDs match `^[a-z][a-z0-9_]*$`. Edges stay within a stage or point to a later one.
 - Use `<pack>/<module>:<Name>` for `op`. Bind inputs to YAML literals or `$node.output`. Use `$$` for a literal leading dollar. Relative file and directory paths resolve from the workspace. Omitted required ports become run inputs.
-- Stage `inputs` and `outputs` are ordered lists of `{ref: "$node.port", label?: str}`. Each port belongs to that stage. Expose an unwired input with or without a YAML literal. A literal on the node is the stage preset. An explicit run value overrides it. Without either value, the stage uses the Python default or asks for a required input. Use workspace-relative paths for file presets. Keep `label` values to short noun phrases (`2–4` words, `<= 28` chars), never prose sentences.
+- Stage `inputs` and `outputs` are ordered lists of `{ref: "$node.port", label?: str}`. Each port belongs to that stage. Expose an unwired input with or without a YAML literal. A literal on the node is the stage preset. An explicit run value overrides it. Without either value, the stage uses the Python default or asks for a required input. Do not write `""` to mean no preset: omit the line. `plynx validate` warns about an empty `FileUri` or `DirectoryUri` preset on a stage input and rejects one on any other port. Use workspace-relative paths for file presets. Keep `label` values to short noun phrases (`2–4` words, `<= 28` chars), never prose sentences.
 
 ### Draft Graph menus
 
@@ -175,7 +175,52 @@ def count_files(folder: Directory) -> int:
 - For a named record, call `checkpoint_typed("Choose interval", ClipRange, context={"duration_ms": duration}, suggestion=clip)`. Headless callers pass `{"review.cp_0":{"$typed":{"start_ms":1200,"end_ms":3400}}}` in the run or resume answer file.
 - `self.checkpoint(...)` asks one question. `self.checkpoint_batch([...])` returns a map from question IDs to answers. The ID `default` is reserved for single questions. Answering replays `run()` from the top. Keep earlier steps idempotent and let checkpoint interrupts propagate.
 - Use `self.warn(...)` when downstream can consume the output. Raise when the operation cannot produce its promised result. Stage validators can inspect the warning or failure log.
-- `AgentOp` can inherit `run()` and materialize its declared outputs, or implement `run()` with `self.run_agent(...)` or `self.agent_turn(...)`. Recorded turns replay from `agent_turns.json`.
+- Use `plynx_sdk.progress` for loops over many items or steps that are expected to take more than about 10 seconds. Skip it for quick operations. It copies the shape of tqdm: `for item in progress(items, desc="Reviewing"):` or `with progress(total=28, unit="round") as bar:` with `bar.update(1)`. Only the outermost of nested bars is shown. See the [pack guide](guides/author_pack.md#report-progress).
+- Do not use tqdm in an operation. Each tqdm refresh becomes a separate log line and the UI shows no bar. When a library shows its own tqdm bar, turn it off if the library allows it, and report the outer loop with `progress`.
+- For external tools, report progress only when their output gives a reliable count.
+- `progress` only displays a count. Without `saved_items`, a retry of a failed or canceled operation starts again from item 0, even if files remain in `workdir/`. For each loop that gets a bar, decide whether it also needs `saved_items`.
+- Use `plynx_sdk.saved_items` for many independent items that are costly to redo, so a retry processes only the missing ones. Costly means paid or rate-limited calls, or local work such as video decoding that takes more than about a minute in total. Do not use it for quick loops, dependent steps or external writes. See the example below and the [pack guide](guides/author_pack.md#save-finished-items).
+- Identify a saved item by its content and settings. Leave out run-specific text such as "batch 3/40", and the provider and model, which the folder hash covers for the operation's own inputs. For source files too large to hash, use the relative path, size and modification time. Save only real results, never fallback values.
+- Save each item as soon as it finishes, not after the loop. With a thread pool, save in the worker or as each future completes. A key holds either JSON or a file. When an item has both, use two keys, treat it as finished only when both exist, and count both in `total`.
+- Stop at once on quota or login errors. For bad individual items, finish the rest, then fail or ask the user to accept the partial result. Offer only "Accept", because a stored "Stop" answer is replayed on every later resume. After acceptance, list the failed items in the output.
+- With a `DirectoryUri` or `FileUri` input, the hash covers only the path. Edited or deleted files keep the saved items, unless the item keys cover the change. Detecting them is the job of the upstream operation, the pack and the user.
+- `AgentOp` can inherit `run()` and materialize its declared outputs, or implement `run()` with `self.run_agent(...)` or `self.agent_turn(...)`. A recorded turn in `agent_turns.json` replays only for the same request: prompt, task inputs, output schema, own provider and model, and earlier answers. Pass input files as `Path` so their content counts, and output locations as strings. Leave positions and totals out of per-item requests, since they change when items are added or removed. See the [protocol](PROTOCOL.md#agent_turnsjson-agentop--stagevalidatorop-writes-inside-nodesnode_id).
+
+Saved items with a progress bar that starts at the finished count. Word counting stands for a slow call for each item:
+
+```python
+import hashlib
+import json
+from pathlib import Path
+from typing import TypedDict
+
+from plynx_sdk import Directory, JsonFile, Op, SavedItems, progress, saved_items
+
+RULE = "word-count-1"  # Change it when the result of an item changes.
+
+
+class CountWords(Op):
+    """Write the word count of each UTF-8 text file in a directory as JSON."""
+
+    TITLE = "Count Words"
+
+    class Outputs(TypedDict):
+        report: JsonFile
+
+    def run(self, folder: Directory) -> Outputs:
+        files = sorted(path for path in folder.rglob("*") if path.is_file())
+        keys = {f: SavedItems.key(hashlib.sha256(f.read_bytes()).hexdigest(), RULE) for f in files}
+        sources = {key: path for path, key in keys.items()}  # Equal files are one item.
+        items = saved_items(total=len(sources))
+        missing = [key for key in sources if key not in items]
+        finished = len(sources) - len(missing)
+        for key in progress(missing, desc="Counting", total=len(sources), initial=finished):
+            items.save_json(key, len(sources[key].read_text(encoding="utf-8").split()))
+        counts = {f.relative_to(folder).as_posix(): items.load_json(keys[f]) for f in files}
+        report = Path("words.json")
+        report.write_text(json.dumps(counts), encoding="utf-8")
+        return {"report": report}
+```
 
 Use `self.set_run_title(title)` in an operation class or `plynx_sdk.set_run_title(title)` in an `@op` function to name the run from its inputs or results. The SDK collapses whitespace, ignores blank titles and adds an ellipsis when truncating to 120 characters. The title takes effect when the attempt succeeds or pauses at a checkpoint. Cache hits replay the recorded title.
 
@@ -211,7 +256,7 @@ A path-only index is optional because the inspector lists the directory entries.
 | Approval gate | Show the stage outputs and what will run next. Obtain explicit user confirmation before `--approve-stage <stage_id>`. |
 | Validator patch | Show the `graph_patch` reason, nodes and wiring. Obtain explicit user confirmation before `--approve-patch <stage_id>`. Use `--ignore-patch <stage_id>` to continue without applying it, or `--reject-patch <stage_id>` to reject it and fail the run. |
 
-To change an unconnected input, include `--set node.port=value` or `--input node.port=path` in both reset commands. For example, preview with `plynx reset <run_id> render --set render.speed=0.8 --preview --json`. Check `editable_inputs`, `prefill`, `overrides` and external writes. Repeat the same command with `--plan-id <plan_id>` in place of `--preview` and acknowledge any writes. Omit the node arguments when editing only pending nodes. Saving leaves the run idle. Resume reopens affected input reviews with saved edits and asks for missing required inputs before execution.
+To change an unconnected input, include `--set node.port=value` or `--input node.port=path` in both reset commands. For example, preview with `plynx reset <run_id> render --set render.speed=0.8 --preview --json`. Check `editable_inputs`, `prefill`, `overrides` and external writes. Repeat the same command with `--plan-id <plan_id>` in place of `--preview` and acknowledge any writes. Omit the node arguments when editing only pending nodes. Saving leaves the run idle. A reset changes only the inputs you edit. Resume asks again only for a stage field that has no usable value, such as a deleted folder, and for stages not yet reached.
 
 Use `plynx run --title TEXT` to name a new run and `plynx runs <run_id> --title TEXT` to rename an idle one. Pass an empty string to clear it. Use the run ID for commands and paths. Reset preserves the title and a duplicate starts untitled.
 
